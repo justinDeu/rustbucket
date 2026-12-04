@@ -1,0 +1,115 @@
+{
+  "border": {
+    "type": "enum",
+    "values": ["rounded", "plain", "horizontal", "none", "custom"],
+    "default": "rounded",
+    "description": "The box the input draws in. `custom` draws the independent `frame` edges, `none` draws no box at all."
+  },
+  "prompt": {
+    "type": "string",
+    "default": "❯",
+    "description": "The prompt glyph in the gutter of the first row. Empty for none; up to eight Unicode scalar values."
+  },
+  "footer_hints": {
+    "type": "boolean",
+    "default": true,
+    "description": "Give the box's footer a row, for the hints a state carries. False hides every footer, the shipped states' included."
+  },
+  "footer_style": {
+    "type": "string",
+    "default": "ui.input.footer",
+    "description": "The theme style the footer draws in."
+  },
+  "frame": {
+    "type": "table",
+    "fields": {
+      "left": { "type": "string", "default": "", "description": "The left edge of a `custom` border: one glyph, empty for none." },
+      "right": { "type": "string", "default": "", "description": "The right edge of a `custom` border: one glyph, empty for none." },
+      "top": { "type": "string", "default": "", "description": "The top edge of a `custom` border: one glyph, empty for none." },
+      "bottom": { "type": "string", "default": "", "description": "The bottom edge of a `custom` border: one glyph, empty for none." },
+      "style": { "type": "string", "default": "ui.input.prompt", "description": "The theme style the edges and the padding draw in." }
+    },
+    "description": "The edges of a `custom` border."
+  },
+  "padding": {
+    "type": "table",
+    "fields": {
+      "left": { "type": "integer", "default": 0, "min": 0, "max": 16, "description": "Blank cells inside the left edge." },
+      "right": { "type": "integer", "default": 0, "min": 0, "max": 16, "description": "Blank cells inside the right edge." },
+      "top": { "type": "integer", "default": 0, "min": 0, "max": 16, "description": "Blank rows inside the top edge." },
+      "bottom": { "type": "integer", "default": 0, "min": 0, "max": 16, "description": "Blank rows inside the bottom edge." }
+    },
+    "description": "Blank space inside the border, every kind of border."
+  },
+  "placeholder": {
+    "type": "string",
+    "default": "Ask for a change, a fix or an explanation",
+    "description": "The dim text of an empty input. Empty shows none."
+  },
+  "states": {
+    "type": "table",
+    "fields": {
+      "idle": { "type": "table", "fields": {
+        "border": {"type": "enum", "values": ["rounded", "plain", "horizontal", "none", "custom"], "description": "The border kind of the idle box." },
+        "prompt": { "type": "string", "description": "The prompt glyph of the idle box." },
+        "title": { "type": "string", "description": "The idle box's title, in the corner of the border." },
+        "footer": { "type": "string", "description": "The idle box's footer hint." },
+        "placeholder": { "type": "string", "description": "The dim text of an empty idle input." }
+      }, "description": "The box while nothing runs." },
+      "busy": { "type": "table", "fields": {
+        "border": {"type": "enum", "values": ["rounded", "plain", "horizontal", "none", "custom"], "description": "The border kind while a turn runs." },
+        "prompt": { "type": "string", "description": "The prompt glyph while a turn runs." },
+        "title": { "type": "string", "description": "The box's title while a turn runs. The shipped builtin names the cursor's row only when rows hide." },
+        "footer": { "type": "string", "description": "The box's footer hint while a turn runs.", "default": " enter steers · esc stops" },
+        "placeholder": { "type": "string", "description": "The dim text of an empty input while a turn runs." }
+      }, "description": "The box while a turn runs." },
+      "queued": { "type": "table", "fields": {
+        "border": {"type": "enum", "values": ["rounded", "plain", "horizontal", "none", "custom"], "description": "The border kind while messages queue behind a turn." },
+        "prompt": { "type": "string", "description": "The prompt glyph while messages queue behind a turn." },
+        "title": { "type": "string", "description": "The box's title while messages queue." },
+        "footer": { "type": "string", "description": "The box's footer hint while messages queue.", "default": " enter steers · esc takes back" },
+        "placeholder": { "type": "string", "description": "The dim text of an empty input while messages queue." }
+      }, "description": "The box while a turn runs and messages wait behind it." },
+      "plan": { "type": "table", "fields": {
+        "border": {"type": "enum", "values": ["rounded", "plain", "horizontal", "none", "custom"], "description": "The border kind in plan mode, on top of the state's own." },
+        "prompt": { "type": "string", "description": "The prompt glyph in plan mode, on top of the state's own." },
+        "title": { "type": "string", "description": "The box's title in plan mode, on top of the state's own." },
+        "footer": { "type": "string", "description": "The box's footer in plan mode, on top of the state's own." },
+        "placeholder": { "type": "string", "description": "The dim text of an empty input in plan mode." }
+      }, "description": "Plan mode is a flag on top of the state, merged last." },
+      "search": { "type": "table", "fields": {
+        "border": {"type": "enum", "values": ["rounded", "plain", "horizontal", "none", "custom"], "description": "The border kind of the search box." },
+        "prompt": { "type": "string", "description": "The prompt glyph of the search box.", "default": "/" },
+        "title": { "type": "string", "description": "The search box's title.", "default": " search " },
+        "footer": { "type": "string", "description": "The search box's footer hint.", "default": " enter commits · esc clears · ctrl-c cancel" },
+        "placeholder": { "type": "string", "description": "The dim text of an empty search.", "default": "" }
+      }, "description": "The box while the transcript search is open." },
+      "dictation": { "type": "table", "fields": {
+        "border": {"type": "enum", "values": ["rounded", "plain", "horizontal", "none", "custom"], "description": "The border kind while dictation runs." },
+        "prompt": { "type": "string", "description": "The prompt glyph while dictation runs." },
+        "title": { "type": "string", "description": "The box's title while dictation runs. The shipped builtin names the phase; a fixed title here replaces every phase's." },
+        "footer": { "type": "string", "description": "The box's footer while dictation runs. The shipped builtin names the phase; a fixed footer here replaces every phase's." },
+        "placeholder": { "type": "string", "description": "The dim text of an empty input while dictation runs.", "default": "" }
+      }, "description": "The box while dictation records or transcribes." },
+      "observe": { "type": "table", "fields": {
+        "border": {"type": "enum", "values": ["rounded", "plain", "horizontal", "none", "custom"], "description": "The border kind while steering a child." },
+        "prompt": { "type": "string", "description": "The prompt glyph while steering a child." },
+        "title": { "type": "string", "description": "The box's title while steering a child. The shipped builtin names the child's alias; a fixed title here replaces it." },
+        "footer": { "type": "string", "description": "The box's footer while steering a child.", "default": " enter steers · shift-enter newline · esc returns" },
+        "placeholder": { "type": "string", "description": "The dim text of an empty input while steering a child." }
+      }, "description": "The box while the input steers a spawned child." }
+    },
+    "description": "What the box looks like per state, merged over the base options. The state is the first that holds: dictation, search, observe, queued (busy with queued messages), busy, idle."
+  },
+  "cursor": {
+    "type": "table",
+    "fields": {
+      "insert": { "type": "enum", "values": ["block", "bar", "underline"], "default": "bar", "description": "The terminal cursor's shape while typing." },
+      "normal": { "type": "enum", "values": ["block", "bar", "underline"], "default": "block", "description": "The terminal cursor's shape in normal mode." },
+      "search": { "type": "enum", "values": ["block", "bar", "underline"], "default": "bar", "description": "The terminal cursor's shape in the transcript search." },
+      "picker": { "type": "enum", "values": ["block", "bar", "underline"], "default": "bar", "description": "The terminal cursor's shape while a picker holds it." },
+      "blink": { "type": "boolean", "default": true, "description": "Whether the cursor blinks. False asks for the steady variant of every shape, like `guicursor`'s `blinkoff`." }
+    },
+    "description": "The terminal cursor's shape, like `guicursor`. The shape goes out when the mode or the focus changes it."
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "CompactionFinished": {
+    "trigger": "auto",
+    "message": {
+      "id": "a9",
+      "role": "System",
+      "content": [
+        {
+          "type": "compaction",
+          "summary": "Retry work so far.",
+          "trigger": "auto",
+          "first_kept_id": "a7",
+          "tokens_before": 80000,
+          "tokens_after": 9000,
+          "summarized_messages": 30,
+          "model": "glm-4.7"
+        }
+      ],
+      "created_at": 1759500900
+    },
+    "last_context_tokens": 9000
+  }
+}

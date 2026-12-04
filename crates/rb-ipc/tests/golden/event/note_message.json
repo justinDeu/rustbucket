@@ -1,0 +1,22 @@
+{
+  "v": 2,
+  "seq": 4294967321,
+  "ts": 1791201601000,
+  "session_id": "sess-1",
+  "turn_id": "turn-8",
+  "type": "note_message",
+  "message": {
+    "id": "m9",
+    "role": "Note",
+    "content": [
+      {
+        "type": "reminder",
+        "source": "core",
+        "kind": "job",
+        "key": "core.job.job_1",
+        "text": "<job id=\"job_1\" status=\"exited\">done</job>"
+      }
+    ],
+    "created_at": 1759500100
+  }
+}

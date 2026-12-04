@@ -1,0 +1,11 @@
+{
+  "MessageInjected": {
+    "message_index": 7,
+    "key": "core.job.job_1",
+    "source": "core",
+    "note_kind": "job",
+    "attach": "toolu_01",
+    "lifetime": "kept",
+    "bytes": 184
+  }
+}

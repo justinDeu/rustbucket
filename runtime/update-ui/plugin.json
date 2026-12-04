@@ -1,0 +1,9 @@
+{
+  "name": "update-ui",
+  "version": "1.0.0",
+  "description": "Daemon swaps and updates in the UI: the parked selfdev_reload block, the status segments, the update notice and the reconnect banner",
+  "api": ">=1, <2",
+  "depends": {
+    "ui": ">=1"
+  }
+}

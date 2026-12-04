@@ -1,0 +1,13 @@
+{
+  "name": "format",
+  "version": "1.0.0",
+  "description": "Formatters for the files the model edits: after each edit when asked, and /format",
+  "api": ">=1, <2",
+  "capabilities": {
+    "fs": {
+      "read": ["$cwd"],
+      "write": ["$cwd"]
+    },
+    "process": true
+  }
+}

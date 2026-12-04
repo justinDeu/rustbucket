@@ -1,0 +1,63 @@
+#!/bin/sh
+# rustc wrapper: compile this workspace's crates with rustc's parallel front
+# end (-Zthreads). Opt in per target dir:
+#
+#   RUSTC_WRAPPER=$PWD/scripts/rustc-parallel-frontend RB_FRONTEND_THREADS=8 \
+#       cargo build -p rustbucket
+#
+# Off by default. On rustc 1.93 it corrupts the incremental cache: within an
+# hour of turning it on for three agents, two builds died with an internal
+# compiler error while loading the dep graph ("A dep graph node
+# (mir_drops_elaborated_and_const_checked) does not have an unique index").
+# No such crash had been seen before. A clean build of the crate gets past it.
+#
+# What it buys when on, measured on a 16-core machine with -Zthreads=8: a field
+# added to a struct the engine holds rebuilt rb-engine in 8.2 s instead of
+# 11.2 s (StatusTracker) and 12 s instead of 19 s (Lifecycle). Body edits were
+# unchanged at about 3 s. rb-engine spends that time in rustc's
+# single-threaded front end.
+#
+# Only workspace crates at opt-level 0 get the flag. Registry crates,
+# optimized crates (the profile overrides in Cargo.toml, release builds),
+# build-script probes and `rustc -vV` pass through untouched. -Z flags are
+# nightly-only, so RUSTC_BOOTSTRAP=1 is set for the threaded calls alone.
+#
+# Cargo does not hash the wrapper into fingerprints, but rustc's incremental
+# cache is keyed on the flag: switching it on or off makes the next build of
+# each crate start from scratch. Pick one setting per target dir.
+#
+#   RB_FRONTEND_THREADS=<n>  use n front-end threads (8 measured best here)
+#   unset or 0               pass everything through unchanged
+
+rustc="$1"
+shift
+
+threads="${RB_FRONTEND_THREADS:-0}"
+case "$threads" in
+    '' | *[!0-9]* | 0) exec "$rustc" "$@" ;;
+esac
+
+# Cargo sets both for the crates it compiles. Compiler probes run without them.
+[ -n "${CARGO_CRATE_NAME:-}" ] && [ -n "${CARGO_MANIFEST_DIR:-}" ] || exec "$rustc" "$@"
+case "$CARGO_MANIFEST_DIR/" in
+    "${CARGO_HOME:-$HOME/.cargo}"/*) exec "$rustc" "$@" ;;
+esac
+
+codegen=false
+for arg in "$@"; do
+    if [ "$codegen" = true ]; then
+        codegen=false
+        case "$arg" in
+            opt-level=0) ;;
+            opt-level=*) exec "$rustc" "$@" ;;
+        esac
+        continue
+    fi
+    case "$arg" in
+        -C) codegen=true ;;
+        -Copt-level=0) ;;
+        -Copt-level=* | -Zthreads=*) exec "$rustc" "$@" ;;
+    esac
+done
+
+RUSTC_BOOTSTRAP=1 exec "$rustc" "$@" "-Zthreads=$threads"

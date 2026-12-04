@@ -1,0 +1,7 @@
+{
+  "ServedToolResult": {
+    "call_id": "c1",
+    "text": "Tool call denied by the user. It did not run.",
+    "is_error": true
+  }
+}

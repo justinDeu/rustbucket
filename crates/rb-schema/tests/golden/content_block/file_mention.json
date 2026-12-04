@@ -1,0 +1,8 @@
+{
+  "type": "file_mention",
+  "path": "src/fetch.rs",
+  "content": "pub async fn fetch() {}",
+  "line_count": 1,
+  "truncated": true,
+  "original_bytes": 4096
+}

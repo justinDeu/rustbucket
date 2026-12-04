@@ -1,0 +1,17 @@
+{
+  "kind": "reply",
+  "id": 7,
+  "events": [
+    {
+      "SessionRenamed": {
+        "session_id": "sess-1",
+        "title": "retry the fetch"
+      }
+    },
+    {
+      "Info": {
+        "message": "renamed"
+      }
+    }
+  ]
+}

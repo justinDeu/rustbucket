@@ -1,0 +1,34 @@
+Plan for the cache layer{markdown.heading.2}
+
+The {body}fast path{body+markdown.strong} reads from {body}Cache::get{body+markdown.code.inline} and falls back to the{body}
+store. See {body}the design note{body+markdown.link} (https://example.com/design){body+markdown.link.target} for{body}
+why{body+markdown.emphasis} it is ordered this way.{body}
+
+1. {markdown.list.number}Add the {body}Cache{body+markdown.code.inline} type in {body}src/cache.rs{body+markdown.code.inline}
+2. {markdown.list.number}Wire it into {body}Store::open{body+markdown.code.inline}
+3. {markdown.list.number}Cover it with tests:{body}
+   {nil}◦ {markdown.list.bullet}hit and miss{body}
+   {nil}◦ {markdown.list.bullet}eviction under pressure{body}
+
+ {markdown.code.block}rust{markdown.code.block+markdown.code.lang}                                                       {markdown.code.block}
+ {markdown.code.block}pub{markdown.code.block+markdown.code+syntax.keyword} {markdown.code.block+markdown.code}struct{markdown.code.block+markdown.code+syntax.keyword} {markdown.code.block+markdown.code}Cache{markdown.code.block+markdown.code+syntax.type} {markdown.code.block+markdown.code}{{markdown.code.block+markdown.code+syntax.punctuation}                                         {markdown.code.block}
+ {markdown.code.block}    {markdown.code.block+markdown.code}map{markdown.code.block+markdown.code+syntax.property}:{markdown.code.block+markdown.code+syntax.punctuation} HashMap{markdown.code.block+markdown.code}<{markdown.code.block+markdown.code+syntax.punctuation}Key, Value{markdown.code.block+markdown.code}>{markdown.code.block+markdown.code+syntax.punctuation},{markdown.code.block+markdown.code}                              {markdown.code.block}
+ {markdown.code.block}}{markdown.code.block+markdown.code+syntax.punctuation}                                                          {markdown.code.block}
+ {markdown.code.block}                                                           {markdown.code.block}
+ {markdown.code.block}impl{markdown.code.block+markdown.code+syntax.keyword} Cache {markdown.code.block+markdown.code}{{markdown.code.block+markdown.code+syntax.punctuation}                                               {markdown.code.block}
+ {markdown.code.block}    {markdown.code.block+markdown.code}pub{markdown.code.block+markdown.code+syntax.keyword} {markdown.code.block+markdown.code}fn{markdown.code.block+markdown.code+syntax.keyword} {markdown.code.block+markdown.code}get{markdown.code.block+markdown.code+syntax.function}({markdown.code.block+markdown.code+syntax.punctuation}&{markdown.code.block+markdown.code+syntax.operator}self{markdown.code.block+markdown.code+syntax.variable}, {markdown.code.block+markdown.code}key{markdown.code.block+markdown.code+syntax.variable}:{markdown.code.block+markdown.code+syntax.punctuation} {markdown.code.block+markdown.code}&{markdown.code.block+markdown.code+syntax.operator}Key{markdown.code.block+markdown.code}){markdown.code.block+markdown.code+syntax.punctuation} {markdown.code.block+markdown.code}->{markdown.code.block+markdown.code+syntax.punctuation} {markdown.code.block+markdown.code}Option{markdown.code.block+markdown.code+syntax.type}<{markdown.code.block+markdown.code+syntax.punctuation}&{markdown.code.block+markdown.code+syntax.operator}Value{markdown.code.block+markdown.code}>{markdown.code.block+markdown.code+syntax.punctuation} {markdown.code.block+markdown.code}{{markdown.code.block+markdown.code+syntax.punctuation}       {markdown.code.block}
+ {markdown.code.block}        {markdown.code.block+markdown.code}self{markdown.code.block+markdown.code+syntax.constant}.{markdown.code.block+markdown.code+syntax.punctuation}map{markdown.code.block+markdown.code}.{markdown.code.block+markdown.code+syntax.punctuation}get{markdown.code.block+markdown.code+syntax.function}({markdown.code.block+markdown.code+syntax.punctuation}key{markdown.code.block+markdown.code}){markdown.code.block+markdown.code+syntax.punctuation}                                  {markdown.code.block}
+ {markdown.code.block}    {markdown.code.block+markdown.code}}{markdown.code.block+markdown.code+syntax.punctuation}                                                      {markdown.code.block}
+ {markdown.code.block}}{markdown.code.block+markdown.code+syntax.punctuation}                                                          {markdown.code.block}
+
+╭────────┬──────┬───────────╮{markdown.table.border}
+│ {markdown.table.border}step{markdown.table.header}  {nil} │ {markdown.table.border}cost{markdown.table.header} │ {markdown.table.border}notes{markdown.table.header}    {nil} │{markdown.table.border}
+├────────┼──────┼───────────┤{markdown.table.border}
+│ {markdown.table.border}lookup{body} │ {markdown.table.border}12ns{body} │ {markdown.table.border}hot path{body} {nil} │{markdown.table.border}
+│ {markdown.table.border}fill{body}  {nil} │ {markdown.table.border} {nil}3us{body} │ {markdown.table.border}allocates{body} │{markdown.table.border}
+╰────────┴──────┴───────────╯{markdown.table.border}
+
+▎ {markdown.quote.bar}Measured on a laptop, not a benchmark.{markdown.quote}
+
+Next I will run {body}cargo test{body+markdown.code.inline} and report back. Anything else{body}
+you want covered?{body}

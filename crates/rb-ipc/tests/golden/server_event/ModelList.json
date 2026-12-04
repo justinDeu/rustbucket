@@ -1,0 +1,12 @@
+{
+  "ModelList": {
+    "provider": "zai-coding",
+    "models": [
+      "glm-4.6",
+      "glm-4.7"
+    ],
+    "current": "glm-4.7",
+    "source": "cached",
+    "context_window": 128000
+  }
+}

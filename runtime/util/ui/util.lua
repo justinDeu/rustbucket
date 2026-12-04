@@ -1,0 +1,3 @@
+-- The UI VM puts a component's modules on its path only when the component
+-- has a UI half. This file is that half: it registers nothing, and
+-- `require("rb.util")` works in the UI as it does in a session.

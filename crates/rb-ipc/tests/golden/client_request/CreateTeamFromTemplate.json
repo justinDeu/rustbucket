@@ -1,0 +1,8 @@
+{
+  "CreateTeamFromTemplate": {
+    "session_id": "sess-1",
+    "template": "review-pair",
+    "name": "pair",
+    "task": "review the retry change"
+  }
+}

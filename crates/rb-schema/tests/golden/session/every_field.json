@@ -1,0 +1,163 @@
+{
+  "id": "golden-every-field",
+  "created_at": 1759600000,
+  "updated_at": 1759600600,
+  "provider_name": "anthropic",
+  "model_name": "claude-sonnet-4-5",
+  "messages": [
+    {
+      "id": "m1",
+      "role": "User",
+      "content": [
+        {
+          "type": "text",
+          "text": "what changed in @notes.md"
+        },
+        {
+          "type": "file_mention",
+          "path": "notes.md",
+          "content": "# notes\n",
+          "line_count": 1,
+          "truncated": false,
+          "original_bytes": 8
+        }
+      ],
+      "created_at": 1759600000
+    },
+    {
+      "id": "m2",
+      "role": "Assistant",
+      "content": [
+        {
+          "type": "thinking",
+          "text": "read the notes",
+          "signature": "sig-abc",
+          "replay": {
+            "kind": "anthropic_redacted",
+            "data": "ZW5jcnlwdGVk"
+          }
+        },
+        {
+          "type": "tool_use",
+          "id": "call-1",
+          "name": "edit_file",
+          "input": {
+            "path": "notes.md"
+          },
+          "preview": "--- a/notes.md\n+++ b/notes.md"
+        }
+      ],
+      "created_at": 1759600010
+    },
+    {
+      "id": "m3",
+      "role": "System",
+      "content": [
+        {
+          "type": "compaction",
+          "summary": "The notes were read.",
+          "trigger": "manual",
+          "first_kept_id": "m2",
+          "tokens_before": 5000,
+          "tokens_after": 900,
+          "summarized_messages": 1,
+          "files_read": [
+            "notes.md"
+          ],
+          "files_modified": [
+            "notes.md"
+          ],
+          "model": "claude-sonnet-4-5"
+        }
+      ],
+      "created_at": 1759600020
+    },
+    {
+      "id": "m4",
+      "role": "User",
+      "content": [
+        {
+          "type": "skill_invocation",
+          "name": "fun-fact",
+          "args": "cats",
+          "prompt": "Tell one fun fact about cats."
+        }
+      ],
+      "created_at": 1759600030
+    },
+    {
+      "id": "m5",
+      "role": "User",
+      "content": [
+        {
+          "type": "job_notice",
+          "id": "job_1",
+          "command": "cargo build",
+          "status": "exited",
+          "exit_code": 0,
+          "signal": null,
+          "log_path": "/tmp/rb/jobs/job_1.log",
+          "last_output": "Finished",
+          "elapsed_seconds": 42
+        }
+      ],
+      "created_at": 1759600040
+    }
+  ],
+  "working_dir": "/home/dev/shop",
+  "workspace_roots": [
+    {
+      "path": "/srv/docs",
+      "access": "read"
+    },
+    {
+      "path": "/home/dev/lib",
+      "access": "read_write"
+    }
+  ],
+  "usage_total": {
+    "input_tokens": 9000,
+    "output_tokens": 700,
+    "cache_creation_tokens": 100,
+    "cache_creation_estimated": true,
+    "cache_read_tokens": 4000,
+    "reasoning_tokens": 120
+  },
+  "last_context_tokens": 9700,
+  "cost_usd": 0.0731,
+  "model_usage": [
+    {
+      "provider": "anthropic",
+      "model": "claude-sonnet-4-5",
+      "usage": {
+        "input_tokens": 8000,
+        "output_tokens": 600,
+        "cache_creation_tokens": null,
+        "cache_read_tokens": 4000,
+        "reasoning_tokens": 120
+      },
+      "cost_usd": 0.0731
+    },
+    {
+      "provider": "openai-chatgpt",
+      "model": "gpt-5.5",
+      "usage": {
+        "input_tokens": 1000,
+        "output_tokens": 100,
+        "cache_creation_tokens": 100,
+        "cache_creation_estimated": true,
+        "cache_read_tokens": null,
+        "reasoning_tokens": null
+      },
+      "cost_usd": null
+    }
+  ],
+  "monitors": [],
+  "reasoning_effort": "xhigh",
+  "title": {
+    "text": "what changed in the notes",
+    "source": "user"
+  },
+  "parent_id": "golden-plain",
+  "event_epoch": 3
+}

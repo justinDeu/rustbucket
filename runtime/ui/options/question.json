@@ -1,0 +1,132 @@
+{
+  "border": {
+    "type": "enum",
+    "values": ["plain", "rounded", "thick", "double", "horizontal", "none"],
+    "default": "rounded",
+    "description": "The shape of the card's border."
+  },
+  "width": {
+    "type": "table",
+    "fields": {
+      "min": {
+        "type": "integer",
+        "default": 50,
+        "min": 20,
+        "max": 200,
+        "description": "The narrowest the card draws, however short the question."
+      },
+      "max": {
+        "type": "integer",
+        "default": 100,
+        "min": 20,
+        "max": 400,
+        "description": "The widest the card draws on a large screen."
+      }
+    },
+    "description": "The card's width bounds, clamped to the screen."
+  },
+  "tabs": {
+    "type": "table",
+    "fields": {
+      "show_done": {
+        "type": "boolean",
+        "default": true,
+        "description": "Keep a tab row for the parts already answered (the model's ask)."
+      }
+    },
+    "description": "The tab row of the model's ask, when it moves onto this card."
+  },
+  "glyphs": {
+    "type": "table",
+    "fields": {
+      "radio_on": {
+        "type": "string",
+        "default": "◉",
+        "description": "A one-of-many choice that is picked."
+      },
+      "radio_off": {
+        "type": "string",
+        "default": "○",
+        "description": "A one-of-many choice that is not picked."
+      },
+      "check_on": {
+        "type": "string",
+        "default": "☑",
+        "description": "A boolean field that is on."
+      },
+      "check_off": {
+        "type": "string",
+        "default": "☐",
+        "description": "A boolean field that is off."
+      },
+      "switch_on": {
+        "type": "string",
+        "default": "●━",
+        "description": "A stepped switch that is on."
+      },
+      "switch_off": {
+        "type": "string",
+        "default": "━○",
+        "description": "A stepped switch that is off."
+      },
+      "recommended": {
+        "type": "string",
+        "default": "★",
+        "description": "The mark on the answer a run with nobody to ask picks."
+      }
+    },
+    "description": "The marks the card draws its choices with."
+  },
+  "text": {
+    "type": "table",
+    "fields": {
+      "other": {
+        "type": "string",
+        "default": "Other…",
+        "description": "The row that opens writing a choice of one's own."
+      },
+      "note": {
+        "type": "string",
+        "default": "Add a note",
+        "description": "The row that opens the note an answer may carry."
+      },
+      "decline": {
+        "type": "string",
+        "default": "Esc declines",
+        "description": "The footer's half that says what Esc sends."
+      },
+      "submit": {
+        "type": "string",
+        "default": "Enter submits",
+        "description": "The footer's half that says what Enter sends."
+      }
+    },
+    "description": "The words of the card's rows and footer."
+  },
+  "preview": {
+    "type": "table",
+    "fields": {
+      "side": {
+        "type": "enum",
+        "values": ["right", "below"],
+        "default": "right",
+        "description": "Where a choice's preview draws."
+      },
+      "min_width": {
+        "type": "integer",
+        "default": 100,
+        "min": 40,
+        "max": 400,
+        "description": "The screen width a preview beside the card needs."
+      },
+      "max_rows": {
+        "type": "integer",
+        "default": 20,
+        "min": 1,
+        "max": 200,
+        "description": "The most rows a preview draws."
+      }
+    },
+    "description": "The preview of an option, when the model's ask moves onto this card."
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "StatusChanged": {
+    "status": {
+      "provider": "openai-chatgpt",
+      "model": "gpt-5.5",
+      "effort": null,
+      "mode": "plan",
+      "cwd": null,
+      "context": {
+        "used": 0,
+        "window": null,
+        "percent": null
+      },
+      "last_usage": null,
+      "session_cost": 0.0,
+      "rate_limits": null,
+      "queued_inputs": 0,
+      "running_jobs": 0,
+      "running_agents": 0
+    }
+  }
+}

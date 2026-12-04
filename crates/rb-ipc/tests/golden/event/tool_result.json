@@ -1,0 +1,26 @@
+{
+  "v": 2,
+  "seq": 4294967306,
+  "ts": 1791201600250,
+  "session_id": "sess-1",
+  "turn_id": "turn-7",
+  "type": "tool_result",
+  "message": {
+    "id": "t1",
+    "role": "Tool",
+    "content": [
+      {
+        "type": "tool_result",
+        "tool_use_id": "call-1",
+        "output": "fn fetch() {}\n",
+        "is_error": false,
+        "tool_name": "read_file",
+        "input": {
+          "path": "src/fetch.rs"
+        }
+      }
+    ],
+    "created_at": 1759500020
+  },
+  "outcome": "denied"
+}

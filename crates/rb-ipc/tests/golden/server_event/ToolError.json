@@ -1,0 +1,9 @@
+{
+  "ToolError": {
+    "tool": "shell",
+    "args": {
+      "command": "false"
+    },
+    "error": "exit status 1"
+  }
+}

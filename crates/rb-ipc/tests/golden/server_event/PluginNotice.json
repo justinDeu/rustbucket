@@ -1,0 +1,10 @@
+{
+  "PluginNotice": {
+    "session_id": "sess-1",
+    "source": "plugin:build-watch",
+    "title": "build",
+    "text": "the build finished",
+    "level": "warn",
+    "desktop": true
+  }
+}

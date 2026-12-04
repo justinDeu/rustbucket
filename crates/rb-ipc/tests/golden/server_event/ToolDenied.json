@@ -1,0 +1,9 @@
+{
+  "ToolDenied": {
+    "tool": "write_file",
+    "args": {
+      "path": "/etc/hosts"
+    },
+    "reason": "the mode denies writes outside the workspace"
+  }
+}

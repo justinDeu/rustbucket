@@ -1,0 +1,8 @@
+{
+  "type": "diagram",
+  "format": "mermaid",
+  "source": "graph TD; a-->b",
+  "rendered": {
+    "width": 320
+  }
+}

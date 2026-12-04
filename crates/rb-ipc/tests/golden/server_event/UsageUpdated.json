@@ -1,0 +1,41 @@
+{
+  "UsageUpdated": {
+    "turn": {
+      "input_tokens": 50,
+      "output_tokens": 10,
+      "cache_creation_tokens": 20,
+      "cache_creation_estimated": true,
+      "cache_read_tokens": null,
+      "reasoning_tokens": null
+    },
+    "session_total": {
+      "input_tokens": 1200,
+      "output_tokens": 340,
+      "cache_creation_tokens": null,
+      "cache_read_tokens": 800,
+      "reasoning_tokens": 64
+    },
+    "last_context_tokens": 2100,
+    "session_cost": null,
+    "breakdown": {
+      "system": 3200,
+      "tools": 1900,
+      "messages": 15400,
+      "attachments": 1600
+    },
+    "spend": {
+      "at_ms": 1791201600250,
+      "provider": "anthropic",
+      "model": "claude-sonnet-4-6",
+      "usage": {
+        "input_tokens": 50,
+        "output_tokens": 10,
+        "cache_creation_tokens": 20,
+        "cache_creation_estimated": true,
+        "cache_read_tokens": null,
+        "reasoning_tokens": null
+      },
+      "cost_usd": 0.0004
+    }
+  }
+}

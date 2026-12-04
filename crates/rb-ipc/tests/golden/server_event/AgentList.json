@@ -1,0 +1,13 @@
+{
+  "AgentList": {
+    "agents": [
+      {
+        "name": "reviewer",
+        "label": "Reviewer",
+        "description": "Reads a diff",
+        "enabled": true,
+        "context": "task"
+      }
+    ]
+  }
+}

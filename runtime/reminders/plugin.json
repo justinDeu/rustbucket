@@ -1,0 +1,17 @@
+{
+  "name": "reminders",
+  "version": "1.0.0",
+  "description": "Notes for the model when the date, the permission mode or the model changes, when a file it read changed on disk, and when it touches a directory with an instruction file",
+  "api": ">=1, <2",
+  "depends": {
+    "permissions": ">=1",
+    "util": ">=1"
+  },
+  "capabilities": {
+    "fs": {
+      "read": [
+        "$cwd"
+      ]
+    }
+  }
+}

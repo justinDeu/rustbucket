@@ -1,0 +1,76 @@
+{
+  "id": "log-v3-session",
+  "created_at": 1759700000,
+  "updated_at": 1759700040,
+  "provider_name": "anthropic",
+  "model_name": "claude-opus-4-1",
+  "working_dir": "/home/dev/shop",
+  "workspace_roots": [
+    {
+      "path": "/srv/docs",
+      "access": "read"
+    }
+  ],
+  "usage_total": {
+    "input_tokens": 1200,
+    "output_tokens": 340,
+    "cache_creation_tokens": null,
+    "cache_read_tokens": 800,
+    "reasoning_tokens": null
+  },
+  "last_context_tokens": 4000,
+  "cost_usd": 0.0042,
+  "monitors": [],
+  "reasoning_effort": "high",
+  "title": {
+    "text": "retry the fetch helper",
+    "source": "auto"
+  },
+  "messages": [
+    {
+      "id": "l5",
+      "role": "System",
+      "content": [
+        {
+          "type": "compaction",
+          "summary": "A retry was added to fetch().",
+          "trigger": "auto",
+          "first_kept_id": "l4",
+          "tokens_before": 60000,
+          "tokens_after": 4000,
+          "summarized_messages": 3,
+          "files_read": [
+            "src/fetch.rs"
+          ],
+          "files_modified": [
+            "src/fetch.rs"
+          ],
+          "model": "claude-sonnet-4-5"
+        }
+      ],
+      "created_at": 1759700020
+    },
+    {
+      "id": "l4",
+      "role": "Assistant",
+      "content": [
+        {
+          "type": "text",
+          "text": "Added a three attempt retry."
+        }
+      ],
+      "created_at": 1759700010
+    },
+    {
+      "id": "l6",
+      "role": "User",
+      "content": [
+        {
+          "type": "text",
+          "text": "thanks"
+        }
+      ],
+      "created_at": 1759700040
+    }
+  ]
+}

@@ -1,0 +1,321 @@
+# ui
+
+The default terminal UI, a runtime component: the transcript, input,
+statusline panels, the `default` and `focus` layouts,
+the keymaps, the slash commands, the statusline, the transcript and tool
+renderers, the markdown renderer, the job and MCP views, `/status`, the
+messages view, the welcome screen and the tool labels.
+
+The component has a UI half only. It runs in the UI VM over modules under
+`runtime/ui/lua/rb/ui/`. Module names are stable and load on access, so
+`rb.ui.markdown` works with no `require`, and `require("rb.ui.markdown")`
+works too. A file of the same module path in the config directory
+(`<config>/lua/rb/ui/markdown.lua`) replaces the shipped one. You can also
+patch a module in place, for example
+`require("rb.ui.welcome").render = my_render`.
+
+`todo`, `teams-ui` and `usage-status` need `ui` and go off with it. Plugins
+such as `git` and `dictation` depend on it. It builds its windows with the
+[kit](kit.md).
+
+## Options
+
+The options sit directly under `rb.opt.ui`, beside `rb.opt.ui.theme` and the
+other UI options.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `enabled` | boolean | `true` | the whole component |
+| `approval` | table | see below | presentation of the native approval card |
+| `group_agent_calls` | boolean | `false` | group consecutive `spawn` calls in one assistant message |
+| `group_background_agents` | boolean | `false` | render consecutive background `spawn` calls in one assistant message as a launch tree |
+
+Beside these, each restylable surface has options declared by a schema file
+under `runtime/ui/options/`, one per surface: `spinner.json` declares
+`rb.opt.ui.spinner`.
+
+## Spinner and scrollbars
+
+One spinner clock serves every spinner. `rb.opt.ui.spinner` holds its data —
+`frames`, the list of glyphs, and `interval_ms`, how long one shows — and the
+runtime owns the phase: each redraw it puts the frame that shows now in
+`state.ui.spinner`, where the transcript's waiting spinner reads it, and
+`rb.ui.spinner()` returns it (`{ frame = "...", interval_ms = ... }`) where no
+`ctx.state` reaches, as in a window's render. Nothing keeps a frame list of
+its own: the kit's `Spinner` and the dictation indicator follow the same
+clock, and the runtime wakes at the clock's interval while one spins. The
+pace once lived at `rb.opt.ui.timing.spinner_ms`; setting that now refuses
+the load and names `rb.opt.ui.spinner.interval_ms`.
+
+The clock's glyph is styled by the `ui.spinner` group.
+
+Every scrollbar — the kit's lists, tables, trees and views, the pickers, and
+the transcript's own — draws with the glyphs of `rb.opt.ui.scrollbar`:
+`track`, `thumb` and `min_thumb`, the fewest rows the thumb keeps. The kit's
+bars are styled by the `ui.scrollbar` and `ui.scrollbar.thumb` groups.
+
+The transcript's scrollbar is painted by the runtime, one column over the
+panel's rows, so a scroll step costs no Lua round trip and the transcript
+does not re-wrap when the bar appears or hides. `rb.opt.ui.transcript.scrollbar`
+says when it draws: `enabled` (off by default), `side` (`"left"` or
+`"right"`), and `auto_hide_ms`, how long the bar stays after the last scroll
+(`0` keeps it up while the transcript overflows). Its styles are the
+`ui.transcript.scrollbar` and `ui.transcript.scrollbar.thumb` groups, links
+to the scrollbar's own. The panel reports its window as `scroll = { offset,
+total, viewport }` (rows; the offset is 0 at the live bottom), and the
+runtime derives the share the statusline's scroll segment reads from
+`state.transcript.scroll_pct`.
+
+## Status
+
+`/status` opens the session at a glance in a kit window (`rb.ui.status`):
+
+- Session: model and effort, provider, permission mode, folder, the branch
+  when the `git` plugin reports one, the session id.
+- Usage: context use as a gauge with the token numbers, the session's
+  tokens, its cost, and the provider's subscription limits as gauges with the
+  time to their reset.
+- Client: the daemon link and what it is doing, running jobs and agents,
+  queued messages.
+
+It reads the UI's state only and follows it while it is open. What the UI
+does not have it says so: a cost no response priced reads `unknown`, a
+provider without limits reads `the provider reports none`. The session
+title, the build version (shown only when the client and the daemon differ)
+and the config path are not in the UI's state and read `not reported to the
+UI`. `require("rb.ui.status").rows(state, width)` returns the lines, for a
+panel of your own.
+
+## Context
+
+`/context` opens where the model's context window goes in a kit window
+(`rb.ui.context`): a gauge of the used share against the window, then a
+table of the categories the last request was assembled from — the system
+prompt, the tool schemas, the transcript and the attachments — each with its
+tokens and its share of the estimate, and the total under them.
+
+The categories are estimates made where the request is built, at the same
+four characters a token the context figure estimates with, so the shares are
+a guide and not a bill. The daemon reports the breakdown with a response's
+usage; a compaction or a rewind clears it until the next request, and until
+the first response the window says so instead of showing zeros. A model
+whose window the catalog does not know shows the used tokens with no gauge
+and no percent. The window redraws when the status snapshot changes.
+`require("rb.ui.context").rows(state, width)` returns the lines, for a panel
+of your own.
+
+## Cost
+
+`/cost` opens what the session has spent in a kit window (`rb.ui.cost`): a
+table with one row per response the session booked — when it answered, on
+which model, the tokens as they were billed, and what that cost — with a
+total row per model under them and the session's own total at the foot. The
+command asks the daemon for its ledger; each response's usage event appends
+the row it booked while the window is open.
+
+A price the catalog does not have reads `unknown`, never `$0.00`: the row,
+the model's total and the session's total each say so on their own. The
+window holds the newest 500 rows; the totals are the session's own sums over
+every response it booked. `require("rb.ui.cost").rows(state)` returns the
+table rows, for a view of your own.
+
+## Messages
+
+`/messages` opens the history ring of the message layer
+([msg](msg.md), `rb.ui.msg`) in a kit window (`rb.ui.messages_view`): the
+newest message on top, each row with its time, level, source and first line.
+Three tabs — All, Errors and Warnings — carry badge counts of what they
+hold. `enter` reads the whole message in a popup, `y` copies one, and
+`/messages clear` empties the ring (what a view shows stays up). The window
+renders when a message is reported, never per frame.
+
+## Copy
+
+`/copy` opens the last assistant reply in a kit window (`rb.ui.copy`): the
+whole reply first, then each fenced code block in order, labeled with its
+number, its language, its first line and its line count, with a preview of
+the selection under the list. Enter copies the selection and closes with a
+short notice; `/copy <n>` copies the n-th block with no window. With no reply
+yet a notice says so. The reply and the block walk mirror the `<C-y>` key's
+path in Rust, so both copy the same text.
+
+## Approval card
+
+The approval card is native: its choices, scopes, grants and keys belong to
+the runtime. `rb.opt.ui.approval` changes presentation only:
+
+```lua
+rb.opt.ui.approval = {
+  layout = "horizontal",            -- or "vertical": one footer key per row
+  compact = false,                  -- true drops the where row and key words
+  labels = { once = "Once", deny = "Reject" },
+}
+```
+
+`labels` renames the footer words of `once`, `always`, `deny`, `tell`, `edit`
+and `details`. No option changes what a decision means.
+
+## Agent call trees
+
+```lua
+rb.opt.ui.group_agent_calls = true
+```
+
+This enables both synchronous `spawn` groups and the background launch trees
+below. Runs stay within one assistant message and one tool kind; prose and
+other calls break them. Synchronous headers say **agent calls**, with completed
+counts only for non-error results. Pending calls do not claim to be running.
+All synchronous results, errors, notices, attribution and individual folds use
+the ordinary rendering path; none are suppressed as launch acknowledgements.
+The older `group_background_agents` option remains async-only. Both default to
+false; either option enables async grouping.
+
+## Background agent launch trees
+
+Opt in from `init.lua`:
+
+```lua
+rb.opt.ui.group_background_agents = true
+```
+
+Runs of two or more consecutive background `spawn` calls (`background = true`
+in the input) share a summary and
+`├`/`└` children. Text, other tools, and message boundaries break a run.
+Streaming calls and calls awaiting results say **launching**, not launched.
+Only a non-error JSON result with a nonempty string `spawn_id` and
+`status = "running"` confirms a launch. Mixed groups count confirmed,
+pending, and unconfirmed launches; each child also shows its status.
+This describes the launch acknowledgement, not the agent's current lifecycle.
+
+Children retain their call IDs, individual navigation and folds, hook and
+auto-approval attribution. Confirmed launch results are hidden when folded;
+expanding a child shows its original result (with the usual output limits).
+Client-generated “→ title started” notices are also hidden only when their
+child session ID matches a confirmed launch in a selected group. Titles are
+never used for matching; external starts, singletons, and finish/failure
+notices remain visible. Authoritative transcript replacements discard this
+client-only notice identity.
+Errors, denials, cancellations, unknown payloads, and orphan results remain
+visible. Grouped children draw through the tool surface's built-ins unless a
+`tool.call` hook takes the card; a hook that wants a launch group's child
+to keep its built-in card returns nil.
+
+## Tool labels
+
+`rb.ui.tool_label(name)` returns how a tool shows. `rb.ui.tool_label.set(name,
+label)` names a tool. This component names the built-in tools. A tool with no
+label shows its name title-cased, and a tool of an MCP server shows
+`server · tool`. A tool's `rb.opt.ui.tool.tools.<name>.label` beats the
+registry.
+
+## Tool cards
+
+The tool surface (`runtime/doc/surfaces.md`, "tool") draws them. A
+`tool.call` hook, keyed by tool name, returns the whole card and owns the
+call's result; the `todo` component draws `todo_write` this way:
+
+```lua
+rb.ui.hook.set("tool.call", function(vm, ctx)
+  return { kind = "card", style = "ui.tool.output", children = { ... } }
+end, { key = "todo_write" })
+```
+
+A hook that fails or returns nil leaves the built-in cards for that call.
+
+## Layouts
+
+The `default` layout stacks, top to bottom:
+
+1. the transcript, which takes the free rows,
+2. the todo checklist, only while the model keeps a list, up to seven rows,
+3. the input box, one text row when empty, growing with what you type up to
+   ten text rows,
+4. the status line, one row under the box.
+
+The `focus` layout is the transcript and the input. Nothing ships a sidebar.
+
+### The bottom area
+
+The checklist (see [todo.md](todo.md)) has no border: a dim `Tasks 2/5`
+header and the items, indented two spaces. The leaf names `todo` with
+`fit_content = true, optional = true`, so it takes no rows for an empty list
+and nothing breaks when the `todo` component is off.
+
+The input box has a rounded border, in the `ui.input.border` style stacked
+with its state's variant (`ui.input.border.busy` while a turn runs,
+`ui.input.border.queued` while messages wait, `.search`, `.dictation`,
+`.observe` steering a child, `.idle`, and `ui.input.border.plan` on top of
+any of them in plan mode). The prompt `❯` takes `ui.input.prompt`, stacked
+the same way. An empty box shows the dim `placeholder` option (style
+`ui.input.placeholder`; the search and dictation states default it to empty).
+The border carries no key hints while idle. During a turn it reads
+`enter steers · esc stops`, or `esc takes back` while messages wait. Search,
+dictation and an overflowing paste keep their own footers and titles. Every
+one of these is an option of the `input` surface
+(`rb.opt.ui.input` and its `states`), decorated by the `input.decorate` hook
+([surfaces.md](surfaces.md#input)). A pending
+approval or menu takes the box over as before, down to the status line's row.
+A selection a script or the vim plugin sets (`rb.ui.input.select`) draws with
+the `ui.input.selection` style, which falls back to `ui.input.cursor` when a
+theme names no such style.
+
+The status line is aligned with the typed text of the box. Its sections are
+named segments, joined with a dim ` │ ` (the groups and the separators are
+`rb.opt.ui.statusline`'s, the [statusline surface](surfaces.md#statusline)):
+
+| Group | Segments |
+|---|---|
+| left | `mode` (only outside insert mode), `nav_position`, `search`, `model`, `cwd` (the folder's name), then `git` (the git plugin), `context`, `limits` and `cost` (the `usage-status` component); the `vim` plugin inserts its `vim` chip after `mode` when it is on |
+| center | `status` (what the session is doing: `paused` while a card waits, `reviewing` while the auto reviewer judges a batch), then `connection`, `config_stale`, `auto_review` (`auto review blocked`, while the reviewer's circuit is open), `dictation`, `jobs`, `mcp`, `team_status`, `pipeline_status`, `scroll`, each only when it has something to show |
+| right | `shortcuts` (`? shortcuts`, while idle), `permission_mode` (colored by `ui.statusline.perm.<mode>`) |
+
+`effort`, `provider`, `cwd_path` (the whole path), `status`, `tokens` and
+`diagnostics` are segments you can add with `rb.ui.statusline.insert`. `?`
+opens the help in normal mode (press Esc first). When the line is narrow, the
+hint goes first, then the center group, then the left group from its tail.
+
+The `agents` panel (from the `todo` component) and the team panels
+(from `teams-ui`) are building blocks. A layout of your own places them. This
+`init.lua` puts the checklist and the agent roster in a 38-column column to the
+right of the transcript:
+
+```lua
+rb.ui.layout.replace("default", {
+  root = {
+    direction = "vertical",
+    children = {
+      {
+        direction = "horizontal",
+        grow = 1,
+        children = {
+          { panel = "transcript", grow = 1, min_height = 5 },
+          {
+            direction = "vertical",
+            width = 38,
+            children = {
+              { panel = "todo", height = 12 },
+              { panel = "agents", height = 10 },
+            },
+          },
+        },
+      },
+      { panel = "statusline", height = 1 },
+      { panel = "input", height = 7 },
+    },
+  },
+})
+```
+
+Panels of the `sidebar` group (`todo`, `agents` and the team panels) toggle
+together with the `toggle_panel.sidebar` action, and one by one with
+`toggle_panel.<id>`. Bind a key or write a command for it:
+
+```lua
+rb.ui.keymap.set("insert", "<C-b>", "toggle_panel.sidebar", { desc = "Toggle the side column" })
+```
+
+`rb.opt.ui.panels.default_hidden = { "agents" }` starts the named panels
+hidden. A `when` function on a layout node (`when = function(s) ... end`) hides
+a panel until it has something to show.
+
+`/help` lists the commands.

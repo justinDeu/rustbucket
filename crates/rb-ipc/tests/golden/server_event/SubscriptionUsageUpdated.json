@@ -1,0 +1,16 @@
+{
+  "SubscriptionUsageUpdated": {
+    "usage": {
+      "five_hour": {
+        "percent_left": 50.0,
+        "reset_at_ms": 1759518000000,
+        "limit_window_seconds": 18000
+      },
+      "weekly": {
+        "percent_left": 12.5,
+        "reset_at_ms": null,
+        "limit_window_seconds": 604800
+      }
+    }
+  }
+}

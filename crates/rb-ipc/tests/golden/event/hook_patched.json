@@ -1,0 +1,12 @@
+{
+  "v": 2,
+  "seq": 4294967321,
+  "ts": 1791201601000,
+  "session_id": "sess-1",
+  "turn_id": "turn-8",
+  "type": "hook_patched",
+  "tool_use_id": "toolu_01",
+  "event": "tool.call",
+  "owner": "project:tool.call:2",
+  "change": "input"
+}

@@ -1,0 +1,43 @@
+[package]
+name = "rb-tui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+anyhow.workspace = true
+async-trait.workspace = true
+base64.workspace = true
+rb-client.workspace = true
+rb-ipc.workspace = true
+rb-lua.workspace = true
+rb-schema.workspace = true
+crossterm.workspace = true
+futures-util.workspace = true
+libc.workspace = true
+mlua.workspace = true
+pulldown-cmark.workspace = true
+ratatui.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+syntect.workspace = true
+tempfile.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+two-face.workspace = true
+unicode-segmentation.workspace = true
+unicode-width.workspace = true
+uuid.workspace = true
+sha2.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true

@@ -1,0 +1,9 @@
+{
+  "InputDelivered": {
+    "session_id": "sess-1",
+    "client_msg_id": "tui-7f3a",
+    "seq": 3,
+    "delivery": "steer",
+    "starts_turn": false
+  }
+}

@@ -1,0 +1,30 @@
+{
+  "BatchApprovalRequested": {
+    "session_id": "sess-1",
+    "items": [
+      {
+        "approval_id": "appr-1",
+        "tool_name": "exit_plan",
+        "args": {
+          "plan": "1. Add the flag."
+        },
+        "reason": "the plan needs your approval",
+        "mode": "plan",
+        "matched_rules": [],
+        "has_preview": false,
+        "choices": [
+          {
+            "choice": "plan_regular",
+            "label": "Approve, ask before edits and shell"
+          },
+          {
+            "choice": "plan_keep",
+            "label": "Keep planning"
+          }
+        ],
+        "editable": "plan"
+      }
+    ],
+    "held_allow": []
+  }
+}

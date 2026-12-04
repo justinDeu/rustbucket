@@ -1,0 +1,17 @@
+{
+  "PermissionModeList": {
+    "modes": [
+      {
+        "name": "regular",
+        "label": "Regular",
+        "description": "Ask before writes"
+      },
+      {
+        "name": "yolo",
+        "label": "Yolo",
+        "description": null
+      }
+    ],
+    "current": "regular"
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "ExportSession": {
+    "session_id": "sess-1",
+    "path": "exports/notes.jsonl",
+    "format": "jsonl"
+  }
+}

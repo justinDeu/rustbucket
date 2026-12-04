@@ -1,0 +1,6 @@
+{
+  "AssistantToolUseStart": {
+    "id": "call-1",
+    "name": "read_file"
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "v": 2,
+  "seq": 4294967307,
+  "session_id": "sess-1",
+  "turn_id": "turn-7",
+  "type": "tool_progress",
+  "tool_use_id": "call-2",
+  "chunk": "compiling...\n",
+  "skipped_bytes": 4096
+}

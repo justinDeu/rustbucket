@@ -1,0 +1,9 @@
+{
+  "name": "usage-status",
+  "version": "1.0.0",
+  "description": "Context use, session cost, subscription limits and cache hits in the statusline",
+  "api": ">=1, <2",
+  "depends": {
+    "ui": ">=1"
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "PlanHandoff": {
+    "source_session_id": "sess-1",
+    "session_id": "sess-2",
+    "prompt": "Carry out this plan.\n\n1. Add the flag."
+  }
+}

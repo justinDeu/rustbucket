@@ -1,0 +1,49 @@
+{
+  "CostReport": {
+    "session_id": "sess-1",
+    "turns": [
+      {
+        "at_ms": 1791201600250,
+        "provider": "anthropic",
+        "model": "claude-sonnet-4-6",
+        "usage": {
+          "input_tokens": 1200,
+          "output_tokens": 80,
+          "cache_creation_tokens": null,
+          "cache_read_tokens": 1000,
+          "reasoning_tokens": null
+        },
+        "cost_usd": 0.0073
+      },
+      {
+        "at_ms": 1791201713910,
+        "provider": "openai-chatgpt",
+        "model": "gpt-5.2",
+        "usage": {
+          "input_tokens": 640,
+          "output_tokens": 120,
+          "cache_creation_tokens": 200,
+          "cache_creation_estimated": true,
+          "cache_read_tokens": null,
+          "reasoning_tokens": 64
+        },
+        "cost_usd": null
+      }
+    ],
+    "models": [
+      {
+        "provider": "anthropic",
+        "model": "claude-sonnet-4-6",
+        "usage": {
+          "input_tokens": 1200,
+          "output_tokens": 80,
+          "cache_creation_tokens": null,
+          "cache_read_tokens": 1000,
+          "reasoning_tokens": null
+        },
+        "cost_usd": 0.0073
+      }
+    ],
+    "session_cost": null
+  }
+}

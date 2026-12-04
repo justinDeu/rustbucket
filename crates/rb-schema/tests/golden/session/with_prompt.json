@@ -1,0 +1,87 @@
+{
+  "id": "golden-prompt",
+  "created_at": 1759500000,
+  "updated_at": 1759500050,
+  "provider_name": "anthropic",
+  "model_name": "claude-sonnet-4-5",
+  "messages": [
+    {
+      "id": "m1",
+      "role": "User",
+      "content": [
+        {
+          "type": "text",
+          "text": "hello"
+        }
+      ],
+      "created_at": 1759500000
+    },
+    {
+      "id": "m2",
+      "role": "Assistant",
+      "content": [
+        {
+          "type": "text",
+          "text": "hi"
+        }
+      ],
+      "created_at": 1759500050
+    }
+  ],
+  "working_dir": "/home/dev/shop",
+  "usage_total": {
+    "input_tokens": 1200,
+    "output_tokens": 340,
+    "cache_creation_tokens": null,
+    "cache_read_tokens": 800,
+    "reasoning_tokens": null
+  },
+  "last_context_tokens": 2100,
+  "cost_usd": 0.0125,
+  "monitors": [],
+  "prompt": {
+    "shape": "top_level",
+    "blocks": [
+      {
+        "band": "role",
+        "text": "You are rustbucket.",
+        "cache": true
+      },
+      {
+        "band": "env",
+        "text": "<env>\n</env>",
+        "cache": false
+      }
+    ],
+    "sections": [
+      {
+        "id": "core.base",
+        "band": "role",
+        "owner": {
+          "layer": "user",
+          "source": "SYSTEM.md"
+        },
+        "replaced": {
+          "layer": "builtin"
+        },
+        "bytes": 17,
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    ],
+    "plugins": [
+      "git"
+    ],
+    "texts": [
+      {
+        "id": "core.base",
+        "text": "You are rustbucket."
+      }
+    ]
+  },
+  "prompt_epochs": [
+    {
+      "at_message": 2,
+      "reason": "compaction"
+    }
+  ]
+}

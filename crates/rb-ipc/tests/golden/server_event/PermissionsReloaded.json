@@ -1,0 +1,9 @@
+{
+  "PermissionsReloaded": {
+    "session_id": "sess-1",
+    "mode": "regular",
+    "config_paths": [
+      "/home/dev/.config/rustbucket/config.json"
+    ]
+  }
+}

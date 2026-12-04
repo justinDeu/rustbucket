@@ -1,0 +1,15 @@
+{
+  "frames": {
+    "type": "list",
+    "items": "string",
+    "default": ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"],
+    "description": "The spinner's frames, one per interval."
+  },
+  "interval_ms": {
+    "type": "integer",
+    "default": 100,
+    "min": 16,
+    "max": 1000,
+    "description": "How long one frame lasts, in milliseconds."
+  }
+}

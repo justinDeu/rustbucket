@@ -1,0 +1,19 @@
+{
+  "track": {
+    "type": "string",
+    "default": "│",
+    "description": "The track's glyph, one column wide."
+  },
+  "thumb": {
+    "type": "string",
+    "default": "┃",
+    "description": "The thumb's glyph."
+  },
+  "min_thumb": {
+    "type": "integer",
+    "default": 1,
+    "min": 1,
+    "max": 100,
+    "description": "The fewest rows the thumb shows, so a long list still has one."
+  }
+}

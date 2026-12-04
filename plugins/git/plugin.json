@@ -1,0 +1,41 @@
+{
+  "name": "git",
+  "version": "1.0.0",
+  "description": "The repository's state in the status line, /diff, and commit guidance for the model",
+  "api": ">=1, <2",
+  "depends": {
+    "ui": ">=1",
+    "util": ">=1"
+  },
+  "capabilities": {
+    "process": ["git"]
+  },
+  "prompt": {
+    "sections": ["git.commit_guidance"]
+  },
+  "config": {
+    "segment": {
+      "type": "boolean",
+      "default": true,
+      "description": "Add the git segment to the default statusline, after the working directory"
+    },
+    "commit_guidance": {
+      "type": "string",
+      "description": "A standing rule about commits and pull requests, such as the trailer a commit message ends with. It becomes a section of the system prompt. Unset adds no section"
+    },
+    "diff_max_bytes": {
+      "type": "integer",
+      "min": 1024,
+      "max": 4194304,
+      "default": 200000,
+      "description": "The most /diff shows, in bytes. A longer diff is cut at a line end and says so"
+    },
+    "refresh_interval_ms": {
+      "type": "integer",
+      "min": 0,
+      "max": 60000,
+      "default": 2000,
+      "description": "The least time between two runs of git status for one session"
+    }
+  }
+}

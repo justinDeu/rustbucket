@@ -1,0 +1,9 @@
+{
+  "RefineDictation": {
+    "text": "um add a retry to the fetch helper",
+    "provider": "zai-coding",
+    "model": "glm-4.6",
+    "prompt": "Clean up the transcript.",
+    "temperature": 0.5
+  }
+}

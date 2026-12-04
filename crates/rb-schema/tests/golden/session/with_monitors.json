@@ -1,0 +1,104 @@
+{
+  "id": "golden-monitors",
+  "created_at": 1759500000,
+  "updated_at": 1759500400,
+  "provider_name": "zai-coding",
+  "model_name": "glm-4.7",
+  "messages": [
+    {
+      "id": "m1",
+      "role": "User",
+      "content": [
+        {
+          "type": "text",
+          "text": "run the tests every minute until they pass"
+        }
+      ],
+      "created_at": 1759500000
+    },
+    {
+      "id": "m2",
+      "role": "Assistant",
+      "content": [
+        {
+          "type": "tool_use",
+          "id": "call-1",
+          "name": "monitor_register",
+          "input": {
+            "command": "cargo test",
+            "interval_seconds": 60
+          }
+        }
+      ],
+      "created_at": 1759500005
+    },
+    {
+      "id": "m3",
+      "role": "Tool",
+      "content": [
+        {
+          "type": "tool_result",
+          "tool_use_id": "call-1",
+          "output": "monitor mon-1 armed",
+          "is_error": false,
+          "tool_name": "monitor_register",
+          "input": {
+            "command": "cargo test",
+            "interval_seconds": 60
+          }
+        }
+      ],
+      "created_at": 1759500006
+    },
+    {
+      "id": "m4",
+      "role": "User",
+      "content": [
+        {
+          "type": "monitor_notice",
+          "id": "mon-1",
+          "command": "cargo test",
+          "status": "succeeded",
+          "last_output": "test result: ok",
+          "checks": 3,
+          "elapsed_seconds": 180
+        }
+      ],
+      "created_at": 1759500190
+    }
+  ],
+  "working_dir": "/home/dev/shop",
+  "usage_total": {
+    "input_tokens": 0,
+    "output_tokens": 0,
+    "cache_creation_tokens": null,
+    "cache_read_tokens": null,
+    "reasoning_tokens": null
+  },
+  "last_context_tokens": 0,
+  "cost_usd": null,
+  "monitors": [
+    {
+      "id": "mon-1",
+      "command": "cargo test",
+      "status": "succeeded",
+      "created_at": 1759500006,
+      "finished_at": 1759500190
+    },
+    {
+      "id": "mon-2",
+      "command": "tail -f build.log",
+      "status": "armed",
+      "created_at": 1759500300,
+      "finished_at": null
+    },
+    {
+      "id": "mon-3",
+      "command": "curl localhost:8080",
+      "status": "cancelled_on_restart",
+      "created_at": 1759500310,
+      "finished_at": 1759500320
+    }
+  ],
+  "reasoning_effort": "medium"
+}

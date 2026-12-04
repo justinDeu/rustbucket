@@ -1,0 +1,15 @@
+{
+  "SendMessage": {
+    "session_id": "sess-1",
+    "content": "look at @src/fetch.rs",
+    "mentions": [
+      {
+        "path": "src/fetch.rs",
+        "content": "pub async fn fetch() {}",
+        "line_count": 1,
+        "truncated": false,
+        "original_bytes": 23
+      }
+    ]
+  }
+}

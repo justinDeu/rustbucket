@@ -1,0 +1,45 @@
+[package]
+name = "rb-tools"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+anyhow.workspace = true
+async-trait.workspace = true
+rb-schema.workspace = true
+encoding_rs.workspace = true
+futures-util.workspace = true
+grep-regex.workspace = true
+grep-searcher.workspace = true
+html5ever.workspace = true
+htmd.workspace = true
+ignore.workspace = true
+libc.workspace = true
+markup5ever_rcdom.workspace = true
+pulldown-cmark.workspace = true
+rand.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+similar.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+url.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+rb-testing.workspace = true
+proptest.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }

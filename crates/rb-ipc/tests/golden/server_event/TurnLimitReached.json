@@ -1,0 +1,6 @@
+{
+  "TurnLimitReached": {
+    "session_id": "sess-1",
+    "max_turns": 3
+  }
+}

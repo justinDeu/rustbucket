@@ -1,0 +1,18 @@
+{
+  "name": "health",
+  "version": "1.0.0",
+  "description": "The checkhealth of rustbucket: /health and rustbucket health run the checks of the runtime and of every plugin",
+  "api": ">=1, <2",
+  "depends": {
+    "kit": ">=1"
+  },
+  "optional_depends": {
+    "ui": ">=1"
+  },
+  "capabilities": {
+    "fs": {
+      "read": ["$cwd", "$config", "$data", "$home"]
+    },
+    "process": true
+  }
+}

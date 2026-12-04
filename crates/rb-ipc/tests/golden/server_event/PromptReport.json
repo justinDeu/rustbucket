@@ -1,0 +1,136 @@
+{
+  "PromptReport": {
+    "session_id": "sess-1",
+    "report": {
+      "agent": "explore",
+      "shape": "child",
+      "sections": [
+        {
+          "id": "core.agent",
+          "band": "role",
+          "owner": {
+            "layer": "builtin"
+          },
+          "bytes": 21,
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "id": "core.subagent",
+          "band": "role",
+          "owner": {
+            "layer": "builtin"
+          },
+          "bytes": 700,
+          "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        },
+        {
+          "id": "git.rules",
+          "band": "context",
+          "owner": {
+            "layer": "plugin",
+            "plugin": "git",
+            "source": "git/prompts/rules.md"
+          },
+          "offered": [
+            "git.terse"
+          ],
+          "bytes": 90,
+          "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        },
+        {
+          "id": "core.base.communicating",
+          "band": "role",
+          "owner": {
+            "layer": "plugin",
+            "plugin": "house"
+          },
+          "replaced": {
+            "layer": "builtin"
+          },
+          "shadowed": [
+            {
+              "layer": "plugin",
+              "plugin": "other"
+            }
+          ],
+          "bytes": 0,
+          "sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "omitted": "removed by user"
+        }
+      ],
+      "bands": [
+        {
+          "band": "role",
+          "bytes": 1200,
+          "cached": true,
+          "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+        },
+        {
+          "band": "env",
+          "bytes": 300,
+          "cached": false,
+          "sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+        }
+      ],
+      "total_bytes": 1500,
+      "est_tokens": 375,
+      "conflicts": [
+        {
+          "section": "core.env",
+          "owners": [
+            "plugin:a",
+            "plugin:b"
+          ],
+          "scope": [
+            "explore"
+          ]
+        }
+      ],
+      "dropped": [
+        "big.facts"
+      ],
+      "agent_patches": [
+        {
+          "agent": "explore",
+          "field": "prompt",
+          "patched_by": "plugin:house"
+        }
+      ],
+      "snapshot_from": "assembled_now",
+      "changes": [
+        {
+          "kind": "core_changed",
+          "section": "core.base.communicating",
+          "owner": "plugin:house",
+          "diff": "--- before\n+++ now\n"
+        },
+        {
+          "kind": "core_removed",
+          "section": "core.base.tools"
+        },
+        {
+          "kind": "added",
+          "section": "git.rules",
+          "owner": "plugin:git"
+        },
+        {
+          "kind": "gone",
+          "section": "old.rules",
+          "owner": "plugin:old"
+        },
+        {
+          "kind": "owner_changed",
+          "section": "core.base.identity",
+          "from": "builtin",
+          "to": "user"
+        }
+      ],
+      "texts": [
+        {
+          "id": "core.agent",
+          "text": "You map the codebase."
+        }
+      ]
+    }
+  }
+}

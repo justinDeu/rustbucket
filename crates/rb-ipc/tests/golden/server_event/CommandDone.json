@@ -1,0 +1,7 @@
+{
+  "CommandDone": {
+    "session_id": "sess-1",
+    "command": "guard:audit",
+    "turn": false
+  }
+}

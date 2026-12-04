@@ -1,0 +1,8 @@
+{
+  "kind": "event",
+  "seq": 4294967299,
+  "sid": 3,
+  "ts": 1791201600250,
+  "turn_id": "turn-8",
+  "type": "assistant_start"
+}

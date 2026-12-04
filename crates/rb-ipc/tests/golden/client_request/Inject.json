@@ -1,0 +1,16 @@
+{
+  "Inject": {
+    "session_id": "sess-1",
+    "note": {
+      "key": "ci.status",
+      "kind": "ci",
+      "text": "The main branch build failed: test_parse_headers.",
+      "lifetime": "kept",
+      "on_compact": "drop",
+      "priority": 0,
+      "untrusted": false
+    },
+    "wake": true,
+    "framing": "reminder"
+  }
+}

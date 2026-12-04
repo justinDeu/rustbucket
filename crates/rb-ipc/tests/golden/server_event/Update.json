@@ -1,0 +1,13 @@
+{
+  "Update": {
+    "event": {
+      "kind": "available",
+      "from_sequence": 1398,
+      "to_sequence": 1412,
+      "version": "0.1.0-main.1412+b077d665",
+      "changes": [
+        "Fix the reconnect banner"
+      ]
+    }
+  }
+}

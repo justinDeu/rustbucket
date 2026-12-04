@@ -1,0 +1,57 @@
+{
+  "SessionOpened": {
+    "session_id": "sess-1",
+    "messages": [
+      {
+        "id": "a1",
+        "role": "User",
+        "content": [
+          {
+            "type": "text",
+            "text": "Please add a retry to the fetch helper."
+          }
+        ],
+        "created_at": 1759500000
+      },
+      {
+        "id": "a2",
+        "role": "Assistant",
+        "content": [
+          {
+            "type": "text",
+            "text": "I'll read the helper."
+          },
+          {
+            "type": "tool_use",
+            "id": "call-1",
+            "name": "read_file",
+            "input": {
+              "path": "src/fetch.rs"
+            }
+          }
+        ],
+        "created_at": 1759500010
+      }
+    ],
+    "earlier": 412,
+    "permission_mode": "regular",
+    "usage_total": {
+      "input_tokens": 1200,
+      "output_tokens": 340,
+      "cache_creation_tokens": null,
+      "cache_read_tokens": 800,
+      "reasoning_tokens": 64
+    },
+    "last_context_tokens": 2100,
+    "session_cost": 0.0125,
+    "working_dir": "/home/dev/shop",
+    "provider": "anthropic",
+    "model": "claude-sonnet-4-5",
+    "reasoning_effort": "high",
+    "context_window": 200000,
+    "config_paths": [
+      "/home/dev/.config/rustbucket/config.json",
+      "/home/dev/shop/.rustbucket/config.json"
+    ]
+  }
+}

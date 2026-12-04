@@ -1,0 +1,23 @@
+{
+  "SessionList": {
+    "sessions": [
+      {
+        "id": "sess-1",
+        "created_at": 1759500000,
+        "updated_at": 1759500420,
+        "provider_name": "zai-coding",
+        "model_name": "glm-4.7",
+        "working_dir": "/home/dev/shop",
+        "message_count": 4,
+        "title": {
+          "text": "retry the fetch helper",
+          "source": "user"
+        },
+        "first_prompt": "add a retry to fetch",
+        "preview": "Added a three attempt retry.",
+        "parent_id": "sess-0",
+        "clients": 1
+      }
+    ]
+  }
+}

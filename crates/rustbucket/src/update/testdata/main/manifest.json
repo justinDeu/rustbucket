@@ -1,0 +1,33 @@
+{
+  "artifacts": {
+    "aarch64-unknown-linux-gnu": {
+      "binary_sha256": "0d7541531d3fa84cadcb46d2b3ab78e8fcbb167f3fdc8d952e2fd30092b6309c",
+      "path": "2/rustbucket-aarch64-unknown-linux-gnu.tar.zst",
+      "sha256": "b46e9b28fbf6271721c46d6970c7e61d4c8526afbfa25121bcd56e7abb8223c7",
+      "size": 110
+    },
+    "x86_64-unknown-linux-gnu": {
+      "binary_sha256": "0d7541531d3fa84cadcb46d2b3ab78e8fcbb167f3fdc8d952e2fd30092b6309c",
+      "path": "2/rustbucket-x86_64-unknown-linux-gnu.tar.zst",
+      "sha256": "b46e9b28fbf6271721c46d6970c7e61d4c8526afbfa25121bcd56e7abb8223c7",
+      "size": 110
+    }
+  },
+  "changes": [
+    "Second build",
+    "First build"
+  ],
+  "channel": "main",
+  "commit": "abcdef12",
+  "history": [
+    {
+      "commit": "abcdef12",
+      "sequence": 2,
+      "version": "0.1.0-main.2+abcdef12"
+    }
+  ],
+  "protocol": 4,
+  "published_at": "2026-11-25T12:00:00Z",
+  "sequence": 2,
+  "version": "0.1.0-main.2+abcdef12"
+}

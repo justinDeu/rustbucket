@@ -1,0 +1,14 @@
+{
+  "ChildChangesApplied": {
+    "session_id": "sess-1",
+    "spawn_id": "5237dd80-23b0-43b5-9cbb-62f5354249d2",
+    "applied": ["src/parse.rs"],
+    "conflicts": [
+      {
+        "path": "src/lib.rs",
+        "reason": "changed in the workspace since the child started"
+      }
+    ],
+    "workspace_removed": false
+  }
+}

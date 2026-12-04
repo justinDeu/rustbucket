@@ -1,0 +1,9 @@
+{
+  "kind": "welcome",
+  "protocol": 3,
+  "version": "0.1.0+abc1234",
+  "default_provider": "anthropic",
+  "default_model": "claude-sonnet-4-5",
+  "requested_provider": "anthropic",
+  "login_required": false
+}

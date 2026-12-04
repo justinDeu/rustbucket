@@ -1,0 +1,5 @@
+{
+  "kind": "hello",
+  "protocol": 3,
+  "client": "rustbucket-tui"
+}

@@ -1,0 +1,49 @@
+╭──────┬───────┬─────╮{markdown.table.border}
+│ {markdown.table.border}name{markdown.table.header} │ {markdown.table.border}calls{markdown.table.header} │ {markdown.table.border}p99{markdown.table.header} │{markdown.table.border}
+├──────┼───────┼─────┤{markdown.table.border}
+│ {markdown.table.border}get{body} {nil} │ {markdown.table.border} {nil}1200{body} │ {markdown.table.border}3ms{body} │{markdown.table.border}
+│ {markdown.table.border}put{body} {nil} │ {markdown.table.border}  {nil}310{body} │ {markdown.table.border}9ms{body} │{markdown.table.border}
+╰──────┴───────┴─────╯{markdown.table.border}
+
+╭─────────────┬────────┬───────╮{markdown.table.border}
+│ {markdown.table.border}Left{markdown.table.header}       {nil} │ {markdown.table.border}Center{markdown.table.header} │ {markdown.table.border}Right{markdown.table.header} │{markdown.table.border}
+├─────────────┼────────┼───────┤{markdown.table.border}
+│ {markdown.table.border}a{body}          {nil} │ {markdown.table.border}  {nil}b{body}   {nil} │ {markdown.table.border}    {nil}c{body} │{markdown.table.border}
+│ {markdown.table.border}longer cell{body} │ {markdown.table.border} {nil}mid{body}  {nil} │ {markdown.table.border}    {nil}1{body} │{markdown.table.border}
+╰─────────────┴────────┴───────╯{markdown.table.border}
+
+╭───────────┬─────────────────────────────────────┬────────╮{markdown.table.border}
+│ {markdown.table.border}Feature{markdown.table.header}  {nil} │ {markdown.table.border}Description{markdown.table.header}                        {nil} │ {markdown.table.border}Status{markdown.table.header} │{markdown.table.border}
+├───────────┼─────────────────────────────────────┼────────┤{markdown.table.border}
+│ {markdown.table.border}Streaming{body} │ {markdown.table.border}Render Markdown while text arrives,{body} │ {markdown.table.border}done{body}  {nil} │{markdown.table.border}
+│ {markdown.table.border}         {nil} │ {markdown.table.border}keeping finished blocks stable and{body} {nil} │ {markdown.table.border}      {nil} │{markdown.table.border}
+│ {markdown.table.border}         {nil} │ {markdown.table.border}re-parsing only the tail{body}           {nil} │ {markdown.table.border}      {nil} │{markdown.table.border}
+├───────────┼─────────────────────────────────────┼────────┤{markdown.table.border}
+│ {markdown.table.border}Tables{body}   {nil} │ {markdown.table.border}Aligned, width-aware tables whose{body}  {nil} │ {markdown.table.border}done{body}  {nil} │{markdown.table.border}
+│ {markdown.table.border}         {nil} │ {markdown.table.border}cells wrap inside their column{body}     {nil} │ {markdown.table.border}      {nil} │{markdown.table.border}
+├───────────┼─────────────────────────────────────┼────────┤{markdown.table.border}
+│ {markdown.table.border}code{body+markdown.code.inline}     {nil} │ {markdown.table.border}Bold{body+markdown.strong} and {body}italic{body+markdown.emphasis} inside cells, plus{body} {nil} │ {markdown.table.border}wip{body}   {nil} │{markdown.table.border}
+│ {markdown.table.border}         {nil} │ {markdown.table.border}links{body+markdown.link}                              {nil} │ {markdown.table.border}      {nil} │{markdown.table.border}
+│ {markdown.table.border}         {nil} │ {markdown.table.border}(https://example.com/a/very/long/pa{body+markdown.link.target} │ {markdown.table.border}      {nil} │{markdown.table.border}
+│ {markdown.table.border}         {nil} │ {markdown.table.border}th){body+markdown.link.target}                                {nil} │ {markdown.table.border}      {nil} │{markdown.table.border}
+╰───────────┴─────────────────────────────────────┴────────╯{markdown.table.border}
+
+╭────────┬──────────────────────────────────────╮{markdown.table.border}
+│ {markdown.table.border}名前{markdown.table.header}  {nil} │ {markdown.table.border}説明{markdown.table.header}                                {nil} │{markdown.table.border}
+├────────┼──────────────────────────────────────┤{markdown.table.border}
+│ {markdown.table.border}日本語{body} │ {markdown.table.border}全角文字を含むセルは幅を正しく数える{body} │{markdown.table.border}
+│ {markdown.table.border}emoji{body} {nil} │ {markdown.table.border}👍 and 👨‍👩‍👧{body}                           {nil} │{markdown.table.border}
+╰────────┴──────────────────────────────────────╯{markdown.table.border}
+
+╭───┬───┬───┬───┬───┬───┬───┬───╮{markdown.table.border}
+│ {markdown.table.border}a{markdown.table.header} │ {markdown.table.border}b{markdown.table.header} │ {markdown.table.border}c{markdown.table.header} │ {markdown.table.border}d{markdown.table.header} │ {markdown.table.border}e{markdown.table.header} │ {markdown.table.border}f{markdown.table.header} │ {markdown.table.border}g{markdown.table.header} │ {markdown.table.border}h{markdown.table.header} │{markdown.table.border}
+├───┼───┼───┼───┼───┼───┼───┼───┤{markdown.table.border}
+│ {markdown.table.border}1{body} │ {markdown.table.border}2{body} │ {markdown.table.border}3{body} │ {markdown.table.border}4{body} │ {markdown.table.border}5{body} │ {markdown.table.border}6{body} │ {markdown.table.border}7{body} │ {markdown.table.border}8{body} │{markdown.table.border}
+╰───┴───┴───┴───┴───┴───┴───┴───╯{markdown.table.border}
+
+A pipe in a paragraph | is not a table.{body}
+
+╭──────┬────────╮{markdown.table.border}
+│ {markdown.table.border}only{markdown.table.header} │ {markdown.table.border}header{markdown.table.header} │{markdown.table.border}
+├──────┼────────┤{markdown.table.border}
+╰──────┴────────╯{markdown.table.border}

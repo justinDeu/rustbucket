@@ -1,0 +1,1 @@
+{"DevelopmentSubmit":{"session_id":"s1","request":{"operation_id":"op1","workflow":"fixture","params":{},"source":{"worktree":"/work","branch":"feature","revision":"full-revision","inputs":{"input":"41cf6794ba4200b839c53531555f0f3998df4cbb01a4d5cb0b94e3ca5e23947d"}},"stages":[{"name":"test","program":"/bin/true","args":[],"env":{},"timeout_secs":1,"artifacts":[]}]}}}

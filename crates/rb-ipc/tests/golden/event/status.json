@@ -1,0 +1,38 @@
+{
+  "v": 2,
+  "seq": 4294967322,
+  "ts": 1791201601250,
+  "session_id": "sess-1",
+  "turn_id": "turn-8",
+  "type": "status",
+  "status": {
+    "provider": "anthropic",
+    "model": "claude-sonnet-5",
+    "effort": "medium",
+    "mode": "regular",
+    "cwd": "/home/user/project",
+    "context": {
+      "used": 84080,
+      "window": 200000,
+      "percent": 42
+    },
+    "last_usage": {
+      "input": 80,
+      "cache_read": 80000,
+      "cache_write": 4000,
+      "output": 120
+    },
+    "session_cost": 0.84,
+    "rate_limits": {
+      "five_hour": {
+        "percent_left": 50.0,
+        "reset_at_ms": 1759518000000,
+        "limit_window_seconds": 18000
+      },
+      "weekly": null
+    },
+    "queued_inputs": 1,
+    "running_jobs": 2,
+    "running_agents": 1
+  }
+}

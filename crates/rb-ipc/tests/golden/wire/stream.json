@@ -1,0 +1,8 @@
+{
+  "kind": "stream",
+  "sid": 3,
+  "v": 2,
+  "session_id": "sess-1",
+  "parent_tool_use_id": "call-2",
+  "turn_id": "turn-7"
+}

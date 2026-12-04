@@ -1,0 +1,40 @@
+{
+  "type": "tool_result",
+  "tool_use_id": "call-1",
+  "output": "replaced 1 occurrence in src/fetch.rs (+1 -1 lines)",
+  "is_error": false,
+  "tool_name": "edit_file",
+  "input": {
+    "path": "src/fetch.rs"
+  },
+  "display": {
+    "diff": [
+      {
+        "path": "src/fetch.rs",
+        "kind": "modified",
+        "hunks": [
+          {
+            "old_start": 1,
+            "old_lines": 1,
+            "new_start": 1,
+            "new_lines": 1,
+            "lines": [
+              {
+                "kind": "remove",
+                "text": "pub async fn fetch() {}"
+              },
+              {
+                "kind": "add",
+                "text": "pub async fn fetch() -> u8 { 0 }"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "modified_by": [
+    "user:tool.result:1"
+  ],
+  "cleared_at": 1760000000
+}

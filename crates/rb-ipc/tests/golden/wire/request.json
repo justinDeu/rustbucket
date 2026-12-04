@@ -1,0 +1,10 @@
+{
+  "kind": "request",
+  "id": 7,
+  "request": {
+    "Subscribe": {
+      "session_id": "sess-1",
+      "from_seq": 4294967303
+    }
+  }
+}

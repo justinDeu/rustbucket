@@ -1,0 +1,9 @@
+{
+  "AddTeamMember": {
+    "team_id": "team-1",
+    "member": {
+      "name": "second-eyes",
+      "agent": "reviewer"
+    }
+  }
+}

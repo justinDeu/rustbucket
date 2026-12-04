@@ -1,0 +1,90 @@
+{
+  "ProviderList": {
+    "providers": [
+      {
+        "name": "anthropic",
+        "description": "Claude",
+        "kind": "anthropic",
+        "source": "lua",
+        "register_env_var": null,
+        "auth": {
+          "kind": "env_key",
+          "var": "ANTHROPIC_API_KEY",
+          "present": true,
+          "check": "verified"
+        }
+      },
+      {
+        "name": "openai-chatgpt",
+        "description": "ChatGPT subscription",
+        "kind": "openai-codex",
+        "source": "lua",
+        "register_env_var": null,
+        "auth": {
+          "kind": "oauth",
+          "logged_in": false
+        }
+      },
+      {
+        "name": "zai-coding",
+        "description": "Z.ai coding plan",
+        "kind": "openai-compat",
+        "source": "app",
+        "register_env_var": "ZAI_API_KEY",
+        "auth": {
+          "kind": "stored_key",
+          "present": true,
+          "check": "unverified"
+        }
+      },
+      {
+        "name": "openrouter",
+        "description": "OpenRouter",
+        "kind": "openai-compat",
+        "source": "catalog",
+        "register_env_var": "OPENROUTER_API_KEY",
+        "auth": {
+          "kind": "not_registered",
+          "register_hint": "rb.providers.register(\"openrouter\")"
+        }
+      },
+      {
+        "name": "local",
+        "description": "Local server",
+        "kind": "openai-compat",
+        "source": "lua",
+        "register_env_var": null,
+        "auth": {
+          "kind": "no_auth"
+        }
+      },
+      {
+        "name": "rejected",
+        "description": "A key the endpoint refused",
+        "kind": "openai-compat",
+        "source": "lua",
+        "register_env_var": "REJECTED_KEY",
+        "auth": {
+          "kind": "env_key",
+          "var": "REJECTED_KEY",
+          "present": true,
+          "check": "rejected"
+        }
+      },
+      {
+        "name": "plain",
+        "description": "An endpoint that cannot be probed",
+        "kind": "anthropic",
+        "source": "lua",
+        "register_env_var": null,
+        "auth": {
+          "kind": "env_key",
+          "var": "PLAIN_KEY",
+          "present": false,
+          "check": "not_applicable"
+        }
+      }
+    ],
+    "current": "zai-coding"
+  }
+}

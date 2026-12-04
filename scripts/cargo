@@ -1,0 +1,136 @@
+#!/usr/bin/env bash
+# scripts/cargo: cargo with a machine-wide cap on concurrent builds, for
+# parallel agent worktrees on a box with no swap. The justfile runs every
+# build recipe through it. Plain cargo is also fine: the target dir, flags
+# and linker are the same, only the queue is missing.
+#
+# At most $RB_BUILD_SLOTS (default 4) invocations run at once; others wait.
+# The lock is held by a parent process (flock -o), so a daemon spawned by a
+# test never keeps a slot.
+set -uo pipefail
+
+slots="${RB_BUILD_SLOTS:-4}"
+lockdir="${RB_CARGO_LOCKDIR:-/tmp/rb-cargo-locks}"
+mkdir -p "$lockdir"
+
+case "${CARGO_TARGET_DIR:-}" in
+    /tmp/*)
+        echo "scripts/cargo: refusing a target dir under /tmp (tmpfs, it eats RAM)" >&2
+        exit 2
+        ;;
+esac
+
+# The start time of a pid, field 22 of /proc/<pid>/stat: the process's
+# identity beyond its id, which the kernel reuses. `comm` (field 2) can hold
+# parens and spaces, so the fields are counted after the last closing paren
+# of it, where field 3 is the first. Empty when the pid does not run.
+proc_start_time() {
+    local stat rest
+    stat="$(cat "/proc/$1/stat" 2>/dev/null)" || return 0
+    rest="${stat##*) }"
+    set -- $rest
+    printf '%s\n' "${20}"
+}
+
+# Remove the run directories (rb-r<id>) and the per-process test parents
+# (rb-t<id>) that no live process owns: what a killed run leaves behind, and
+# nothing else removes. This is the shell mirror of the Rust sweep in the
+# rb-sweep crate, which the test helpers share; keep the two in step. A
+# directory goes only when both hold:
+#
+#   - its owner marker (.rb-owner, `<pid> <start time>`, written when the
+#     directory was made) names a process that is gone, or whose id another
+#     process reused: no /proc/<pid>, or a start time that differs. A
+#     directory with no marker, or one that names no id, counts as unnamed.
+#   - its mtime is older than six hours, so a process this sweeper cannot
+#     see — the same test code running in another PID namespace — is safe
+#     while it works. This is all the safety an unnamed directory gets.
+#
+# Only a name of exactly the prefix and the id in canonical decimal form
+# (digits, no leading zeros, nonzero, no id a pid cannot have) is touched;
+# everything else stays. RB_KEEP_TEST_DIRS=1 stands the sweep down, as it
+# does in the test helpers.
+sweep_stale_dirs() {
+    [ -d /proc ] || return 0
+    [ "${RB_KEEP_TEST_DIRS:-}" = "1" ] && return 0
+    local dir pid owner owner_start start alive
+    for dir in "$1"/rb-r* "$1"/rb-t*; do
+        [ -d "$dir" ] || continue
+        pid="${dir##*/rb-}"
+        pid="${pid#[rt]}"
+        case "$pid" in
+            '' | 0 | 0?* | *[!0-9]*) continue ;;
+        esac
+        # A pid is a u32: at most ten digits, and within one when ten (the
+        # same length on both sides, so text order is numeric order).
+        [ "${#pid}" -gt 10 ] && continue
+        [ "${#pid}" -eq 10 ] && [ "$pid" \> 4294967295 ] && continue
+        # Nothing younger than the grace period is ever removed, whatever
+        # the marker says (six hours, as in rb-sweep).
+        [ -n "$(find "$dir" -maxdepth 0 -mmin +360 2>/dev/null)" ] || continue
+        # The marker names the owner: alive only while its pid runs with the
+        # start time it had when the directory was made.
+        owner=""
+        owner_start=""
+        [ -r "$dir/.rb-owner" ] && read -r owner owner_start _ < "$dir/.rb-owner"
+        alive=0
+        if [ -n "$owner" ] && [ -d "/proc/$owner" ]; then
+            start="$(proc_start_time "$owner")"
+            if [ -z "$owner_start" ] || [ -z "$start" ]; then
+                alive=1 # a running pid with no start time to compare
+            elif [ "$start" = "$owner_start" ]; then
+                alive=1
+            fi
+        fi
+        [ "$alive" = 1 ] && continue
+        rm -rf -- "$dir"
+    done
+}
+
+# Keep compiler, linker and test temp files off /tmp: it is a tmpfs shared
+# by every agent, and when it fills every command on the box fails. The path
+# is short on purpose: tests put Unix sockets and Lua chunk names under it,
+# and both have length limits. /var/tmp is on disk.
+#
+# The directory is per run, rb-r and this script's process id, so the plain
+# `tempfile::tempdir()` calls test code makes land under it instead of flat
+# `.tmp*` entries, and one removal takes a whole run: compiler, tests, plain
+# tempfile directories and the test helpers' `rb-t<id>` parents together.
+# The directory is removed when this script exits; a killed run leaves it,
+# and the sweep above (the twin of rb-sweep's, which the test helpers run)
+# removes the directory of a process that no longer runs.
+if [ -z "${RB_KEEP_TMPDIR:-}" ]; then
+    base="/var/tmp/rbt"
+    mkdir -p "$base" 2>/dev/null || {
+        base="${CARGO_TARGET_DIR:-$PWD/target}/.tmp"
+        mkdir -p "$base"
+    }
+    sweep_stale_dirs "$base"
+    run="$base/rb-r$$"
+    rm -rf -- "$run" # only a dead process that reused this id can have left it
+    mkdir -p -- "$run" || exit 1
+    # The owner marker the sweeps read: this pid and its start time, so
+    # another process can tell this run parent is alive while the run lasts.
+    printf '%s %s\n' "$$" "$(proc_start_time "$$")" > "$run/.rb-owner" || exit 1
+    export TMPDIR="$run"
+    trap 'rm -rf -- "$run"' EXIT
+    trap 'exit 1' INT TERM HUP
+fi
+
+announced=0
+while :; do
+    i=1
+    while [ "$i" -le "$slots" ]; do
+        flock -n -o -E 97 "$lockdir/slot$i" cargo "$@"
+        rc=$?
+        if [ "$rc" -ne 97 ]; then
+            exit "$rc"
+        fi
+        i=$((i + 1))
+    done
+    if [ "$announced" -eq 0 ]; then
+        echo "scripts/cargo: waiting for a build slot ($slots max)" >&2
+        announced=1
+    fi
+    sleep 3
+done

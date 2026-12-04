@@ -1,0 +1,85 @@
+{
+  "border": {
+    "type": "enum",
+    "values": ["rounded", "plain", "double", "thick", "none"],
+    "default": "rounded",
+    "description": "The popup's border style."
+  },
+  "placement": {
+    "type": "enum",
+    "values": ["above", "below"],
+    "default": "above",
+    "description": "Which side of the input the popup opens on when it fits."
+  },
+  "max_rows": {
+    "type": "integer",
+    "default": 8,
+    "min": 1,
+    "max": 100,
+    "description": "The most rows the popup shows; the list scrolls."
+  },
+  "max_width": {
+    "type": "integer",
+    "default": 65535,
+    "min": 1,
+    "max": 65535,
+    "description": "The widest the popup may be, in columns."
+  },
+  "name_width": {
+    "type": "integer",
+    "min": 1,
+    "max": 65535,
+    "description": "A fixed width for the name column. Absent: the widest name."
+  },
+  "selection_marker": {
+    "type": "string",
+    "default": "",
+    "description": "A marker drawn before the selected row, up to 8 columns."
+  },
+  "icons": {
+    "type": "map",
+    "values": "string",
+    "default": {
+      "command": "/",
+      "skill": "◆",
+      "mcp": "⚡",
+      "plugin": "◇",
+      "file": "·",
+      "dir": "▸",
+      "agent": "@",
+      "arg": "·"
+    },
+    "description": "One glyph per item kind, drawn in the icon column."
+  },
+  "show_icons": {
+    "type": "boolean",
+    "default": true,
+    "description": "Whether the icon column draws at all."
+  },
+  "kind_column": {
+    "type": "boolean",
+    "default": true,
+    "description": "Whether the kind column draws at all."
+  },
+  "kinds": {
+    "type": "map",
+    "values": "string",
+    "default": {
+      "command": "command",
+      "skill": "skill",
+      "mcp": "mcp",
+      "plugin": "plugin",
+      "file": "file",
+      "dir": "dir",
+      "agent": "agent",
+      "arg": "arg"
+    },
+    "description": "One label per item kind, drawn in the kind column."
+  },
+  "columns": {
+    "type": "list",
+    "items": "string",
+    "default": ["icon", "name", "hint", "description", "kind"],
+    "description": "The columns the popup draws, in order. Known: icon, name, hint, description, kind."
+  }
+}

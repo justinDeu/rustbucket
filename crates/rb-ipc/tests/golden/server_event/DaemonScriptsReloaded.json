@@ -1,0 +1,121 @@
+{
+  "DaemonScriptsReloaded": {
+    "plugins": [
+      {
+        "name": "web-search",
+        "version": "1.2.0",
+        "description": "A web_search tool with pluggable search backends",
+        "origin": {
+          "kind": "installed",
+          "rev": "3f2a9c1"
+        },
+        "root": "/home/dev/.local/state/rustbucket/plugins/store/web-search/3f2a9c1",
+        "tree_hash": "9b74c9897bac770ffc029102a200c5de1f0a7fd5b1e5cb0f3b6c8a1f4d2e7a10",
+        "halves": {
+          "session": true,
+          "daemon": false,
+          "ui": true
+        },
+        "enabled": true,
+        "depends": {
+          "ui-default": ">=1"
+        },
+        "capabilities": {
+          "fs": {
+            "read": false,
+            "write": false
+          },
+          "process": false,
+          "net": [
+            "api.search.brave.com",
+            "$opt:searxng_url"
+          ],
+          "model": false,
+          "ask": false,
+          "env": [
+            "BRAVE_API_KEY"
+          ]
+        },
+        "grants": [
+          {
+            "grant": "tool_replace",
+            "id": "web_fetch",
+            "state": "pending"
+          },
+          {
+            "grant": "wake",
+            "state": "approved"
+          }
+        ],
+        "sections": [
+          "web-search.guidance"
+        ],
+        "shadowed": [
+          "bundled:web-search"
+        ],
+        "overrides": [
+          {
+            "registry": "tools",
+            "id": "web_fetch",
+            "previous_owner": "builtin"
+          }
+        ],
+        "opts": {
+          "max_results": 8
+        },
+        "limits": {
+          "hook_timeout_max_ms": 60000
+        },
+        "diagnostics": [
+          {
+            "plugin": "web-search",
+            "layer": "plugin",
+            "severity": "warning",
+            "phase": "resolve",
+            "file": "plugin.json",
+            "message": "option backend: unknown value \"bing\", expected one of searxng, brave, tavily",
+            "count": 1,
+            "first_at": "2026-10-05T12:00:00.000Z"
+          }
+        ]
+      },
+      {
+        "name": "notes",
+        "version": "0.0.0",
+        "description": "",
+        "origin": {
+          "kind": "session"
+        },
+        "root": "/home/dev/dev/notes",
+        "halves": {
+          "session": false,
+          "daemon": false,
+          "ui": false
+        },
+        "enabled": false,
+        "disabled_reason": "depends on missing plugin ui-default",
+        "depends": {},
+        "capabilities": {
+          "fs": {
+            "read": false,
+            "write": false
+          },
+          "process": false,
+          "net": false,
+          "model": false,
+          "ask": false,
+          "env": false
+        },
+        "grants": [],
+        "sections": [],
+        "shadowed": [],
+        "overrides": [],
+        "opts": {},
+        "limits": {
+          "hook_timeout_max_ms": 60000
+        },
+        "diagnostics": []
+      }
+    ]
+  }
+}

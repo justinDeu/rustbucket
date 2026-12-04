@@ -1,0 +1,7 @@
+{
+  "Plugin": {
+    "plugin": "notify",
+    "name": "count",
+    "payload": 3
+  }
+}

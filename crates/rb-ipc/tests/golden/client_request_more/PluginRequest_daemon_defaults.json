@@ -1,0 +1,8 @@
+{
+  "PluginRequest": {
+    "plugin": "git",
+    "method": "status",
+    "params": null,
+    "id": 0
+  }
+}

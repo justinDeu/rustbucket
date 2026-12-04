@@ -1,0 +1,7 @@
+{
+  "McpAuthCallback": {
+    "session_id": "sess-1",
+    "server": "linear",
+    "redirect_url": "http://127.0.0.1:43123/callback?code=abc&state=xyz"
+  }
+}

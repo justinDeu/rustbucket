@@ -1,0 +1,10 @@
+{
+  "name": "teams-ui",
+  "version": "1.0.0",
+  "description": "Team and pipeline panels and renderers",
+  "api": ">=1, <2",
+  "depends": {
+    "ui": ">=1",
+    "util": ">=1"
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "RunList": {
+    "runs": [
+      {
+        "run_id": "run-1",
+        "parent_session_id": "sess-1",
+        "agent": "reviewer",
+        "status": "running",
+        "message": null,
+        "started_at": 1792108800,
+        "elapsed_ms": 1234,
+        "usage": {
+          "input_tokens": 100,
+          "output_tokens": 7,
+          "cache_creation_tokens": null,
+          "cache_read_tokens": null,
+          "reasoning_tokens": null
+        },
+        "activity": "thinking",
+        "model": "anthropic/claude-sonnet-5-5",
+        "last_action": "Read engine.rs",
+        "alias": "reviewer"
+      }
+    ]
+  }
+}

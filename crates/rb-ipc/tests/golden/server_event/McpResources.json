@@ -1,0 +1,19 @@
+{
+  "McpResources": {
+    "session_id": "sess-1",
+    "resources": [
+      {
+        "server": "docs",
+        "uri": "docs://guide/intro",
+        "name": "intro",
+        "description": "Getting started",
+        "mime_type": "text/markdown"
+      },
+      {
+        "server": "docs",
+        "uri": "docs://guide/faq",
+        "name": "faq"
+      }
+    ]
+  }
+}

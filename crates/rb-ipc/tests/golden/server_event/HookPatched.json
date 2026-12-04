@@ -1,0 +1,8 @@
+{
+  "HookPatched": {
+    "tool_use_id": "toolu_01",
+    "event": "tool.result",
+    "owner": "user:tool.result:1",
+    "change": "append"
+  }
+}

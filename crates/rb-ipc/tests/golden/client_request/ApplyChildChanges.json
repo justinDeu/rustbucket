@@ -1,0 +1,9 @@
+{
+  "ApplyChildChanges": {
+    "session_id": "sess-1",
+    "spawn_id": "fix-parser",
+    "action_id": "apply-1",
+    "paths": ["src/parse.rs"],
+    "discard": false
+  }
+}

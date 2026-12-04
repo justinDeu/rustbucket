@@ -1,0 +1,11 @@
+{
+  "CallServedTool": {
+    "session_id": "sess-1",
+    "call_id": "c1",
+    "name": "read_file",
+    "arguments": {
+      "path": "src/main.rs"
+    },
+    "tool_use_id": "toolu_01"
+  }
+}

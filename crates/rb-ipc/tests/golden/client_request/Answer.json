@@ -1,0 +1,10 @@
+{
+  "Answer": {
+    "id": "q-3",
+    "choice": "accept",
+    "values": {
+      "name": "octocat",
+      "private": true
+    }
+  }
+}

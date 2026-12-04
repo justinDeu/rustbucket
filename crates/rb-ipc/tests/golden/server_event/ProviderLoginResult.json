@@ -1,0 +1,7 @@
+{
+  "ProviderLoginResult": {
+    "provider": "openai-chatgpt",
+    "ok": false,
+    "message": "the browser flow timed out"
+  }
+}

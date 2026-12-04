@@ -1,0 +1,21 @@
+Heading one{markdown.heading.1}
+
+Heading two{markdown.heading.2}
+
+Heading three{markdown.heading.3}
+
+Heading four{markdown.heading}
+
+Heading five{markdown.heading}
+
+Heading six{markdown.heading}
+
+Setext heading{markdown.heading.1}
+
+Smaller setext{markdown.heading.2}
+
+A heading with {markdown.heading.1}code{markdown.heading.1+markdown.code.inline} and {markdown.heading.1}bold{markdown.heading.1+markdown.strong} inside it{markdown.heading.1}
+
+####### seven hashes is plain text{body}
+
+#hashtag without a space is plain text{body}

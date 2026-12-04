@@ -1,0 +1,9 @@
+{
+  "SetRunOptions": {
+    "session_id": "sess-1",
+    "append_system_prompt": null,
+    "max_turns": null,
+    "agent": "explore",
+    "child": true
+  }
+}

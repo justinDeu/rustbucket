@@ -1,0 +1,44 @@
+• {markdown.list.bullet}first item{body}
+• {markdown.list.bullet}second item with a much longer line that has to wrap{body}
+  {nil}around the available width of the panel{body}
+• {markdown.list.bullet}third item{body}
+  {nil}◦ {markdown.list.bullet}nested one{body}
+  {nil}◦ {markdown.list.bullet}nested two{body}
+  {nil}  {nil}▪ {markdown.list.bullet}deeply nested{body}
+• {markdown.list.bullet}fourth item{body}
+
+1. {markdown.list.number}step one{body}
+2. {markdown.list.number}step two{body}
+   {nil}1. {markdown.list.number}sub step{body}
+   {nil}2. {markdown.list.number}another sub step{body}
+3. {markdown.list.number}step three{body}
+
+Counting starts where the first number says:{body}
+
+ 7. {markdown.list.number}starts at seven{body}
+ 8. {markdown.list.number}keeps counting{body}
+ 9. {markdown.list.number}nine{body}
+10. {markdown.list.number}ten has a wider marker{body}
+
+☐ {markdown.task.todo}open task{body}
+
+☑ {markdown.task.done}finished task{body}
+
+☐ {markdown.task.todo}another open task with a long description that wraps onto{body}
+  {nil}the following row{body}
+
+• {markdown.list.bullet}loose item one{body}
+
+• {markdown.list.bullet}loose item two{body}
+
+  {nil}A second paragraph inside the loose item.{body}
+
+• {markdown.list.bullet}loose item three{body}
+
+• {markdown.list.bullet}star bullet{body}
+• {markdown.list.bullet}another star{body}
+
+Text directly before a list:{body}
+
+• {markdown.list.bullet}no blank line{body}
+• {markdown.list.bullet}still a list{body}

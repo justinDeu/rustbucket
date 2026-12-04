@@ -1,0 +1,9 @@
+{
+  "name": "kit",
+  "version": "1.0.0",
+  "description": "rb.ui.kit: the component library over rb.ui.win: windows, layouts, scroll views, lists, tabs, tables, gauges and spinners",
+  "api": ">=1, <2",
+  "optional_depends": {
+    "themes": ">=1"
+  }
+}

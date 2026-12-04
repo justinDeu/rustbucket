@@ -1,0 +1,9 @@
+{
+  "type": "monitor_notice",
+  "id": "mon-1",
+  "command": "cargo test",
+  "status": "timed_out",
+  "last_output": "running 3 tests",
+  "checks": 4,
+  "elapsed_seconds": 120
+}

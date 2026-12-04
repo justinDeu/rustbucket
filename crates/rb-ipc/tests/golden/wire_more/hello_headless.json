@@ -1,0 +1,6 @@
+{
+  "kind": "hello",
+  "protocol": 3,
+  "client": "rustbucket-run",
+  "client_kind": "headless"
+}

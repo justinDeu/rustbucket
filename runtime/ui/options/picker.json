@@ -1,0 +1,110 @@
+{
+  "titles": {
+    "type": "map",
+    "values": { "type": "string" },
+    "default": {
+      "file": "Files",
+      "model": "Models",
+      "provider": "Providers",
+      "session": "Sessions"
+    },
+    "description": "The box title of a built-in picker, by its id."
+  },
+  "hints": {
+    "type": "map",
+    "values": { "type": "boolean" },
+    "default": {},
+    "description": "Whether a built-in picker draws its key-hint footer, by its id."
+  },
+  "prompt": {
+    "type": "string",
+    "default": "› ",
+    "description": "The query line's prefix."
+  },
+  "prompts": {
+    "type": "map",
+    "values": { "type": "string" },
+    "default": { "file": "@" },
+    "description": "The query line's prefix of one picker, by its id, over the shared `prompt`. The file picker's is the `@` that opened it."
+  },
+  "scrollbar": {
+    "type": "boolean",
+    "default": true,
+    "description": "Whether a picker list that overflows draws a scrollbar."
+  },
+  "columns": {
+    "type": "map",
+    "values": { "type": "list", "items": "string" },
+    "default": {
+      "file": ["path"],
+      "model": ["model", "provider", "context", "cost"],
+      "provider": ["name", "auth", "models"],
+      "session": ["title", "updated", "messages", "cwd"]
+    },
+    "description": "The column names of a picker's rows, by picker id, by position. A theme may style ui.picker.col.<name>."
+  },
+  "preset": {
+    "type": "map",
+    "values": { "type": "enum", "values": ["default", "vertical", "ivy", "dropdown", "select", "sidebar"] },
+    "default": {},
+    "description": "The layout preset a picker the kit draws uses, by its id (rb.ui.kit.pick presets)."
+  },
+  "text": {
+    "type": "table",
+    "default": {},
+    "fields": {
+      "auth": {
+        "type": "map",
+        "values": { "type": "string" },
+        "default": {
+          "missing_env": "missing $%s",
+          "key_verified": "key verified",
+          "key_rejected": "key rejected by endpoint",
+          "verifying": "verifying…",
+          "key_unverified": "key set, unverified",
+          "env_set": "env %s set",
+          "no_stored_key": "no stored key",
+          "stored_verified": "stored key verified",
+          "stored_rejected": "stored key rejected by endpoint",
+          "stored_present": "stored key present",
+          "signin_stale": "sign-in stale → enter to log in again",
+          "signed_in": "signed in → enter to log in again",
+          "not_signed_in": "not signed in → enter to log in",
+          "not_registered": "not registered → add %s",
+          "no_auth": "no auth"
+        },
+        "description": "The words of a provider row's auth status, by status key. `%s` takes the env var or the register hint."
+      },
+      "session": {
+        "type": "map",
+        "values": { "type": "string" },
+        "default": {
+          "loading": "loading...",
+          "empty": "Nothing to resume. Sessions appear here once you have talked to the model.",
+          "deleted": "Session deleted.",
+          "exporting": "Exporting...",
+          "exported": "Exported to %s",
+          "failed": "%s failed: %s",
+          "delete": "Delete",
+          "export": "Export",
+          "list": "Listing sessions",
+          "open": "That session is open. Switch to another one first.",
+          "untitled": "(untitled)"
+        },
+        "description": "The words of the session picker, by key. `failed` takes the verb and the daemon's message, `exported` the path."
+      }
+    },
+    "description": "Words a picker draws, by part."
+  },
+  "glyphs": {
+    "type": "map",
+    "values": {
+      "type": "table",
+      "fields": {
+        "current": { "type": "string", "default": "●" }
+      }
+    },
+    "default": {},
+    "description": "The glyphs a picker's rows draw with, by picker id: `current` marks the entry the session already uses."
+  }
+}

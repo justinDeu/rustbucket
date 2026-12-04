@@ -1,0 +1,7 @@
+{
+  "ProviderChanged": {
+    "provider": "zai-coding",
+    "model": "glm-4.7",
+    "context_window": 128000
+  }
+}

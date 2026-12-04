@@ -1,0 +1,5 @@
+{
+  "CloseSessionOnDisconnect": {
+    "session_id": "sess-1"
+  }
+}

@@ -1,0 +1,8 @@
+_private/
+.rbtest/
+target/
+__pycache__/
+plan_*.md
+# rustc crash reports, written to the working directory
+rustc-ice-*.txt
+/docs/

@@ -1,0 +1,281 @@
+use anyhow::{Result, anyhow};
+use rb_client::client::DaemonClient;
+use rb_client::daemon::{DaemonPaths, cleanup_state, pid_exists, query_daemon_info, read_pid};
+use rb_daemon::control::{self, Request, Response};
+use rb_daemon::handoff::{Journal, Phase};
+use rb_engine::SharedApp;
+use rb_engine::config::AppConfig;
+use rb_ipc::{ClientKind, ClientRequest, ServerEvent};
+use std::process::Stdio;
+use tokio::process::Command;
+use tokio::time::{Duration, sleep};
+
+pub async fn run_server(
+    config: AppConfig,
+    app: SharedApp,
+    build_id: &str,
+    swaps: std::sync::Arc<dyn rb_daemon::SwapProcesses>,
+) -> Result<()> {
+    rb_daemon::serve(config, app, build_id, Some(swaps)).await
+}
+
+pub async fn print_daemon_list(paths: &DaemonPaths) -> Result<()> {
+    match read_pid(paths).await? {
+        Some(pid) if pid_exists(pid) => {
+            println!("running pid={pid} socket={}", paths.socket_path.display());
+        }
+        Some(pid) => {
+            println!("stale pid={pid} socket={}", paths.socket_path.display());
+        }
+        None => println!("no daemon running"),
+    }
+
+    Ok(())
+}
+
+/// `rustbucket serve reload`: the running daemon builds its Lua VM again from the
+/// files on disk. A daemon that is not running has nothing to reload. A file
+/// that errs is a diagnostic: each problem prints to stderr with its
+/// `file:line`, the new VM runs, and the exit code is 0. Only a VM that
+/// cannot be built leaves the daemon on the scripts it has.
+pub async fn reload_daemon(paths: &DaemonPaths) -> Result<()> {
+    match read_pid(paths).await? {
+        Some(pid) if pid_exists(pid) => {}
+        _ => return Err(anyhow!("no daemon running: nothing to reload")),
+    }
+    let client =
+        DaemonClient::connect_with(&paths.socket_path, "rustbucket-serve", ClientKind::Client)
+            .await?;
+    let events = client.request(ClientRequest::ReloadDaemonScripts).await?;
+    for event in events {
+        match event {
+            ServerEvent::DaemonScriptsReloaded { plugins, problems } => {
+                for problem in &problems {
+                    eprintln!("{problem}");
+                }
+                let with_problems = if problems.is_empty() {
+                    String::new()
+                } else {
+                    format!(" with {} problem(s)", problems.len())
+                };
+                let with_service = plugins
+                    .iter()
+                    .filter(|plugin| plugin.enabled && plugin.halves.daemon)
+                    .count();
+                println!(
+                    "reloaded the daemon scripts{with_problems}: {} plugin(s) enabled, \
+                     {with_service} with a service half",
+                    plugins.iter().filter(|plugin| plugin.enabled).count()
+                );
+                return Ok(());
+            }
+            ServerEvent::Error { message, .. } => return Err(anyhow!("{message}")),
+            _ => {}
+        }
+    }
+    Err(anyhow!("the daemon did not answer the reload"))
+}
+
+/// The exit code of `rustbucket serve status` with no daemon running, as
+/// `systemctl status` gives for a unit that is not active.
+pub const NOT_RUNNING: i32 = 3;
+
+/// Print the daemon's status. Returns whether a daemon is running.
+pub async fn print_daemon_status(paths: &DaemonPaths, build_id: &str) -> Result<bool> {
+    let running = match read_pid(paths).await? {
+        Some(pid) if pid_exists(pid) => {
+            // A dormant daemon does not accept session IPC. Bound both probes so
+            // status remains usable while an activation is awaiting recovery.
+            let (info, handoff) = tokio::join!(
+                tokio::time::timeout(
+                    Duration::from_secs(2),
+                    query_daemon_info(&paths.socket_path)
+                ),
+                query_handoff_status(paths, pid),
+            );
+            let info = info.ok().flatten();
+            print!("running pid={pid} socket={}", paths.socket_path.display());
+            if let Some(ref i) = info {
+                print!(" version={}", i.version);
+                if let Some(turns) = i.active_turns {
+                    print!(" active_turns={turns}");
+                }
+                if let Some(clients) = i.attached_clients {
+                    // Subtract the status query's own connection.
+                    print!(" clients={}", clients.saturating_sub(1));
+                }
+            }
+            println!(" {handoff}");
+
+            let client_version = build_id;
+            if let Some(ref i) = info
+                && i.version != client_version
+            {
+                eprintln!(
+                    "WARNING: daemon version ({}) != client version ({client_version}).\n\
+                     Run `rustbucket serve kill` and restart.",
+                    i.version
+                );
+            }
+            true
+        }
+        Some(pid) => {
+            println!("stale pid={pid} socket={}", paths.socket_path.display());
+            print_recovery_needed(paths).await;
+            false
+        }
+        None => {
+            println!("no daemon running");
+            print_recovery_needed(paths).await;
+            false
+        }
+    };
+    Ok(running)
+}
+
+async fn query_handoff_status(paths: &DaemonPaths, pid: u32) -> String {
+    let response = tokio::time::timeout(
+        Duration::from_secs(2),
+        control::call(&paths.socket_path, Request::Status),
+    )
+    .await;
+    match response {
+        Ok(Ok(Response::Status(status)))
+            if status.pid == pid && status.protocol == rb_ipc::PROTOCOL_VERSION =>
+        {
+            // A live daemon draining its own next generation is a handoff in
+            // progress, not a journal to recover.
+            let pending = recovery_generation(paths)
+                .await
+                .filter(|generation| !(status.draining && *generation > status.generation));
+            let state = if status.dormant {
+                "dormant"
+            } else if status.draining {
+                "draining"
+            } else if status.fenced {
+                "fenced"
+            } else if pending.is_some() {
+                "pending"
+            } else {
+                "ready"
+            };
+            let mut message = format!("handoff={state} generation={}", status.generation);
+            if let Some(generation) = pending {
+                message.push_str(&format!(" activation-pending generation={generation}; if interrupted, run `rustbucket serve handoff recover` in an owner terminal"));
+            } else if status.draining {
+                if let Some(supervisor) = status.supervisor {
+                    message.push_str(&format!(" supervisor={supervisor}"));
+                }
+            } else if status.dormant || status.fenced {
+                message.push_str(
+                    "; if no swap is in progress, run `rustbucket serve handoff recover`",
+                );
+            }
+            message
+        }
+        // The daemon handles control requests one at a time: during a drain
+        // it does not answer for up to a minute. An unfinished journal then
+        // means a handoff in progress far more often than one to recover.
+        _ => match unfinished(paths).await {
+            Some((generation, phase)) => format!(
+                "handoff=in-progress generation={generation} phase={phase:?} (the daemon answers \
+                 control requests again after this step; if no `rustbucket serve handoff` process runs, \
+                 run `rustbucket serve handoff recover`)"
+            ),
+            None => String::from(
+                "handoff=unavailable (control inspection unavailable; an older daemon may need restarting)",
+            ),
+        },
+    }
+}
+
+// Read the journal directly: opening a Supervisor would acquire a lease and
+// create state, which a status query must never do.
+async fn recovery_generation(paths: &DaemonPaths) -> Option<u64> {
+    unfinished(paths).await.map(|(generation, _)| generation)
+}
+
+async fn unfinished(paths: &DaemonPaths) -> Option<(u64, Phase)> {
+    let bytes = tokio::fs::read(paths.data_dir.join("handoff/journal.json"))
+        .await
+        .ok()?;
+    let journal: Journal = serde_json::from_slice(&bytes).ok()?;
+    (journal.version == 1
+        && !matches!(
+            journal.phase,
+            Phase::Committed | Phase::RolledBack | Phase::Aborted
+        ))
+    .then_some((journal.generation, journal.phase))
+}
+
+async fn print_recovery_needed(paths: &DaemonPaths) {
+    if let Some(generation) = recovery_generation(paths).await {
+        println!(
+            "handoff=unavailable recovery-needed generation={generation}; run `rustbucket serve handoff recover` in an owner terminal"
+        );
+    }
+}
+
+/// `auth_killed` says whether the caller already stopped a stale OAuth
+/// listener, so the report names it.
+pub async fn kill_daemon(paths: &DaemonPaths, force: bool, auth_killed: bool) -> Result<()> {
+    let Some(pid) = read_pid(paths).await? else {
+        if auth_killed {
+            println!("killed auth-login process");
+        } else {
+            println!("no daemon running");
+        }
+        return Ok(());
+    };
+
+    if !pid_exists(pid) {
+        cleanup_state(paths).await?;
+        if auth_killed {
+            println!("removed stale daemon state for pid={pid}; killed auth-login process");
+        } else {
+            println!("removed stale daemon state for pid={pid}");
+        }
+        return Ok(());
+    }
+
+    // A kill severs every attached client and cuts off in-flight turns,
+    // so refuse while the daemon is in use unless forced. Older daemons
+    // that don't report activity are killed as before.
+    if !force && let Some(info) = query_daemon_info(&paths.socket_path).await {
+        let turns = info.active_turns.unwrap_or(0);
+        // Our own query connection is included in the count.
+        let clients = info
+            .attached_clients
+            .map(|c| c.saturating_sub(1))
+            .unwrap_or(0);
+        if turns > 0 || clients > 0 {
+            return Err(anyhow!(
+                "daemon pid={pid} is busy: {turns} active turn(s), {clients} attached client(s).\n\
+                 Close them first, or run `rustbucket serve kill --force`."
+            ));
+        }
+    }
+
+    Command::new("kill")
+        .arg(pid.to_string())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .await?;
+
+    for _ in 0..50 {
+        if !pid_exists(pid) {
+            cleanup_state(paths).await?;
+            if auth_killed {
+                println!("killed daemon pid={pid}; killed auth-login process");
+            } else {
+                println!("killed daemon pid={pid}");
+            }
+            return Ok(());
+        }
+        sleep(Duration::from_millis(100)).await;
+    }
+
+    Err(anyhow!("daemon pid={pid} did not exit after kill"))
+}

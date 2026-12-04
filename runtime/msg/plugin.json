@@ -1,0 +1,9 @@
+{
+  "name": "msg",
+  "version": "1.0.0",
+  "description": "rb.ui.msg: the message layer of the UI: emit, route, view (toast, mini, popup, split, transcript, desktop) and history, and the claim on the host's notices",
+  "api": ">=1, <2",
+  "depends": {
+    "kit": ">=1"
+  }
+}

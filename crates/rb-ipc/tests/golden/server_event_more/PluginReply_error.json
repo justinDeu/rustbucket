@@ -1,0 +1,9 @@
+{
+  "PluginReply": {
+    "id": 8,
+    "plugin": "todo",
+    "method": "toggle",
+    "result": null,
+    "error": "todo.toggle: no such item"
+  }
+}

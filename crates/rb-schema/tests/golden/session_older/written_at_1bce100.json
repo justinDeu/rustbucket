@@ -1,0 +1,79 @@
+{
+  "id": "golden-at-1bce100",
+  "created_at": 1759000000,
+  "updated_at": 1759000300,
+  "provider_name": "openai-chatgpt",
+  "model_name": "gpt-5",
+  "messages": [
+    {
+      "id": "m1",
+      "role": "User",
+      "content": [
+        {
+          "type": "text",
+          "text": "list the files"
+        }
+      ],
+      "created_at": 1759000000
+    },
+    {
+      "id": "m2",
+      "role": "Assistant",
+      "content": [
+        {
+          "type": "thinking",
+          "text": "use glob",
+          "signature": null
+        },
+        {
+          "type": "tool_use",
+          "id": "call-1",
+          "name": "glob",
+          "input": {
+            "pattern": "*"
+          }
+        }
+      ],
+      "created_at": 1759000010
+    },
+    {
+      "id": "m3",
+      "role": "Tool",
+      "content": [
+        {
+          "type": "tool_result",
+          "tool_use_id": "call-1",
+          "output": "Cargo.toml\nsrc",
+          "is_error": false,
+          "tool_name": "glob",
+          "input": {
+            "pattern": "*"
+          }
+        }
+      ],
+      "created_at": 1759000011
+    },
+    {
+      "id": "m4",
+      "role": "Assistant",
+      "content": [
+        {
+          "type": "text",
+          "text": "Cargo.toml and src."
+        }
+      ],
+      "created_at": 1759000020
+    }
+  ],
+  "working_dir": "/home/dev/shop",
+  "usage_total": {
+    "input_tokens": 800,
+    "output_tokens": 90,
+    "cache_creation_tokens": null,
+    "cache_read_tokens": 600,
+    "reasoning_tokens": 30
+  },
+  "last_context_tokens": 890,
+  "monitors": [],
+  "reasoning_effort": "low"
+}

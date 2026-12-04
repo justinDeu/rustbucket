@@ -1,0 +1,195 @@
+# The exact toolchain from rust-toolchain.toml. With a floating tag, rustup
+# downloads the pinned release in every job once the tag moves past it.
+image: rust:1.93.0
+
+variables:
+  CARGO_HOME: $CI_PROJECT_DIR/.cargo
+  CARGO_TERM_COLOR: always
+  # CI never edits and rebuilds. Without incremental caches the dev target/
+  # is 838M instead of 2.3G after one rebuild.
+  CARGO_INCREMENTAL: "0"
+
+# Run pipelines for merge requests and pushes to main.
+# Without this, jobs without explicit rules only run on push pipelines
+# and MR pages show no pipeline status — which is how a non-compiling
+# test slipped through.
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == "main"
+    - if: $CI_COMMIT_TAG
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+
+# Nothing sweeps a cached target/. Artifacts of an older toolchain, profile
+# or dependency set would stay in it for good, so each of those changes the
+# key and starts from empty. Bump the prefix together with the image tag.
+cache:
+  key:
+    prefix: rust-1.93.0
+    files:
+      - Cargo.lock
+      - Cargo.toml
+  paths:
+    - .cargo/registry/cache
+    - .cargo/registry/index
+    - target
+
+stages:
+  - check
+  - test
+  - publish
+  - performance
+
+fmt:
+  stage: check
+  before_script:
+    - rustup component add rustfmt
+  script:
+    - cargo fmt --all -- --check
+
+clippy:
+  stage: check
+  before_script:
+    - rustup component add clippy
+  script:
+    - cargo clippy --all-targets --locked -- -D warnings
+
+# No standalone debug `build` job: `clippy --all-targets` analysis-compiles
+# every target and `test` does a full debug build of the library with its
+# tests. The one binary is a shim over the library with no test harness
+# (`test = false`), so only `clippy` type-checks it. There are no examples
+# or benches to miss, so a separate `cargo build` only repeats that work.
+
+# Release build runs on main and tags only, not on MRs. It is the slowest
+# job and an optimized build is not needed to review a feature. Release-only
+# breakage is caught on the main pipeline after merge. On main it is the
+# build `publish` ships: it carries its channel, its sequence and the source
+# it updates from (`rustbucket --version` says 0.1.0-main.<sequence>+<commit>).
+build-release:
+  stage: check
+  rules:
+    - if: $CI_COMMIT_BRANCH == "main"
+      variables:
+        RUSTBUCKET_CHANNEL: main
+        RUSTBUCKET_SEQUENCE: $CI_PIPELINE_IID
+        RUSTBUCKET_UPDATE_URL: gitlab:$CI_SERVER_HOST/$CI_PROJECT_PATH
+    - if: $CI_COMMIT_TAG
+  # A clean build: the shared target cache is written by MR pipelines too,
+  # and the binary main publishes must not come from what they left in it.
+  cache: []
+  script:
+    - cargo build --release --locked
+  artifacts:
+    paths:
+      - target/release/rustbucket
+    expire_in: 1 day
+
+test:
+  stage: test
+  script:
+    - scripts/leak-check.sh
+
+# Publish main's release build for `rustbucket update` and install.sh, after
+# every check and test passed: a red pipeline publishes nothing. The manifest
+# is signed with the minisign key in RUSTBUCKET_SIGNING_KEY, a File variable
+# scoped to the protected environment `release`: only this job, on main, sees
+# it.
+#
+# It runs only for a push to main, so a scheduled pipeline never publishes
+# again, and only once a public key is committed: until then main stays green
+# and publishes nothing. With the key committed, a missing signing key, or one
+# that does not match the committed public keys, fails the job before any
+# upload.
+publish:
+  stage: publish
+  rules:
+    - if: $CI_COMMIT_BRANCH == "main" && $CI_PIPELINE_SOURCE == "push"
+      exists:
+        - crates/rustbucket/update-key.pub
+  environment:
+    name: release
+    deployment_tier: production
+  # One publish at a time, in pipeline order: the script also refuses a
+  # sequence older than the channel's.
+  resource_group: publish
+  # No `needs`: the stage order holds it until every earlier job passed.
+  dependencies:
+    - build-release
+  cache: []
+  variables:
+    # The changes since the last published sequence come from the history.
+    GIT_DEPTH: "0"
+    RUSTBUCKET_CHANNEL: main
+  before_script:
+    - apt-get update -qq
+    - apt-get install -y -qq --no-install-recommends jq minisign zstd >/dev/null
+  script:
+    - scripts/publish-release.sh
+
+# Secret scan over the whole history, every pipeline. A key that reaches a
+# commit stays in the history after the file is fixed, so the scan reads
+# commits and not the working tree. GIT_DEPTH 0 turns off the shallow clone
+# the runner makes by default. Findings print redacted. A false positive gets
+# a `gitleaks:allow` comment on its line or an entry in .gitleaks.toml.
+gitleaks:
+  stage: check
+  image:
+    name: ghcr.io/gitleaks/gitleaks:v8.30.1
+    entrypoint: [""]
+  cache: []
+  variables:
+    GIT_DEPTH: "0"
+  script:
+    - gitleaks git --redact --no-banner .
+
+# Test-smell ratchet: the grep rules clippy cannot express (see AGENTS.md,
+# Test Conventions). Needs only git, bash and gawk, so no Rust image. It
+# measures rises against the merge base with origin/main, so the clone is full
+# (the runner's default is shallow) and origin/main is fetched. Without the
+# ref the script refuses to run in CI. The fetch is over https, so the image
+# needs ca-certificates.
+test-lint:
+  image: debian:bookworm-slim
+  stage: check
+  cache: []
+  variables:
+    GIT_DEPTH: "0"
+  before_script:
+    - apt-get update -qq
+    - apt-get install -y -qq --no-install-recommends ca-certificates git gawk grep findutils tar
+    - git config --global --add safe.directory "$CI_PROJECT_DIR"
+    - git fetch --quiet origin main:refs/remotes/origin/main
+  script:
+    - scripts/test-test-lint.sh
+    - scripts/test-lint.sh
+
+python-checks:
+  image: python:3.13-slim
+  stage: check
+  cache: []
+  script:
+    - python3 scripts/test-tui-bench-compare.py
+    - python3 scripts/test-tui-terminal-bench.py
+    - python3 scripts/test-coding-eval.py
+
+# Opt-in schedules should target an otherwise idle runner; wall-clock data from
+# shared/busy runners is not a performance gate. No live provider calls.
+performance:
+  stage: performance
+  resource_group: performance
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "schedule" && $RB_PERFORMANCE == "1"'
+  variables:
+    RB_FRAME_COST_TURNS: "10,150,1500"
+    RB_FRAME_COST_SAMPLES: "30"
+    RB_FRAME_COST_REPETITIONS: "3"
+  script:
+    - rustc --version > performance-identity.txt
+    - uname -a >> performance-identity.txt
+    - printf '%s\n' "$CI_COMMIT_SHA" >> performance-identity.txt
+    - cargo test --release --locked -p rb-tui --lib long_session_frame_cost -- --ignored --nocapture --test-threads=1 > performance.log 2>&1
+  artifacts:
+    when: always
+    paths:
+      - performance-identity.txt
+      - performance.log

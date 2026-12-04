@@ -1,0 +1,9 @@
+{
+  "name": "selfdev",
+  "version": "1.0.0",
+  "description": "Durable development workflows for the owner's own builds: rb.selfdev and the selfdev.* RPCs. Off unless rb.opt.selfdev.enabled",
+  "api": ">=1, <2",
+  "capabilities": {
+    "process": true
+  }
+}

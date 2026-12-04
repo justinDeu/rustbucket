@@ -1,0 +1,14 @@
+{
+  "v": 2,
+  "seq": 4294967321,
+  "ts": 1791201601000,
+  "session_id": "sess-1",
+  "turn_id": "turn-8",
+  "type": "message_injected",
+  "message_index": 9,
+  "key": "core.job.job_1",
+  "source": "core",
+  "note_kind": "job",
+  "lifetime": "kept",
+  "bytes": 44
+}

@@ -1,0 +1,255 @@
+{
+ "id": "fedcba9876543210",
+ "title": null,
+ "provider_name": "openai",
+ "model_name": "gpt-x",
+ "working_dir": "/work/rich",
+ "created_at": 1709164800,
+ "updated_at": 1760003661,
+ "messages": [
+  {
+   "role": "User",
+   "content": [
+    {
+     "type": "image",
+     "hash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+     "media_type": "image/jpeg",
+     "bytes": 217088,
+     "width": 1568,
+     "height": 980,
+     "name": "Image #1"
+    },
+    {
+     "type": "file_mention",
+     "path": "src/main.rs",
+     "content": "fn main() {}",
+     "line_count": 1
+    },
+    {
+     "type": "skill_invocation",
+     "name": "review",
+     "args": "HEAD~1",
+     "prompt": "p"
+    },
+    {
+     "type": "skill_invocation",
+     "name": "plain",
+     "args": "",
+     "prompt": "p"
+    },
+    {
+     "type": "text",
+     "text": "look at [Image #1]   \n\n"
+    }
+   ],
+   "id": "m1",
+   "created_at": 1760000000
+  },
+  {
+   "role": "Assistant",
+   "content": [
+    {
+     "type": "thinking",
+     "text": "secret",
+     "signature": null
+    },
+    {
+     "type": "text",
+     "text": "Plan:\n\n```rust\nlet a = 1;\n```\nDone  "
+    },
+    {
+     "type": "tool_use",
+     "id": "t1",
+     "name": "edit_file",
+     "input": {
+      "path": "a.rs",
+      "n": 1.5,
+      "m": 3,
+      "none": null,
+      "list": [],
+      "obj": {},
+      "s": "tab\t\"q\" \u0001 é 😀 </>"
+     }
+    },
+    {
+     "type": "tool_use",
+     "id": "t2",
+     "name": "write_file",
+     "input": {
+      "path": "src/lib.rs",
+      "edits": [
+       {
+        "old": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "new": "yéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyéyé"
+       }
+      ]
+     }
+    }
+   ],
+   "id": "m2",
+   "created_at": 1760000060
+  },
+  {
+   "role": "Tool",
+   "content": [
+    {
+     "type": "tool_result",
+     "tool_use_id": "t1",
+     "output": "ok\n\n",
+     "is_error": false,
+     "tool_name": "edit_file",
+     "input": {
+      "path": "b.rs",
+      "n": 1.5
+     },
+     "images": [
+      {
+       "hash": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+       "media_type": "image/png",
+       "bytes": 900,
+       "width": 10,
+       "height": 20
+      }
+     ]
+    },
+    {
+     "type": "tool_result",
+     "tool_use_id": "t2",
+     "output": "boom ``` and ```` here\néééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé",
+     "is_error": true,
+     "tool_name": null
+    },
+    {
+     "type": "tool_result",
+     "tool_use_id": "t3",
+     "output": "",
+     "is_error": false,
+     "tool_name": "read_file",
+     "input": {
+      "same": true
+     },
+     "images": [
+      {
+       "hash": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+       "media_type": "image/webp",
+       "bytes": 2621440,
+       "width": 4000,
+       "height": 3000,
+       "name": "big"
+      }
+     ]
+    }
+   ],
+   "id": "m3",
+   "created_at": 1760000120
+  },
+  {
+   "role": "Assistant",
+   "content": [
+    {
+     "type": "tool_use",
+     "id": "t3",
+     "name": "read_file",
+     "input": {
+      "same": true
+     }
+    }
+   ],
+   "id": "m4",
+   "created_at": 1760000180
+  },
+  {
+   "role": "System",
+   "content": [
+    {
+     "type": "monitor_notice",
+     "id": "mon1",
+     "command": "tail -f log",
+     "status": "timed_out",
+     "last_output": null,
+     "checks": 3,
+     "elapsed_seconds": 60
+    },
+    {
+     "type": "agent_notice",
+     "id": "ag1",
+     "agent": "explorer",
+     "child_session_id": "c1",
+     "status": "failed",
+     "output": "it broke\n",
+     "elapsed_seconds": 2
+    },
+    {
+     "type": "agent_notice",
+     "id": "ag2",
+     "agent": "worker",
+     "child_session_id": "c2",
+     "status": "completed",
+     "output": "",
+     "elapsed_seconds": 2
+    },
+    {
+     "type": "reminder",
+     "source": "reminders",
+     "kind": "date",
+     "key": "k",
+     "text": "The date moved on.\n"
+    },
+    {
+     "type": "compaction",
+     "summary": "gone",
+     "trigger": "manual"
+    },
+    {
+     "type": "job_notice",
+     "id": "j1",
+     "command": "sleep 1",
+     "status": "exited",
+     "exit_code": 0,
+     "log_path": "/x",
+     "elapsed_seconds": 1
+    },
+    {
+     "type": "resource_mention",
+     "server": "s",
+     "uri": "u",
+     "content": "c"
+    },
+    {
+     "type": "from_the_future",
+     "x": 1
+    }
+   ],
+   "id": "m5",
+   "created_at": 1760000240
+  },
+  {
+   "role": "Note",
+   "content": [
+    {
+     "type": "text",
+     "text": "a note"
+    }
+   ],
+   "id": "m6",
+   "created_at": 1760000300
+  },
+  {
+   "role": "Assistant",
+   "content": [],
+   "id": "m7",
+   "created_at": 1760000360
+  },
+  {
+   "role": "User",
+   "content": [
+    {
+     "type": "text",
+     "text": "Ünïcode 日本語 and `inline`"
+    }
+   ],
+   "id": "m8",
+   "created_at": 1760000420
+  }
+ ]
+}

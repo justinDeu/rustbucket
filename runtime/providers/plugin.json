@@ -1,0 +1,6 @@
+{
+  "name": "providers",
+  "version": "1.0.0",
+  "description": "The built-in provider catalog",
+  "api": ">=1, <2"
+}

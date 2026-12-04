@@ -1,0 +1,17 @@
+{
+  "type": "tool_result",
+  "tool_use_id": "call-1",
+  "output": "Read image src/logo.png (640x480 png, 2 KB)",
+  "is_error": false,
+  "tool_name": "read_file",
+  "images": [
+    {
+      "hash": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+      "media_type": "image/png",
+      "bytes": 2048,
+      "width": 640,
+      "height": 480,
+      "name": "src/logo.png"
+    }
+  ]
+}

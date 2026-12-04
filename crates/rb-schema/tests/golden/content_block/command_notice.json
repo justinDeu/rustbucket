@@ -1,0 +1,24 @@
+{
+  "type": "command_notice",
+  "command": "/theme nord",
+  "title": "Theme",
+  "status": "ok",
+  "lines": [
+    "nord is on"
+  ],
+  "table": [
+    {
+      "key": "nord",
+      "desc": "cool blues",
+      "current": true
+    }
+  ],
+  "sections": [
+    {
+      "title": "Keep it",
+      "lines": [
+        "rb.opt.themes.default = \"nord\""
+      ]
+    }
+  ]
+}

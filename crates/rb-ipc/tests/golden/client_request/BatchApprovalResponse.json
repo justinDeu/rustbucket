@@ -1,0 +1,16 @@
+{
+  "BatchApprovalResponse": {
+    "session_id": "sess-1",
+    "decisions": {
+      "appr-1": {
+        "approved": true,
+        "scope": "session"
+      },
+      "appr-2": {
+        "approved": false,
+        "scope": "once",
+        "reason": "use the other file"
+      }
+    }
+  }
+}

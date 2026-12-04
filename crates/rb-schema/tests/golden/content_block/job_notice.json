@@ -1,0 +1,11 @@
+{
+  "type": "job_notice",
+  "id": "job_1",
+  "command": "sleep 30 && echo done",
+  "status": "signaled",
+  "exit_code": null,
+  "signal": 9,
+  "log_path": "/tmp/rb/jobs/job_1.log",
+  "last_output": "done",
+  "elapsed_seconds": 31
+}

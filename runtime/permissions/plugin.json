@@ -1,0 +1,9 @@
+{
+  "name": "permissions",
+  "version": "1.0.0",
+  "description": "Permission modes, rules and the shell command catalogs",
+  "api": ">=1, <2",
+  "grants": {
+    "permission_allow": true
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "type": "reminder",
+  "source": "plugin:git",
+  "kind": "status",
+  "key": "git.status",
+  "text": "The working tree has 3 modified files.",
+  "attach": "toolu_01",
+  "lifetime": "cleared",
+  "on_compact": "keep",
+  "untrusted": true
+}

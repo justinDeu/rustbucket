@@ -1,0 +1,9 @@
+{
+  "v": 2,
+  "seq": 4294967303,
+  "session_id": "sess-1",
+  "turn_id": "turn-7",
+  "type": "tool_use_delta",
+  "id": "call-1",
+  "partial_json": "{\"path\":"
+}

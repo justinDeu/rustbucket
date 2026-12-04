@@ -1,0 +1,8 @@
+{
+  "ChildFinished": {
+    "parent_session_id": "sess-1",
+    "child_session_id": "sess-2",
+    "agent": "reviewer",
+    "is_error": true
+  }
+}

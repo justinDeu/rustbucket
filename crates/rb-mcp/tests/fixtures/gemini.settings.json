@@ -1,0 +1,15 @@
+{
+  "theme": "Default",
+  "mcpServers": {
+    "fs": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "${workspaceFolder}"],
+      "env": {"LOG_LEVEL": "warn"},
+      "trust": false
+    },
+    "remote": {
+      "httpUrl": "https://mcp.example.com/mcp",
+      "headers": {"Authorization": "Bearer ${API_TOKEN}"}
+    }
+  }
+}

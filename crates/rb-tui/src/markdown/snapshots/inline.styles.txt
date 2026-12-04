@@ -1,0 +1,27 @@
+This has {body}bold{body+markdown.strong}, {body}italic{body+markdown.emphasis}, {body}both{body+markdown.strong+markdown.emphasis}, {body}struck{body+markdown.strike} and {body}inline code{body+markdown.code.inline} in one{body}
+line.{body}
+A second line follows directly, and it stays on its own row.{body}
+
+Escapes: *not italic*, `not code`, 2 * 3 * 4 and{body}
+snake_case_name stay literal.{body}
+
+Unclosed **emphasis stays literal until it closes.{body}
+
+Links: {body}the docs{body+markdown.link} (https://example.com/docs){body+markdown.link.target},{body}
+https://example.com/auto{body+markdown.link} and{body}
+a bare {body}https://example.com/path?q=1&r=2{body+markdown.link}, followed by{body}
+punctuation.{body}
+Wrapped in parens (see {body}https://example.com/a_(b){body+markdown.link}). Email{body}
+me@example.com{body+markdown.link}.{body}
+
+An image: {body}architecture diagram{body+markdown.image}
+(https://example.com/arch.png){body+markdown.link.target} inline.{body}
+
+A link with formatted text: {body}bold link{body+markdown.strong+markdown.link} and {body+markdown.link}code{body+markdown.code.inline+markdown.link}
+(https://example.com/x){body+markdown.link.target}.{body}
+
+Hard break with a backslash{body}
+next row.{body}
+
+Entities: & <tag> © and a literal <span>inline html</span>{body}
+tag.{body}

@@ -1,0 +1,1 @@
+{"id":"99999999-aaaa-4bbb-8ccc-dddddddddddd","created_at":1750000000,"updated_at":1750000050,"provider_name":"anthropic","model_name":"claude-3","messages":[{"id":"m1","role":"User","content":[{"type":"text","text":"hello"}],"created_at":1750000000},{"id":"m2","role":"Assistant","content":[{"type":"text","text":"hi"}],"created_at":1750000050}]}

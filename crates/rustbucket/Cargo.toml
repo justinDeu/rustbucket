@@ -1,0 +1,71 @@
+[package]
+name = "rustbucket"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+autobins = false
+
+[lints]
+workspace = true
+
+# The crate has no doctests. Skipping rustdoc saves a compile pass in
+# `cargo test`.
+[lib]
+doctest = false
+
+[[bin]]
+name = "rustbucket"
+path = "src/main.rs"
+# main.rs is a shim with no tests. A harness for it would relink every
+# dependency into another test binary. `doc = false` also avoids the doc
+# output collision between a library and a binary of the same name.
+test = false
+doc = false
+
+[features]
+default = ["tui"]
+# Off gives the headless binary: no ratatui, no crossterm.
+tui = ["dep:rb-tui"]
+
+[dependencies]
+anyhow.workspace = true
+async-trait.workspace = true
+base64.workspace = true
+rb-agent.workspace = true
+rb-client.workspace = true
+rb-daemon.workspace = true
+rb-engine.workspace = true
+rb-ipc.workspace = true
+rb-lua.workspace = true
+rb-mcp = { workspace = true, features = ["server"] }
+rb-providers.workspace = true
+rb-schema.workspace = true
+rb-sweep.workspace = true
+rb-tools.workspace = true
+rb-tui = { workspace = true, optional = true }
+clap.workspace = true
+libc.workspace = true
+# The updater: release manifests are minisign-signed, artifacts are
+# `.tar.zst`. All pure Rust.
+minisign-verify = "0.3"
+reqwest.workspace = true
+ruzstd = "0.9"
+tar = { version = "0.4", default-features = false }
+serde.workspace = true
+sha2.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+rb-engine-testing.workspace = true
+rb-testing.workspace = true
+image.workspace = true
+mlua.workspace = true
+rmcp.workspace = true
+tokio-util.workspace = true

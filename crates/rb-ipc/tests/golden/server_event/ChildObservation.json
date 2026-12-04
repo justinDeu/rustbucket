@@ -1,0 +1,1 @@
+{"ChildObservation":{"observer_id":"watch-1","parent_session_id":"parent","child_session_id":"child","snapshot":true,"events":[{"AssistantTextDelta":{"text":"hello"}}],"ended":false}}

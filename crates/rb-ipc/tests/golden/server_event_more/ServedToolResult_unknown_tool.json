@@ -1,0 +1,8 @@
+{
+  "ServedToolResult": {
+    "call_id": "c2",
+    "text": "unknown tool: nope",
+    "is_error": true,
+    "status": "unknown_tool"
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "fs": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "${workspaceFolder}"],
+      "env": {"LOG_LEVEL": "${env:LOG_LEVEL:-warn}"}
+    },
+    "remote": {
+      "url": "https://mcp.example.com/mcp",
+      "headers": {"Authorization": "Bearer ${env:API_TOKEN}"}
+    }
+  }
+}

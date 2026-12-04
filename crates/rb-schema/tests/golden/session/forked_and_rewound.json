@@ -1,0 +1,74 @@
+{
+  "id": "golden-forked",
+  "created_at": 1759700000,
+  "updated_at": 1759700300,
+  "provider_name": "anthropic",
+  "model_name": "claude-sonnet-4-5",
+  "messages": [
+    {
+      "id": "m1",
+      "role": "User",
+      "content": [
+        {
+          "type": "text",
+          "text": "hello"
+        }
+      ],
+      "created_at": 1759700000
+    },
+    {
+      "id": "m2",
+      "role": "Assistant",
+      "content": [
+        {
+          "type": "text",
+          "text": "hi"
+        }
+      ],
+      "created_at": 1759700010
+    },
+    {
+      "id": "m3",
+      "role": "User",
+      "content": [
+        {
+          "type": "text",
+          "text": "now in plan mode"
+        }
+      ],
+      "created_at": 1759700200
+    }
+  ],
+  "working_dir": "/home/dev/shop",
+  "usage_total": {
+    "input_tokens": 0,
+    "output_tokens": 0,
+    "cache_creation_tokens": null,
+    "cache_read_tokens": null,
+    "reasoning_tokens": null
+  },
+  "last_context_tokens": 0,
+  "cost_usd": 0.0,
+  "monitors": [],
+  "lineage": {
+    "parent_session_id": "golden-plain",
+    "cut_before_message_id": "m9",
+    "forked_at": 1759700100
+  },
+  "revision": 2,
+  "turn_settings": [
+    {
+      "message_id": "m1",
+      "provider": "anthropic",
+      "model": "claude-sonnet-4-5",
+      "reasoning_effort": "high",
+      "mode": "regular"
+    },
+    {
+      "message_id": "m3",
+      "provider": "anthropic",
+      "model": "claude-sonnet-4-5",
+      "mode": "plan"
+    }
+  ]
+}

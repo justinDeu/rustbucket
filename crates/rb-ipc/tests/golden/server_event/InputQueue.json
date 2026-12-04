@@ -1,0 +1,21 @@
+{
+  "InputQueue": {
+    "session_id": "sess-1",
+    "items": [
+      {
+        "client_msg_id": "tui-7f3a",
+        "seq": 3,
+        "delivery": "steer",
+        "text": "use tabs, not spaces",
+        "from": "tui"
+      },
+      {
+        "client_msg_id": "tui-7f3b",
+        "seq": 4,
+        "delivery": "queue",
+        "text": "then run the tests",
+        "from": "tui"
+      }
+    ]
+  }
+}

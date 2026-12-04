@@ -1,0 +1,23 @@
+{
+  "BatchApprovalResponse": {
+    "session_id": "sess-1",
+    "decisions": {
+      "appr-1": {
+        "approved": true,
+        "scope": "session",
+        "grant": "prefix"
+      },
+      "appr-2": {
+        "approved": true,
+        "scope": "project",
+        "grant": "program"
+      },
+      "appr-3": {
+        "approved": true,
+        "scope": "session",
+        "grant": "exact",
+        "reason": "only this line"
+      }
+    }
+  }
+}

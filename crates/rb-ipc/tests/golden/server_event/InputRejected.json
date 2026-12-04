@@ -1,0 +1,7 @@
+{
+  "InputRejected": {
+    "session_id": "sess-1",
+    "client_msg_id": "tui-7f3a",
+    "message": "the input queue could not be saved"
+  }
+}

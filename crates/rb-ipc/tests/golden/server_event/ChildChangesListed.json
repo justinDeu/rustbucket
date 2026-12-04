@@ -1,0 +1,27 @@
+{
+  "ChildChangesListed": {
+    "session_id": "sess-1",
+    "spawn_id": "5237dd80-23b0-43b5-9cbb-62f5354249d2",
+    "workspace": "/var/lib/rustbucket/agent-worktrees/5237dd80",
+    "files": [
+      {
+        "path": "src/parse.rs",
+        "status": "modified",
+        "added": 12,
+        "removed": 3
+      },
+      {
+        "path": "src/old.rs",
+        "status": "removed"
+      }
+    ],
+    "skipped": [
+      {
+        "path": "vendor",
+        "reason": "a nested git repository of the workspace"
+      }
+    ],
+    "truncated": false,
+    "applied": false
+  }
+}

@@ -1,0 +1,158 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.93"
+publish = false
+license = "MIT"
+
+[workspace.dependencies]
+rb-agent = { path = "crates/rb-agent" }
+rb-client = { path = "crates/rb-client" }
+rb-daemon = { path = "crates/rb-daemon" }
+rb-engine = { path = "crates/rb-engine" }
+rb-engine-testing = { path = "crates/rb-engine-testing" }
+rb-ipc = { path = "crates/rb-ipc" }
+rb-lua = { path = "crates/rb-lua" }
+rb-mcp = { path = "crates/rb-mcp" }
+rb-providers = { path = "crates/rb-providers" }
+rb-schema = { path = "crates/rb-schema" }
+rb-store = { path = "crates/rb-store" }
+rb-script = { path = "crates/rb-script" }
+rb-sweep = { path = "crates/rb-sweep" }
+rb-testing = { path = "crates/rb-testing" }
+rb-tools = { path = "crates/rb-tools" }
+rb-tui = { path = "crates/rb-tui" }
+anyhow = "1.0.100"
+async-trait = "0.1.89"
+base64 = "0.22.1"
+clap = { version = "4.5.49", features = ["derive"] }
+crossterm = { version = "0.28.1", features = ["event-stream"] }
+encoding_rs = "0.8"
+futures-util = "0.3.31"
+globset = "0.4"
+grep-regex = "0.1.14"
+grep-searcher = "0.1.17"
+# The HTML parser behind htmd. web_fetch feeds it through a tree sink of its
+# own, so it can stop a parse that nests too deep. Same version as htmd's.
+html5ever = "0.38"
+# HTML to Markdown for web_fetch.
+htmd = "0.5"
+ignore = "0.4.33"
+# Image ingest: decode, downscale and re-encode what the model is sent. The
+# four formats the vision APIs take, no default codecs beyond them.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+libc = "0.2"
+# The tree htmd builds. web_fetch caps its depth before converting.
+markup5ever_rcdom = "0.38"
+mlua = { version = "0.12", features = ["lua54", "vendored", "serialize", "send"] }
+rand = "0.8.5"
+ratatui = "0.29.0"
+reqwest = { version = "0.12.24", features = ["json", "rustls-tls", "stream", "multipart"] }
+reqwest-middleware = { version = "0.4", features = ["json"] }
+reqwest-retry = "0.7"
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.145"
+# Version ranges of plugin manifests: `api` and `depends`.
+semver = "1"
+sha2 = "0.10.9"
+similar = "2"
+tokio = { version = "1.48.0", features = ["full", "test-util"] }
+tokio-util = "0.7.18"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+unicode-segmentation = "1.13"
+unicode-width = "0.2"
+url = "2.5.7"
+uuid = { version = "1.18.1", features = ["serde", "v4"] }
+http = "1"
+tempfile = "3"
+# Property tests. No fork or timeout support: a failing case reruns in process
+# and the suites keep their case counts low instead.
+proptest = { version = "1", default-features = false, features = ["std"] }
+# Markdown for the transcript. No html renderer, no getopts: the parser alone.
+pulldown-cmark = { version = "0.13", default-features = false }
+# Code highlighting. Pure-Rust regex (no onig C build), parsing only (no
+# bundled themes, colors come from rustbucket themes). two-face supplies the
+# bat syntax pack: 213 syntaxes against 75 in syntect's own, so TypeScript,
+# TOML and Dockerfile highlight. Measured in release against tree-sitter with
+# five grammars: +3.9 MB binary, 10 s cold build, 65 us per line.
+syntect = { version = "5.3", default-features = false, features = ["parsing", "regex-fancy"] }
+two-face = { version = "0.5", default-features = false, features = ["syntect-fancy"] }
+# MCP client: the official SDK, behind rb-mcp. No macros (syn 3) and no
+# server code in the daemon. Its HTTP transport and OAuth bring reqwest 0.13
+# beside the workspace's 0.12, with no TLS provider of their own: rb-mcp
+# installs ring, which rustls already uses here.
+rmcp = { version = "3.5", default-features = false, features = ["client", "transport-async-rw", "transport-streamable-http-client-reqwest", "reqwest-tls-no-provider", "auth", "elicitation"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+
+[workspace.lints.rust]
+[workspace.lints.clippy]
+# Empty at step 4. Lint batches arrive at step 56.
+
+# Debuginfo is the main disk and RAM driver in dev builds. Rustbucket's own
+# code keeps line tables, so backtraces show file and line. Dependencies get
+# none. [profile.test] inherits all of this from dev.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+# The UI Lua VM is C and syntax highlighting is regex matching over a grammar
+# set that is deserialized at first use. Unoptimized, a Markdown transcript
+# test takes seconds. These few crates build optimized in dev and test builds.
+# Profiles apply at the workspace root only: a table in a member manifest
+# would be dropped without a warning.
+[profile.dev.package.mlua-sys]
+opt-level = 2
+[profile.dev.package.lua-src]
+opt-level = 2
+[profile.dev.package.syntect]
+opt-level = 2
+[profile.dev.package.fancy-regex]
+opt-level = 2
+[profile.dev.package.regex-automata]
+opt-level = 2
+[profile.dev.package.regex-syntax]
+opt-level = 2
+[profile.dev.package.flate2]
+opt-level = 2
+[profile.dev.package.miniz_oxide]
+opt-level = 2
+[profile.dev.package.bincode]
+opt-level = 2
+[profile.dev.package.pulldown-cmark]
+opt-level = 2
+# Handoff attests executable-sized artifacts, including debug binaries.
+[profile.dev.package.sha2]
+opt-level = 2
+# Image ingest decodes, resizes and re-encodes a screenshot. Unoptimized that
+# is seconds, and the dev binary is what runs under a daily user's hands.
+[profile.dev.package.image]
+opt-level = 2
+[profile.dev.package.png]
+opt-level = 2
+[profile.dev.package.fdeflate]
+opt-level = 2
+[profile.dev.package.zune-jpeg]
+opt-level = 2
+[profile.dev.package.zune-core]
+opt-level = 2
+[profile.dev.package.image-webp]
+opt-level = 2
+[profile.dev.package.gif]
+opt-level = 2
+[profile.dev.package.weezl]
+opt-level = 2
+[profile.dev.package.moxcms]
+opt-level = 2
+
+# Strip the symbol table from the shipped binary: 19.5 MB to 15.3 MB at the
+# same build time. Panics still unwind. Thin LTO measured slower and no
+# smaller, so it stays off.
+[profile.release]
+strip = "symbols"

@@ -1,0 +1,22 @@
+{
+  "type": "compaction",
+  "summary": "The user asked for a retry in fetch().",
+  "trigger": "overflow",
+  "first_kept_id": "a3",
+  "tokens_before": 90000,
+  "tokens_after": 12000,
+  "summarized_messages": 40,
+  "files_read": [
+    "src/fetch.rs"
+  ],
+  "files_modified": [
+    "src/retry.rs"
+  ],
+  "model": "glm-4.7",
+  "preserve": {
+    "todo": {
+      "open": 2
+    },
+    "plan": "plan.md"
+  }
+}

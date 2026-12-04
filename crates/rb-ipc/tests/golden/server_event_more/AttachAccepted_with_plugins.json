@@ -1,0 +1,122 @@
+{
+  "AttachAccepted": {
+    "session_id": "sess-1",
+    "transcript": [
+      {
+        "id": "a1",
+        "role": "User",
+        "content": [
+          {
+            "type": "text",
+            "text": "Please add a retry to the fetch helper."
+          }
+        ],
+        "created_at": 1759500000
+      },
+      {
+        "id": "a2",
+        "role": "Assistant",
+        "content": [
+          {
+            "type": "text",
+            "text": "I'll read the helper."
+          },
+          {
+            "type": "tool_use",
+            "id": "call-1",
+            "name": "read_file",
+            "input": {
+              "path": "src/fetch.rs"
+            }
+          }
+        ],
+        "created_at": 1759500010
+      }
+    ],
+    "earlier": 0,
+    "is_input_owner": true,
+    "provider": "anthropic",
+    "model": "claude-sonnet-4-5",
+    "reasoning_effort": "low",
+    "plugins": [
+      {
+        "name": "web-search",
+        "version": "1.2.0",
+        "description": "A web_search tool with pluggable search backends",
+        "origin": {
+          "kind": "installed",
+          "rev": "3f2a9c1"
+        },
+        "root": "/home/dev/.local/state/rustbucket/plugins/store/web-search/3f2a9c1",
+        "tree_hash": "9b74c9897bac770ffc029102a200c5de1f0a7fd5b1e5cb0f3b6c8a1f4d2e7a10",
+        "halves": {
+          "session": true,
+          "daemon": false,
+          "ui": true
+        },
+        "enabled": true,
+        "depends": {
+          "ui-default": ">=1"
+        },
+        "capabilities": {
+          "fs": {
+            "read": false,
+            "write": false
+          },
+          "process": false,
+          "net": [
+            "api.search.brave.com",
+            "$opt:searxng_url"
+          ],
+          "model": false,
+          "ask": false,
+          "env": [
+            "BRAVE_API_KEY"
+          ]
+        },
+        "grants": [
+          {
+            "grant": "tool_replace",
+            "id": "web_fetch",
+            "state": "pending"
+          },
+          {
+            "grant": "wake",
+            "state": "approved"
+          }
+        ],
+        "sections": [
+          "web-search.guidance"
+        ],
+        "shadowed": [
+          "bundled:web-search"
+        ],
+        "overrides": [
+          {
+            "registry": "tools",
+            "id": "web_fetch",
+            "previous_owner": "builtin"
+          }
+        ],
+        "opts": {
+          "max_results": 8
+        },
+        "limits": {
+          "hook_timeout_max_ms": 60000
+        },
+        "diagnostics": [
+          {
+            "plugin": "web-search",
+            "layer": "plugin",
+            "severity": "warning",
+            "phase": "resolve",
+            "file": "plugin.json",
+            "message": "option backend: unknown value \"bing\", expected one of searxng, brave, tavily",
+            "count": 1,
+            "first_at": "2026-10-05T12:00:00.000Z"
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,2 @@
+-- The export component is its module: `rb.export.markdown`, which `/export`
+-- and `rustbucket sessions export` call. It has no session behavior of its own.

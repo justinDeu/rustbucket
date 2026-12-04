@@ -1,0 +1,13 @@
+{
+  "TeamCreated": {
+    "team_id": "team-1",
+    "name": "pair",
+    "members": [
+      {
+        "name": "second-eyes",
+        "agent": "reviewer",
+        "status": "idle"
+      }
+    ]
+  }
+}

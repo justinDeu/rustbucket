@@ -1,0 +1,8 @@
+{
+  "SessionStatus": {
+    "session_id": "sess-1",
+    "live": true,
+    "held": false,
+    "busy": true
+  }
+}

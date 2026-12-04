@@ -1,0 +1,6 @@
+{
+  "BatchApprovalResolved": {
+    "session_id": "sess-1",
+    "approval_ids": ["appr-1"]
+  }
+}

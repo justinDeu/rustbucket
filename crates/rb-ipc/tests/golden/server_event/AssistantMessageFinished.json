@@ -1,0 +1,23 @@
+{
+  "AssistantMessageFinished": {
+    "message": {
+      "id": "a2",
+      "role": "Assistant",
+      "content": [
+        {
+          "type": "text",
+          "text": "I'll read the helper."
+        },
+        {
+          "type": "tool_use",
+          "id": "call-1",
+          "name": "read_file",
+          "input": {
+            "path": "src/fetch.rs"
+          }
+        }
+      ],
+      "created_at": 1759500010
+    }
+  }
+}

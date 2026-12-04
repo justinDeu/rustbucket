@@ -1,0 +1,5 @@
+{
+  "ProviderLoginUrl": {
+    "url": "https://auth.example.test/authorize?state=golden"
+  }
+}

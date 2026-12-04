@@ -1,0 +1,54 @@
+{
+  "McpServers": {
+    "session_id": "sess-1",
+    "servers": [
+      {
+        "name": "github",
+        "state": "ready",
+        "scope": "user",
+        "transport": "http",
+        "target": "https://api.githubcopilot.com/mcp/",
+        "source": "/home/u/.config/rustbucket/mcp.json",
+        "env_names": ["Authorization"],
+        "protocol_version": "2026-07-28",
+        "tools": ["mcp__github__get_issue", "mcp__github__search_code"],
+        "prompts": [
+          {
+            "name": "review_pr",
+            "description": "Review a pull request",
+            "arguments": [
+              {"name": "number", "description": "PR number", "required": true}
+            ]
+          }
+        ],
+        "resource_count": 2
+      },
+      {
+        "name": "db",
+        "state": "needs_approval",
+        "scope": "project",
+        "transport": "stdio",
+        "target": "npx -y db-mcp",
+        "source": "/work/p/.mcp.json",
+        "env_names": ["PGHOST"],
+        "tools": [],
+        "prompts": [],
+        "resource_count": 0,
+        "warnings": ["ignored keys: frobnicate"]
+      },
+      {
+        "name": "fs",
+        "state": "failed",
+        "scope": "user",
+        "transport": "stdio",
+        "target": "fs-server",
+        "tools": [],
+        "prompts": [],
+        "resource_count": 0,
+        "error": "the server exited (exit status: 1)",
+        "stderr_tail": "fatal: no root given"
+      }
+    ],
+    "problems": ["/work/p/.rustbucket/mcp.json: not valid JSON: EOF while parsing an object at line 3 column 0"]
+  }
+}

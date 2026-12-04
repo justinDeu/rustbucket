@@ -1,0 +1,51 @@
+{
+  "BatchApprovalRequested": {
+    "session_id": "sess-1",
+    "items": [
+      {
+        "grants": {
+          "tool": {
+            "kind": "command_prefix",
+            "tool": "shell",
+            "program": "cargo",
+            "args": [
+              "nextest"
+            ]
+          },
+          "directories": [],
+          "standing_scopes": ["session", "project"]
+        },
+        "approval_id": "ap-pattern",
+        "tool_name": "shell",
+        "args": {
+          "command": "cargo nextest run -p rb-tools"
+        },
+        "reason": "shell command requires approval",
+        "mode": "auto",
+        "matched_rules": [],
+        "has_preview": false
+      },
+      {
+        "grants": {
+          "tool": {
+            "kind": "exact_command",
+            "tool": "shell",
+            "command": "cargo test && cargo clippy"
+          },
+          "directories": [],
+          "standing_scopes": ["session"]
+        },
+        "approval_id": "ap-exact",
+        "tool_name": "shell",
+        "args": {
+          "command": "cargo test && cargo clippy"
+        },
+        "reason": "shell command requires approval",
+        "mode": "auto",
+        "matched_rules": [],
+        "has_preview": false
+      }
+    ],
+    "held_allow": []
+  }
+}

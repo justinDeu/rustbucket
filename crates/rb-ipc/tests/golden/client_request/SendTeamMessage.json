@@ -1,0 +1,11 @@
+{
+  "SendTeamMessage": {
+    "team_id": "team-1",
+    "to": {
+      "kind": "member",
+      "name": "second-eyes"
+    },
+    "kind": "handoff",
+    "body": "the diff is in the worktree"
+  }
+}

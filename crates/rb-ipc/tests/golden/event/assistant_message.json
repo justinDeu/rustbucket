@@ -1,0 +1,27 @@
+{
+  "v": 2,
+  "seq": 4294967305,
+  "ts": 1791201600250,
+  "session_id": "sess-1",
+  "turn_id": "turn-7",
+  "type": "assistant_message",
+  "message": {
+    "id": "a2",
+    "role": "Assistant",
+    "content": [
+      {
+        "type": "text",
+        "text": "I'll read the helper."
+      },
+      {
+        "type": "tool_use",
+        "id": "call-1",
+        "name": "read_file",
+        "input": {
+          "path": "src/fetch.rs"
+        }
+      }
+    ],
+    "created_at": 1759500010
+  }
+}

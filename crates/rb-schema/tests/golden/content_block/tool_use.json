@@ -1,0 +1,11 @@
+{
+  "type": "tool_use",
+  "id": "call-1",
+  "name": "edit_file",
+  "input": {
+    "path": "src/fetch.rs",
+    "old": "a",
+    "new": "b"
+  },
+  "preview": "--- a/src/fetch.rs\n+++ b/src/fetch.rs"
+}

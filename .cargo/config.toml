@@ -1,0 +1,13 @@
+# Cap parallel codegen so several concurrent builds (CI, dev, sandboxed agent
+# runs) cannot exhaust RAM on a machine with no swap. Lives in-repo
+# deliberately: a sandbox that mounts the worktree but not $HOME never sees a
+# home-level cargo config.
+[build]
+jobs = 6
+
+# Link through scripts/linker: mold when it is installed (it links the rustbucket
+# binary in 0.7 s against 1.3 to 1.6 s with rustc's bundled lld), else the
+# default. The path is the same everywhere, so plain cargo, just and
+# rust-analyzer share one fingerprint and never rebuild each other's work.
+[target.x86_64-unknown-linux-gnu]
+linker = "scripts/linker"

@@ -1,0 +1,24 @@
+{
+  "DaemonSwap": {
+    "event": {
+      "kind": "waiting",
+      "generation": 7,
+      "wait": [
+        {
+          "kind": "turn",
+          "session": "sess-1",
+          "title": "fix the build",
+          "since": 1764000000
+        },
+        {
+          "kind": "job",
+          "session": "sess-2",
+          "title": "cargo test",
+          "since": 1764000010,
+          "pid": 4242
+        }
+      ],
+      "elapsed_ms": 30000
+    }
+  }
+}

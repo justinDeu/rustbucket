@@ -1,0 +1,27 @@
+{
+  "TurnList": {
+    "session_id": "sess-1",
+    "revision": 12,
+    "turns": [
+      {
+        "message_id": "m1",
+        "index": 1,
+        "created_at": 1759500000,
+        "preview": "Please add a retry to the fetch helper.",
+        "prompt": "Please add a retry to the fetch helper.\nUse backoff.",
+        "removed_messages": 12,
+        "files_changed": 3
+      },
+      {
+        "message_id": "m7",
+        "index": 2,
+        "created_at": 1759500400,
+        "preview": "/review src/fetch.rs",
+        "prompt": "/review src/fetch.rs",
+        "removed_messages": 6,
+        "files_changed": 0
+      }
+    ],
+    "snapshot_refusal": "the workspace has 30000 files, over the 20000 of rb.opt.snapshots.max_files"
+  }
+}

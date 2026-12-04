@@ -1,0 +1,6 @@
+{
+  "name": "util",
+  "version": "1.0.0",
+  "description": "Helpers the runtime and plugins share: tables, paths, strings, timers and async wrappers",
+  "api": ">=1, <2"
+}

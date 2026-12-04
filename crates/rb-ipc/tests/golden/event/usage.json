@@ -1,0 +1,43 @@
+{
+  "v": 2,
+  "seq": 4294967310,
+  "ts": 1791201600250,
+  "session_id": "sess-1",
+  "turn_id": "turn-7",
+  "type": "usage",
+  "turn": {
+    "input_tokens": 1200,
+    "output_tokens": 80,
+    "cache_creation_tokens": null,
+    "cache_read_tokens": 1000,
+    "reasoning_tokens": null
+  },
+  "session_total": {
+    "input_tokens": 5400,
+    "output_tokens": 310,
+    "cache_creation_tokens": 200,
+    "cache_read_tokens": 4000,
+    "reasoning_tokens": 12
+  },
+  "context_tokens": 5800,
+  "session_cost": 0.0731,
+  "breakdown": {
+    "system": 3200,
+    "tools": 1900,
+    "messages": 15400,
+    "attachments": 1600
+  },
+  "spend": {
+    "at_ms": 1791201600250,
+    "provider": "anthropic",
+    "model": "claude-sonnet-4-6",
+    "usage": {
+      "input_tokens": 1200,
+      "output_tokens": 80,
+      "cache_creation_tokens": null,
+      "cache_read_tokens": 1000,
+      "reasoning_tokens": null
+    },
+    "cost_usd": 0.0073
+  }
+}

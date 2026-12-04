@@ -1,0 +1,11 @@
+{
+  "VersionInfo": {
+    "version": "0.1.0",
+    "active_turns": 1,
+    "attached_clients": 2,
+    "protocol": 1,
+    "default_provider": "anthropic",
+    "default_model": "claude-sonnet-4-5",
+    "login_required": false
+  }
+}

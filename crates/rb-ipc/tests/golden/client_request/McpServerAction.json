@@ -1,0 +1,7 @@
+{
+  "McpServerAction": {
+    "session_id": "sess-1",
+    "server": "github",
+    "action": "reconnect"
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "JobList": {
+    "session_id": "sess-1",
+    "jobs": [
+      {
+        "id": "job_1",
+        "command": "cargo watch",
+        "status": "killed",
+        "exit_code": null,
+        "signal": 15,
+        "started_at": 1759500100,
+        "finished_at": 1759500200,
+        "log_path": "/tmp/rb/jobs/job_1.log",
+        "log_bytes": 2048
+      },
+      {
+        "id": "job_2",
+        "command": "sleep 600",
+        "status": "running",
+        "exit_code": null,
+        "signal": null,
+        "started_at": 1759500300,
+        "finished_at": null,
+        "log_path": "/tmp/rb/jobs/job_2.log",
+        "log_bytes": 0
+      }
+    ]
+  }
+}

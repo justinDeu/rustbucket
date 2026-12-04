@@ -1,0 +1,15 @@
+{
+  "SendMessage": {
+    "session_id": "sess-1",
+    "content": "what is wrong in [Image #1]?",
+    "mentions": [],
+    "images": [
+      {
+        "source": "upload",
+        "name": "Image #1",
+        "media_type": "image/png",
+        "data": "iVBORw0KGgo="
+      }
+    ]
+  }
+}

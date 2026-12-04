@@ -1,0 +1,6 @@
+{
+  "type": "skill_invocation",
+  "name": "fun-fact",
+  "args": "cats",
+  "prompt": "Tell one fun fact about cats."
+}

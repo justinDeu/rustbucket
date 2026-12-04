@@ -1,0 +1,20 @@
+{
+  "TranscriptPage": {
+    "session_id": "sess-1",
+    "before": "a2",
+    "messages": [
+      {
+        "id": "a1",
+        "role": "User",
+        "content": [
+          {
+            "type": "text",
+            "text": "Please add a retry to the fetch helper."
+          }
+        ],
+        "created_at": 1759500000
+      }
+    ],
+    "earlier": 40
+  }
+}

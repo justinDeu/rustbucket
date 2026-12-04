@@ -1,0 +1,9 @@
+{
+  "name": "agents",
+  "version": "1.0.0",
+  "description": "The default agent catalog, team templates and pipelines",
+  "api": ">=1, <2",
+  "optional_depends": {
+    "permissions": ">=1"
+  }
+}

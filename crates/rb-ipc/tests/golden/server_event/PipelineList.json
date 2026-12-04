@@ -1,0 +1,25 @@
+{
+  "PipelineList": {
+    "pipelines": [
+      {
+        "name": "ship",
+        "label": "Ship",
+        "description": null,
+        "nodes": [
+          {
+            "name": "build",
+            "agent": "builder",
+            "waits_for": []
+          },
+          {
+            "name": "check",
+            "agent": "reviewer",
+            "waits_for": [
+              "build"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

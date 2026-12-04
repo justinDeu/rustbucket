@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "fs": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "${CLAUDE_PROJECT_DIR}"],
+      "env": {"LOG_LEVEL": "${LOG_LEVEL:-warn}"}
+    },
+    "remote": {
+      "type": "http",
+      "url": "https://mcp.example.com/mcp",
+      "headers": {"Authorization": "Bearer ${API_TOKEN}"}
+    }
+  }
+}

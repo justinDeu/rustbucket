@@ -1,0 +1,217 @@
+//! What the daemon knows for the health checks (`rb.diag.host()`): which
+//! providers have a credential, whether the type stubs the daemon writes are there, and
+//! the build that runs. The checks and their wording are Lua, in the
+//! `health` runtime component. A credential is never part of this.
+
+use crate::Engine;
+use rb_ipc::{KeyCheck, ProviderAuthStatus};
+use serde_json::{Value, json};
+use std::path::Path;
+
+impl Engine {
+    pub(crate) async fn health_report(&self, session: &str) -> Value {
+        let listing = self.list_providers(Some(session)).await;
+        let providers: Vec<Value> = listing
+            .providers
+            .iter()
+            .filter(|info| !matches!(info.auth, ProviderAuthStatus::NotRegistered { .. }))
+            .map(|info| {
+                let (auth, detail, ok) = auth_words(&info.auth);
+                json!({
+                    "name": info.name,
+                    "kind": info.kind,
+                    "source": info.source,
+                    "auth": auth,
+                    "detail": detail,
+                    "ok": ok,
+                })
+            })
+            .collect();
+        let version = self
+            .daemon_version
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        json!({
+            "version": version,
+            "providers": providers,
+            "current": listing.current,
+            "types": types_status(&types_dir(&self.paths.cache_dir), &types_error_path(&self.paths.cache_dir)),
+        })
+    }
+}
+
+/// How a provider authenticates, in a word, what to tell the user, and
+/// whether a request can go out.
+fn auth_words(auth: &ProviderAuthStatus) -> (&'static str, Option<String>, bool) {
+    let rejected = |check: &KeyCheck| matches!(check, KeyCheck::Rejected);
+    match auth {
+        ProviderAuthStatus::EnvKey {
+            var,
+            present,
+            check,
+        } => {
+            if !present {
+                ("env_key", Some(format!("{var} is not set")), false)
+            } else if rejected(check) {
+                (
+                    "env_key",
+                    Some(format!("the endpoint rejected the key in {var}")),
+                    false,
+                )
+            } else {
+                ("env_key", Some(format!("key from {var}")), true)
+            }
+        }
+        ProviderAuthStatus::OAuth { logged_in, stale } => {
+            if !logged_in {
+                ("oauth", Some("not signed in".to_string()), false)
+            } else if *stale {
+                ("oauth", Some("the access token expired".to_string()), false)
+            } else {
+                ("oauth", Some("signed in".to_string()), true)
+            }
+        }
+        ProviderAuthStatus::StoredKey { present, check } => {
+            if !present {
+                ("stored_key", Some("no key is stored".to_string()), false)
+            } else if rejected(check) {
+                (
+                    "stored_key",
+                    Some("the endpoint rejected the stored key".to_string()),
+                    false,
+                )
+            } else {
+                ("stored_key", Some("a key is stored".to_string()), true)
+            }
+        }
+        ProviderAuthStatus::NoAuth | ProviderAuthStatus::NotRegistered { .. } => {
+            ("none", None, true)
+        }
+    }
+}
+
+/// Where the daemon writes the type stubs.
+pub fn types_dir(cache_dir: &Path) -> std::path::PathBuf {
+    cache_dir.join("types")
+}
+
+/// The file the stub writer leaves when it fails, next to the stub dir
+/// because the dir may not exist then. It holds the error and is removed by
+/// the next success.
+pub fn types_error_path(cache_dir: &Path) -> std::path::PathBuf {
+    cache_dir.join("types.error")
+}
+
+/// The type stub library in `dir`: whether it is there, how many stub files
+/// it holds, the build that wrote them (the second line of `rb.lua`) and the
+/// error the last attempt to write them left in `error_path`, if any.
+fn types_status(dir: &Path, error_path: &Path) -> Value {
+    let files = std::fs::read_dir(dir)
+        .map(|entries| {
+            entries
+                .flatten()
+                .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "lua"))
+                .count()
+        })
+        .unwrap_or(0);
+    let version = std::fs::read_to_string(dir.join("rb.lua"))
+        .ok()
+        .and_then(|text| stub_version(&text));
+    let mut status = json!({
+        "dir": dir.to_string_lossy(),
+        "present": files > 0,
+        "files": files,
+        "version": version,
+    });
+    // Left out when there is none: a JSON null is a truthy value in Lua.
+    if let Ok(error) = std::fs::read_to_string(error_path) {
+        status["error"] = Value::String(error.trim().to_string());
+    }
+    status
+}
+
+/// The build named by the second line of a stub file, ``-- Generated by `rustbucket
+/// types` (rustbucket 0.1.0-abc). Do not edit ...``.
+fn stub_version(text: &str) -> Option<String> {
+    let line = text.lines().nth(1)?;
+    let rest = line.split_once("(rustbucket ")?.1;
+    Some(rest.split_once(')')?.0.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_stub_header_names_the_build() {
+        assert_eq!(
+            stub_version(
+                "---@meta\n-- Generated by `rustbucket types` (rustbucket 0.3.1-g1234). Do not edit.\n"
+            ),
+            Some("0.3.1-g1234".to_string())
+        );
+        assert_eq!(stub_version("---@meta\n-- something else\n"), None);
+        assert_eq!(stub_version(""), None);
+    }
+
+    #[test]
+    fn a_missing_directory_is_absent_not_an_error() {
+        let dir = rb_testing::TestDir::new();
+        let status = types_status(&dir.path().join("nowhere"), &dir.path().join("types.error"));
+        assert_eq!(status["present"], false);
+        assert_eq!(status["files"], 0);
+        assert_eq!(status["version"], Value::Null);
+        assert!(status.get("error").is_none());
+    }
+
+    #[test]
+    fn the_writers_error_is_reported() {
+        let dir = rb_testing::TestDir::new();
+        let error = types_error_path(dir.path());
+        std::fs::write(&error, "cannot create /x: denied\n").unwrap();
+        let status = types_status(&types_dir(dir.path()), &error);
+        assert_eq!(status["present"], false);
+        assert_eq!(status["error"], "cannot create /x: denied");
+    }
+
+    #[test]
+    fn stubs_on_disk_are_counted_and_dated() {
+        let dir = rb_testing::TestDir::new();
+        std::fs::write(
+            dir.path().join("rb.lua"),
+            "---@meta\n-- Generated by `rustbucket types` (rustbucket 9.9.9). Do not edit.\n",
+        )
+        .unwrap();
+        std::fs::write(dir.path().join("fs.lua"), "---@meta\n").unwrap();
+        std::fs::write(dir.path().join(".rb-types"), "").unwrap();
+        let status = types_status(dir.path(), &dir.path().join("nowhere.error"));
+        assert_eq!(status["present"], true);
+        assert_eq!(status["files"], 2);
+        assert_eq!(status["version"], "9.9.9");
+    }
+
+    #[test]
+    fn auth_words_never_carry_a_value_and_say_what_is_missing() {
+        let missing = ProviderAuthStatus::EnvKey {
+            var: "ZAI_API_KEY".into(),
+            present: false,
+            check: KeyCheck::NotApplicable,
+        };
+        assert_eq!(
+            auth_words(&missing),
+            ("env_key", Some("ZAI_API_KEY is not set".into()), false)
+        );
+        let rejected = ProviderAuthStatus::StoredKey {
+            present: true,
+            check: KeyCheck::Rejected,
+        };
+        assert!(!auth_words(&rejected).2);
+        let stale = ProviderAuthStatus::OAuth {
+            logged_in: true,
+            stale: true,
+        };
+        assert!(!auth_words(&stale).2);
+        assert!(auth_words(&ProviderAuthStatus::NoAuth).2);
+    }
+}

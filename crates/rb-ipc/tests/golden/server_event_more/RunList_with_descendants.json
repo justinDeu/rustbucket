@@ -1,0 +1,40 @@
+{
+  "RunList": {
+    "runs": [
+      {
+        "run_id": "5237dd80-23b0-43b5-9cbb-62f5354249d2",
+        "parent_session_id": "sess-1",
+        "agent": "executor",
+        "focus": "Fix the parser",
+        "status": "succeeded",
+        "message": null,
+        "background": true,
+        "started_at": 1792108800,
+        "elapsed_ms": 63000,
+        "alias": "fix-the-parser",
+        "isolation": "worktree",
+        "schema": true,
+        "changes": {
+          "files": 2,
+          "added": 12,
+          "removed": 3,
+          "applied": false
+        }
+      },
+      {
+        "run_id": "6f0daea1-9018-4a6c-8f0f-2ea0d8f21aaa",
+        "parent_session_id": "5237dd80-23b0-43b5-9cbb-62f5354249d2",
+        "agent": "explore",
+        "focus": "Read the tests",
+        "status": "running",
+        "message": null,
+        "background": true,
+        "started_at": 1792108863,
+        "elapsed_ms": 1500,
+        "alias": "read-the-tests",
+        "depth": 1,
+        "fork": true
+      }
+    ]
+  }
+}

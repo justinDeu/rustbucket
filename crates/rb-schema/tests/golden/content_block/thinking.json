@@ -1,0 +1,14 @@
+{
+  "type": "thinking",
+  "text": "look at the helper first",
+  "signature": "sig-abc",
+  "replay": {
+    "kind": "openai_reasoning",
+    "id": "rs_1",
+    "summary": [
+      "read first",
+      "then edit"
+    ],
+    "encrypted_content": "enc-1"
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "TeamList": {
+    "teams": [
+      {
+        "id": "team-1",
+        "name": "pair",
+        "session_id": "sess-1",
+        "lead": "lead",
+        "member_count": 2
+      }
+    ]
+  }
+}

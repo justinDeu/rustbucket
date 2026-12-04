@@ -1,0 +1,10 @@
+{
+  "type": "outputs_cleared",
+  "tool_use_ids": [
+    "call-1",
+    "call-7"
+  ],
+  "cleared_at": 1760000000,
+  "tokens_before": 90000,
+  "tokens_after": 52000
+}

@@ -1,0 +1,163 @@
+{
+  "connector": {
+    "type": "string",
+    "default": "⎿",
+    "description": "The connector on the first row of a result, under the tool's header."
+  },
+  "connector_pad": {
+    "type": "string",
+    "default": "  ",
+    "description": "The indent before the connector and every continuation row of a result."
+  },
+  "indent": {
+    "type": "string",
+    "default": "    ",
+    "description": "The indent of a continuation row, aligned under the connector."
+  },
+  "shell_prompt": {
+    "type": "string",
+    "default": "$ ",
+    "description": "The prompt before a shell command in a tool header."
+  },
+  "collapsed_lines": {
+    "type": "integer",
+    "default": 5,
+    "min": 1,
+    "max": 100,
+    "description": "Output lines a collapsed result card shows."
+  },
+  "streaming_text": {
+    "type": "string",
+    "default": "…",
+    "description": "What a header shows while the call's arguments are still streaming."
+  },
+  "glyphs": {
+    "type": "table",
+    "fields": {
+      "pending": {
+        "type": "string",
+        "default": "●",
+        "description": "The glyph of a call that has not answered yet."
+      },
+      "streaming": {
+        "type": "string",
+        "default": "●",
+        "description": "The glyph of a call whose arguments are still streaming."
+      },
+      "ok": {
+        "type": "string",
+        "default": "●",
+        "description": "The glyph of a call that answered without an error."
+      },
+      "err": {
+        "type": "string",
+        "default": "●",
+        "description": "The glyph of a call that answered with an error."
+      }
+    },
+    "description": "The status glyph of a header, by call status."
+  },
+  "text": {
+    "type": "table",
+    "fields": {
+      "auto_approval": {
+        "type": "string",
+        "default": "Auto-classifier approved · %s",
+        "description": "The header note for an auto-classifier approval; %s is the reviewer."
+      },
+      "no_output": {
+        "type": "string",
+        "default": "(no output)",
+        "description": "What an empty result says."
+      },
+      "expand": {
+        "type": "string",
+        "default": "… za to expand",
+        "description": "The hint that more rows are folded away. A leading … is dropped when a count stands before the hint."
+      },
+      "collapse": {
+        "type": "string",
+        "default": "za to collapse",
+        "description": "The hint that the rows shown can be folded away."
+      }
+    },
+    "description": "The fixed words a card says."
+  },
+  "tools": {
+    "type": "map",
+    "values": {
+      "type": "table",
+      "fields": {
+        "label": {
+          "type": "string",
+          "description": "The header's label; beats rb.ui.tool_label."
+        },
+        "glyph": {
+          "type": "string",
+          "description": "A glyph that beats glyphs.<status> for this tool."
+        },
+        "fold": {
+          "type": "enum",
+          "values": ["auto", "open", "closed"],
+          "default": "auto",
+          "description": "auto follows the transcript's fold; open and closed pin it."
+        },
+        "collapsed_lines": {
+          "type": "integer",
+          "min": 1,
+          "max": 100,
+          "description": "Beats the surface's collapsed_lines for this tool."
+        },
+        "hide": {
+          "type": "boolean",
+          "default": false,
+          "description": "Draw no card for this tool, and no result of its own."
+        }
+      }
+    },
+    "description": "Per-tool overrides, keyed by tool name."
+  },
+  "diff": {
+    "type": "table",
+    "fields": {
+      "layout": {
+        "type": "enum",
+        "values": ["unified", "split"],
+        "default": "unified",
+        "description": "unified shows one gutter; split shows old and new side by side when the width pays for it, and falls back to unified below split_min_width."
+      },
+      "split_min_width": {
+        "type": "integer",
+        "default": 140,
+        "min": 40,
+        "description": "The width from which a split diff is worth drawing; below it a split layout draws unified."
+      },
+      "line_numbers": {
+        "type": "boolean",
+        "default": true,
+        "description": "Whether diff rows carry their line numbers in the gutter column."
+      },
+      "gutter": {
+        "type": "enum",
+        "values": ["sign", "bar", "none"],
+        "default": "sign",
+        "description": "The diff marker column: the row's sign, a bar in its color, or none."
+      },
+      "indent": {
+        "type": "integer",
+        "default": 2,
+        "min": 0,
+        "max": 16,
+        "description": "Spaces before a diff row."
+      },
+      "max_rows": {
+        "type": "integer",
+        "default": 40,
+        "min": 1,
+        "max": 400,
+        "description": "The most diff rows one card shows; the rest is summarized in one line."
+      }
+    },
+    "description": "The diff a file tool shows under its header."
+  }
+}

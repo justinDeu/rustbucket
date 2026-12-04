@@ -1,0 +1,159 @@
+{
+  "roles": {
+    "type": "table",
+    "fields": {
+      "user": {
+        "type": "table",
+        "fields": {
+          "prefix": {
+            "type": "string",
+            "default": "❯ ",
+            "description": "The spans head of a user message's first row."
+          },
+          "continuation": {
+            "type": "string",
+            "default": "  ",
+            "description": "The head of every row after the first."
+          },
+          "padding_top": {
+            "type": "integer",
+            "default": 0,
+            "min": 0,
+            "max": 16,
+            "description": "Blank band rows above the message's text blocks."
+          },
+          "padding_bottom": {
+            "type": "integer",
+            "default": 0,
+            "min": 0,
+            "max": 16,
+            "description": "Blank band rows below the message's text blocks."
+          },
+          "band": {
+            "type": "boolean",
+            "default": true,
+            "description": "Raise the ui.transcript.user.band background across the message's rows."
+          }
+        }
+      },
+      "assistant": {
+        "type": "table",
+        "fields": {
+          "prefix": {
+            "type": "string",
+            "default": "● ",
+            "description": "The spans head of an assistant message's first row."
+          },
+          "continuation": {
+            "type": "string",
+            "default": "  ",
+            "description": "The head of every row after the first."
+          },
+          "padding_top": {
+            "type": "integer",
+            "default": 0,
+            "min": 0,
+            "max": 16,
+            "description": "Blank rows above the message's text blocks."
+          },
+          "padding_bottom": {
+            "type": "integer",
+            "default": 0,
+            "min": 0,
+            "max": 16,
+            "description": "Blank rows below the message's text blocks."
+          },
+          "band": {
+            "type": "boolean",
+            "default": false,
+            "description": "Raise the ui.transcript.assistant.band background across the message's rows."
+          }
+        }
+      },
+      "thinking": {
+        "type": "table",
+        "fields": {
+          "label": {
+            "type": "string",
+            "default": "thinking",
+            "description": "The open thinking card's title."
+          },
+          "folded": {
+            "type": "string",
+            "default": "thinking (%d lines)",
+            "description": "The folded summary, %d the line count."
+          },
+          "open_glyph": {
+            "type": "string",
+            "default": "▾",
+            "description": "The glyph that marks an open thinking card."
+          },
+          "closed_glyph": {
+            "type": "string",
+            "default": "▸",
+            "description": "The glyph that marks a folded thinking card."
+          },
+          "prefix": {
+            "type": "string",
+            "default": "  ",
+            "description": "The head of the thinking card's rows."
+          }
+        }
+      }
+    },
+    "description": "The chrome of the roles: prefixes, bands, padding and the thinking card's glyphs."
+  },
+  "gutter": {
+    "type": "table",
+    "fields": {
+      "cursor": {
+        "type": "string",
+        "default": "▌",
+        "description": "The navigation cursor's glyph, one column wide."
+      },
+      "blank": {
+        "type": "string",
+        "default": " ",
+        "description": "The gutter every other row carries, so the content column never shifts."
+      }
+    },
+    "description": "The one-column navigation gutter."
+  },
+  "spacing": {
+    "type": "table",
+    "fields": {
+      "between_messages": {
+        "type": "integer",
+        "default": 1,
+        "min": 0,
+        "max": 8,
+        "description": "Blank rows between two messages."
+      }
+    },
+    "description": "The transcript's vertical spacing."
+  },
+  "scrollbar": {
+    "type": "table",
+    "fields": {
+      "enabled": {
+        "type": "boolean",
+        "default": false,
+        "description": "Draw a scrollbar beside the transcript's rows."
+      },
+      "side": {
+        "type": "enum",
+        "values": ["left", "right"],
+        "default": "right",
+        "description": "The column the bar paints in."
+      },
+      "auto_hide_ms": {
+        "type": "integer",
+        "default": 1500,
+        "min": 0,
+        "max": 60000,
+        "description": "How long after the last scroll the bar stays up. 0 keeps it up while the transcript overflows."
+      }
+    },
+    "description": "The transcript's scrollbar, painted by the runtime."
+  }
+}

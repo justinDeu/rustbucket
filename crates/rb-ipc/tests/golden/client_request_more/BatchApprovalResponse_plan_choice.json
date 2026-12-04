@@ -1,0 +1,21 @@
+{
+  "BatchApprovalResponse": {
+    "session_id": "sess-1",
+    "decisions": {
+      "appr-1": {
+        "approved": true,
+        "scope": "once",
+        "choice": "plan_fresh",
+        "input": {
+          "plan": "1. Add the flag.\n2. Test it."
+        }
+      },
+      "appr-2": {
+        "approved": true,
+        "scope": "once",
+        "reason": "split step 2 in two",
+        "choice": "plan_keep"
+      }
+    }
+  }
+}

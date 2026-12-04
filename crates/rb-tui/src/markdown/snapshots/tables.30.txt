@@ -1,0 +1,62 @@
+╭──────┬───────┬─────╮
+│ name │ calls │ p99 │
+├──────┼───────┼─────┤
+│ get  │  1200 │ 3ms │
+│ put  │   310 │ 9ms │
+╰──────┴───────┴─────╯
+
+╭───────────┬────────┬───────╮
+│ Left      │ Center │ Right │
+├───────────┼────────┼───────┤
+│ a         │   b    │     c │
+├───────────┼────────┼───────┤
+│ longer    │  mid   │     1 │
+│ cell      │        │       │
+╰───────────┴────────┴───────╯
+
+Feature: Streaming
+Description: Render Markdown
+while text arrives, keeping
+finished blocks stable and
+re-parsing only the tail
+Status: done
+────────────────────────
+Feature: Tables
+Description: Aligned,
+width-aware tables whose cells
+wrap inside their column
+Status: done
+────────────────────────
+Feature: code
+Description: Bold and italic
+inside cells, plus links
+(https://example.com/a/very/lo
+ng/path)
+Status: wip
+
+╭────────┬───────────────────╮
+│ 名前   │ 説明              │
+├────────┼───────────────────┤
+│ 日本語 │ 全角文字を含むセ  │
+│        │ ルは幅を正しく数  │
+│        │ える              │
+├────────┼───────────────────┤
+│ emoji  │ 👍 and 👨‍👩‍👧         │
+╰────────┴───────────────────╯
+
+a: 1
+b: 2
+c: 3
+d: 4
+e: 5
+f: 6
+g: 7
+h: 8
+
+A pipe in a paragraph | is not
+a table.
+
+╭──────┬────────╮
+│ only │ header │
+├──────┼────────┤
+╰──────┴────────╯

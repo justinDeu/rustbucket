@@ -1,0 +1,24 @@
+{
+  "name": "dictation",
+  "version": "1.0.0",
+  "description": "Push-to-talk dictation: key binding and statusline segment",
+  "api": ">=1, <2",
+  "depends": {
+    "ui": ">=1"
+  },
+  "keys": [
+    {
+      "mode": "insert",
+      "key": "<C-S-d>",
+      "action": "dictation.toggle",
+      "desc": "Toggle dictation (tap to start, tap to send)"
+    }
+  ],
+  "config": {
+    "enabled": { "type": "boolean", "description": "Whether dictation is on" },
+    "mode": { "type": "enum", "values": ["hold", "toggle"], "description": "Hold a key to record, or tap to start and stop" },
+    "hold_key": { "type": "string", "description": "The key held in hold mode" },
+    "tap_threshold_ms": { "type": "integer", "min": 1, "description": "The silence gap that counts as a release" },
+    "hold_requires_empty_input": { "type": "boolean", "description": "Hold the key only when the input is empty" }
+  }
+}

@@ -1,0 +1,16 @@
+日本語の文章は空白で区切られないので、行の幅に合わせて文字の{body}
+間で折り返される必要があります。{body}
+
+Mixed: see 日本語です and 한국어 and English words together{body}
+in one long paragraph for wrapping.{body}
+
+Emoji 👍 and 🎉 and a ZWJ family 👨‍👩‍👧 stay whole at the end of{body}
+a row ----------------------- 👨‍👩‍👧.{body}
+
+Combining: é and café and naïve and Ünïcödé handled as one{body}
+cell each.{body}
+
+• {markdown.list.bullet}日本語のリスト項目がここにあり、折り返しもインデントを保つ{body}
+  {nil}必要がある{body}
+• {markdown.list.bullet}🙂 emoji bullet content that is long enough to wrap onto{body}
+  {nil}the next row for sure{body}

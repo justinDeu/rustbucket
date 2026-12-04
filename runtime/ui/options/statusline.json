@@ -1,0 +1,110 @@
+{
+  "id": {
+    "type": "string",
+    "default": "default",
+    "description": "The composition the line draws: an id rb.ui.statusline.register installed."
+  },
+  "left": {
+    "type": "list",
+    "items": "string",
+    "default": ["mode", "nav_position", "search", "model", "cwd"],
+    "description": "The left group's segments, left to right. When the line is narrow this group loses its last segments last."
+  },
+  "center": {
+    "type": "list",
+    "items": "string",
+    "default": [
+      "status", "connection", "config_stale", "auto_review", "dictation",
+      "jobs", "mcp", "team_status", "pipeline_status", "scroll"
+    ],
+    "description": "The center group's segments. The group follows the left one and gives way before the right group's tail does."
+  },
+  "right": {
+    "type": "list",
+    "items": "string",
+    "default": ["shortcuts", "permission_mode"],
+    "description": "The right group's segments, flush right. Its first segments drop first when the line is narrow."
+  },
+  "separator": {
+    "type": "string",
+    "default": " │ ",
+    "description": "The text between two segments of one group. Empty for none; a powerline separator replaces it where one is set."
+  },
+  "separators": {
+    "type": "table",
+    "fields": {
+      "left": {
+        "type": "string",
+        "description": "A powerline glyph between the segments of the left and center groups, painted fg = the previous segment's background, bg = the next one's. An empty value counts as unset."
+      },
+      "right": {
+        "type": "string",
+        "description": "The same glyph for the right group's segments. An empty value counts as unset."
+      }
+    },
+    "default": {},
+    "description": "Powerline separators between segments, replacing the text one on their side. A side with no glyph keeps the text separator."
+  },
+  "padding": {
+    "type": "integer",
+    "default": 1,
+    "min": 0,
+    "max": 8,
+    "description": "Blank cells at each end of the line. 0 makes powerline blocks flush with the edges."
+  },
+  "segments": {
+    "type": "map",
+    "values": {
+      "type": "table",
+      "fields": {
+        "style": {
+          "type": "string",
+          "description": "Overrides the style the segment's render returned."
+        },
+        "prefix": {
+          "type": "string",
+          "description": "Text in the segment's style, before it."
+        },
+        "suffix": {
+          "type": "string",
+          "description": "Text in the segment's style, after it."
+        },
+        "hide": {
+          "type": "boolean",
+          "description": "Drop the segment from every composition."
+        },
+        "min_width": {
+          "type": "integer",
+          "min": 0,
+          "max": 200,
+          "description": "Fewest cells the segment takes, so its neighbours stay still while its text changes."
+        }
+      }
+    },
+    "default": {},
+    "description": "Per-segment overrides, keyed by segment id. Under them every segment also draws on the ui.statusline.seg.<id> base group."
+  },
+  "mode": {
+    "type": "table",
+    "fields": {
+      "text": {
+        "type": "map",
+        "values": "string",
+        "default": {
+          "normal": " NORMAL ",
+          "search": " SEARCH ",
+          "codeblock": " CODE ",
+          "approval": " APPROVE "
+        },
+        "description": "The mode chip's text by mode. A mode with no entry falls back to ' ' .. mode:upper() .. ' '."
+      },
+      "show_insert": {
+        "type": "boolean",
+        "default": false,
+        "description": "Show the chip while typing. It stays hidden by default: typing needs no badge."
+      }
+    },
+    "default": {},
+    "description": "The mode chip."
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "name": "ui",
+  "version": "1.0.0",
+  "description": "The default terminal UI: panels, layouts, keymaps, commands, statusline, renderers and tool labels",
+  "api": ">=1, <2",
+  "depends": {
+    "kit": ">=1",
+    "msg": ">=1"
+  },
+  "optional_depends": {
+    "themes": ">=1"
+  },
+  "grants": {
+    "ui_control": true
+  }
+}

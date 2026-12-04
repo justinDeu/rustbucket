@@ -1,0 +1,64 @@
+{
+  "id": "fixture-crash-mid-tool",
+  "created_at": 1759400000,
+  "updated_at": 1759400090,
+  "provider_name": "anthropic",
+  "model_name": "claude-sonnet-4-5",
+  "working_dir": "/tmp/rb-fixture-project",
+  "last_context_tokens": 0,
+  "messages": [
+    {
+      "id": "m1",
+      "role": "User",
+      "content": [{ "type": "text", "text": "check the notes and run the tests" }],
+      "created_at": 1759400000
+    },
+    {
+      "id": "m2",
+      "role": "Assistant",
+      "content": [
+        { "type": "text", "text": "On it." },
+        {
+          "type": "tool_use",
+          "id": "call_notes",
+          "name": "read_file",
+          "input": { "path": "notes.txt" }
+        },
+        {
+          "type": "tool_use",
+          "id": "call_tests",
+          "name": "shell",
+          "input": { "command": "cargo test" }
+        }
+      ],
+      "created_at": 1759400010
+    },
+    {
+      "id": "m3",
+      "role": "Tool",
+      "content": [
+        {
+          "type": "tool_result",
+          "tool_use_id": "call_notes",
+          "output": "remember to run the tests",
+          "is_error": false,
+          "tool_name": "read_file",
+          "input": { "path": "notes.txt" }
+        }
+      ],
+      "created_at": 1759400011
+    },
+    {
+      "id": "m4",
+      "role": "User",
+      "content": [{ "type": "text", "text": "hello?" }],
+      "created_at": 1759400060
+    },
+    {
+      "id": "m5",
+      "role": "User",
+      "content": [{ "type": "text", "text": "are you still there?" }],
+      "created_at": 1759400090
+    }
+  ]
+}

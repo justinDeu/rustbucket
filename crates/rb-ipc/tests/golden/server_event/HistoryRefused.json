@@ -1,0 +1,8 @@
+{
+  "HistoryRefused": {
+    "session_id": "sess-1",
+    "op": "rewind",
+    "reason": "turn_running",
+    "message": "a turn is running in this session. Cancel it first."
+  }
+}

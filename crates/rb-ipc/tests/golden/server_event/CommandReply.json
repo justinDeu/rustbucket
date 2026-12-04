@@ -1,0 +1,7 @@
+{
+  "CommandReply": {
+    "session_id": "sess-1",
+    "command": "guard:audit",
+    "text": "3 findings"
+  }
+}

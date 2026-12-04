@@ -1,0 +1,8 @@
+{
+  "RunCommand": {
+    "session_id": "sess-1",
+    "name": "guard:audit",
+    "args": "the diff",
+    "origin": "tui"
+  }
+}

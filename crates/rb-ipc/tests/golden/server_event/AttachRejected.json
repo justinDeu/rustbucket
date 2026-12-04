@@ -1,0 +1,6 @@
+{
+  "AttachRejected": {
+    "session_id": "sess-1",
+    "reason": "the session is not open"
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "name": "todo",
+  "version": "1.0.0",
+  "description": "The todo_write tool, a checklist panel for layouts, a statusline segment and an optional nudge",
+  "api": ">=1, <2",
+  "depends": {
+    "util": ">=1"
+  },
+  "optional_depends": {
+    "teams-ui": ">=1",
+    "ui": ">=1"
+  },
+  "grants": {
+    "permission_allow": true
+  }
+}

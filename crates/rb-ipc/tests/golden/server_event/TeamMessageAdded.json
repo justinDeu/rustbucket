@@ -1,0 +1,16 @@
+{
+  "TeamMessageAdded": {
+    "message": {
+      "id": "tm-1",
+      "team_id": "team-1",
+      "from": "lead",
+      "to": {
+        "kind": "role",
+        "name": "reviewer"
+      },
+      "kind": "blocker",
+      "body": "the test hangs",
+      "created_at": 1759500500
+    }
+  }
+}

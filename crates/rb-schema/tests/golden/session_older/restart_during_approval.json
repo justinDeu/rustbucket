@@ -1,0 +1,37 @@
+{
+  "id": "fixture-restart-during-approval",
+  "created_at": 1759400000,
+  "updated_at": 1759400010,
+  "provider_name": "anthropic",
+  "model_name": "claude-sonnet-4-5",
+  "working_dir": "/tmp/rb-fixture-project",
+  "last_context_tokens": 0,
+  "messages": [
+    {
+      "id": "m1",
+      "role": "User",
+      "content": [{ "type": "text", "text": "show me the notes, then run the build" }],
+      "created_at": 1759400000
+    },
+    {
+      "id": "m2",
+      "role": "Assistant",
+      "content": [
+        { "type": "text", "text": "Reading the notes, then building." },
+        {
+          "type": "tool_use",
+          "id": "call_read",
+          "name": "read_file",
+          "input": { "path": "notes.txt" }
+        },
+        {
+          "type": "tool_use",
+          "id": "call_build",
+          "name": "shell",
+          "input": { "command": "cargo build" }
+        }
+      ],
+      "created_at": 1759400010
+    }
+  ]
+}

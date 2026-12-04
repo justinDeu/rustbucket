@@ -1,0 +1,6 @@
+{
+  "CancelAgent": {
+    "session_id": "sess-1",
+    "child_session_id": "child-1"
+  }
+}

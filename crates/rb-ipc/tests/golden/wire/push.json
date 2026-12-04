@@ -1,0 +1,19 @@
+{
+  "kind": "push",
+  "event": {
+    "JobUpdated": {
+      "session_id": "sess-1",
+      "job": {
+        "id": "job_1",
+        "command": "cargo watch",
+        "status": "killed",
+        "exit_code": null,
+        "signal": 15,
+        "started_at": 1759500100,
+        "finished_at": 1759500200,
+        "log_path": "/tmp/rb/jobs/job_1.log",
+        "log_bytes": 2048
+      }
+    }
+  }
+}

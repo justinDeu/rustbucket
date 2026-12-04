@@ -1,0 +1,10 @@
+{
+  "RegisterProvider": {
+    "session_id": "sess-1",
+    "provider": "zai-coding",
+    "auth": {
+      "method": "stored",
+      "key": "sk-golden-not-a-key"
+    }
+  }
+}

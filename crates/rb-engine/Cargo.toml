@@ -1,0 +1,50 @@
+[package]
+name = "rb-engine"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+anyhow.workspace = true
+async-trait.workspace = true
+base64.workspace = true
+rb-agent.workspace = true
+rb-ipc.workspace = true
+rb-lua.workspace = true
+rb-mcp = { workspace = true, features = ["server"] }
+rb-providers.workspace = true
+rb-schema.workspace = true
+rb-script.workspace = true
+rb-store.workspace = true
+rb-tools.workspace = true
+futures-util.workspace = true
+globset.workspace = true
+ignore.workspace = true
+libc.workspace = true
+mlua.workspace = true
+reqwest.workspace = true
+semver.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+similar.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+unicode-segmentation.workspace = true
+unicode-width.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+rb-testing.workspace = true
+image.workspace = true
+tempfile.workspace = true
+tracing-subscriber.workspace = true

@@ -1,0 +1,9 @@
+{
+  "type": "agent_notice",
+  "id": "spawn_1",
+  "agent": "explore",
+  "child_session_id": "child_1",
+  "status": "completed",
+  "output": "Found the parser in src/parse.rs:42.",
+  "elapsed_seconds": 12
+}

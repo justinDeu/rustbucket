@@ -1,0 +1,12 @@
+# Calls that make tests flaky, slow or order-dependent. Each site that still
+# uses one carries #[expect(clippy::disallowed_methods, reason = "...")].
+# A reason that starts with "ratchet:" marks test debt that a later MR removes,
+# `grep -rn 'ratchet:' crates | wc -l` counts what is left. Any other reason says why
+# the call is right for good. Test rules live in AGENTS.md, "Test Conventions".
+disallowed-methods = [
+  { path = "std::thread::sleep", reason = "wait on a signal; in async code use tokio::time" },
+  { path = "std::env::set_var", reason = "pass the environment in instead of changing the process's" },
+  { path = "std::env::remove_var", reason = "pass the environment in instead of changing the process's" },
+  { path = "std::env::set_current_dir", reason = "resolve paths against an explicit base" },
+  { path = "tracing::subscriber::set_global_default", reason = "use a scoped subscriber in tests" },
+]

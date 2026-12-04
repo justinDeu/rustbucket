@@ -1,0 +1,12 @@
+{
+  "InputRemoved": {
+    "session_id": "sess-1",
+    "item": {
+      "client_msg_id": "tui-7f3b",
+      "seq": 4,
+      "delivery": "queue",
+      "text": "then run the tests",
+      "from": "tui"
+    }
+  }
+}

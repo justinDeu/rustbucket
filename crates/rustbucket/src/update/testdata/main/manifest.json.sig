@@ -1,0 +1,4 @@
+untrusted comment: signature from the rustbucket update test key
+RURSQlRTVEVTVIWdFFpWA5UavjSqvCFW5bPphxPWobHylJKvvdOuOHM9sepWNj/7X9Y5NUDPBF87oVE7dUel5x3BjFdfnAw4OQk=
+trusted comment: channel=main sequence=2
+VMUN5+Ukt9Lj7apFcjtYF32K2eH7nvokaOxHYsoL/4WzgQbtuY2OZ09xbgt8QG3ZAItpVx9li+UnRnt6FMtrBw==

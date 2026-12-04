@@ -1,0 +1,10 @@
+{
+  "PluginReply": {
+    "id": 7,
+    "plugin": "todo",
+    "method": "toggle",
+    "result": {
+      "done": true
+    }
+  }
+}

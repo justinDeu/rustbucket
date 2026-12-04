@@ -1,0 +1,9 @@
+{
+  "kind": "event",
+  "seq": 4294967300,
+  "sid": 3,
+  "ts": 1791201601000,
+  "turn_id": null,
+  "type": "state",
+  "state": "idle"
+}

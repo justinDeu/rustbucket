@@ -1,0 +1,25 @@
+{
+  "Subscribed": {
+    "session_id": "sess-1",
+    "is_input_owner": true,
+    "provider": "anthropic",
+    "model": "claude-sonnet-4-5",
+    "reasoning_effort": "low",
+    "replayed": false,
+    "transcript": [
+      {
+        "id": "a1",
+        "role": "User",
+        "content": [
+          {
+            "type": "text",
+            "text": "Please add a retry to the fetch helper."
+          }
+        ],
+        "created_at": 1759500000
+      }
+    ],
+    "earlier": 9,
+    "last_seq": 4294967303
+  }
+}

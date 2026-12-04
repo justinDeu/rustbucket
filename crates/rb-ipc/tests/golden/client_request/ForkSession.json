@@ -1,0 +1,7 @@
+{
+  "ForkSession": {
+    "session_id": "sess-1",
+    "message_id": "m5",
+    "expected_revision": 12
+  }
+}

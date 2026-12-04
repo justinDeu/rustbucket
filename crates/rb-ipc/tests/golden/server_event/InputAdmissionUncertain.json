@@ -1,0 +1,7 @@
+{
+  "InputAdmissionUncertain": {
+    "session_id": "sess-1",
+    "client_msg_id": "tui-7f3a",
+    "message": "the input was replaced on disk but directory sync failed"
+  }
+}

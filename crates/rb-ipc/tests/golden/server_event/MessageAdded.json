@@ -1,0 +1,15 @@
+{
+  "MessageAdded": {
+    "message": {
+      "id": "a1",
+      "role": "User",
+      "content": [
+        {
+          "type": "text",
+          "text": "Please add a retry to the fetch helper."
+        }
+      ],
+      "created_at": 1759500000
+    }
+  }
+}

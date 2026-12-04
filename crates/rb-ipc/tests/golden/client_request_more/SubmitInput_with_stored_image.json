@@ -1,0 +1,20 @@
+{
+  "SubmitInput": {
+    "session_id": "sess-1",
+    "content": "what is wrong in [Image #1]?",
+    "mentions": [],
+    "delivery": "steer",
+    "images": [
+      {
+        "source": "stored",
+        "hash": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+        "media_type": "image/png",
+        "bytes": 2048,
+        "width": 640,
+        "height": 480,
+        "name": "Image #1"
+      }
+    ],
+    "client_msg_id": "tui-1"
+  }
+}

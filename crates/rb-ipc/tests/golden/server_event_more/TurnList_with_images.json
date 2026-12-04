@@ -1,0 +1,27 @@
+{
+  "TurnList": {
+    "session_id": "sess-1",
+    "revision": 12,
+    "turns": [
+      {
+        "message_id": "m1",
+        "index": 1,
+        "created_at": 1759500000,
+        "preview": "[Image #1] why is this button misaligned?",
+        "prompt": "[Image #1] why is this button misaligned?",
+        "images": [
+          {
+            "hash": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+            "media_type": "image/png",
+            "bytes": 2048,
+            "width": 640,
+            "height": 480,
+            "name": "Image #1"
+          }
+        ],
+        "removed_messages": 12,
+        "files_changed": 3
+      }
+    ]
+  }
+}

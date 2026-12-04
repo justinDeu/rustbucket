@@ -1,0 +1,568 @@
+//! Attaching a connection to a session, detaching it, and who owns the
+//! session's input.
+
+use crate::*;
+
+/// Observation is recoverable: overflow ends this watch and the client may
+/// resubscribe without cutting the connection that owns the parent.
+const CHILD_OBSERVATION_RELAY_LIMIT: usize = 4096;
+
+#[cfg(test)]
+pub(crate) const CHILD_OBSERVATION_RELAY_TEST_ID: &str = "__bounded-relay-test__";
+#[cfg(test)]
+static CHILD_OBSERVATION_RELAY_TEST_GATE: std::sync::OnceLock<(
+    tokio::sync::Notify,
+    tokio::sync::Notify,
+)> = std::sync::OnceLock::new();
+
+#[cfg(test)]
+pub(crate) fn child_observation_relay_test_gate()
+-> &'static (tokio::sync::Notify, tokio::sync::Notify) {
+    CHILD_OBSERVATION_RELAY_TEST_GATE.get_or_init(Default::default)
+}
+
+pub(crate) struct ChildWatch {
+    parent: String,
+    bus: Arc<rb_engine::bus::SessionBus>,
+    id: u64,
+    cancel: CancellationToken,
+}
+
+impl Drop for ChildWatch {
+    fn drop(&mut self) {
+        self.cancel.cancel();
+        self.bus.unobserve(self.id);
+    }
+}
+
+pub(crate) async fn handle_watch_child(
+    app: &SharedApp,
+    reply: ReplyTo,
+    attachments: &Arc<Mutex<Attachments>>,
+    observer_id: String,
+    parent_session_id: String,
+    child_session_id: String,
+) {
+    let rejection = |reason: String| ServerEvent::ChildObservationRejected {
+        observer_id: observer_id.clone(),
+        parent_session_id: parent_session_id.clone(),
+        child_session_id: child_session_id.clone(),
+        reason,
+    };
+    let mut state = attachments.lock().await;
+    if state.closed || state.observations.contains_key(&observer_id) {
+        return reply.event(rejection(
+            "closed connection or duplicate observer id".into(),
+        ));
+    }
+    let Some(owner) = state.by_session.get(&parent_session_id).copied() else {
+        return reply.event(rejection("attach to parent first".into()));
+    };
+    let (tx, mut rx) = rb_engine::bus::Writer::channel(CHILD_OBSERVATION_RELAY_LIMIT);
+    let (bus, id) = match app
+        .watch_child(&parent_session_id, owner, &child_session_id, tx)
+        .await
+    {
+        Ok(watch) => watch,
+        Err(error) => return reply.event(rejection(error.to_string())),
+    };
+    let observed_bus = bus.clone();
+    let cancel = CancellationToken::new();
+    state.observations.insert(
+        observer_id.clone(),
+        ChildWatch {
+            parent: parent_session_id.clone(),
+            bus,
+            id,
+            cancel: cancel.clone(),
+        },
+    );
+    drop(state);
+    let conn = reply.conn().clone();
+    // The empty reply acknowledges admission; the first scoped push is always
+    // the snapshot queued atomically by the bus ahead of all live events.
+    reply.send(Vec::new());
+    let app = app.clone();
+    let attachments = attachments.clone();
+    tokio::spawn(async move {
+        #[cfg(test)]
+        if observer_id == CHILD_OBSERVATION_RELAY_TEST_ID {
+            let (entered, release) = child_observation_relay_test_gate();
+            entered.notify_one();
+            release.notified().await;
+        }
+        let mut tick = tokio::time::interval(std::time::Duration::from_millis(25));
+        loop {
+            let message = tokio::select! {
+                biased;
+                _ = cancel.cancelled() => break,
+                message = rx.recv() => Some(message),
+                _ = tick.tick() => None,
+            };
+            // Recheck before every delivery, and even when the child is quiet.
+            let attached = {
+                let state = attachments.lock().await;
+                !state.closed && state.by_session.get(&parent_session_id) == Some(&owner)
+            };
+            let authorized = attached && app.is_input_owner(&parent_session_id, owner).await;
+            // Lineage authority is held by the bus registration: disposal
+            // closes its sender. Drain already-issued final events before EOF.
+            let lineage = app
+                .live_mode_ancestors(&child_session_id)
+                .await
+                .iter()
+                .any(|id| id == &parent_session_id);
+            // A disposed child's closed bus may still have its final messages
+            // queued. A live bus whose lineage was revoked may not send more.
+            let revoked = !lineage && !rx.is_closed();
+            if !authorized || revoked || matches!(message, Some(None)) {
+                break;
+            }
+            if let Some(Some(message)) = message {
+                let snapshot = matches!(message.as_ref(), ServerMessage::Reply { .. });
+                let event = ServerEvent::ChildObservation {
+                    observer_id: observer_id.clone(),
+                    parent_session_id: parent_session_id.clone(),
+                    child_session_id: child_session_id.clone(),
+                    snapshot,
+                    events: message.to_server_events(),
+                    ended: false,
+                };
+                let state = attachments.lock().await;
+                if state.closed
+                    || cancel.is_cancelled()
+                    || state.by_session.get(&parent_session_id) != Some(&owner)
+                    || !app
+                        .with_child_observation_authority(
+                            &parent_session_id,
+                            owner,
+                            &child_session_id,
+                            &observed_bus,
+                            || push(&conn, event),
+                        )
+                        .await
+                {
+                    break;
+                }
+            }
+        }
+        let mut state = attachments.lock().await;
+        if !cancel.is_cancelled() {
+            state.observations.remove(&observer_id);
+            push(
+                &conn,
+                ServerEvent::ChildObservation {
+                    observer_id,
+                    parent_session_id,
+                    child_session_id,
+                    snapshot: false,
+                    events: vec![],
+                    ended: true,
+                },
+            );
+        }
+    });
+}
+
+/// Attach this connection to a live session. Runs on its own task: the
+/// transcript snapshot waits for the session lock, which a turn in flight
+/// holds until it ends or pauses for approval. With `subscribe` (the
+/// `Subscribe` request) the connection picks the stream up after the `seq`
+/// it names, and a session that still keeps those events does not wait.
+pub(crate) async fn handle_attach(
+    app: &SharedApp,
+    reply: ReplyTo,
+    attachments: &Arc<Mutex<Attachments>>,
+    session_id: String,
+    subscribe: Option<Option<u64>>,
+) {
+    let rejection = |reason: String| ServerEvent::AttachRejected {
+        session_id: session_id.clone(),
+        reason,
+    };
+    if attachments
+        .lock()
+        .await
+        .by_session
+        .contains_key(&session_id)
+    {
+        reply.event(rejection("already attached on this connection".to_string()));
+        return;
+    }
+
+    let conn = reply.conn().clone();
+    let client = attachments.lock().await.attach_client();
+    let attached = match subscribe {
+        Some(from_seq) => {
+            app.subscribe_as(&session_id, conn.clone(), from_seq, client)
+                .await
+        }
+        None => app
+            .attach_writer_as(&session_id, conn.clone(), client)
+            .await
+            .map(|(handle, transcript)| rb_engine::Subscription {
+                handle,
+                replayed: false,
+                transcript,
+                last_seq: 0,
+            }),
+    };
+    let subscription = match attached {
+        Ok(subscription) => subscription,
+        Err(e) => {
+            reply.event(rejection(e.to_string()));
+            return;
+        }
+    };
+    let handle = subscription.handle;
+    // Requests are no longer handled one at a time, so the check above can
+    // lose a race against a second attach, and the connection may have
+    // closed while this one waited. Settle both under the lock that records
+    // the attachment.
+    let refusal = {
+        let mut attachments = attachments.lock().await;
+        if attachments.closed {
+            Some("connection closed")
+        } else if attachments.by_session.contains_key(&session_id) {
+            Some("already attached on this connection")
+        } else {
+            attachments
+                .by_session
+                .insert(session_id.clone(), handle.client_id);
+            None
+        }
+    };
+    if let Some(reason) = refusal {
+        app.detach_writer(&session_id, handle.client_id).await;
+        reply.event(rejection(reason.to_string()));
+        return;
+    }
+    let (provider, model) = app.session_selection(&session_id).await;
+    let reasoning_effort = app.session_reasoning_effort(&session_id).await;
+    let plugins = app.session_plugin_infos(&session_id).await;
+    let project = app.session_project_config(&session_id).await;
+    let jobs = app.job_snapshot(&session_id);
+    let status = app.status_snapshot(&session_id).await;
+    let (permission_mode, mode_stamp) = app
+        .permission_mode_snapshot(&session_id)
+        .await
+        .map(|(mode, stamp)| (Some(mode), Some(stamp)))
+        .unwrap_or_default();
+    let replayed = subscription.replayed;
+    let accepted = match subscribe {
+        Some(_) => ServerEvent::Subscribed {
+            permission_mode,
+            mode_stamp,
+            session_id: session_id.clone(),
+            is_input_owner: handle.is_input_owner,
+            provider: Some(provider),
+            model: Some(model),
+            reasoning_effort,
+            replayed: subscription.replayed,
+            transcript: subscription.transcript.messages,
+            earlier: subscription.transcript.earlier,
+            last_seq: subscription.last_seq,
+            plugins,
+            project,
+        },
+        None => ServerEvent::AttachAccepted {
+            permission_mode,
+            mode_stamp,
+            session_id: session_id.clone(),
+            transcript: subscription.transcript.messages,
+            earlier: subscription.transcript.earlier,
+            is_input_owner: handle.is_input_owner,
+            provider: Some(provider),
+            model: Some(model),
+            reasoning_effort,
+            plugins,
+            project,
+        },
+    };
+    let mut events = vec![accepted];
+    // The client starts from the status the session has now, whatever
+    // events of the stream it also gets.
+    if let Some(status) = status {
+        events.push(ServerEvent::StatusChanged { status });
+    }
+    // A client that did not see the stream that asked for them is shown the
+    // approvals MCP clients wait on, or no one could answer a call that
+    // waits for an attached client.
+    if !replayed && let Some(approvals) = app.served_approvals_event(&session_id).await {
+        events.push(approvals);
+    }
+    // The questions waiting for the session's clients are no part of the
+    // stream either: a client that restarted is shown them again.
+    events.extend(app.question_events(&session_id));
+    // And from the messages waiting for a turn, which no stream replays.
+    events.push(ServerEvent::InputQueue {
+        session_id: session_id.clone(),
+        items: app.queued_inputs(&session_id),
+    });
+    // A client that attaches to a session with background jobs starts from
+    // the jobs it has now, not from none.
+    if !jobs.is_empty() {
+        events.push(ServerEvent::JobList {
+            session_id: session_id.clone(),
+            jobs,
+        });
+    }
+    events.push(ServerEvent::RunList {
+        runs: app.list_runs(&session_id).await,
+    });
+    // How the last daemon swap ended for this session, so a client that
+    // reconnected after it, a fresh UI included, can finish drawing it.
+    if let Some(event) = app.swap_outcome(&session_id) {
+        events.push(ServerEvent::DaemonSwap { event });
+    }
+    if let Some(event) = app.update_notice() {
+        events.push(ServerEvent::Update { event });
+    }
+    reply.send(events);
+    // What the session's plugins sent their UI halves before this client
+    // came, so a TUI that starts later shows it at once. After the reply:
+    // the client takes the attach as the start of a session's state.
+    app.send_plugin_payloads(&session_id, &handle, |event| push(&conn, event));
+}
+
+pub(crate) async fn handle_detach(
+    app: &SharedApp,
+    reply: ReplyTo,
+    attachments: &Arc<Mutex<Attachments>>,
+    session_id: String,
+) {
+    let client_id = {
+        let mut state = attachments.lock().await;
+        state
+            .observations
+            .retain(|_, watch| watch.parent != session_id);
+        state.by_session.remove(&session_id)
+    };
+    if let Some(id) = client_id {
+        app.detach_writer(&session_id, id).await;
+        reply.event(ServerEvent::DetachAcknowledged { session_id });
+    } else {
+        reply.error(format!("not attached to session {session_id}"));
+    }
+}
+
+/// Validate that a client-initiated turn may start for `session_id`, running
+/// the guards shared by `start_client_turn` and `begin_batch_approval`:
+///
+/// 1. **Ownership** — the connection must be the input owner of the session.
+///    Read-only attaches are rejected so two TUIs can never race typing (or,
+///    for a batch approval, so a read-only connection can't drive another
+///    client's session).
+/// 2. **Live session** — the session must have a live event bus.
+///
+/// The single-turn guard is enforced separately by the atomic
+/// `TurnRunner::claim` in the callers, so it cannot race a monitor wake
+/// claiming the same slot (issue #94).
+///
+/// On success returns the session's event bus (streamed events go through it
+/// so every attached client sees them). On any failure it returns the
+/// `Error` the request is answered with.
+pub(crate) async fn validate_turn_context(
+    app: &SharedApp,
+    attachments: &Arc<Mutex<Attachments>>,
+    session_id: &str,
+) -> Result<Arc<rb_engine::bus::SessionBus>, ServerEvent> {
+    let my_client_id = attachments.lock().await.by_session.get(session_id).copied();
+    let is_owner = match my_client_id {
+        Some(cid) => app.is_input_owner(session_id, cid).await,
+        None => false,
+    };
+    if !is_owner {
+        return Err(ServerEvent::Error {
+            message: not_owner(session_id).message,
+            code: Some(rb_ipc::ErrorCode::NotOwner),
+        });
+    }
+
+    app.get_bus(session_id)
+        .await
+        .ok_or_else(|| ServerEvent::Error {
+            message: format!("no live session: {session_id}"),
+            code: None,
+        })
+}
+
+/// Start a client-initiated turn (typed message, skill invocation,
+/// compaction): ownership check, then the engine's turn lifecycle from the
+/// single-turn guard on. The request is answered once the turn has its
+/// slot, and the turn reports on the session's stream.
+pub(crate) async fn start_client_turn(
+    app: &SharedApp,
+    reply: ReplyTo,
+    attachments: &Arc<Mutex<Attachments>>,
+    session_id: String,
+    work: TurnWork,
+) {
+    let bus = match validate_turn_context(app, attachments, &session_id).await {
+        Ok(bus) => bus,
+        Err(refusal) => return reply.event(refusal),
+    };
+    // Claim the session's turn slot atomically before any turn setup, so a
+    // cancel arriving immediately can't miss the token and a monitor wake
+    // can't claim the same slot in a check/insert gap.
+    let runner = TurnRunner::new(app.clone());
+    let Some(cancel) = runner.claim(&session_id).await else {
+        return reply.event(turn_in_progress());
+    };
+    reply.send(Vec::new());
+    runner.run(session_id, bus, cancel, work).await;
+}
+
+/// Run a command of the session for its owner. The command holds the turn
+/// slot while it runs, so a message typed meanwhile waits and `CancelTurn`
+/// stops it. A command that asks for a turn runs it in the same slot. One
+/// that does not frees the slot, and what waited for it goes on.
+pub(crate) async fn run_command(
+    app: &SharedApp,
+    reply: ReplyTo,
+    attachments: &Arc<Mutex<Attachments>>,
+    session_id: String,
+    name: String,
+    args: String,
+    origin: rb_ipc::CommandOrigin,
+) {
+    let bus = match validate_turn_context(app, attachments, &session_id).await {
+        Ok(bus) => bus,
+        Err(refusal) => return reply.event(refusal),
+    };
+    let runner = TurnRunner::new(app.clone());
+    let Some(cancel) = runner.claim(&session_id).await else {
+        return reply.event(turn_in_progress());
+    };
+    // What the reply says, so the client that ran the command learns it is
+    // over: the slot is free again, or a turn runs in it.
+    let done = |turn: bool| ServerEvent::CommandDone {
+        session_id: session_id.clone(),
+        command: name.clone(),
+        turn,
+    };
+    match app
+        .run_command(&session_id, &name, &args, origin, &bus, &cancel)
+        .await
+    {
+        Ok(rb_engine::CommandEnd::Turn(work)) => {
+            reply.event(done(true));
+            runner.run(session_id, bus, cancel, work).await;
+        }
+        Ok(rb_engine::CommandEnd::Done) => {
+            bus.discard_turn();
+            runner.release(&session_id).await;
+            reply.event(done(false));
+        }
+        Err(e) => {
+            // A cancelled command leaves its `TurnCancelled` in the stream's
+            // turn, and the next turn's result would say it was cancelled.
+            bus.discard_turn();
+            runner.release(&session_id).await;
+            reply.error(format!("{e:#}"));
+        }
+    }
+}
+
+fn turn_in_progress() -> ServerEvent {
+    ServerEvent::Error {
+        message: rb_ipc::TURN_IN_PROGRESS.to_string(),
+        code: None,
+    }
+}
+
+/// What `begin_batch_approval` hands to the continuation: the session's bus,
+/// the claimed turn slot's token, and the held auto-allow calls taken from
+/// the stash.
+pub(crate) struct ApprovalTurn {
+    pub(crate) bus: Arc<rb_engine::bus::SessionBus>,
+    pub(crate) cancel: CancellationToken,
+    pub(crate) held: Vec<rb_engine::HeldCall>,
+}
+
+/// First half of a batch approval, cheap enough to run inline in the
+/// connection loop. Mirrors `start_client_turn`'s guards: a batch approval
+/// resumes the agent loop just like a user turn, so only the input-owning
+/// connection may submit one, the session must be live, and no other turn
+/// may be in flight (else the approval would overwrite the active cancel
+/// token and spawn a second agent loop over the same transcript, corrupting
+/// it).
+///
+/// On success the turn slot is claimed atomically, so a concurrent turn or
+/// monitor wake cannot start a second loop and a cancel that arrives next
+/// finds the token. On failure it returns the `Error` the request is
+/// answered with.
+pub(crate) async fn begin_batch_approval(
+    app: &SharedApp,
+    attachments: &Arc<Mutex<Attachments>>,
+    session_id: &str,
+) -> Result<ApprovalTurn, ServerEvent> {
+    let bus = validate_turn_context(app, attachments, session_id).await?;
+
+    // The continuation of a turn that paused may start while a swap drains:
+    // the drain waits for it.
+    let Some(cancel) = TurnRunner::new(app.clone())
+        .claim_continuation(session_id)
+        .await
+    else {
+        return Err(turn_in_progress());
+    };
+
+    // Extract held Allow tools that were stored when the batch was emitted.
+    let held = app
+        .held_tools()
+        .lock()
+        .await
+        .remove(session_id)
+        .unwrap_or_default();
+
+    Ok(ApprovalTurn { bus, cancel, held })
+}
+
+/// Mode control may target a live descendant of a session this connection
+/// owns. No caller-supplied or persisted lineage can confer this authority.
+pub(crate) async fn require_mode_owner(
+    app: &SharedApp,
+    attachments: &Arc<Mutex<Attachments>>,
+    session_id: &str,
+) -> anyhow::Result<()> {
+    let exact_owner = require_input_owner(app, attachments, session_id).await;
+    if exact_owner.is_ok() {
+        return Ok(());
+    }
+    for ancestor in app.live_mode_ancestors(session_id).await {
+        if require_input_owner(app, attachments, &ancestor)
+            .await
+            .is_ok()
+        {
+            return Ok(());
+        }
+    }
+    exact_owner
+}
+
+/// Settings of a session belong to the client that owns its input. A
+/// read-only attacher must not change a session another client works in.
+pub(crate) async fn require_input_owner(
+    app: &SharedApp,
+    attachments: &Arc<Mutex<Attachments>>,
+    session_id: &str,
+) -> anyhow::Result<()> {
+    let client_id = attachments.lock().await.by_session.get(session_id).copied();
+    let owner = match client_id {
+        Some(id) => app.is_input_owner(session_id, id).await,
+        None => false,
+    };
+    if owner {
+        Ok(())
+    } else {
+        Err(not_owner(session_id).into())
+    }
+}
+
+fn not_owner(session_id: &str) -> rb_engine::Refusal {
+    rb_engine::Refusal::new(
+        rb_ipc::ErrorCode::NotOwner,
+        format!("session {session_id} is owned by another client; this connection is read-only"),
+    )
+}

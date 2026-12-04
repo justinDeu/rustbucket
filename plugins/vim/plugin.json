@@ -1,0 +1,15 @@
+{
+  "name": "vim",
+  "version": "1.0.0",
+  "description": "Vim modes in the prompt input: normal and visual editing over the input box",
+  "api": ">=1, <2",
+  "depends": {
+    "ui": ">=1"
+  },
+  "default_enabled": false,
+  "config": {
+    "start_mode": { "type": "enum", "values": ["insert", "normal"], "default": "insert", "description": "The mode the input starts in" },
+    "clipboard": { "type": "enum", "values": ["none", "unnamedplus"], "default": "none", "description": "`unnamedplus` shares the unnamed register with the system clipboard" },
+    "segment": { "type": "boolean", "default": true, "description": "Show the -- NORMAL -- / -- VISUAL -- statusline chip" }
+  }
+}

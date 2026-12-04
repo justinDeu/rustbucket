@@ -1,0 +1,54 @@
+[package]
+name = "rb-mcp"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+doctest = false
+
+# The MCP server (`server`) is for hosts that serve tools. A host that only
+# uses servers leaves it off.
+[features]
+server = ["rmcp/server"]
+
+[dependencies]
+anyhow.workspace = true
+async-trait.workspace = true
+rb-schema.workspace = true
+rb-store.workspace = true
+rb-tools.workspace = true
+base64.workspace = true
+futures-util.workspace = true
+http.workspace = true
+libc.workspace = true
+reqwest = { version = "0.13", default-features = false }
+rmcp = { workspace = true }
+rustls = { workspace = true }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+rb-testing.workspace = true
+rmcp = { workspace = true, features = ["server", "elicitation"] }
+tempfile.workspace = true
+tracing-subscriber.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
+
+# A tiny stdio MCP server of the older revision, written by hand, for the
+# tests that need a real process: spawn, stderr, process-group kill.
+[[bin]]
+name = "rb-mcp-test-server"
+path = "test-server/main.rs"
+test = false
+doc = false

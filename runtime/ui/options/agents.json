@@ -1,0 +1,109 @@
+{
+  "columns": {
+    "type": "list",
+    "items": "string",
+    "default": [
+      "glyph",
+      "name",
+      "state",
+      "badges",
+      "model",
+      "tokens",
+      "time",
+      "action"
+    ],
+    "description": "The columns the view draws, in order. Known: glyph, name, state, badges, model, tokens, time, action. An unknown name is left out."
+  },
+  "glyphs": {
+    "type": "map",
+    "values": "string",
+    "default": {
+      "running": "●",
+      "succeeded": "✓",
+      "failed": "✗",
+      "cancelled": "⊘",
+      "waiting": "⏸",
+      "branch": "└ "
+    },
+    "description": "The glyph each run state draws, and the branch mark before an indented descendant's name."
+  },
+  "indent": {
+    "type": "string",
+    "default": "  ",
+    "description": "The indent per depth level, drawn before the branch mark of a descendant."
+  },
+  "badges": {
+    "type": "map",
+    "values": "string",
+    "default": {
+      "wt": "wt",
+      "fork": "fork",
+      "schema": "schema",
+      "unapplied": "unapplied"
+    },
+    "description": "The word each badge draws: an isolated (worktree) child, a fork, a schema run, and an isolated child whose changes are not applied yet. An empty word draws no badge of that kind."
+  },
+  "text": {
+    "type": "map",
+    "values": "string",
+    "default": {
+      "empty": "No agents. The session has no children yet; /agents types lists the definitions.",
+      "running": "running",
+      "done": "done",
+      "failed": "failed",
+      "cancelled": "cancelled",
+      "waiting": "waiting"
+    },
+    "description": "The words of the view: the empty roster line, and the state column's word per status."
+  },
+  "refresh_ms": {
+    "type": "integer",
+    "default": 1000,
+    "min": 100,
+    "max": 60000,
+    "description": "How often the running clocks redraw, in milliseconds."
+  },
+  "detail": {
+    "type": "table",
+    "fields": {
+      "show": {
+        "type": "boolean",
+        "default": true,
+        "description": "Whether the detail of the selected run draws under the table."
+      },
+      "result_tree": {
+        "type": "boolean",
+        "default": true,
+        "description": "Whether a schema child's recorded result draws as a tree. Off: the raw text, clipped."
+      },
+      "max_files": {
+        "type": "integer",
+        "default": 20,
+        "min": 1,
+        "max": 2000,
+        "description": "The most changed files the detail lists; the rest is one line saying how many."
+      }
+    },
+    "description": "The detail of the selected run."
+  },
+  "width": {
+    "type": "table",
+    "fields": {
+      "name": {
+        "type": "integer",
+        "default": 24,
+        "min": 4,
+        "max": 200,
+        "description": "The widest the name column draws, branch mark and indent included."
+      },
+      "model": {
+        "type": "integer",
+        "default": 16,
+        "min": 4,
+        "max": 200,
+        "description": "The widest the model column draws."
+      }
+    },
+    "description": "Column widths, in cells."
+  }
+}

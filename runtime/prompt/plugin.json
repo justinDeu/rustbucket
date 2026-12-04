@@ -1,0 +1,6 @@
+{
+  "name": "prompt",
+  "version": "1.0.0",
+  "description": "The system prompt's own text: the base prompt, the subagent contract, what notes are, the instruction files, the environment block, and the compaction prompt with /compact",
+  "api": ">=1, <2"
+}

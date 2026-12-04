@@ -1,0 +1,13 @@
+<details>{markdown.html}
+<summary>Click to expand</summary>{markdown.html}
+
+Hidden content inside details.{body}
+
+</details>{markdown.html}
+
+<div align="center">raw html block</div>{markdown.html}
+
+Text after html.{body}
+
+A reference link [stays literal][ref] because blocks parse{body}
+alone.{body}

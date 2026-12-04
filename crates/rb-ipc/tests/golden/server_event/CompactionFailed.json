@@ -1,0 +1,6 @@
+{
+  "CompactionFailed": {
+    "trigger": "overflow",
+    "error": "the summary request was cancelled"
+  }
+}

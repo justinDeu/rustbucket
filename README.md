@@ -1,0 +1,114 @@
+# rustbucket
+
+A coding agent for your terminal. A daemon runs the model, the tools and the
+sessions. A terminal UI sits on top. Lua scripts change almost everything
+else.
+
+You ask for a change, a fix or an explanation. The model reads files, edits
+code and runs commands. Edits and shell commands ask first, until you tell
+it otherwise.
+
+## Install
+
+You need a Unix system, [`just`](https://github.com/casey/just) and Rust.
+`rustup` picks the toolchain from `rust-toolchain.toml`.
+
+```sh
+git clone <repository-url> rustbucket
+cd rustbucket
+just install
+```
+
+`just install` builds a release binary and copies it to `~/.local/bin/rustbucket`.
+It also links `~/.local/bin/rbk` to `rustbucket`. They are one program. Set
+`RUSTBUCKET_INSTALL_DIR` to install somewhere else, and put that directory on
+your `PATH`. The docs call the command `rustbucket`.
+
+## First run
+
+```sh
+cd your-project
+rustbucket
+```
+
+The TUI starts a daemon when none runs. Configure a provider before sending
+your first request:
+
+- Type `/providers`, pick one and press `enter`. Paste a key when asked.
+- Or put this in `~/.config/rustbucket/init.lua` and set `ZAI_API_KEY`:
+
+```lua
+rb.providers.register("zai-coding")
+```
+
+Providers in the catalog: `anthropic`, `openai-chatgpt`, `zai`,
+`zai-coding`. You can declare any OpenAI-compatible endpoint too.
+
+Then type a request. `/help` lists the commands. `/exit` quits the TUI. The
+daemon keeps running.
+
+## How it runs
+
+- `rustbucket serve` is the daemon. It owns sessions, tools, providers, hooks
+  and permissions.
+- `rustbucket` is a TUI client. It only draws and sends keys.
+- They talk over a Unix socket in the data directory. The protocol is
+  newline-delimited JSON.
+- The first client starts the daemon. It keeps running after the last
+  client leaves, so a session can outlive its terminal.
+- Several clients can use one daemon. `rustbucket attach ID` opens a second
+  view of a live session.
+- `rustbucket run "prompt"` is a client with no UI, for scripts and CI.
+- `rustbucket serve status`, `rustbucket serve reload` and `rustbucket serve kill`
+  manage the daemon.
+- A marked `init.lua` configures daemon, session and UI hosts through shared
+  declarations and host-specific callbacks. Split it into explicitly required modules.
+- The defaults are Lua files that ship in the binary. You replace the ones
+  you dislike.
+
+## Tour
+
+- Tools: read, search, edit and write files, run shell commands, fetch
+  web pages, run background jobs and watch them.
+- Permissions: `plan`, `regular`, opt-in `auto` and `allow` modes, rules in Lua, standing
+  allows, workspace roots. In plan mode the model reads and writes a plan,
+  and you approve it before anything changes.
+- Sessions: every session is a file. Resume it, rewind to an earlier
+  prompt, fork it, export it as Markdown. Long sessions compact
+  automatically.
+- Providers: Anthropic, ChatGPT plans, z.ai and OpenAI-compatible
+  endpoints. Switch the model per session and set reasoning effort.
+- Subagents: the model starts child agents such as `explore`, `planner` and
+  `reviewer`, in the foreground or the background.
+- Hooks: Lua functions or shell commands run on tool calls, session events
+  and compaction. They can allow, deny or change what happens.
+- MCP: connect stdio and HTTP servers. Their tools go through the same
+  permissions.
+- Skills: a `SKILL.md` file becomes a `/name` command and a tool the model
+  can load.
+- Headless: `rustbucket run` prints the answer, JSON or an event stream, and
+  returns an exit code.
+- The TUI: Markdown with syntax highlighting, a command palette, `@` file
+  mentions, transcript search, themes, layouts and dictation. `/help` lists
+  the commands.
+
+## Plugins
+
+Plugins extend the daemon, individual sessions and the UI through Lua,
+commands, tools, hooks, skills and MCP declarations. Bundled defaults are
+plugins too; user and trusted project plugins can replace them. The bundled
+runtime documents its pieces in [runtime/doc](runtime/doc), and
+[tests/fixtures/starter](tests/fixtures/starter) is a modular starter config.
+
+## Development
+
+[AGENTS.md](AGENTS.md) holds the engineering rules. The checks that gate a
+change:
+
+```sh
+just gate
+```
+
+It runs the deterministic Python script tests, `cargo fmt --check`, clippy
+with warnings denied, and every Rust test under the leak checker. Live-model
+coding evaluations are separate and opt-in.

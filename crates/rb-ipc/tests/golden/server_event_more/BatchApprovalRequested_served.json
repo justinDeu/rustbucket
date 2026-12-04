@@ -1,0 +1,20 @@
+{
+  "BatchApprovalRequested": {
+    "session_id": "sess-1",
+    "items": [
+      {
+        "approval_id": "ap-served",
+        "tool_name": "shell",
+        "args": {
+          "command": "touch ran.marker"
+        },
+        "reason": "shell command requires approval",
+        "mode": "regular",
+        "matched_rules": [],
+        "has_preview": false,
+        "served": true
+      }
+    ],
+    "held_allow": []
+  }
+}

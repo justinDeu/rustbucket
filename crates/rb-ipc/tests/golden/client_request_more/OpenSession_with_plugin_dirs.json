@@ -1,0 +1,12 @@
+{
+  "OpenSession": {
+    "resume": null,
+    "provider": "anthropic",
+    "model": "claude-sonnet-4-5",
+    "cwd": "/home/dev/shop",
+    "add_dirs": [],
+    "plugin_dirs": [
+      "/home/dev/dev/notes"
+    ]
+  }
+}

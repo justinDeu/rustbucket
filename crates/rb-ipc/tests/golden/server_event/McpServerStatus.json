@@ -1,0 +1,16 @@
+{
+  "McpServerStatus": {
+    "session_id": "sess-1",
+    "server": {
+      "name": "linear",
+      "state": "needs_auth",
+      "scope": "user",
+      "transport": "http",
+      "target": "https://mcp.linear.app/mcp",
+      "tools": [],
+      "prompts": [],
+      "resource_count": 0,
+      "error": "the server wants you to sign in: /mcp login linear"
+    }
+  }
+}

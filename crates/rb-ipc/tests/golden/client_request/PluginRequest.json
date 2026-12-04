@@ -1,0 +1,12 @@
+{
+  "PluginRequest": {
+    "session_id": "sess-1",
+    "plugin": "todo",
+    "method": "toggle",
+    "params": {
+      "index": 3
+    },
+    "id": 7,
+    "timeout_ms": 5000
+  }
+}

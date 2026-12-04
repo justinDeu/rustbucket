@@ -1,0 +1,23 @@
+{
+  "WorkspaceRoots": {
+    "session_id": "sess-1",
+    "roots": [
+      {
+        "path": "/home/dev/shop",
+        "writable": true,
+        "origin": "cwd"
+      },
+      {
+        "path": "/srv/docs",
+        "writable": false,
+        "origin": "added"
+      },
+      {
+        "path": "/home/dev/lib",
+        "writable": true,
+        "origin": "project"
+      }
+    ],
+    "notice": "Added /srv/docs."
+  }
+}

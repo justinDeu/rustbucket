@@ -1,0 +1,10 @@
+{
+  "SetRunOptions": {
+    "session_id": "sess-1",
+    "append_system_prompt": "Answer in one line.",
+    "max_turns": 3,
+    "on_ask": "deny",
+    "agent": "review",
+    "permission_mode": "plan"
+  }
+}

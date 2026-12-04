@@ -1,0 +1,54 @@
+{
+  "Question": {
+    "question": {
+      "id": "q-3",
+      "session_id": "s-1",
+      "kind": "elicitation",
+      "title": "github asks for input",
+      "body": "Which repository should the issue go to?",
+      "options": [
+        {
+          "id": "accept",
+          "label": "Submit",
+          "submits": true
+        },
+        {
+          "id": "decline",
+          "label": "Decline"
+        },
+        {
+          "id": "cancel",
+          "label": "Cancel"
+        }
+      ],
+      "default": "decline",
+      "source": "mcp:github",
+      "fields": [
+        {
+          "name": "name",
+          "title": "Repository",
+          "type": "string",
+          "min_length": 1,
+          "required": true
+        },
+        {
+          "name": "private",
+          "type": "boolean",
+          "default": false
+        },
+        {
+          "name": "label",
+          "type": "choice",
+          "values": [
+            "bug",
+            "feature"
+          ],
+          "labels": [
+            "Bug",
+            "Feature"
+          ]
+        }
+      ]
+    }
+  }
+}

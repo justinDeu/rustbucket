@@ -1,0 +1,7 @@
+{
+  "McpAuthUrl": {
+    "session_id": "sess-1",
+    "server": "linear",
+    "url": "https://auth.linear.app/authorize?client_id=x&state=y"
+  }
+}

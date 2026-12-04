@@ -1,0 +1,39 @@
+{
+  "v": 2,
+  "seq": 4294967320,
+  "ts": 1791201600500,
+  "session_id": "sess-1",
+  "turn_id": "turn-8",
+  "type": "rewound",
+  "revision": 4294967302,
+  "removed_messages": 6,
+  "messages": [
+    {
+      "id": "m1",
+      "role": "User",
+      "content": [
+        {
+          "type": "text",
+          "text": "Please add a retry to the fetch helper."
+        }
+      ],
+      "created_at": 1759500000
+    }
+  ],
+  "earlier": 3,
+  "permission_mode": "plan",
+  "usage_total": {
+    "input_tokens": 0,
+    "output_tokens": 0,
+    "cache_creation_tokens": null,
+    "cache_read_tokens": null,
+    "reasoning_tokens": null
+  },
+  "last_context_tokens": 0,
+  "session_cost": 0.0,
+  "provider": "anthropic",
+  "model": "claude-sonnet-4-5",
+  "reasoning_effort": "high",
+  "context_window": 200000,
+  "notice": "could not restore provider acme: no api key"
+}

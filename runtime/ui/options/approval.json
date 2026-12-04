@@ -1,0 +1,63 @@
+{
+  "layout": {
+    "type": "enum",
+    "values": ["horizontal", "vertical"],
+    "default": "horizontal",
+    "description": "Where the one-key choices sit: on the bottom border (horizontal), or one per row under the card's body (vertical)."
+  },
+  "compact": {
+    "type": "boolean",
+    "default": false,
+    "description": "Drop the where row, the gaps and the key descriptions: the smallest card that still names the call."
+  },
+  "labels": {
+    "type": "map",
+    "values": "string",
+    "default": {
+      "once": "approve",
+      "always": "always",
+      "deny": "deny",
+      "tell": "tell why",
+      "edit": "edit",
+      "details": "more"
+    },
+    "description": "The words beside the keys, one per key: once, always, deny, tell, edit, details."
+  },
+  "border": {
+    "type": "enum",
+    "values": ["rounded", "plain", "double", "thick", "none"],
+    "default": "rounded",
+    "description": "The card's border style."
+  },
+  "order": {
+    "type": "list",
+    "items": { "type": "enum", "values": ["where", "body", "reason", "always", "choices"] },
+    "default": ["where", "body", "reason", "always", "choices"],
+    "description": "The sections of the card's content, top to bottom: where the call runs, what it does, why it asks, the standing answer, the choices of a card that speaks in them."
+  },
+  "folded_rows": {
+    "type": "integer",
+    "default": 6,
+    "min": 1,
+    "max": 200,
+    "description": "The most wrapped body rows the folded card shows (a command, a plan); `d` unfolds the rest."
+  },
+  "diff_rows": {
+    "type": "integer",
+    "default": 8,
+    "min": 1,
+    "max": 200,
+    "description": "The most diff rows the folded card shows of an edit's preview; `d` unfolds the rest."
+  },
+  "text": {
+    "type": "map",
+    "values": "string",
+    "default": {
+      "batch": "%d of %d",
+      "child": "child: %s",
+      "more": "… %d more rows (d shows all)",
+      "outside": "outside workspace"
+    },
+    "description": "The card's own words: batch (the place in a batch), child (who asked), more (the rows a folded body left out), outside (a cwd outside every workspace root)."
+  }
+}

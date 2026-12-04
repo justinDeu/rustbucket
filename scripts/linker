@@ -1,0 +1,9 @@
+#!/bin/sh
+# The linker cargo calls on x86_64 Linux (.cargo/config.toml). rustc passes
+# the arguments it would give cc, including its bundled-lld flags; a later
+# -fuse-ld=mold wins over them when mold is installed. Without mold this is
+# exactly rustc's default link.
+if command -v mold >/dev/null 2>&1; then
+    exec cc "$@" -fuse-ld=mold
+fi
+exec cc "$@"

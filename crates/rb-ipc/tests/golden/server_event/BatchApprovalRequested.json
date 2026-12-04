@@ -1,0 +1,29 @@
+{
+  "BatchApprovalRequested": {
+    "session_id": "sess-1",
+    "items": [
+      {
+        "approval_id": "appr-1",
+        "tool_name": "edit_file",
+        "args": {
+          "path": "src/fetch.rs"
+        },
+        "reason": "writes need approval",
+        "mode": "regular",
+        "matched_rules": [
+          "ask:edit_file"
+        ],
+        "has_preview": true
+      }
+    ],
+    "held_allow": [
+      {
+        "tool_use_id": "call-3",
+        "tool_name": "read_file",
+        "args": {
+          "path": "src/lib.rs"
+        }
+      }
+    ]
+  }
+}

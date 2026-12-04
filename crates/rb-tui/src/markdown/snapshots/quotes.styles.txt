@@ -1,0 +1,29 @@
+▎ {markdown.quote.bar}A quoted paragraph that is long enough to wrap onto a{markdown.quote}
+▎ {markdown.quote.bar}second row when the panel is narrow.{markdown.quote}
+
+▎ {markdown.quote.bar}First level{markdown.quote}
+▎ {markdown.quote.bar}
+▎ {markdown.quote.bar}▎ {markdown.quote.bar}Nested quote{markdown.quote}
+▎ {markdown.quote.bar}▎ {markdown.quote.bar}continues here{markdown.quote}
+▎ {markdown.quote.bar}
+▎ {markdown.quote.bar}Back to the first level{markdown.quote}
+
+▎ {markdown.quote.bar}• {markdown.list.bullet}a list inside a quote{markdown.quote}
+▎ {markdown.quote.bar}• {markdown.list.bullet}with two items{markdown.quote}
+▎ {markdown.quote.bar}
+▎ {markdown.quote.bar} {markdown.code.block}rust{markdown.code.block+markdown.code.lang}                                                     {markdown.code.block}
+▎ {markdown.quote.bar} {markdown.code.block}let{markdown.code.block+markdown.code+syntax.keyword} quoted {markdown.code.block+markdown.code}={markdown.code.block+markdown.code+syntax.operator} {markdown.code.block+markdown.code}"code"{markdown.code.block+markdown.code+syntax.string};{markdown.code.block+markdown.code+syntax.punctuation}                                     {markdown.code.block}
+
+▎ {markdown.alert.note}ℹ Note{markdown.alert.note}
+▎ {markdown.alert.note}Useful information that users should know.{markdown.quote}
+
+▎ {markdown.alert.warning}▲ Warning{markdown.alert.warning}
+▎ {markdown.alert.warning}Critical content demanding immediate attention.{markdown.quote}
+
+────────────────────────────────────────────────────────────{markdown.rule}
+
+────────────────────────────────────────────────────────────{markdown.rule}
+
+Text between rules.{body}
+
+────────────────────────────────────────────────────────────{markdown.rule}

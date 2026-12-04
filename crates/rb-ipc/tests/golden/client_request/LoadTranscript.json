@@ -1,0 +1,7 @@
+{
+  "LoadTranscript": {
+    "session_id": "sess-1",
+    "before": "a1",
+    "max_bytes": 1048576
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "Plugin": {
+    "session_id": "sess-1",
+    "plugin": "todo",
+    "name": "items",
+    "payload": [
+      {
+        "text": "write the tests",
+        "done": false
+      }
+    ]
+  }
+}

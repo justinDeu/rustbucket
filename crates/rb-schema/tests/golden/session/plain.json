@@ -1,0 +1,42 @@
+{
+  "id": "golden-plain",
+  "created_at": 1759500000,
+  "updated_at": 1759500050,
+  "provider_name": "anthropic",
+  "model_name": "claude-sonnet-4-5",
+  "messages": [
+    {
+      "id": "m1",
+      "role": "User",
+      "content": [
+        {
+          "type": "text",
+          "text": "hello"
+        }
+      ],
+      "created_at": 1759500000
+    },
+    {
+      "id": "m2",
+      "role": "Assistant",
+      "content": [
+        {
+          "type": "text",
+          "text": "hi"
+        }
+      ],
+      "created_at": 1759500050
+    }
+  ],
+  "working_dir": "/home/dev/shop",
+  "usage_total": {
+    "input_tokens": 1200,
+    "output_tokens": 340,
+    "cache_creation_tokens": null,
+    "cache_read_tokens": 800,
+    "reasoning_tokens": null
+  },
+  "last_context_tokens": 2100,
+  "cost_usd": 0.0125,
+  "monitors": []
+}

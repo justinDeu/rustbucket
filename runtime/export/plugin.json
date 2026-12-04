@@ -1,0 +1,6 @@
+{
+  "name": "export",
+  "version": "1.0.0",
+  "description": "Renders a session to Markdown for /export and rustbucket sessions export. Replace rb.export.markdown to change the format",
+  "api": ">=1, <2"
+}

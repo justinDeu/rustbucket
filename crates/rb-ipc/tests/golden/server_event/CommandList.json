@@ -1,0 +1,57 @@
+{
+  "CommandList": {
+    "session_id": "sess-1",
+    "commands": [
+      {
+        "name": "compact",
+        "description": "Summarize older messages to free context",
+        "kind": "builtin",
+        "owner": "core",
+        "args": [
+          {
+            "name": "instructions",
+            "required": false
+          }
+        ],
+        "arg_hint": "[instructions]"
+      },
+      {
+        "name": "guard:audit",
+        "short": "audit",
+        "description": "Audit the diff",
+        "kind": "skill",
+        "owner": "plugin:guard",
+        "aliases": [
+          "au"
+        ],
+        "hidden": true
+      },
+      {
+        "name": "docs:review_pr",
+        "description": "Review a pull request",
+        "kind": "mcp",
+        "owner": "mcp:docs",
+        "args": [
+          {
+            "name": "number",
+            "required": true,
+            "description": "The pull request",
+            "complete": {
+              "values": [
+                "1",
+                "2"
+              ]
+            }
+          },
+          {
+            "name": "path",
+            "required": false,
+            "complete": {
+              "source": "files"
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "type": "resource_mention",
+  "server": "docs",
+  "uri": "docs://guide/intro",
+  "mime_type": "text/markdown",
+  "content": "# Intro\nWelcome.",
+  "truncated": false
+}
