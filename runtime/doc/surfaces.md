@@ -349,7 +349,7 @@ every panel of the frame, and a write leaks into later frames.
 
 **Groups**: `ui.statusline.bg` (the line's base), `ui.statusline.mode.<mode>`
 (the mode chip), `ui.statusline.perm.<mode>` (the permission mode: `plan`,
-`regular`, `auto`, `allow`), `ui.statusline.sep` (the text separator), and
+`regular`, `auto`, `dangerous`), `ui.statusline.sep` (the text separator), and
 `ui.statusline.seg.<id>` — the base of one segment, stacked under its own
 spans. `seg.<id>` has no default: it resolves to nothing until a theme
 defines it.

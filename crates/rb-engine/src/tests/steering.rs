@@ -153,7 +153,7 @@ async fn a_steer_sent_during_a_tool_batch_arrives_after_both_results_and_before_
         ]),
         _ => text("done"),
     });
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
     let mut events = Listener::on(&s).await;
 
     let first = submit(&s, "run both", Delivery::Steer, "m1").await;
@@ -268,7 +268,7 @@ async fn queued_messages_start_one_turn_each_in_the_order_they_were_admitted() {
         0 => tool_calls(&[("c1", "shell", json!({ "command": command }))]),
         _ => text("ok"),
     });
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
     let mut events = Listener::on(&s).await;
 
     submit(&s, "first", Delivery::Steer, "m1").await;
@@ -355,7 +355,7 @@ async fn an_interrupt_stops_the_turn_and_leaves_every_tool_call_answered() {
         ]),
         _ => text("understood"),
     });
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
     let mut events = Listener::on(&s).await;
 
     submit(&s, "start the long job", Delivery::Steer, "m1").await;
@@ -426,7 +426,7 @@ fn results_of(messages: &[TranscriptMessage], id: &str) -> Vec<(String, bool)> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_same_client_msg_id_twice_is_admitted_once() {
     let (provider, requests) = FnProvider::new(|_, _| text("ok"));
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
     let mut events = Listener::on(&s).await;
 
     let first = submit(&s, "hello", Delivery::Steer, "same").await;
@@ -472,7 +472,7 @@ async fn a_repeat_while_the_first_waits_does_not_queue_a_second_copy() {
         0 => tool_calls(&[("c1", "shell", json!({ "command": command }))]),
         _ => text("ok"),
     });
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
     let mut events = Listener::on(&s).await;
     submit(&s, "go", Delivery::Steer, "m1").await;
     wait_for_file(&started).await;
@@ -493,7 +493,7 @@ async fn a_steer_to_a_compacting_turn_waits_for_the_turn_to_end() {
         0 => tool_calls(&[("c1", "shell", json!({ "command": command }))]),
         _ => text("ok"),
     });
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
     let mut events = Listener::on(&s).await;
     submit(&s, "go", Delivery::Steer, "m1").await;
     wait_for_file(&started).await;
@@ -531,7 +531,7 @@ async fn escape_interrupts_for_oldest_once_and_keeps_rest_in_fifo_order() {
         0 => tool_calls(&[("c1", "shell", json!({ "command": command }))]),
         _ => text("ok"),
     });
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
     let mut events = Listener::on(&s).await;
     submit(&s, "first", Delivery::Steer, "m1").await;
     wait_for_file(&started).await;
@@ -580,7 +580,7 @@ async fn a_pulled_back_handoff_dedups_retries_but_not_a_new_turn() {
         1 => tool_calls(&[("c2", "shell", json!({ "command": second_command }))]),
         _ => text("ok"),
     });
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
     let mut events = Listener::on(&s).await;
     submit(&s, "first", Delivery::Steer, "m1").await;
     wait_for_file(&started).await;
@@ -661,7 +661,7 @@ async fn a_pulled_back_handoff_dedups_retries_but_not_a_new_turn() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn escape_on_idle_empty_queue_is_a_noop() {
     let (provider, requests) = FnProvider::new(|_, _| text("ok"));
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
     let mut events = Listener::on(&s).await;
     s.app.interrupt_for_queue(&s.id, None).await.unwrap();
     assert!(requests.lock().unwrap().is_empty());
@@ -679,7 +679,7 @@ async fn queued_messages_can_be_listed_edited_and_removed_while_they_wait() {
         0 => tool_calls(&[("c1", "shell", json!({ "command": command }))]),
         _ => text("ok"),
     });
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
     let mut events = Listener::on(&s).await;
     submit(&s, "go", Delivery::Steer, "m1").await;
     wait_for_file(&started).await;
@@ -772,7 +772,7 @@ async fn a_hook_that_blocks_a_prompt_blocks_a_steer_too() {
         ..HookScript::default()
     });
     let (provider, requests) = FnProvider::new(|_, _| text("ok"));
-    let s = test_session_with_hooks(fake_config(), provider, "allow", "", Some(hooks)).await;
+    let s = test_session_with_hooks(fake_config(), provider, "dangerous", "", Some(hooks)).await;
     let refused = s
         .app
         .submit_input(
@@ -799,7 +799,7 @@ async fn a_hook_that_blocks_a_prompt_blocks_a_steer_too() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn while_an_approval_waits_a_message_waits_and_an_interrupt_takes_its_place() {
     let (provider, requests) = FnProvider::new(|_, _| text("ok"));
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
     let mut events = Listener::on(&s).await;
     s.app.pending_approvals().lock().await.insert(
         "ap-1".to_string(),
@@ -892,7 +892,7 @@ async fn text_the_owner_injects_as_the_users_joins_a_running_turn() {
         0 => tool_calls(&[("c1", "shell", json!({ "command": command }))]),
         _ => text("ok"),
     });
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
     let mut events = Listener::on(&s).await;
     submit(&s, "go", Delivery::Steer, "m1").await;
     wait_for_file(&started).await;
@@ -1032,7 +1032,7 @@ async fn the_transcript_shape_survives_a_steer() {
         0 => tool_calls(&[("c1", "shell", json!({ "command": command }))]),
         _ => text("done"),
     });
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
     let mut events = Listener::on(&s).await;
     submit(&s, "go", Delivery::Steer, "m1").await;
     wait_for_file(&started).await;
@@ -1059,7 +1059,7 @@ async fn the_transcript_shape_survives_a_steer() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_session_holds_a_bounded_number_of_waiting_messages() {
     let (provider, _requests) = FnProvider::new(|_, _| text("ok"));
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
     // An approval holds every turn back, so what is sent waits.
     s.app.pending_approvals().lock().await.insert(
         "ap-1".to_string(),
@@ -1186,7 +1186,7 @@ async fn a_steer_moves_the_revision_but_not_the_policy_key() {
         0 => text("done"),
         _ => unreachable!(),
     });
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
     let context = s.app.resolve_turn_context(&s.id).await.unwrap();
     let setup = s
         .app
@@ -1228,7 +1228,7 @@ async fn a_steer_moves_the_revision_but_not_the_policy_key() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_policy_key_holds_while_the_runtime_registry_is_being_written() {
     let (provider, _) = FnProvider::new(|_, _| text("done"));
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
     let context = s.app.resolve_turn_context(&s.id).await.unwrap();
     let setup = s
         .app

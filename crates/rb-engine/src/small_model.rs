@@ -323,18 +323,20 @@ impl Engine {
             mode: runtime.mode_handle(),
             engine: runtime.engine.clone(),
         };
-        // Regular and allow are the modes where the owner answers every
-        // command or chose to trust all of them: there only secret-looking
-        // names go. Every other mode (auto, plan, any custom mode) may run
-        // commands nobody reviews first, so it fails closed to the allowlist.
+        // A mode that sets `inherit_env` (`regular`, where the owner answers
+        // every command, and `dangerous`, which the owner chose to trust)
+        // drops only secret-looking names. Every other mode (auto, plan, any
+        // custom mode) may run commands nobody reviews first, so it fails
+        // closed to the allowlist.
         let env_mode = runtime.mode_handle();
+        let env_engine = runtime.engine.clone();
         self.exec
             .clone()
             .with_wrapper(Arc::new(rb_tools::exec::ShellEnvGuard::with_strict(
                 runtime.host.configured_shell_env_passthrough(),
                 move || {
                     let mode = env_mode.lock().unwrap_or_else(|e| e.into_inner());
-                    !matches!(mode.as_str(), "regular" | "allow")
+                    !env_engine.mode_inherits_env(&mode)
                 },
             )))
             .with_wrapper(Arc::new(guard))

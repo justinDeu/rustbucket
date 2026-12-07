@@ -921,7 +921,7 @@ mod tests {
             ("plan", ModeLeniency::Deny),
             ("readonly", ModeLeniency::Deny),
             ("regular", ModeLeniency::Ask),
-            ("allow", ModeLeniency::Allow),
+            ("dangerous", ModeLeniency::Allow),
         ]
         .into_iter()
         .map(|(name, leniency)| (name.to_string(), leniency))
@@ -971,7 +971,7 @@ mod tests {
         let registry = registry_of(&[executor]);
         let parent = SpawnContext::top_level("p", ("prov", "mod"), "plan", modes(), 2);
 
-        let asked_allow = authorize_spawn(&parent, &ask("executor", Some("allow")), &registry);
+        let asked_allow = authorize_spawn(&parent, &ask("executor", Some("dangerous")), &registry);
         assert_eq!(asked_allow.expect("plan").mode, "plan");
         let own_mode = authorize_spawn(&parent, &ask("executor", None), &registry);
         assert_eq!(own_mode.expect("plan").mode, "plan");
@@ -987,7 +987,7 @@ mod tests {
         // A request tightens the agent's own mode, never loosens it.
         let explore = spawner("explore", SpawnAllowList::None, 0, "plan");
         let registry_plan = registry_of(&[explore]);
-        let allow = SpawnContext::top_level("p", ("prov", "mod"), "allow", modes(), 2);
+        let allow = SpawnContext::top_level("p", ("prov", "mod"), "dangerous", modes(), 2);
         let loosened = authorize_spawn(&allow, &ask("explore", Some("regular")), &registry_plan);
         assert_eq!(loosened.expect("plan").mode, "plan");
         let executor_under_allow = authorize_spawn(&allow, &ask("executor", None), &registry);

@@ -48,7 +48,7 @@ async fn a_drain_waits_for_a_running_turn_and_names_it() {
             crate::testing::text("done")
         }
     });
-    let s = crate::testing::test_session(cfg, provider, "allow", "").await;
+    let s = crate::testing::test_session(cfg, provider, "dangerous", "").await;
     let app = s.app.clone();
     let id = s.id.clone();
     let started = s.work.join("started");
@@ -104,7 +104,7 @@ async fn input_during_a_drain_is_queued_and_runs_after_it() {
     let dir = rb_testing::TestDir::new();
     let cfg = crate::testing::fake_config_in(&dir, &[]);
     let (provider, requests) = crate::testing::FnProvider::new(|_, _| crate::testing::text("ok"));
-    let s = crate::testing::test_session(cfg, provider, "allow", "").await;
+    let s = crate::testing::test_session(cfg, provider, "dangerous", "").await;
     let epoch = s.app.begin_swap().unwrap();
     let submission = crate::turns::Submission {
         content: "while it drains".into(),
@@ -159,7 +159,7 @@ async fn a_background_job_is_waited_for_not_cancelled() {
     let dir = rb_testing::TestDir::new();
     let cfg = crate::testing::fake_config_in(&dir, &[]);
     let (provider, _) = crate::testing::FnProvider::new(|_, _| crate::testing::text("done"));
-    let s = crate::testing::test_session(cfg, provider, "allow", "").await;
+    let s = crate::testing::test_session(cfg, provider, "dangerous", "").await;
     let app = s.app.clone();
     // As an opened session has: a journal for its notes.
     app.inject_queue(&s.id)
@@ -236,7 +236,7 @@ async fn a_drain_waits_on_agents_team_members_and_monitors_until_they_stop() {
     let dir = rb_testing::TestDir::new();
     let cfg = crate::testing::fake_config_in(&dir, &[]);
     let (provider, _) = crate::testing::FnProvider::new(|_, _| crate::testing::text("ok"));
-    let s = crate::testing::test_session(cfg, provider, "allow", "").await;
+    let s = crate::testing::test_session(cfg, provider, "dangerous", "").await;
     let app = s.app.clone();
     let id = s.id.clone();
     app.spawns.register(
@@ -405,7 +405,7 @@ async fn a_parked_call_is_answered_and_its_turn_continues() {
     let cfg = crate::testing::fake_config_in(&dir, &[]);
     let (provider, requests) =
         crate::testing::FnProvider::new(|_, _| crate::testing::text("continuing"));
-    let s = crate::testing::test_session(cfg, provider, "allow", "").await;
+    let s = crate::testing::test_session(cfg, provider, "dangerous", "").await;
     {
         let mut session = s.handle.lock().await;
         session
@@ -513,7 +513,7 @@ async fn a_call_parked_before_a_restart_is_told_the_reload_did_not_happen() {
     let dir = rb_testing::TestDir::new();
     let cfg = crate::testing::fake_config_in(&dir, &[]);
     let (provider, requests) = crate::testing::FnProvider::new(|_, _| crate::testing::text("ok"));
-    let s = crate::testing::test_session(cfg, provider, "allow", "").await;
+    let s = crate::testing::test_session(cfg, provider, "dangerous", "").await;
     park(&s).await;
     // The journal names another swap: nothing is known of this one.
     let other = crate::ParkedOutcome::new("Reload complete.", false).of(4);
@@ -537,7 +537,7 @@ async fn a_call_parked_on_a_swap_that_committed_gets_its_outcome_at_start() {
     let dir = rb_testing::TestDir::new();
     let cfg = crate::testing::fake_config_in(&dir, &[]);
     let (provider, requests) = crate::testing::FnProvider::new(|_, _| crate::testing::text("ok"));
-    let s = crate::testing::test_session(cfg, provider, "allow", "").await;
+    let s = crate::testing::test_session(cfg, provider, "dangerous", "").await;
     park(&s).await;
     let known =
         crate::ParkedOutcome::new("Reload complete. The daemon now runs 0.1.0+next.", false).of(3);
@@ -561,7 +561,7 @@ async fn another_swaps_outcome_does_not_answer_a_park() {
     let dir = rb_testing::TestDir::new();
     let cfg = crate::testing::fake_config_in(&dir, &[]);
     let (provider, _) = crate::testing::FnProvider::new(|_, _| crate::testing::text("ok"));
-    let s = crate::testing::test_session(cfg, provider, "allow", "").await;
+    let s = crate::testing::test_session(cfg, provider, "dangerous", "").await;
     park(&s).await;
     let other = crate::ParkedOutcome::new("Reload complete.", false).of(4);
     assert_eq!(s.app.finish_parked(&other).await.unwrap(), 0);
@@ -575,7 +575,7 @@ async fn a_call_that_parks_after_its_swap_ended_gets_the_outcome() {
     let dir = rb_testing::TestDir::new();
     let cfg = crate::testing::fake_config_in(&dir, &[]);
     let (provider, requests) = crate::testing::FnProvider::new(|_, _| crate::testing::text("ok"));
-    let s = crate::testing::test_session(cfg, provider, "allow", "").await;
+    let s = crate::testing::test_session(cfg, provider, "dangerous", "").await;
     s.app.expect_parked_outcome(3);
     // Swap 3 ended: nothing was parked yet.
     let cancelled =
@@ -618,7 +618,7 @@ async fn shutdown_stops_a_running_turn_between_tools() {
             crate::testing::text("a request after shutdown began")
         }
     });
-    let s = crate::testing::test_session(cfg, provider, "allow", "").await;
+    let s = crate::testing::test_session(cfg, provider, "dangerous", "").await;
     let app = s.app.clone();
     let started = s.work.join("started");
     let gate = s.work.join("gate");
@@ -669,7 +669,7 @@ async fn shutdown_cancels_a_turn_that_misses_its_grace() {
             serde_json::json!({"command": "touch started; sleep 30"}),
         )])
     });
-    let s = crate::testing::test_session(cfg, provider, "allow", "").await;
+    let s = crate::testing::test_session(cfg, provider, "dangerous", "").await;
     let app = s.app.clone();
     let started = s.work.join("started");
     let cancel = CancellationToken::new();
@@ -732,4 +732,175 @@ async fn claimed_command_slot_is_counted_until_release() {
     app.abort_handoff();
     assert!(runner.claim_checked("held").await.unwrap().is_some());
     runner.release("held").await;
+}
+
+/// A swap carries the unlock of a session the launch unlocked: the parked
+/// `selfdev_reload` call of a `dangerous` session continues in `dangerous`,
+/// not in the default mode, when the new daemon opens it. A session the
+/// list does not call unlocked falls back as before.
+#[tokio::test]
+async fn a_swap_carries_the_launch_unlock_to_the_session_it_continues() {
+    for unlocked in [true, false] {
+        let dir = rb_testing::TestDir::new();
+        let cfg = crate::testing::fake_config_in(&dir, &["anthropic"]);
+        let (provider, _) = crate::testing::FnProvider::new(|_, _| crate::testing::text("ok"));
+        let s = crate::testing::test_session(cfg, provider, "dangerous", "").await;
+        park(&s).await;
+        s.app
+            .store
+            .set_permission_mode(&s.id, "dangerous")
+            .await
+            .unwrap();
+        // The old daemon names its live sessions at the checkpoint.
+        s.app.write_handoff_live_sessions().await.unwrap();
+        let list = dir.path().join("handoff/unlocked-sessions.json");
+        let written: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&list).unwrap()).unwrap();
+        assert_eq!(written, serde_json::json!([s.id]));
+        if !unlocked {
+            std::fs::write(&list, "[]").unwrap();
+        }
+
+        // The new daemon: the session is not open in it.
+        s.app.close_session(&s.id).await.unwrap();
+        s.app.record_handoff_continuation(1, None).await.unwrap();
+        let continued = s
+            .app
+            .finish_parked(&crate::ParkedOutcome::new("Reload complete.", false))
+            .await
+            .unwrap();
+        assert_eq!(continued, 1);
+        let runtime = s.app.get_runtime(&s.id).await.unwrap();
+        assert_eq!(runtime.engine.has_mode("dangerous"), unlocked);
+        assert_eq!(
+            runtime.current_mode().await,
+            if unlocked { "dangerous" } else { "regular" }
+        );
+        until("the continued turn ends", || {
+            s.app
+                .active_turns
+                .try_lock()
+                .is_ok_and(|turns| !turns.contains_key(&s.id))
+        })
+        .await;
+    }
+}
+
+/// A saved `dangerous` session and an engine over its data dir, for the
+/// tests of what a handoff's unlock list does.
+async fn saved_dangerous_session(
+    dir: &rb_testing::TestDir,
+) -> (Arc<crate::Engine>, String, String) {
+    let cfg = crate::testing::fake_config_in(dir, &["anthropic"]);
+    let app = Arc::new(crate::testing::build_engine(cfg).unwrap());
+    let cwd = dir.to_string_lossy().into_owned();
+    let mut record = rb_agent::session::SessionRecord::new("anthropic", "claude-sonnet-4-5", &cwd);
+    record.messages.push(TranscriptMessage::user_text("hello"));
+    app.store.save(&record).await.unwrap();
+    app.store
+        .set_permission_mode(&record.id, "dangerous")
+        .await
+        .unwrap();
+    (app, record.id, cwd)
+}
+
+async fn open_mode(
+    app: &Arc<crate::Engine>,
+    id: &str,
+    cwd: &str,
+    from_daemon_process: bool,
+) -> (String, bool) {
+    app.open_session_with(
+        Some(id.to_string()),
+        "anthropic".into(),
+        "claude-sonnet-4-5".into(),
+        cwd.into(),
+        crate::OpenOptions {
+            from_daemon_process,
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let runtime = app.get_runtime(id).await.unwrap();
+    let answer = (
+        runtime.current_mode().await,
+        runtime.engine.has_mode("dangerous"),
+    );
+    app.close_session(id).await.unwrap();
+    answer
+}
+
+fn write_unlocked(dir: &rb_testing::TestDir, ids: &[&str]) -> std::path::PathBuf {
+    let path = dir.path().join("handoff/unlocked-sessions.json");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, serde_json::to_vec(ids).unwrap()).unwrap();
+    path
+}
+
+// A process the daemon started neither uses nor consumes the unlock the
+// swap left: the owner's open still gets it.
+#[tokio::test]
+async fn a_tools_open_after_a_swap_neither_uses_nor_consumes_the_unlock() {
+    let dir = rb_testing::TestDir::new();
+    let (app, id, cwd) = saved_dangerous_session(&dir).await;
+    write_unlocked(&dir, &[&id]);
+    app.record_handoff_continuation(1, None).await.unwrap();
+
+    assert_eq!(
+        open_mode(&app, &id, &cwd, true).await,
+        ("regular".to_string(), false)
+    );
+    assert_eq!(
+        open_mode(&app, &id, &cwd, false).await,
+        ("dangerous".to_string(), true)
+    );
+    // Once: the entry went with the first open that took it.
+    assert_eq!(
+        open_mode(&app, &id, &cwd, false).await,
+        ("regular".to_string(), false)
+    );
+}
+
+// The unlock is for the owner who comes back soon: past the window an open
+// without the flag is locked.
+#[tokio::test]
+async fn the_unlock_a_swap_left_expires() {
+    let dir = rb_testing::TestDir::new();
+    let (app, id, cwd) = saved_dangerous_session(&dir).await;
+    app.sessions
+        .hold_handoff_unlocks([id.clone()], Duration::ZERO);
+    assert_eq!(
+        open_mode(&app, &id, &cwd, false).await,
+        ("regular".to_string(), false)
+    );
+    // A window that has not passed holds it.
+    app.sessions
+        .hold_handoff_unlocks([id.clone()], Duration::from_secs(60));
+    assert_eq!(
+        open_mode(&app, &id, &cwd, false).await,
+        ("dangerous".to_string(), true)
+    );
+}
+
+// A list left on disk, or planted, is not read by a start that finds its
+// generation recorded already, and it is removed.
+#[tokio::test]
+async fn a_leftover_unlock_list_is_never_held_and_is_removed() {
+    let dir = rb_testing::TestDir::new();
+    let (app, id, cwd) = saved_dangerous_session(&dir).await;
+    app.record_handoff_continuation(5, None).await.unwrap();
+    let list = write_unlocked(&dir, &[&id]);
+    for generation in [5, 3] {
+        app.record_handoff_continuation(generation, None)
+            .await
+            .unwrap();
+        assert!(!list.exists(), "generation {generation}");
+        write_unlocked(&dir, &[&id]);
+    }
+    app.record_handoff_continuation(5, None).await.unwrap();
+    assert_eq!(
+        open_mode(&app, &id, &cwd, false).await,
+        ("regular".to_string(), false)
+    );
 }

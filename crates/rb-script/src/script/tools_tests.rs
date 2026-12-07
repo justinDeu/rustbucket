@@ -1434,7 +1434,7 @@ async fn a_tools_default_effect_decides_when_no_rule_does_and_a_deny_rule_still_
     // No declaration: the mode's default. `regular` asks, `allow` allows.
     assert!(matches!(go("plain", "regular").await, GateDecision::Ask(_)));
     assert!(matches!(
-        go("plain", "allow").await,
+        go("plain", "dangerous").await,
         GateDecision::Allow { .. }
     ));
     // Declared: in place of the mode's default.
@@ -1442,7 +1442,10 @@ async fn a_tools_default_effect_decides_when_no_rule_does_and_a_deny_rule_still_
         go("free", "regular").await,
         GateDecision::Allow { .. }
     ));
-    assert!(matches!(go("careful", "allow").await, GateDecision::Ask(_)));
+    assert!(matches!(
+        go("careful", "dangerous").await,
+        GateDecision::Ask(_)
+    ));
     // A rule that matches still decides: plan mode denies a write whatever
     // the tool's own default says.
     match go("free_writer", "plan").await {

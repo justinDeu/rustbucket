@@ -178,7 +178,7 @@ async fn a_client_sees_output_deltas_before_the_tool_result() {
         )]),
         _ => text("done"),
     });
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
     let mut client = Client::connect(&s.app);
     client.attach(&s.id).await;
 
@@ -214,7 +214,7 @@ async fn a_client_sees_output_deltas_before_the_tool_result() {
 /// list answers `ListJobs`, and a kill leaves the connection reading.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn list_and_kill_jobs_over_the_wire() {
-    let s = test_session(fake_config(), background_sleep_script(), "allow", "").await;
+    let s = test_session(fake_config(), background_sleep_script(), "dangerous", "").await;
     let mut client = Client::connect(&s.app);
     client.attach(&s.id).await;
 
@@ -281,7 +281,7 @@ async fn list_and_kill_jobs_over_the_wire() {
 /// the connection from reading.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn killing_an_unknown_job_is_an_error_not_a_hang() {
-    let s = test_session(fake_config(), background_sleep_script(), "allow", "").await;
+    let s = test_session(fake_config(), background_sleep_script(), "dangerous", "").await;
     let mut client = Client::connect(&s.app);
     client.attach(&s.id).await;
 
@@ -311,7 +311,7 @@ async fn killing_an_unknown_job_is_an_error_not_a_hang() {
 /// jobs it has now.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn attaching_brings_the_jobs_the_session_already_has() {
-    let s = test_session(fake_config(), background_sleep_script(), "allow", "").await;
+    let s = test_session(fake_config(), background_sleep_script(), "dangerous", "").await;
     let mut first = Client::connect(&s.app);
     first.attach(&s.id).await;
     first.say(&s.id, "go").await;
@@ -334,7 +334,7 @@ async fn attaching_brings_the_jobs_the_session_already_has() {
 /// jobs ran on. A dropped connection is the last client leaving.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_job_does_not_outlive_the_connection_that_started_it() {
-    let s = test_session(fake_config(), background_sleep_script(), "allow", "").await;
+    let s = test_session(fake_config(), background_sleep_script(), "dangerous", "").await;
     s.app.set_job_detach_grace(Duration::from_millis(300));
     let mut client = Client::connect(&s.app);
     client.attach(&s.id).await;
@@ -365,7 +365,7 @@ async fn a_job_does_not_outlive_the_connection_that_started_it() {
 /// connected. Only the last connection going away stops them.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn detaching_from_the_session_keeps_the_jobs_while_a_connection_lives() {
-    let s = test_session(fake_config(), background_sleep_script(), "allow", "").await;
+    let s = test_session(fake_config(), background_sleep_script(), "dangerous", "").await;
     s.app.set_job_detach_grace(Duration::from_millis(300));
     let mut first = Client::connect(&s.app);
     first.attach(&s.id).await;

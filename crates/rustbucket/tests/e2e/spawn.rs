@@ -71,9 +71,9 @@ async fn cancelling_the_parent_stops_its_child_and_the_childs_command() {
     .await;
     env.append_init_lua(&agent_lua("runner", r#""shell""#));
     let _daemon = env.serve().await;
-    let (mut holder, id) = Holder::open(&env, None).await;
+    let (mut holder, id) = Holder::open_with(&env, None, json!({"dangerous": true})).await;
     holder
-        .send(json!({"SetPermissionMode": {"session_id": id, "mode": "allow"}}))
+        .send(json!({"SetPermissionMode": {"session_id": id, "mode": "dangerous"}}))
         .await;
     holder.until("PermissionModeChanged").await;
 

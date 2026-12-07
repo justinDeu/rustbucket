@@ -72,12 +72,7 @@ rb.tools.register({
     .expect("script");
     // The plugin's tool asks in `regular`, and nobody is there to answer.
     let out = env
-        .rb(&[
-            "run",
-            "--permission-mode",
-            "allow",
-            "use the host api twice",
-        ])
+        .rb(&["run", "--dangerous", "use the host api twice"])
         .await;
     assert_eq!(out.code, OK, "stderr: {}", out.stderr);
     let requests = env.server.requests();
@@ -129,9 +124,7 @@ async fn a_lua_spawn_backend_runs_the_child_the_model_asked_for() {
     )
     .await;
     env.append_init_lua(BACKEND);
-    let out = env
-        .rb(&["run", "--permission-mode", "allow", "delegate it"])
-        .await;
+    let out = env.rb(&["run", "--dangerous", "delegate it"]).await;
     assert_eq!(out.code, OK, "stderr: {}", out.stderr);
     let requests = env.server.requests();
     assert_eq!(
@@ -161,9 +154,7 @@ async fn a_lua_exec_wrapper_rewrites_the_shell_tools_command() {
     env.append_init_lua(
         r#"rb.exec.register_wrapper("mark", { prefix = { "env", "RB_E2E_WRAPPED=yes" } }, { purposes = { "tool" } })"#,
     );
-    let out = env
-        .rb(&["run", "--permission-mode", "allow", "say where you run"])
-        .await;
+    let out = env.rb(&["run", "--dangerous", "say where you run"]).await;
     assert_eq!(out.code, OK, "stderr: {}", out.stderr);
     let requests = env.server.requests();
     assert!(

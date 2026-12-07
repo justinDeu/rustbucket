@@ -24,7 +24,7 @@ async fn selected_modes_survive_loaded_cold_and_recent_resumes() {
     )
     .unwrap();
     let app = Arc::new(build_engine(config.clone()).unwrap());
-    for mode in ["allow", "plan", "Auto"] {
+    for mode in ["auto", "plan", "Auto"] {
         let cwd = dir.join(mode);
         std::fs::create_dir(&cwd).unwrap();
         let cwd = cwd.to_string_lossy().into_owned();
@@ -155,7 +155,7 @@ async fn live_resume_uses_store_mode_not_stale_record_when_custom_mode_is_remove
             .permission_mode,
         None
     );
-    app.set_permission_mode(&id, "allow".into()).await.unwrap();
+    app.set_permission_mode(&id, "auto".into()).await.unwrap();
     std::fs::write(
         config.paths.init_lua_path(),
         "rb.providers.register('anthropic')",
@@ -165,12 +165,12 @@ async fn live_resume_uses_store_mode_not_stale_record_when_custom_mode_is_remove
         .open_session(Some(id.clone()), "anthropic".into(), "model".into(), cwd)
         .await
         .unwrap();
-    assert_eq!(opened_mode(&resumed).1, "allow");
+    assert_eq!(opened_mode(&resumed).1, "auto");
     assert_eq!(
         app.get_runtime(&id).await.unwrap().current_mode().await,
-        "allow"
+        "auto"
     );
-    assert_eq!(app.status_snapshot(&id).await.unwrap().mode, "allow");
+    assert_eq!(app.status_snapshot(&id).await.unwrap().mode, "auto");
 }
 
 #[tokio::test]
@@ -225,7 +225,7 @@ async fn failed_mode_save_leaves_runtime_record_status_and_events_unchanged() {
     std::fs::rename(&path, &backup).unwrap();
     std::fs::create_dir(&path).unwrap();
     let err = app
-        .set_permission_mode(id, "allow".into())
+        .set_permission_mode(id, "auto".into())
         .await
         .unwrap_err();
     assert!(err.to_string().contains("append to"), "{err}");

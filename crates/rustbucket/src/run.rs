@@ -162,10 +162,23 @@ async fn run(cli: cli::Cli) -> Result<()> {
     );
 
     let paths = daemon_paths(&config);
+    // The flag of the terminal UI's own session. A subcommand ignoring it
+    // would run in the default mode while the person believes otherwise.
+    if cli.dangerous && cli.command.is_some() {
+        anyhow::bail!(
+            "--dangerous before a subcommand does nothing. `rustbucket run --dangerous` starts a \
+             headless run in the mode, and `attach` has no flag"
+        );
+    }
     // Self-dev rights are the owner's to give: never from a process the
     // daemon started.
     if cli.self_dev {
         crate::selfdev_mode::refuse_inside_tool(&paths.data_dir, "--self-dev")?;
+    }
+    // The dangerous mode is the owner's to start, from outside the tools.
+    let run_dangerous = matches!(&cli.command, Some(cli::Command::Run(args)) if args.dangerous);
+    if cli.dangerous || run_dangerous {
+        crate::selfdev_mode::refuse_inside_tool(&paths.data_dir, "--dangerous")?;
     }
     match cli.command {
         Some(cli::Command::Serve { action, .. }) => match action {
@@ -353,6 +366,7 @@ async fn run(cli: cli::Cli) -> Result<()> {
                     build_id: version::BUILD_VERSION.to_string(),
                     bundle: crate::bundle::FILES,
                     self_dev: cli.self_dev,
+                    dangerous: cli.dangerous,
                     resume_view: cli.resume_view,
                 },
             )

@@ -2835,7 +2835,7 @@ mod tests {
             .collect();
         let (sink, _events) = tokio::sync::mpsc::unbounded_channel::<TurnEvent>();
         let sink = EventSink::from(sink);
-        let mode = Arc::new(std::sync::Mutex::new("allow".to_string()));
+        let mode = Arc::new(std::sync::Mutex::new("dangerous".to_string()));
         let hook = TightenOnPrepare(mode.clone());
         let key = || mode.lock().unwrap().clone();
         let mut runner = external_runner(dir.path(), &tools, &rb_tools::AllowAll, &store, &sink, 0);
@@ -2854,7 +2854,7 @@ mod tests {
                     repo_programs_off: false,
                     approved: true,
                     reviewed: None,
-                    judged_mode: Some("allow"),
+                    judged_mode: Some("dangerous"),
                     edited: None,
                 }],
             )
@@ -2911,7 +2911,7 @@ mod tests {
                 ToolVerdict::Proceed
             }
         }
-        for mode in ["allow", "regular", "plan"] {
+        for mode in ["dangerous", "regular", "plan"] {
             let tighten_to = if mode == "plan" { "regular" } else { "plan" };
             for steer in [true, false] {
                 let dir = rb_testing::TestDir::new();
@@ -2979,7 +2979,7 @@ mod tests {
             .collect();
         let (sink, _events) = tokio::sync::mpsc::unbounded_channel::<TurnEvent>();
         let sink = EventSink::from(sink);
-        let mode = Arc::new(std::sync::Mutex::new("allow".to_string()));
+        let mode = Arc::new(std::sync::Mutex::new("dangerous".to_string()));
         let hook = TightenOnPrepare(mode.clone());
         let key = || mode.lock().unwrap().clone();
         let mut runner = external_runner(dir.path(), &tools, &rb_tools::AllowAll, &store, &sink, 0);
@@ -2994,7 +2994,7 @@ mod tests {
                 &[],
                 false,
                 false,
-                Some("allow"),
+                Some("dangerous"),
                 None,
             )
             .await;

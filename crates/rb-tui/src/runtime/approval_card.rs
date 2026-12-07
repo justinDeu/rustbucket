@@ -1109,7 +1109,7 @@ fn inside_workspace(cwd: Option<&str>, roots: &[crate::state::WorkspaceRootView]
 fn choice_description(choice: rb_ipc::ApprovalChoice) -> &'static str {
     match choice {
         ApprovalChoice::PlanRegular => "approve the plan and run in regular mode",
-        ApprovalChoice::PlanAllow => "approve the plan and run in allow mode",
+        ApprovalChoice::PlanAuto => "approve the plan and run in auto mode",
         ApprovalChoice::PlanFresh => "approve the plan and start a fresh session from it",
         ApprovalChoice::PlanKeep => "keep planning; the feedback goes back to the model",
     }

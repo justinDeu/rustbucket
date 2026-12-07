@@ -83,12 +83,7 @@ async fn a_user_server_offers_its_tools_and_runs_them() {
     configure_user_server(&env);
 
     let out = env
-        .rb(&[
-            "run",
-            "--permission-mode",
-            "allow",
-            "echo through the server",
-        ])
+        .rb(&["run", "--dangerous", "echo through the server"])
         .await;
 
     assert_eq!(out.code, OK, "stderr: {}", out.stderr);
@@ -111,7 +106,7 @@ async fn a_shell_style_deny_rule_on_an_mcp_tool_denies_it_with_its_reason() {
     .await;
     configure_user_server(&env);
     env.append_init_lua(
-        r#"rb.permissions.get_mode("allow"):deny({
+        r#"rb.permissions.get_mode("dangerous"):deny({
   id = "no-mcp-fs-write",
   when = { tool = "mcp__fs__write" },
   reason = "writes go through edit_file in this project",
@@ -119,12 +114,7 @@ async fn a_shell_style_deny_rule_on_an_mcp_tool_denies_it_with_its_reason() {
     );
 
     let out = env
-        .rb(&[
-            "run",
-            "--permission-mode",
-            "allow",
-            "write through the server",
-        ])
+        .rb(&["run", "--dangerous", "write through the server"])
         .await;
 
     assert_eq!(out.code, OK, "stderr: {}", out.stderr);
@@ -151,12 +141,7 @@ async fn a_project_server_is_not_offered_until_approved() {
     );
 
     let out = env
-        .rb(&[
-            "run",
-            "--permission-mode",
-            "allow",
-            "what tools do you have",
-        ])
+        .rb(&["run", "--dangerous", "what tools do you have"])
         .await;
 
     assert_eq!(out.code, OK, "stderr: {}", out.stderr);
@@ -205,9 +190,7 @@ async fn a_child_agent_runs_the_tools_of_its_parents_servers() {
 })"#,
     );
 
-    let out = env
-        .rb(&["run", "--permission-mode", "allow", "delegate"])
-        .await;
+    let out = env.rb(&["run", "--dangerous", "delegate"]).await;
 
     assert_eq!(out.code, OK, "stderr: {}", out.stderr);
     let requests = env.server.requests();

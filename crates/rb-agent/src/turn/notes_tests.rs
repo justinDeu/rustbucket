@@ -765,11 +765,11 @@ async fn explicit_cancel_does_not_deliver_a_steer_or_call_the_model() {
 #[tokio::test]
 async fn injected_notes_see_the_current_permission_mode() {
     let mut rig = Rig::new();
-    let mode = Arc::new(Mutex::new("allow".to_string()));
+    let mode = Arc::new(Mutex::new("dangerous".to_string()));
     let hook = NoteHook::new(|ctx| vec![NoteSpec::new("policy", ctx.mode.clone())]);
     let provider = ScriptedProvider::streams(vec![vec![text("ok"), stop(None)]]);
     let mut setup = rig.setup(provider.clone(), hook.clone());
-    setup.mode = "allow".into();
+    setup.mode = "dangerous".into();
     setup.live_mode = Some(Arc::new({
         let mode = mode.clone();
         move || mode.lock().unwrap().clone()

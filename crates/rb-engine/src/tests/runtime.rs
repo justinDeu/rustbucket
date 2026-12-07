@@ -108,9 +108,9 @@ async fn session_runtime_configures_default_permission_mode() {
     )
     .unwrap();
     assert_eq!(project.current_mode().await, "plan");
-    auto.set_mode("allow".into()).await;
-    assert_eq!(auto.current_mode().await, "allow");
-    std::fs::write(&init, "default_permission_mode = 'plan'; rb.opt.permissions = {default_mode='auto'}; default_permission_mode = 'allow'").unwrap();
+    auto.set_mode("dangerous".into()).await;
+    assert_eq!(auto.current_mode().await, "dangerous");
+    std::fs::write(&init, "default_permission_mode = 'plan'; rb.opt.permissions = {default_mode='auto'}; default_permission_mode = 'dangerous'").unwrap();
     let nested = SessionRuntime::new(&init, None).unwrap();
     assert_eq!(nested.current_mode().await, "auto");
     std::fs::write(

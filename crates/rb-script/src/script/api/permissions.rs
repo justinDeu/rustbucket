@@ -888,13 +888,13 @@ fn bind_overlay(lua: &Lua, perms: &Table, registry: &Registry) -> mlua::Result<(
         (
             "ask",
             PermissionEffect::Ask,
-            "Ask before the calls the rule matches, in every mode, the allow mode included. An \
+            "Ask before the calls the rule matches, in every mode, the dangerous mode included. An \
              ask beats every allow and every card answer; a deny beats it.",
         ),
         (
             "deny",
             PermissionEffect::Deny,
-            "Refuse the calls the rule matches, in every mode, the allow mode included. A deny \
+            "Refuse the calls the rule matches, in every mode, the dangerous mode included. A deny \
              beats every allow and ask, wherever each was written, and no card answer opens it.",
         ),
     ] {
@@ -1218,15 +1218,33 @@ fn auto_review_table(lua: &Lua, config: &AutoReviewConfig) -> mlua::Result<Table
     Ok(tbl)
 }
 
+/// The default mode the options chose, and whether the user's own config
+/// layer chose it.
+#[derive(Default)]
+struct SelectedMode {
+    name: Option<String>,
+    by_user: bool,
+}
+
 #[derive(Clone, Default)]
-struct PermissionOptions(Arc<Mutex<Option<String>>>);
+struct PermissionOptions(Arc<Mutex<SelectedMode>>);
 
 pub fn default_mode(lua: &Lua) -> Option<String> {
     lua.app_data_ref::<PermissionOptions>()?
         .0
         .lock()
         .ok()?
+        .name
         .clone()
+}
+
+/// The default mode, when the user's own config layer (`init.lua` and its
+/// `after/` files) chose it. A project or a plugin never does, so its choice
+/// never unlocks a launch-only mode.
+pub fn user_default_mode(lua: &Lua) -> Option<String> {
+    let selected = lua.app_data_ref::<PermissionOptions>()?;
+    let selected = selected.0.lock().ok()?;
+    selected.name.clone().filter(|_| selected.by_user)
 }
 
 /// Apply a `rb.opt.permissions` patch, as the caller: validated whole, it
@@ -1287,7 +1305,7 @@ pub fn apply_options(lua: &Lua, registry: &Registry, table: Table) -> mlua::Resu
         _ => return Err(fail(WHAT, "read_deny must be a list of path globs")),
     };
     // A project starts its sessions in `plan`, `regular` or a mode of its
-    // own, and patches only its own modes: `allow` and `auto` loosen what the
+    // own, and patches only its own modes: `dangerous` and `auto` loosen what the
     // user chose, and the reviewer of `auto` is the user's.
     let project = matches!(caller.owner(), rb_lua::Owner::Project);
     let mut r = locked(registry)?;
@@ -1295,6 +1313,19 @@ pub fn apply_options(lua: &Lua, registry: &Registry, table: Table) -> mlua::Resu
         Value::Nil => None,
         Value::String(name) => {
             let name = name.to_str()?.to_string();
+            // A launch-only mode starts a session only when the user unlocks
+            // it, and the user's own config is the one layer that may.
+            if r.mode(&name).is_ok_and(|mode| mode.launch_only)
+                && !matches!(caller.owner(), rb_lua::Owner::User)
+            {
+                return Err(fail(
+                    WHAT,
+                    format!(
+                        "default_mode {name} is launch-only: only the user's own config sets \
+                         it, and a project's or a plugin's value is ignored"
+                    ),
+                ));
+            }
             // A mode of the project's own is the user's to switch to: as the
             // default it would set the policy of every session there.
             if project && !matches!(name.as_str(), "plan" | "regular") {
@@ -1421,7 +1452,8 @@ pub fn apply_options(lua: &Lua, registry: &Registry, table: Table) -> mlua::Resu
         }
     }
     if let Some(default) = default {
-        *selected = Some(default);
+        selected.name = Some(default);
+        selected.by_user = matches!(caller.owner(), rb_lua::Owner::User);
     }
     Ok(())
 }
@@ -1439,8 +1471,8 @@ fn bind_register_mode(lua: &Lua, perms: &Table, registry: &Registry) -> mlua::Re
         perms,
         FnDoc::sig(
             "rb.permissions.register_mode",
-            "fun(name: string, spec: { label: string?, description: string?, default: string, rules: string[]?, standing_allows: boolean?, repo_programs: boolean?, auto_review: table? })",
-            "Register a permission mode. `auto_review = {}` enables the typed reviewer configuration (provider, model, policy, trusted_environment, effort, and bounded limits). Enabling or changing it needs `permission_allow`; so does default `allow` or redefining another owner's mode. Only mode-default asks without scope checkpoints are eligible; explicit rules and hooks remain authoritative.",
+            "fun(name: string, spec: { label: string?, description: string?, default: string, rules: string[]?, standing_allows: boolean?, repo_programs: boolean?, launch_only: boolean?, inherit_env: boolean?, auto_review: table? })",
+            "Register a permission mode. `launch_only = true` keeps the mode out of a session unless the launch or the user's own `default_mode` unlocks it. `inherit_env = true` lets processes started in the mode inherit the daemon's environment, minus names that look like secrets; it needs `permission_allow`. `auto_review = {}` enables the typed reviewer configuration (provider, model, policy, trusted_environment, effort, and bounded limits). Enabling or changing it needs `permission_allow`; so does default `allow` or redefining another owner's mode. Only mode-default asks without scope checkpoints are eligible; explicit rules and hooks remain authoritative.",
         )
         .phase(Phase::Reg)
         .grant("permission_allow"),
@@ -1459,6 +1491,8 @@ fn bind_register_mode(lua: &Lua, perms: &Table, registry: &Registry) -> mlua::Re
                     "rules",
                     "standing_allows",
                     "repo_programs",
+                    "launch_only",
+                    "inherit_env",
                     "auto_review",
                     "reviewer",
                 ],
@@ -1479,6 +1513,17 @@ fn bind_register_mode(lua: &Lua, perms: &Table, registry: &Registry) -> mlua::Re
                     &caller,
                     WHAT,
                     format!("{name} would allow by default or be reviewed by a model the project picks"),
+                )
+            {
+                return Ok(());
+            }
+            let inherit_env = opts.get::<Option<bool>>("inherit_env")?.unwrap_or(false);
+            if inherit_env
+                && project_refuses(
+                    lua,
+                    &caller,
+                    WHAT,
+                    format!("{name} would hand the daemon's environment to every process it starts"),
                 )
             {
                 return Ok(());
@@ -1528,6 +1573,14 @@ fn bind_register_mode(lua: &Lua, perms: &Table, registry: &Registry) -> mlua::Re
                     &format!("defines mode {name} with default allow"),
                 )?;
             }
+            if inherit_env {
+                need_allow_grant(
+                    lua,
+                    &caller,
+                    WHAT,
+                    &format!("defines mode {name} with the daemon's environment inherited"),
+                )?;
+            }
             let owner = caller.key();
             let previous = {
                 let r = locked(&reg)?;
@@ -1561,6 +1614,8 @@ fn bind_register_mode(lua: &Lua, perms: &Table, registry: &Registry) -> mlua::Re
                 repo_programs: opts.get::<Option<bool>>("repo_programs")?.unwrap_or(true),
                 auto_review,
                 honor_tool_defaults: true,
+                launch_only: opts.get::<Option<bool>>("launch_only")?.unwrap_or(false),
+                inherit_env,
             });
             r.set_owner(EntryKind::Mode, &name, &owner);
             Ok(())
@@ -1794,6 +1849,9 @@ fn mode_methods(lua: &Lua, registry: &Registry) -> mlua::Result<Table> {
             result.set("rules", source.rule_ids.clone())?;
             result.set("standing_allows", source.standing_allows)?;
             result.set("repo_programs", source.repo_programs)?;
+            result.set("launch_only", source.launch_only)?;
+            // `inherit_env` is not copied: a clone of `regular` keeps the
+            // strict environment unless its overrides ask for the daemon's.
             if let Some(config) = &source.auto_review {
                 result.set("auto_review", auto_review_table(lua, config)?)?;
             }
@@ -2418,13 +2476,13 @@ mod tests {
 
         lua.load(
             r#"
-            rb.permissions.register_mode("allow", {
+            rb.permissions.register_mode("dangerous", {
               label = "Allow",
               default = "allow",
               rules = {},
             })
 
-            local allow = rb.permissions.get_mode("allow")
+            local allow = rb.permissions.get_mode("dangerous")
             allow:deny({
               id = "deny-prod-deploy",
               when = { command = { program = "deploy-prod" } },
@@ -2438,7 +2496,7 @@ mod tests {
 
         let locked = registry.lock().unwrap();
 
-        let mode = locked.mode("allow").expect("mode allow exists");
+        let mode = locked.mode("dangerous").expect("mode allow exists");
         assert_eq!(mode.default_effect, PermissionEffect::Allow);
         assert_eq!(mode.label, "Allow");
         assert!(

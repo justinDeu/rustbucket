@@ -170,7 +170,7 @@ async fn a_foreground_command_streams_output_before_its_result() {
         0 => tool_calls(&[("call-1", "shell", json!({ "command": command }))]),
         _ => text("done"),
     });
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
 
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
     let turn = tokio::spawn({
@@ -270,7 +270,7 @@ async fn a_chatty_command_sends_a_bounded_number_of_deltas() {
         )]),
         _ => text("done"),
     });
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
 
     let events = s.send("go", CancellationToken::new()).await;
 
@@ -320,7 +320,7 @@ async fn a_background_call_returns_at_once_with_a_job_id_and_a_readable_log() {
         )]),
         _ => text("started"),
     });
-    let s = test_session(config, provider, "allow", "").await;
+    let s = test_session(config, provider, "dangerous", "").await;
 
     s.send("go", CancellationToken::new()).await;
 
@@ -378,7 +378,7 @@ async fn a_job_log_can_be_read_back_with_read_file() {
         }
         _ => text("done"),
     });
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
 
     s.send("go", CancellationToken::new()).await;
 
@@ -412,7 +412,7 @@ async fn a_job_that_ends_wakes_an_idle_session_once() {
         1 => text("started"),
         _ => text("noted"),
     });
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
 
     send_like_the_daemon(&s, "go").await;
     assert_eq!(requests.lock().unwrap().len(), 2, "the turn ended");
@@ -461,7 +461,7 @@ async fn a_job_s_output_cannot_close_its_notice_or_pose_as_the_harness() {
         1 => text("started"),
         _ => text("noted"),
     });
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
 
     send_like_the_daemon(&s, "go").await;
     wait_for_requests(&requests, 3).await;
@@ -497,7 +497,7 @@ async fn processes_a_command_leaves_behind_become_a_job_that_wakes_the_session()
         1 => text("it is running"),
         _ => text("noted"),
     });
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
 
     send_like_the_daemon(&s, "go").await;
 
@@ -533,7 +533,7 @@ async fn a_command_past_its_timeout_is_killed_not_kept_as_a_job() {
         )]),
         _ => text("noted"),
     });
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
 
     send_like_the_daemon(&s, "go").await;
 
@@ -584,7 +584,7 @@ async fn a_job_that_ends_mid_turn_rides_the_next_provider_request() {
         1 => tool_calls(&[("fg", "shell", json!({ "command": foreground }))]),
         _ => text("done"),
     });
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
 
     let steps = async {
         crate::testing::wait_for_file(&fg_started).await;
@@ -663,7 +663,7 @@ async fn reading_the_end_of_a_job_suppresses_its_notice() {
         }
         _ => text("done"),
     });
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
 
     send_like_the_daemon(&s, "go").await;
     tokio::time::sleep(Duration::from_millis(800)).await;
@@ -694,7 +694,7 @@ async fn killing_a_job_from_the_ui_wakes_the_model() {
         1 => text("started"),
         _ => text("noted"),
     });
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
     send_like_the_daemon(&s, "go").await;
     let job = s.app.job_snapshot(&s.id).remove(0);
 
@@ -725,7 +725,7 @@ async fn a_job_the_model_kills_sends_no_notice() {
         }
         _ => text("done"),
     });
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
 
     send_like_the_daemon(&s, "go").await;
     tokio::time::sleep(Duration::from_millis(800)).await;
@@ -760,7 +760,7 @@ async fn closing_the_session_stops_its_jobs() {
             _ => text("started"),
         })
     };
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
     send_like_the_daemon(&s, "go").await;
     let pgid = pid_from(&work_pid).await;
     assert!(group_alive(pgid));
@@ -784,7 +784,7 @@ async fn daemon_shutdown_stops_every_session_s_jobs() {
         )]),
         _ => text("started"),
     });
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
     send_like_the_daemon(&s, "go").await;
     let pgid = pid_from(&pid_file).await;
     assert!(group_alive(pgid));
@@ -823,7 +823,7 @@ async fn session_with_a_sleeping_job(
         )]),
         _ => text("started"),
     });
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
     s.app
         .job_detach_grace_ms
         .store(grace_ms, std::sync::atomic::Ordering::Relaxed);
@@ -1003,7 +1003,7 @@ async fn a_job_cannot_start_in_a_closed_session() {
         )]),
         _ => text("done"),
     });
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
     s.app.jobs.close_session(&s.id).await;
     send_like_the_daemon(&s, "go").await;
     let (output, is_error) = s.result_of("bg").await;
@@ -1023,12 +1023,12 @@ async fn a_job_cannot_start_in_a_closed_session() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_engine_judges_a_background_command_like_a_foreground_one() {
     let (provider, _) = FnProvider::new(|_, _| text("unused"));
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
     let runtime = s.app.get_runtime(&s.id).await.expect("runtime");
     let tool = ShellTool::new();
 
     for command in ["ls", "rm -rf target", "ls | head", "cargo build && ls"] {
-        for mode in ["plan", "regular", "allow"] {
+        for mode in ["plan", "regular", "dangerous"] {
             let foreground = json!({ "command": command });
             let background = json!({ "command": command, "run_in_background": true });
             let request = |args: &serde_json::Value| {
@@ -1149,7 +1149,7 @@ async fn the_job_tools_need_no_approval_in_regular_mode() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn only_runs_that_can_start_jobs_are_offered_the_job_tools() {
     let (provider, requests) = FnProvider::new(|_, _| text("hi"));
-    let s = test_session(fake_config(), provider.clone(), "allow", "").await;
+    let s = test_session(fake_config(), provider.clone(), "dangerous", "").await;
     // They are not built-ins: the engine adds them for a session that can
     // start jobs, as it adds the spawn and monitor tools.
     let builtin: Vec<String> = s
@@ -1189,7 +1189,7 @@ async fn only_runs_that_can_start_jobs_are_offered_the_job_tools() {
                 .expect("runtime")
                 .engine
                 .clone(),
-            "allow".to_string(),
+            "dangerous".to_string(),
         ),
         &mut *s.handle.lock().await,
         s.app.store().as_ref(),
@@ -1223,7 +1223,7 @@ async fn a_run_without_job_support_refuses_run_in_background() {
         )]),
         _ => text("done"),
     });
-    let s = test_session(fake_config(), provider.clone(), "allow", "").await;
+    let s = test_session(fake_config(), provider.clone(), "dangerous", "").await;
     {
         let mut session = s.handle.lock().await;
         session.messages.push(TranscriptMessage::new(
@@ -1246,7 +1246,7 @@ async fn a_run_without_job_support_refuses_run_in_background() {
                 .expect("runtime")
                 .engine
                 .clone(),
-            "allow".to_string(),
+            "dangerous".to_string(),
         ),
         &mut *s.handle.lock().await,
         s.app.store().as_ref(),
@@ -1273,7 +1273,7 @@ async fn list_jobs_answers_with_the_session_s_jobs() {
         )]),
         _ => text("started"),
     });
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
     send_like_the_daemon(&s, "go").await;
 
     let jobs: Vec<JobInfo> = s.app.job_snapshot(&s.id);

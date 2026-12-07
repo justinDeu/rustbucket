@@ -50,7 +50,7 @@ impl Fleet {
     /// Three sessions in one engine, each in a project of its own.
     async fn new(started: &std::path::Path, gate: &std::path::Path) -> Self {
         let dir = TestDir::new();
-        Self::in_dir(dir, started, gate, &["a", "b", "c"], "allow").await
+        Self::in_dir(dir, started, gate, &["a", "b", "c"], "dangerous").await
     }
 
     /// One session for each of `projects` (a name may repeat to share a
@@ -76,11 +76,15 @@ impl Fleet {
             let project = dir.path().join(name);
             std::fs::create_dir_all(project.join(".git")).expect("project");
             let id = app
-                .open_session(
+                .open_session_with(
                     None,
                     provider_name.clone(),
                     model.clone(),
                     project.to_string_lossy().to_string(),
+                    OpenOptions {
+                        dangerous: mode == "dangerous",
+                        ..OpenOptions::default()
+                    },
                 )
                 .await
                 .expect("open_session")
@@ -478,7 +482,7 @@ async fn trusting_a_workspace_marks_its_other_sessions() {
         "-- project\n",
     )
     .unwrap();
-    let fleet = Fleet::in_dir(dir, &started, &gate, &["shared", "shared"], "allow").await;
+    let fleet = Fleet::in_dir(dir, &started, &gate, &["shared", "shared"], "dangerous").await;
     let before = fleet.hash(1).await;
     fleet.app.trust_project(&fleet.ids[0]).await.expect("trust");
     let after = wait_for_change(&fleet, 1, &before).await;
@@ -498,7 +502,7 @@ async fn an_edit_inside_a_user_plugin_makes_sessions_stale() {
     .unwrap();
     let file = dir.path().join("plugins/p/plugin/a.lua");
     std::fs::write(&file, "-- one\n").unwrap();
-    let fleet = Fleet::in_dir(dir, &started, &gate, &["a", "b"], "allow").await;
+    let fleet = Fleet::in_dir(dir, &started, &gate, &["a", "b"], "dangerous").await;
     let before = fleet.hash(1).await;
     std::fs::write(&file, "-- two\n").unwrap();
     fleet

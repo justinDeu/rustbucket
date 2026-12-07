@@ -251,8 +251,8 @@ async fn a_long_page_is_capped_and_the_whole_page_is_on_disk() {
     )
     .await;
     let _daemon = env.serve().await;
-    let (mut holder, id) = Holder::open(&env, None).await;
-    set_mode(&mut holder, &id, "allow").await;
+    let (mut holder, id) = Holder::open_with(&env, None, json!({"dangerous": true})).await;
+    set_mode(&mut holder, &id, "dangerous").await;
 
     run_turn(&mut holder, &id, "read it", "once").await;
 
@@ -288,8 +288,8 @@ async fn a_prompt_is_answered_by_the_small_model_and_only_the_answer_reaches_the
     .await;
     env.append_init_lua(r#"small_model = "fake/fake-1""#);
     let _daemon = env.serve().await;
-    let (mut holder, id) = Holder::open(&env, None).await;
-    set_mode(&mut holder, &id, "allow").await;
+    let (mut holder, id) = Holder::open_with(&env, None, json!({"dangerous": true})).await;
+    set_mode(&mut holder, &id, "dangerous").await;
 
     run_turn(&mut holder, &id, "how do I install it?", "once").await;
 
@@ -331,8 +331,8 @@ async fn a_host_without_a_dot_is_refused_with_a_reason() {
     )
     .await;
     let _daemon = env.serve().await;
-    let (mut holder, id) = Holder::open(&env, None).await;
-    set_mode(&mut holder, &id, "allow").await;
+    let (mut holder, id) = Holder::open_with(&env, None, json!({"dangerous": true})).await;
+    set_mode(&mut holder, &id, "dangerous").await;
 
     run_turn(&mut holder, &id, "read it", "once").await;
 
@@ -450,8 +450,8 @@ async fn a_page_the_converter_cannot_bear_comes_back_bounded_and_the_daemon_stay
     let env = Env::new(script).await;
     let daemon = env.serve().await;
     let pid = daemon.id().expect("the daemon's pid");
-    let (mut holder, id) = Holder::open(&env, None).await;
-    set_mode(&mut holder, &id, "allow").await;
+    let (mut holder, id) = Holder::open_with(&env, None, json!({"dangerous": true})).await;
+    set_mode(&mut holder, &id, "dangerous").await;
 
     for (i, (path, html)) in bad.iter().enumerate() {
         reset_peak(pid);

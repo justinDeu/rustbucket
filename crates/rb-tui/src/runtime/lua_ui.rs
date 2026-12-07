@@ -154,6 +154,8 @@ pub(super) struct PickerState {
     pub error: Option<String>,
     /// What the `picker.row` hook answered, by item.
     pub row_cache: crate::lua::RowCache,
+    /// Which overlay this is, among all the ones opened. Set when it opens.
+    pub seq: u64,
 }
 
 pub(super) struct PreviewCache {
@@ -184,6 +186,7 @@ impl PickerState {
             generation: 0,
             preview: None,
             error: None,
+            seq: 0,
         };
         state.refilter();
         if let Some(start) = state.spec.selected
@@ -524,6 +527,8 @@ pub(super) struct PickerParts {
 
 pub(super) struct LuaUi {
     pub overlays: Vec<PickerState>,
+    /// Counts the overlays opened, so each has an identity of its own.
+    pub overlay_seq: u64,
     /// Which window last painted each `render = "nodes"` picker's nodes:
     /// where that picker's keys go while the window has focus. Rebuilt
     /// every frame by `picker_nodes::scope`.
@@ -687,6 +692,7 @@ impl LuaUi {
     pub fn new() -> Self {
         Self {
             overlays: Vec::new(),
+            overlay_seq: 0,
             picker_hosts: HashMap::new(),
             picker_previews: HashSet::new(),
             picker_parts: Default::default(),
@@ -1744,7 +1750,15 @@ impl TuiRuntime {
             return;
         }
         self.lua.resolve_picker_options(&spec.id);
-        self.lua_ui.overlays.push(PickerState::new(spec));
+        let mut state = PickerState::new(spec);
+        self.lua_ui.overlay_seq += 1;
+        state.seq = self.lua_ui.overlay_seq;
+        // The first session picker after `--resume --dangerous` is the
+        // startup picker.
+        if state.spec.id == "session" && self.launch_wait == LaunchWait::Picker(None) {
+            self.launch_wait = LaunchWait::Picker(Some(state.seq));
+        }
+        self.lua_ui.overlays.push(state);
         let last = self.lua_ui.overlays.len() - 1;
         // The row hook decorates a fixed list once, where it loads.
         if let Some(picker) = self.lua_ui.overlays.get_mut(last) {
@@ -1888,6 +1902,10 @@ impl TuiRuntime {
                 self.report_callback_error(&owner, &format!("{id} callback"), &e.to_string());
             }
         }
+        // The startup picker was dismissed: the flag was for a pick.
+        if matches!(self.launch_wait, LaunchWait::Picker(Some(seq)) if seq == state.seq) {
+            self.launch_wait = LaunchWait::None;
+        }
         self.lua.forget_overlay(&id);
     }
 
@@ -1927,11 +1945,15 @@ impl TuiRuntime {
                 if chosen.is_empty() {
                     return Ok(LoopControl::Continue);
                 }
-                let (spec, query) = (picker.spec.clone(), picker.query.clone());
+                let (spec, query, picked_seq) =
+                    (picker.spec.clone(), picker.query.clone(), picker.seq);
                 // Gone before its function runs, so the function can open
                 // another picker.
                 self.lua_ui.overlays.remove(index);
                 self.publish_input();
+                if matches!(self.launch_wait, LaunchWait::Picker(Some(seq)) if seq == picked_seq) {
+                    self.launch_wait = LaunchWait::Picked;
+                }
                 match self.lua.call_picker_select(
                     &spec,
                     &chosen,

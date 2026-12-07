@@ -5520,7 +5520,7 @@ fn the_first_screen_names_where_you_are_and_the_keys_that_matter() {
     }
     // A mode that asks nothing says so.
     let mut allow = state.clone();
-    allow["permission"]["current_mode"] = "allow".into();
+    allow["permission"]["current_mode"] = "dangerous".into();
     assert!(transcript_text(allow, 100, 30).contains("nothing asks first"));
 }
 

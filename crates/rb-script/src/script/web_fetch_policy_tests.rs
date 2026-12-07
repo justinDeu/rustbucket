@@ -44,11 +44,11 @@ fn plan_mode_denies_a_fetch_and_says_why() {
 }
 
 #[test]
-fn regular_mode_asks_and_allow_mode_lets_a_fetch_through() {
+fn regular_mode_asks_and_dangerous_mode_lets_a_fetch_through() {
     let (_host, engine) = bundled_engine();
     for (mode, expected) in [
         ("regular", PermissionEffect::Ask),
-        ("allow", PermissionEffect::Allow),
+        ("dangerous", PermissionEffect::Allow),
     ] {
         assert_eq!(
             effect(&engine, mode, "https://example.com/"),

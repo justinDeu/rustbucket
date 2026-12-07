@@ -70,7 +70,7 @@ daemon keeps running.
 
 - Tools: read, search, edit and write files, run shell commands, fetch
   web pages, run background jobs and watch them.
-- Permissions: `plan`, `regular`, opt-in `auto` and `allow` modes, rules in Lua, standing
+- Permissions: `plan`, `regular`, opt-in `auto` and launch-only `dangerous` modes, rules in Lua, standing
   allows, workspace roots. In plan mode the model reads and writes a plan,
   and you approve it before anything changes.
 - Sessions: every session is a file. Resume it, rewind to an earlier

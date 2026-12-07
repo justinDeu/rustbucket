@@ -158,7 +158,7 @@ itself — tool cards, job cards, the thinking block — draws in
 | `ui.statusline.perm.plan` | `ui.key` |
 | `ui.statusline.perm.regular` | `ui.muted` |
 | `ui.statusline.perm.auto` | `ui.warn` |
-| `ui.statusline.perm.allow` | `{ fg = "err", bold = true }` |
+| `ui.statusline.perm.dangerous` | `{ fg = "err", bold = true }` |
 
 `ui.statusline.seg.<id>` — the base of one segment, stacked under its own
 spans — has no default: it resolves to nothing until a theme defines it.

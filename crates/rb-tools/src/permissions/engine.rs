@@ -670,6 +670,26 @@ impl PermissionEngine {
             .unwrap_or(true)
     }
 
+    /// Whether processes started in `mode` inherit the daemon's environment,
+    /// minus the names that look like secrets. False for a mode that does not
+    /// exist, so an unknown mode gets the strict allowlist.
+    pub fn mode_inherits_env(&self, mode: &str) -> bool {
+        self.registry
+            .lock()
+            .ok()
+            .and_then(|r| r.mode(mode).ok().map(|m| m.inherit_env))
+            .unwrap_or(false)
+    }
+
+    /// Whether `mode` is registered and starts only with a launch.
+    pub fn mode_is_launch_only(&self, mode: &str) -> bool {
+        self.registry
+            .lock()
+            .ok()
+            .and_then(|r| r.mode(mode).ok().map(|m| m.launch_only))
+            .unwrap_or(false)
+    }
+
     /// Configured reviewer for this mode, if any. Unknown modes fail closed.
     pub fn auto_review_config(&self, mode: &str) -> Option<AutoReviewConfig> {
         self.registry
@@ -1156,6 +1176,8 @@ mod tests {
             repo_programs: true,
             auto_review: None,
             honor_tool_defaults: true,
+            launch_only: false,
+            inherit_env: false,
         });
         PermissionEngine::new(Arc::new(Mutex::new(registry)))
     }
@@ -1540,6 +1562,8 @@ mod tests {
             repo_programs: true,
             auto_review: None,
             honor_tool_defaults: true,
+            launch_only: false,
+            inherit_env: false,
         });
         PermissionEngine::new(Arc::new(Mutex::new(registry)))
     }
@@ -1633,6 +1657,8 @@ mod tests {
             repo_programs: true,
             auto_review: None,
             honor_tool_defaults: true,
+            launch_only: false,
+            inherit_env: false,
         });
         let engine = PermissionEngine::new(Arc::new(Mutex::new(registry)));
         let request = directory_answer(&engine, "regular");
@@ -2108,6 +2134,8 @@ mod tests {
                 repo_programs: true,
                 auto_review: Some(Default::default()),
                 honor_tool_defaults: true,
+                launch_only: false,
+                inherit_env: false,
             });
             let engine = PermissionEngine::new(Arc::new(Mutex::new(registry)));
             engine.add_session_rule(PermissionEngine::synthesize_allow_rule(

@@ -133,9 +133,7 @@ async fn a_plugins_hooks_json_vetoes_a_shell_call_and_its_skill_is_listed() {
         "---\nname: audit\ndescription: Audit the diff\n---\n\nLook closely.\n",
     );
 
-    let out = env
-        .rb(&["run", "--permission-mode", "allow", "make the marker"])
-        .await;
+    let out = env.rb(&["run", "--dangerous", "make the marker"]).await;
 
     assert_eq!(out.code, Some(0), "stderr: {}", out.stderr);
     assert!(

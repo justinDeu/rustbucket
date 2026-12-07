@@ -394,7 +394,7 @@ async fn the_http_fixture_serves_a_page_to_the_web_fetch_tool_and_the_env_reache
             end,
           })
           assert.matches(base, "^http://127%.0%.0%.1:%d+$")
-          local s = rb.test.session({ mode = "allow" })
+          local s = rb.test.session({ mode = "dangerous" })
           local result = s:turn("fetch", {
             { { tool = "web_fetch", input = { url = base .. "/page?x=1&y=two" } } },
             { { text = "done" } },
@@ -413,7 +413,7 @@ async fn the_http_fixture_serves_a_page_to_the_web_fetch_tool_and_the_env_reache
             seen = spec.env.PROBE_VAR
             return { stdout = "ok" }
           end)
-          local s = rb.test.session({ mode = "allow" })
+          local s = rb.test.session({ mode = "dangerous" })
           s:turn("go", {
             { { tool = "shell", input = { command = "printenv PROBE_VAR" } } },
             { { text = "done" } },
@@ -423,7 +423,7 @@ async fn the_http_fixture_serves_a_page_to_the_web_fetch_tool_and_the_env_reache
 
         it("starts the next test clean", function()
           assert.equal(rb.test.fs.read("anything"), nil)
-          local s = rb.test.session({ mode = "allow" })
+          local s = rb.test.session({ mode = "dangerous" })
           local result = s:turn("go", {
             { { tool = "shell", input = { command = "printenv PROBE_VAR" } } },
             { { text = "done" } },

@@ -181,7 +181,7 @@ async fn resume_and_reload_interleaved_with_mode_selection_report_the_installed_
         }
     });
     pause.entered.notified().await;
-    app.set_permission_mode(&id, "allow".into()).await.unwrap();
+    app.set_permission_mode(&id, "auto".into()).await.unwrap();
     pause.release.notify_one();
     let events = resume.await.unwrap().unwrap();
     let opened_stamp = events
@@ -192,11 +192,11 @@ async fn resume_and_reload_interleaved_with_mode_selection_report_the_installed_
         })
         .unwrap();
     assert!(opened_stamp.revision > 1);
-    assert_eq!(super::mode_persistence::opened_mode(&events).1, "allow");
-    assert_eq!(app.status_snapshot(&id).await.unwrap().mode, "allow");
+    assert_eq!(super::mode_persistence::opened_mode(&events).1, "auto");
+    assert_eq!(app.status_snapshot(&id).await.unwrap().mode, "auto");
     assert_eq!(
         app.get_runtime(&id).await.unwrap().current_mode().await,
-        "allow"
+        "auto"
     );
 
     let reload = tokio::spawn({
@@ -243,7 +243,7 @@ async fn rebuild_and_mode_selection_cannot_publish_a_stale_runtime() {
     let change = tokio::spawn({
         let app = app.clone();
         let id = id.clone();
-        async move { app.set_permission_mode(&id, "allow".into()).await }
+        async move { app.set_permission_mode(&id, "auto".into()).await }
     });
     drop(guard);
     tokio::time::timeout(Duration::from_secs(5), reload)
@@ -258,7 +258,7 @@ async fn rebuild_and_mode_selection_cannot_publish_a_stale_runtime() {
         .unwrap();
     assert_eq!(
         app.get_runtime(&id).await.unwrap().current_mode().await,
-        "allow"
+        "auto"
     );
     assert_eq!(
         app.store
@@ -267,6 +267,6 @@ async fn rebuild_and_mode_selection_cannot_publish_a_stale_runtime() {
             .unwrap()
             .permission_mode
             .as_deref(),
-        Some("allow")
+        Some("auto")
     );
 }

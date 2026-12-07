@@ -271,7 +271,7 @@ record("allow", function() rb.permissions.disable("rule.allow-grep") end)
     // The user's rule is registered after the plugin tried to switch it off.
     let loaded = load_after(
         &set_with(&plugins, &[]),
-        r#"rb.permissions.get_mode("allow"):deny({
+        r#"rb.permissions.get_mode("dangerous"):deny({
   id = "deny-git-push-force",
   when = { command = { program = "git", args = { "push", "--force" }, allow_extra_args = true } },
 })"#,
@@ -288,7 +288,7 @@ record("allow", function() rb.permissions.disable("rule.allow-grep") end)
 
     let engine = engine(&loaded);
     assert_eq!(
-        shell(&engine, "git push --force origin main", "allow"),
+        shell(&engine, "git push --force origin main", "dangerous"),
         PermissionEffect::Deny,
         "the user's rule stays in force"
     );

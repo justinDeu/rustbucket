@@ -38,7 +38,7 @@ equals the first. The text for the shipped modes:
 |---|---|
 | `plan` | `The permission mode is now plan. File writes other than the plan file, and shell commands outside the read-only catalog, will be denied. Investigate, then present the plan with exit_plan.` |
 | `regular` | `The permission mode is now regular. Shell commands and file writes ask the user first.` |
-| `allow` | `The permission mode is now allow. Tool calls run without asking, within the remaining rules.` |
+| `dangerous` | `The permission mode is now dangerous. Tool calls run without asking, within the remaining rules.` |
 | a mode of yours | `The permission mode is now <label>: <description>.`, or the label alone when it has no description |
 
 A session says nothing for the mode it starts in. After a compaction, the

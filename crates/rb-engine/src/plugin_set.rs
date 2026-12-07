@@ -43,12 +43,17 @@ pub struct SessionPlugins {
     pub project_code: Vec<String>,
 }
 
-/// What a headless run gives its session for itself and records nowhere:
-/// trust in the workspace (`rustbucket run --trust`) and grants (`rustbucket run --grant`).
+/// What a client gives its session for itself and records nowhere: trust in
+/// the workspace (`rustbucket run --trust`), grants (`rustbucket run --grant`)
+/// and the unlock of the launch-only modes (`--dangerous`).
 #[derive(Clone, Debug, Default)]
 pub struct RunAuthority {
     pub trust: bool,
     pub grants: Vec<GrantApproval>,
+    /// The launch unlocked the launch-only modes (`--dangerous`). Kept with
+    /// the rest of what the client gave the session, so a reload, a rebuild
+    /// and a child agent's runtime reapply it.
+    pub dangerous: bool,
 }
 
 /// Where the workspace of `cwd` stands with the user, for a process that has

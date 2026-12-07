@@ -59,9 +59,9 @@ async fn cancel_during_a_tool_stops_it_and_answers_the_call() {
     )
     .await;
     let _daemon = env.serve().await;
-    let (mut holder, id) = Holder::open(&env, None).await;
+    let (mut holder, id) = Holder::open_with(&env, None, json!({"dangerous": true})).await;
     holder
-        .send(json!({"SetPermissionMode": {"session_id": id, "mode": "allow"}}))
+        .send(json!({"SetPermissionMode": {"session_id": id, "mode": "dangerous"}}))
         .await;
     holder.until("PermissionModeChanged").await;
 

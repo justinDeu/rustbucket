@@ -26,7 +26,7 @@ local MODE_NOTES = {
   regular = "Edits and shell commands ask first. /mode changes that.",
   auto = "Auto mode: routine work is reviewed; explicit checkpoints still ask.",
   plan = "Plan mode: nothing is changed. /mode changes that.",
-  allow = "Allow mode: nothing asks first. /mode changes that.",
+  dangerous = "Dangerous mode: nothing asks first. /mode changes that.",
 }
 
 local function home_relative(path)

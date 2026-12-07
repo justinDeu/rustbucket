@@ -510,7 +510,7 @@ async fn the_tool_is_on_by_default_and_the_option_turns_it_off() {
         0 => tool_calls(&[("c1", "ask", four_types())]),
         _ => text("done"),
     });
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
     s.send("go", CancellationToken::new()).await;
 
     let names = requests.lock().unwrap()[0]

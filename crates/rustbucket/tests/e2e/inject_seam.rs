@@ -139,9 +139,9 @@ async fn a_note_sent_during_a_turn_reaches_that_turns_next_request() {
     )
     .await;
     let daemon = env.serve().await;
-    let (mut owner, id) = Holder::open(&env, None).await;
+    let (mut owner, id) = Holder::open_with(&env, None, json!({"dangerous": true})).await;
     owner
-        .send(json!({"SetPermissionMode": {"session_id": id, "mode": "allow"}}))
+        .send(json!({"SetPermissionMode": {"session_id": id, "mode": "dangerous"}}))
         .await;
     owner.until("PermissionModeChanged").await;
     owner

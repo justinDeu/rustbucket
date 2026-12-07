@@ -65,6 +65,26 @@ impl ExitSignals {
     }
 }
 
+/// Where `--dangerous` goes at startup. With the `--resume` picker open the
+/// session made now is a placeholder the user leaves at once: the flag waits
+/// for the first session picked instead.
+#[derive(Debug, PartialEq, Eq)]
+struct LaunchFlag {
+    /// The session opened now starts in `dangerous` and is unlocked.
+    start: bool,
+    /// The first session picked from the startup picker does.
+    pending: bool,
+}
+
+impl LaunchFlag {
+    fn of(dangerous: bool, pick: bool) -> Self {
+        Self {
+            start: dangerous && !pick,
+            pending: dangerous && pick,
+        }
+    }
+}
+
 /// What `--resume` asks for. With no id, one saved session for this
 /// directory is the one to resume and several are a choice for the picker:
 /// the answer is then a fresh session with the picker opened on top. Returns
@@ -110,6 +130,7 @@ fn open_session_request(
     add_dirs: Vec<String>,
     plugin_dirs: Vec<String>,
     self_dev: bool,
+    dangerous: bool,
 ) -> ClientRequest {
     let cwd = std::env::current_dir()
         .unwrap_or_else(|_| std::path::PathBuf::from("."))
@@ -127,6 +148,8 @@ fn open_session_request(
         session_id: None,
         selection_override: None,
         self_dev,
+        dangerous,
+        unlock: false,
     }
 }
 
@@ -174,6 +197,7 @@ impl TuiRuntime {
         // have it open, so a start that fails must not have opened it.
         let (resume, pick) = resume_choice(client.as_ref(), args.resume.clone()).await?;
         let opened_early = resume.is_none();
+        let launch = LaunchFlag::of(args.dangerous, pick);
         let mut open_request = Some(open_session_request(
             resume,
             args.provider.clone(),
@@ -181,6 +205,7 @@ impl TuiRuntime {
             args.add_dirs,
             args.plugin_dirs.clone(),
             args.self_dev,
+            launch.start,
         ));
         if opened_early && let Some(request) = open_request.take() {
             send_open_session(client.as_ref(), request).await?;
@@ -301,6 +326,12 @@ impl TuiRuntime {
             ui_plugins,
             ui_build,
             plugin_dirs: args.plugin_dirs.clone(),
+            unlock: launch.start,
+            launch_wait: if launch.pending {
+                LaunchWait::Picker(None)
+            } else {
+                LaunchWait::None
+            },
             render_cache: PanelRenderCache::new(),
             search_cache: Default::default(),
             last_frame_timing: FrameDrawTiming::default(),
@@ -484,6 +515,8 @@ impl TuiRuntime {
             ui_build,
             // An attach joins a session that is already open.
             plugin_dirs: Vec::new(),
+            unlock: false,
+            launch_wait: Default::default(),
             render_cache: PanelRenderCache::new(),
             search_cache: Default::default(),
             last_frame_timing: FrameDrawTiming::default(),
@@ -1164,6 +1197,39 @@ mod draw_chain_tests {
 #[cfg(test)]
 mod start_order_tests {
     use super::*;
+
+    #[test]
+    fn the_launch_flag_waits_for_the_pick_when_the_startup_picker_is_open() {
+        let flag = |dangerous, pick| LaunchFlag::of(dangerous, pick);
+        assert_eq!(
+            flag(false, false),
+            LaunchFlag {
+                start: false,
+                pending: false
+            }
+        );
+        assert_eq!(
+            flag(false, true),
+            LaunchFlag {
+                start: false,
+                pending: false
+            }
+        );
+        assert_eq!(
+            flag(true, false),
+            LaunchFlag {
+                start: true,
+                pending: false
+            }
+        );
+        assert_eq!(
+            flag(true, true),
+            LaunchFlag {
+                start: false,
+                pending: true
+            }
+        );
+    }
     use rb_client::link::memory_link;
 
     fn broken_ui_args(config_dir: &std::path::Path, resume: Option<String>) -> TuiStartArgs {
@@ -1179,6 +1245,7 @@ mod start_order_tests {
             build_id: super::super::tests::TEST_BUILD.into(),
             bundle: crate::lua::test_support::sources(config_dir).bundle,
             self_dev: false,
+            dangerous: false,
             resume_view: None,
         }
     }

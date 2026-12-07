@@ -189,6 +189,8 @@ async fn bind(
             session_id: None,
             selection_override: None,
             self_dev: false,
+            dangerous: false,
+            unlock: false,
         },
     )
     .await?;
@@ -221,21 +223,12 @@ async fn bind(
                 max_turns: None,
                 on_ask: Some(AskAction::Deny),
                 agent: None,
-                permission_mode: None,
+                // A startup request: the daemon refuses a launch-only mode.
+                permission_mode: args.permission_mode.clone(),
                 child: false,
             },
         )
         .await?;
-        if let Some(mode) = &args.permission_mode {
-            ask(
-                client,
-                ClientRequest::SetPermissionMode {
-                    session_id: session_id.clone(),
-                    mode: mode.clone(),
-                },
-            )
-            .await?;
-        }
         // Opening attached this connection, which cannot approve anything.
         ask(
             client,

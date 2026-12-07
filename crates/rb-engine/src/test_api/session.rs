@@ -218,6 +218,12 @@ impl TestSession {
                     plugin_dirs,
                     grants: declared_grants(&harness.plugin_dir),
                     trust_workspace: opts.trust,
+                    // A spec that runs in a launch-only mode, or says it
+                    // needs them, gets the session unlocked. It starts in
+                    // `mode` as any session does.
+                    unlocked: opts.dangerous
+                        || opts.mode.as_deref()
+                            == Some(rb_tools::permissions::registry::DANGEROUS_MODE),
                     ..OpenOptions::default()
                 },
             )

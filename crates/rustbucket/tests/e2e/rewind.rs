@@ -352,9 +352,9 @@ async fn a_rewind_is_refused_while_a_background_job_runs() {
     .await;
     without_mode_notes(&env);
     let _daemon = env.serve().await;
-    let (mut holder, id) = Holder::open(&env, None).await;
+    let (mut holder, id) = Holder::open_with(&env, None, json!({"dangerous": true})).await;
     holder
-        .send(json!({"SetPermissionMode": {"session_id": id, "mode": "allow"}}))
+        .send(json!({"SetPermissionMode": {"session_id": id, "mode": "dangerous"}}))
         .await;
     holder.until("PermissionModeChanged").await;
     say(&mut holder, &id, "start a server").await;

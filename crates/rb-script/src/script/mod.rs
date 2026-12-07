@@ -655,6 +655,23 @@ impl LuaHost {
             .or_else(|| self.global_string("default_permission_mode"))
     }
 
+    /// Settle which launch-only modes the session keeps, once its config and
+    /// plugins have loaded. They stay when `launched` says the launch unlocked
+    /// them (`--dangerous`) or the user's own config named one as
+    /// `default_mode`. Otherwise every launch-only mode leaves the registry,
+    /// so the rest of the engine sees an unknown mode. Returns the names
+    /// dropped.
+    pub fn seal_launch_modes(&self, launched: bool) -> Vec<String> {
+        let registry = self.registry();
+        let mut registry = registry.lock().unwrap_or_else(|e| e.into_inner());
+        let by_config = api::permissions::user_default_mode(&self.lua)
+            .is_some_and(|name| registry.mode(&name).is_ok_and(|mode| mode.launch_only));
+        if launched || by_config {
+            return Vec::new();
+        }
+        registry.remove_launch_only_modes()
+    }
+
     /// Say where the command hooks a script registers start their processes.
     /// Set before `init.lua` loads, which is when they register.
     pub fn set_exec(&self, exec: rb_tools::exec::Exec) {
@@ -1190,7 +1207,7 @@ mod tests {
 
         locked.mode("plan").expect("mode plan exists");
         locked.mode("regular").expect("mode regular exists");
-        locked.mode("allow").expect("mode allow exists");
+        locked.mode("dangerous").expect("mode allow exists");
 
         locked
             .rule("rule.allow-read-file")

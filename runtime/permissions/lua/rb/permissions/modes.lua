@@ -47,6 +47,7 @@ mode("regular", {
   label = "Regular",
   description = "Read-only file tools run; ask before shell and writes",
   default = "ask",
+  inherit_env = true,
   rules = {
     "rule.allow-read-file",
     "rule.allow-grep",
@@ -112,10 +113,14 @@ mode("auto", {
   },
 })
 
-mode("allow", {
-  label = "Allow",
-  description = "Allow by default with Lua guardrails",
+mode("dangerous", {
+  label = "Dangerous",
+  description = "Allow by default; your own deny and ask rules and hooks still apply",
   default = "allow",
+  -- Only a launch starts a session here: `--dangerous`, or your own
+  -- `default_mode`. Every other session has no such mode.
+  launch_only = true,
+  inherit_env = true,
   rules = {
     "rule.ask-mcp-requires-user",
   },

@@ -869,6 +869,50 @@ fn fork_of_the_whole_conversation_round_trips() {
     assert_eq!(serde_json::to_value(&request).unwrap(), literal);
 }
 
+/// `dangerous` is absent from every older golden and written only when set.
+#[test]
+fn the_dangerous_launch_flag_is_optional_and_round_trips() {
+    let text = read_golden("client_request_more", "OpenSession_with_dangerous");
+    let request: ClientRequest = serde_json::from_str(&text).unwrap();
+    assert!(matches!(
+        &request,
+        ClientRequest::OpenSession {
+            dangerous: true,
+            resume: Some(_),
+            ..
+        }
+    ));
+    assert_eq!(
+        serde_json::to_value(&request).unwrap(),
+        serde_json::from_str::<Value>(&text).unwrap()
+    );
+    let older: ClientRequest =
+        serde_json::from_str(&read_golden("client_request", "OpenSession")).unwrap();
+    assert!(matches!(
+        older,
+        ClientRequest::OpenSession {
+            dangerous: false,
+            unlock: false,
+            ..
+        }
+    ));
+    // `unlock` unlocks without starting in the mode.
+    let text = read_golden("client_request_more", "OpenSession_with_unlock");
+    let request: ClientRequest = serde_json::from_str(&text).unwrap();
+    assert!(matches!(
+        &request,
+        ClientRequest::OpenSession {
+            unlock: true,
+            dangerous: false,
+            ..
+        }
+    ));
+    assert_eq!(
+        serde_json::to_value(&request).unwrap(),
+        serde_json::from_str::<Value>(&text).unwrap()
+    );
+}
+
 /// The trust fields are optional and absent when they say nothing: a client
 /// that predates `trust_workspace` and a stream that skipped no project code
 /// read and write the older goldens unchanged.

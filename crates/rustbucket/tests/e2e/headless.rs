@@ -239,9 +239,7 @@ async fn a_permission_mode_that_allows_the_call_lets_it_run() {
     )
     .await;
 
-    let out = env
-        .rb(&["run", "--permission-mode", "allow", "make the marker"])
-        .await;
+    let out = env.rb(&["run", "--dangerous", "make the marker"]).await;
 
     assert_eq!(out.code, OK, "stderr: {}", out.stderr);
     assert!(env.work_dir.join("ran.marker").exists());
@@ -1091,7 +1089,7 @@ async fn a_prompt_argument_never_waits_on_stdin() {
 
 /// `--continue` in the directory where another client has the session open
 /// is a daily mistake. The run says so and leaves that client's session as
-/// it was: not closed, not switched to allow mode, not given run options.
+/// it was: not closed, not switched to dangerous mode, not given run options.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_run_leaves_a_session_another_client_holds_alone() {
     let env = Env::new(Script::new().text("one").text("still here")).await;
@@ -1106,13 +1104,12 @@ async fn a_run_leaves_a_session_another_client_holds_alone() {
             "run",
             "--resume",
             &id,
-            "--permission-mode",
-            "allow",
+            "--dangerous",
             "--max-turns",
             "1",
             "hi",
         ],
-        vec!["run", "--continue", "--permission-mode", "allow", "hi"],
+        vec!["run", "--continue", "--dangerous", "hi"],
     ] {
         let out = env.rb(&args).await;
         assert_eq!(out.code, RUN_ERROR, "{args:?}: {}", out.stderr);
@@ -1176,7 +1173,7 @@ async fn a_run_leaves_a_session_with_a_turn_in_flight_alone() {
     assert!(probe.busy(&id).await);
 
     for args in [
-        vec!["run", "--resume", &id, "--permission-mode", "allow", "hi"],
+        vec!["run", "--resume", &id, "--dangerous", "hi"],
         vec!["run", "--continue", "hi"],
     ] {
         let out = env.rb(&args).await;
@@ -1240,7 +1237,7 @@ async fn a_read_only_client_cannot_change_a_held_sessions_settings() {
         "{error}"
     );
     other
-        .send(json!({"SetPermissionMode": {"session_id": id, "mode": "allow"}}))
+        .send(json!({"SetPermissionMode": {"session_id": id, "mode": "plan"}}))
         .await;
     let error = other.until("Error").await;
     assert!(

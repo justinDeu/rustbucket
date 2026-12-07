@@ -20,7 +20,7 @@ pub(super) async fn install(s: &TestSession, declarations: &str) {
         None,
         |_, _| Vec::new(),
         s.app.exec.clone(),
-        crate::testing::bundled_session_plugins(s.app.paths.skill_roots()),
+        crate::testing::unlocked_session_plugins(s.app.paths.skill_roots()),
     )
     .unwrap();
     assert!(
@@ -467,7 +467,7 @@ async fn tools_disabled_by_the_option_are_not_offered_and_their_calls_are_unknow
         )]),
         _ => text("done"),
     });
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
     install(&s, "rb.opt.tools = { disabled = { 'web_fetch', 'spawn' } }").await;
     s.send("go", CancellationToken::new()).await;
     let names = offered(&requests.lock().unwrap()[0]);
@@ -483,7 +483,7 @@ async fn tools_disabled_by_the_option_are_not_offered_and_their_calls_are_unknow
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn without_the_option_the_tools_are_all_offered() {
     let (provider, requests) = FnProvider::new(|_, _| text("done"));
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
     install(&s, "rb.opt.tools = { max_result_chars = 5000 }").await;
     s.send("go", CancellationToken::new()).await;
     let names = offered(&requests.lock().unwrap()[0]);
@@ -497,7 +497,7 @@ async fn the_read_file_limits_of_the_option_reach_the_tool() {
         0 => tool_calls(&[("c1", "read_file", serde_json::json!({"path": "big.txt"}))]),
         _ => text("done"),
     });
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
     let body: String = (1..=300).map(|n| format!("line {n}\n")).collect();
     std::fs::write(s.work.join("big.txt"), body).unwrap();
     install(&s, "rb.opt.tools = { read_file = { max_lines = 60 } }").await;

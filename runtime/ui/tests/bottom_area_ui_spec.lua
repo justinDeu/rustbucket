@@ -167,7 +167,7 @@ describe("the status line", function()
     local line = u:statusline(STATE)
     assert.matches(line, "plan$")
     assert.matches(line, "%? shortcuts │ plan$")
-    for _, mode in ipairs({ "plan", "regular", "auto", "allow" }) do
+    for _, mode in ipairs({ "plan", "regular", "auto", "dangerous" }) do
       local seg = u:eval(string.format(
         [[return rb.ui.statusline.segment_render("permission_mode", { permission = { current_mode = %q } })]], mode))
       -- The mode's color rides on the segment's base group, stacked under

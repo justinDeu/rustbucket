@@ -37,10 +37,24 @@ pub struct PermissionMode {
     /// Whether a tool's declared default effect decides a call no rule
     /// matched. The fallback mode asks before every action, so it does not.
     pub honor_tool_defaults: bool,
+    /// Whether only a launch can start a session in this mode. A session's
+    /// registry keeps a launch-only mode only when the session is unlocked
+    /// (see [`PermissionRegistry::remove_launch_only_modes`]), so a session
+    /// that is not has no such mode: it is not listed, cannot be switched to
+    /// and a child cannot ask for it.
+    pub launch_only: bool,
+    /// Whether a process started in this mode inherits the daemon's whole
+    /// environment, minus the names that look like secrets. A mode without
+    /// it gets the strict allowlist, so a custom mode fails closed.
+    pub inherit_env: bool,
 }
 
 /// The name of the mode a session opens in when no mode is registered.
 pub const FALLBACK_MODE: &str = "ask";
+
+/// The name of the shipped launch-only mode: it allows by default, and a
+/// launch flag or the user's own `default_mode` unlocks it.
+pub const DANGEROUS_MODE: &str = "dangerous";
 
 impl PermissionMode {
     /// The built-in mode of a session that has no other: it asks before
@@ -60,6 +74,8 @@ impl PermissionMode {
             repo_programs: false,
             auto_review: None,
             honor_tool_defaults: false,
+            launch_only: false,
+            inherit_env: false,
         }
     }
 }
@@ -787,6 +803,26 @@ impl PermissionRegistry {
             .ok_or_else(|| anyhow!("unknown permission mode: {name}"))
     }
 
+    /// Drop every launch-only mode, with its decider, owner and patch
+    /// record. A session calls it once its config and plugins have loaded,
+    /// unless the session is unlocked. Returns the names dropped, sorted.
+    pub fn remove_launch_only_modes(&mut self) -> Vec<String> {
+        let mut names: Vec<String> = self
+            .modes
+            .values()
+            .filter(|mode| mode.launch_only)
+            .map(|mode| mode.name.clone())
+            .collect();
+        names.sort();
+        for name in &names {
+            self.modes.remove(name);
+            self.deciders.remove(name);
+            self.owners.remove(&(EntryKind::Mode, name.clone()));
+            self.patched_by.remove(name);
+        }
+        names
+    }
+
     pub fn clear_modes(&mut self) {
         self.modes.clear();
         self.deciders.clear();
@@ -874,7 +910,7 @@ mod tests {
     fn request() -> PermissionRequest {
         PermissionRequest {
             session_id: "s1".to_string(),
-            mode: "allow".to_string(),
+            mode: "dangerous".to_string(),
             tool: ToolName::Shell,
             category: PermissionCategory::Execute,
             cwd: CwdFacts {
@@ -922,6 +958,8 @@ mod tests {
             repo_programs: true,
             auto_review: None,
             honor_tool_defaults: true,
+            launch_only: false,
+            inherit_env: false,
         });
 
         let (default_effect, rule_decisions) = registry
@@ -973,6 +1011,8 @@ mod tests {
             repo_programs: true,
             auto_review: None,
             honor_tool_defaults: true,
+            launch_only: false,
+            inherit_env: false,
         }
     }
 
@@ -1082,6 +1122,25 @@ mod tests {
         let mut names: Vec<String> = registry.modes_vec().into_iter().map(|m| m.name).collect();
         names.sort();
         assert_eq!(names, vec!["alpha", "beta"]);
+    }
+
+    #[test]
+    fn removing_the_launch_only_modes_leaves_the_others_and_their_records() {
+        let mut registry = PermissionRegistry::default();
+        registry.register_mode(make_mode("regular", vec![]));
+        registry.register_mode(PermissionMode {
+            launch_only: true,
+            ..make_mode("yolo", vec![])
+        });
+        registry.set_owner(EntryKind::Mode, "yolo", "user");
+        registry.note_patch("yolo", "plugin:p");
+
+        assert_eq!(registry.remove_launch_only_modes(), vec!["yolo"]);
+        assert!(registry.mode("yolo").is_err());
+        assert!(registry.mode("regular").is_ok());
+        assert_eq!(registry.owner(EntryKind::Mode, "yolo"), HOST_OWNER);
+        assert!(registry.patched_by("yolo").is_empty());
+        assert!(registry.remove_launch_only_modes().is_empty());
     }
 
     #[test]

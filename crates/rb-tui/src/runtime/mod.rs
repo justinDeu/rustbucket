@@ -59,9 +59,30 @@ pub struct TuiStartArgs {
     pub bundle: crate::lua::Bundle,
     /// Give the session self-dev rights (`--self-dev`).
     pub self_dev: bool,
+    /// Start the first session in `dangerous` and unlock it
+    /// (`--dangerous`). The unlock covers that session, reconnects to it
+    /// included: a session opened later from the picker starts as the config
+    /// says.
+    pub dangerous: bool,
     /// The view a TUI of another build saved before it started this binary
     /// in its place, after a daemon swap: restored once the session opens.
     pub resume_view: Option<std::path::PathBuf>,
+}
+
+/// The `--dangerous` flag of a startup that opened the session picker. It
+/// belongs to the session picked from that picker. Dismissing the picker, or
+/// any other switch, drops it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum LaunchWait {
+    #[default]
+    None,
+    /// The startup picker is to open, or is open. `None` until an overlay
+    /// opens; then its [`lua_ui::PickerState::seq`]. Only that instance can
+    /// make a pick for the flag: a picker that opens later, however it got
+    /// its id, cannot.
+    Picker(Option<u64>),
+    /// A pick was made from it; the session opens next.
+    Picked,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -197,6 +218,14 @@ pub struct TuiRuntime {
     ui_build: crate::lua::UiBuild,
     /// `--plugin-dir` of this client, sent with every `OpenSession`.
     plugin_dirs: Vec<String>,
+    /// The launch (`--dangerous`) unlocked the session on screen: a reopen
+    /// after a daemon restart unlocks it again, without forcing its mode.
+    /// Cleared by [`TuiRuntime::complete_switch`] when the client moves to
+    /// another session.
+    unlock: bool,
+    /// Where `--dangerous` waits when `--resume` opened the picker: for the
+    /// session picked from that picker, and nowhere else.
+    launch_wait: LaunchWait,
     render_cache: PanelRenderCache,
     /// The matches of the active search query, and the snapshot they were
     /// computed from, so a frame extends them instead of re-walking history.

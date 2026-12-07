@@ -68,6 +68,17 @@ pub(crate) struct Sessions {
     /// The self-dev rights of each live session that has them, mirrored from
     /// its record, so a tool reads them while the turn holds the record.
     selfdev: std::sync::Mutex<HashMap<String, rb_schema::session::SelfDevGrant>>,
+    /// The sessions the daemon before a handoff had unlocked (`--dangerous`),
+    /// until each opens once here. The unlock is the launch's, never in the
+    /// session record, so a swap carries it in memory.
+    handoff_unlocks: std::sync::Mutex<HandoffUnlocks>,
+}
+
+/// The unlocks a handoff left, until their deadline.
+#[derive(Default)]
+struct HandoffUnlocks {
+    ids: std::collections::HashSet<String>,
+    until: Option<std::time::Instant>,
 }
 
 /// Instances waiting to reclaim their sessions' input, by session id.
@@ -89,7 +100,43 @@ impl Sessions {
             mode_incarnation: uuid::Uuid::new_v4().to_string(),
             handoff_owners: std::sync::Mutex::default(),
             selfdev: std::sync::Mutex::default(),
+            handoff_unlocks: std::sync::Mutex::default(),
         }
+    }
+
+    /// Remember the sessions the previous daemon had unlocked, for
+    /// `window`: an owner who comes back later asks for the unlock again.
+    pub(crate) fn hold_handoff_unlocks(
+        &self,
+        ids: impl IntoIterator<Item = String>,
+        window: std::time::Duration,
+    ) {
+        *self
+            .handoff_unlocks
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = HandoffUnlocks {
+            ids: ids.into_iter().collect(),
+            until: Some(std::time::Instant::now() + window),
+        };
+    }
+
+    /// Whether session `id` was unlocked before the handoff, and the
+    /// deadline has not passed. Asked once, at its first open here: the
+    /// entry goes, and the runtime keeps the unlock. Past the deadline every
+    /// entry goes.
+    pub(crate) fn take_handoff_unlock(&self, id: &str) -> bool {
+        let mut held = self
+            .handoff_unlocks
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if held
+            .until
+            .is_none_or(|until| std::time::Instant::now() >= until)
+        {
+            *held = HandoffUnlocks::default();
+            return false;
+        }
+        held.ids.remove(id)
     }
 
     /// The self-dev rights of live session `id`.

@@ -896,6 +896,7 @@ assert = Assert
 ---@field files table<string, string>? Written to the workspace first.
 ---@field git boolean? Initialise a repository with one commit.
 ---@field mode string? The permission mode the session starts in.
+---@field dangerous boolean? Unlock the launch-only modes, as `--dangerous` does, without starting in one. `mode = "dangerous"` unlocks them too.
 ---@field agent string? Start as this agent.
 ---@field plugins string[]? More plugins to enable by name.
 ---@field opts rb.PluginOptsByName? Options by plugin.

@@ -1,6 +1,6 @@
 //! Namespaces another VM owns (overhaul decision 2). One `init.lua` runs in
 //! every VM, so `rb.ui.keymap.set` must not fail in the session VM and
-//! `rb.permissions.get_mode("allow"):deny(...)` must not fail in the
+//! `rb.permissions.get_mode("dangerous"):deny(...)` must not fail in the
 //! daemon's. A namespace of another VM is present and does nothing: any path
 //! under it is callable and assignable, the arguments must be plain values
 //! or functions, the functions are dropped, and the call is recorded with

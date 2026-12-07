@@ -410,6 +410,7 @@ mod tests {
             model: "m".into(),
             cwd: "/".into(),
             plugin_dirs: Vec::new(),
+            unlock: false,
             from_seq: Some(2),
         };
         let backoff = Backoff {

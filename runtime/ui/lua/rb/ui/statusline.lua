@@ -134,14 +134,14 @@ rb.ui.statusline.segment("connection", {
 })
 
 -- The permission mode, colored by what it allows: `plan`, `regular`, `auto`
--- and `allow` each have a `ui.statusline.perm.<mode>` theme key.
+-- and `dangerous` each have a `ui.statusline.perm.<mode>` theme key.
 rb.ui.statusline.segment("permission_mode", {
   render = function(state)
     local perm = (state.permission and state.permission.current_mode)
       or (state.session and state.session.permission_mode)
       or "—"
     local style = "ui.statusline.perm." .. perm
-    if perm ~= "plan" and perm ~= "regular" and perm ~= "auto" and perm ~= "allow" then
+    if perm ~= "plan" and perm ~= "regular" and perm ~= "auto" and perm ~= "dangerous" then
       style = "status.dim"
     end
     return { text = perm, style = style }

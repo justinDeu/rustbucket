@@ -226,6 +226,9 @@ pub struct SessionOpts {
     pub files: BTreeMap<String, String>,
     pub git: bool,
     pub mode: Option<String>,
+    /// Unlock the launch-only modes, as `--dangerous` does, without
+    /// starting in one.
+    pub dangerous: bool,
     pub plugins: Vec<String>,
     pub opts: BTreeMap<String, Value>,
     pub trust: bool,
@@ -276,6 +279,9 @@ impl SessionOpts {
                     out.mode = Some(value.as_str().ok_or("`mode` must be a string")?.to_string());
                 }
                 "trust" => out.trust = value.as_bool().ok_or("`trust` must be a boolean")?,
+                "dangerous" => {
+                    out.dangerous = value.as_bool().ok_or("`dangerous` must be a boolean")?;
+                }
                 "plugins" => out.plugins = string_list(&value, "plugins")?,
                 "plugin_dirs" => out.plugin_dirs = string_list(&value, "plugin_dirs")?,
                 "opts" => {
@@ -312,8 +318,8 @@ impl SessionOpts {
                 }
                 other => {
                     return Err(format!(
-                        "unknown option `{other}`. The options are agent, date, files, git, init, \
-                         mode, model_caps, plugins, plugin_dirs, opts, spec and trust"
+                        "unknown option `{other}`. The options are agent, dangerous, date, files, \
+                         git, init, mode, model_caps, plugins, plugin_dirs, opts, spec and trust"
                     ));
                 }
             }

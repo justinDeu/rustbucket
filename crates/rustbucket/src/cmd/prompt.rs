@@ -89,6 +89,8 @@ async fn report(
             session_id: None,
             selection_override: None,
             self_dev: false,
+            dangerous: false,
+            unlock: false,
         },
     )
     .await?;

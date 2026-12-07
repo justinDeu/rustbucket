@@ -27,7 +27,7 @@ fn spawn_request(parent: &str, agent: &str, task: &str) -> rb_agent::agents::Spa
         task: task.into(),
         cwd: scratch_dir(),
         title: None,
-        mode_override: Some("allow".into()),
+        mode_override: Some("dangerous".into()),
         provider_override: None,
         model_override: None,
         surface: rb_agent::agents::SpawnSurface::Inline,
@@ -51,7 +51,7 @@ async fn a_lua_exec_wrapper_prefixes_the_shell_tools_argv() {
     let s = test_session(
         fake_config(),
         provider,
-        "allow",
+        "dangerous",
         r#"
         rb.exec.register_wrapper("tag", { prefix = { "env", "TAGGED=yes" } })
         rb.exec.register_wrapper("fn", function(spec)
@@ -78,7 +78,7 @@ async fn a_lua_exec_wrapper_that_fails_keeps_the_shell_command_from_running() {
     let s = test_session(
         fake_config(),
         provider,
-        "allow",
+        "dangerous",
         r#"rb.exec.register_wrapper("sandbox", function(spec) error("no container", 0) end)"#,
     )
     .await;
@@ -116,7 +116,7 @@ rb.spawn.set_default("proc")
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_lua_spawn_backend_runs_a_child_through_rb_process_spawn() {
     let (provider, _) = FnProvider::new(|_, _| text("unused"));
-    let s = test_session(fake_config(), provider, "allow", PROCESS_BACKEND).await;
+    let s = test_session(fake_config(), provider, "dangerous", PROCESS_BACKEND).await;
     register_test_agent(&s.app, &s.id, "worker").await;
     let result = s
         .app
@@ -140,7 +140,7 @@ async fn the_model_spawns_through_a_lua_backend_and_the_hook_names_it() {
     let s = test_session(
         fake_config(),
         provider,
-        "allow",
+        "dangerous",
         &format!(
             "{PROCESS_BACKEND}\nbackend_seen = nil\nrb.on('agent.spawn', function(ctx) backend_seen = ctx.backend end)"
         ),
@@ -165,7 +165,7 @@ async fn an_agents_backend_and_a_calls_backend_beat_the_default() {
     let s = test_session(
         fake_config(),
         provider,
-        "allow",
+        "dangerous",
         &format!(
             r#"{PROCESS_BACKEND}
             rb.spawn.register_backend("second", {{ start = function(plan)
@@ -198,7 +198,7 @@ async fn a_lua_backend_that_fails_is_a_failed_child_and_a_cancel_reaches_it() {
     let s = test_session(
         fake_config(),
         provider,
-        "allow",
+        "dangerous",
         r#"
         rb.spawn.register_backend("broken", { start = function() error("no capacity", 0) end })
         rb.spawn.register_backend("slow", { start = function(plan)
@@ -267,7 +267,7 @@ async fn a_lua_backend_cannot_run_a_child_in_an_isolated_workspace() {
     let s = test_session(
         fake_config(),
         provider,
-        "allow",
+        "dangerous",
         &format!(
             r#"{PROCESS_BACKEND}
             rb.agents.register("far", {{ description = "d", prompt = "p", backend = "proc" }})"#
@@ -306,10 +306,10 @@ async fn rb_spawn_run_starts_a_child_of_the_callbacks_session() {
     let s = test_session(
         fake_config(),
         provider,
-        "allow",
+        "dangerous",
         &lua_tool(
             "delegate",
-            r#"local r = rb.spawn.run("worker", "say hi", { mode = "allow" })
+            r#"local r = rb.spawn.run("worker", "say hi", { mode = "dangerous" })
                return r.text .. "|" .. tostring(r.is_error) .. "|" .. r.agent"#,
         ),
     )
@@ -334,7 +334,7 @@ async fn rb_spawn_run_is_held_to_the_same_limits_as_the_models_spawn() {
     let s = test_session(
         fake_config(),
         provider,
-        "allow",
+        "dangerous",
         &lua_tool(
             "delegate",
             r#"local ok, err = pcall(rb.spawn.run, "ghost", "x")
@@ -372,7 +372,7 @@ async fn rb_model_complete_asks_the_session_model_with_no_tools_and_books_the_us
     let s = test_session(
         fake_config(),
         provider,
-        "allow",
+        "dangerous",
         &lua_tool(
             "ask_model",
             r#"local r = rb.model.complete({ prompt = "name a color", system = "one word", model = "session", max_tokens = 20 })
@@ -427,7 +427,7 @@ async fn rb_notify_reaches_the_clients_of_the_session() {
     let s = test_session(
         fake_config(),
         provider,
-        "allow",
+        "dangerous",
         &lua_tool(
             "ping",
             r#"rb.notify({ text = "from the tool", title = "ping", level = "warn", desktop = true }) return "sent""#,
@@ -476,7 +476,7 @@ async fn a_lua_exec_wrapper_reaches_a_command_hook_of_init_lua() {
     let s = test_session(
         config,
         provider,
-        "allow",
+        "dangerous",
         &format!(
             r#"rb.exec.register_wrapper("mark", {{ env = {{ LUA_WRAPPED = "set-by-lua" }} }}, {{ purposes = {{ "hook" }} }})
 rb.hooks.register_command({{ id = "mark", event = "turn.complete", command = {{ "sh", "-c", {command:?} }} }})"#
@@ -506,7 +506,7 @@ async fn a_lua_backend_gets_the_plan_and_its_usage_reaches_the_finish_hook() {
     let s = test_session(
         fake_config(),
         provider,
-        "allow",
+        "dangerous",
         r#"
         rb.spawn.register_backend("inspect", { start = function(plan, ctx)
           local facts = table.concat({
@@ -542,7 +542,7 @@ async fn a_lua_backend_gets_the_plan_and_its_usage_reaches_the_finish_hook() {
     let fields: Vec<&str> = result.output.split('|').collect();
     assert_eq!(fields[0], "worker");
     assert_eq!(fields[1], "inspect me");
-    assert_eq!(fields[4], "allow", "{fields:?}");
+    assert_eq!(fields[4], "dangerous", "{fields:?}");
     assert_eq!(fields[5], "table");
     assert_eq!(fields[6], "parent-ok");
     assert_eq!(fields[7], "1", "a top-level parent is its own root");
@@ -599,7 +599,7 @@ async fn protocol_allow_seen_by_rb_process(mode: &str) -> String {
 async fn rb_process_runs_git_without_the_repositorys_programs_in_plan_mode() {
     let plan = protocol_allow_seen_by_rb_process("plan").await;
     assert_eq!(plan.trim(), "allow=never", "{plan}");
-    let allow = protocol_allow_seen_by_rb_process("allow").await;
+    let allow = protocol_allow_seen_by_rb_process("dangerous").await;
     assert_eq!(allow.trim(), "allow=", "{allow}");
 }
 
@@ -608,7 +608,7 @@ async fn rb_process_runs_git_without_the_repositorys_programs_in_plan_mode() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn add_dir_reaches_the_lua_host_and_survives_a_reload() {
     let (provider, _) = FnProvider::new(|_, _| text("unused"));
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
     let added = tempfile::tempdir().expect("tempdir");
     let added_path = std::fs::canonicalize(added.path()).unwrap();
     s.app

@@ -385,7 +385,15 @@ async fn spawn_reader(
             _ => text("child done"),
         }
     });
-    let s = session_with(hooks, provider, "regular", "").await;
+    // The parent is unlocked, so `dangerous` is a mode it could be asked for.
+    let s = crate::testing::test_session_with_hooks_unlocked(
+        fake_config(),
+        provider,
+        "regular",
+        "",
+        Some(hooks.clone()),
+    )
+    .await;
     seed_note(&s);
     register_test_agent_with_tools(&s.app, &s.id, "reader", ToolCapability::All).await;
     let request = rb_agent::agents::SpawnRequest {
@@ -395,7 +403,7 @@ async fn spawn_reader(
         task: "read the note".into(),
         title: None,
         cwd: s.work.clone(),
-        mode_override: Some("allow".into()),
+        mode_override: Some("dangerous".into()),
         provider_override: None,
         model_override: None,
         surface: rb_agent::agents::SpawnSurface::Inline,
@@ -437,8 +445,9 @@ async fn a_child_fires_its_own_events_and_the_spawn_events_around_them() {
     assert_eq!(spawn["session_id"], s.id, "the parent's id");
     assert_eq!(spawn["agent"], "reader");
     assert_eq!(spawn["task"], "read the note");
-    // The request asked for `allow`. A child never runs in a mode more
-    // permissive than its parent's, so it runs in the parent's.
+    // The request asked for `dangerous`, which the unlocked parent has. A
+    // child never runs in a mode more permissive than its parent's, so it
+    // runs in the parent's.
     assert_eq!(spawn["mode"], "regular");
     assert_eq!(spawn["depth"], 1);
     assert_eq!(spawn["child_session_id"], result.child_session_id);
@@ -706,7 +715,7 @@ async fn a_call_hook_can_deny_supply_a_result_or_rewrite_the_input() {
         0 => tool_calls(&[("c", "shell", json!({"command": "touch ran"}))]),
         _ => text("done"),
     });
-    let s = session_with(&hooks, provider, "allow", "").await;
+    let s = session_with(&hooks, provider, "dangerous", "").await;
     s.send("go", CancellationToken::new()).await;
     assert_eq!(s.result_of("c").await, ("cached".to_string(), false));
     assert!(
@@ -726,7 +735,7 @@ async fn a_call_hook_can_deny_supply_a_result_or_rewrite_the_input() {
         0 => tool_calls(&[("c", "shell", json!({"command": "touch original"}))]),
         _ => text("done"),
     });
-    let s = session_with(&hooks, provider, "allow", "").await;
+    let s = session_with(&hooks, provider, "dangerous", "").await;
     s.send("go", CancellationToken::new()).await;
     assert!(s.work.join("rewritten").exists());
     assert!(!s.work.join("original").exists());

@@ -54,8 +54,7 @@ async fn a_multi_edit_with_file_path_applies_and_the_result_carries_its_diff() {
     let out = env
         .rb(&[
             "run",
-            "--permission-mode",
-            "allow",
+            "--dangerous",
             "--output-format",
             "json",
             "edit the doc",
@@ -164,8 +163,7 @@ async fn a_multi_edit_with_one_failing_edit_changes_nothing() {
     let out = env
         .rb(&[
             "run",
-            "--permission-mode",
-            "allow",
+            "--dangerous",
             "--output-format",
             "json",
             "edit the doc",
@@ -239,9 +237,7 @@ async fn a_file_that_changed_since_it_was_read_is_refused() {
     env.write_file("doc.txt", "alpha\nbeta\ngamma\n");
     *doc_path.lock().unwrap() = env.work_dir.join("doc.txt");
 
-    let out = env
-        .rb(&["run", "--permission-mode", "allow", "update the doc"])
-        .await;
+    let out = env.rb(&["run", "--dangerous", "update the doc"]).await;
 
     assert_eq!(out.code, Some(0), "stderr: {}", out.stderr);
     assert_eq!(

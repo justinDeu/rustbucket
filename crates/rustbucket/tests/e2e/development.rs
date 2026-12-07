@@ -90,8 +90,8 @@ async fn wait_file(path: &Path) -> String {
 async fn disconnect_past_grace_reconnect_dedup_and_completed_restart() {
     let env = Env::new(Script::new()).await;
     let daemon = env.serve().await;
-    let (mut holder, id) = Holder::open(&env, None).await;
-    mode(&mut holder, &id, "allow").await;
+    let (mut holder, id) = Holder::open_with(&env, None, json!({"dangerous": true})).await;
+    mode(&mut holder, &id, "dangerous").await;
     let request = request(
         &env,
         "durable",
@@ -104,7 +104,8 @@ async fn disconnect_past_grace_reconnect_dedup_and_completed_restart() {
     // No client remains, and the stage cannot finish before we release it.
     // Exercise the real 15-second daemon grace, not a shortened test policy.
     tokio::time::sleep(Duration::from_secs(16)).await;
-    let (mut holder, resumed) = Holder::open(&env, Some(&id)).await;
+    let (mut holder, resumed) =
+        Holder::open_with(&env, Some(&id), json!({"dangerous": true})).await;
     assert_eq!(resumed, id);
     assert_eq!(
         status(&mut holder, &id, "durable").await["state"],
@@ -124,7 +125,7 @@ async fn disconnect_past_grace_reconnect_dedup_and_completed_restart() {
     drop(holder);
     env.stop(daemon).await;
     let daemon = env.serve().await;
-    let (mut holder, _) = Holder::open(&env, Some(&id)).await;
+    let (mut holder, _) = Holder::open_with(&env, Some(&id), json!({"dangerous": true})).await;
     assert_eq!(status(&mut holder, &id, "durable").await, completed);
     assert_eq!(submit(&mut holder, &id, &request).await, completed);
     assert_eq!(std::fs::read(env.work_dir.join("count")).unwrap(), b"x");
@@ -156,8 +157,8 @@ async fn wait_dead(pid: i32, allow_zombie: bool) {
 async fn cancel_reaps_stage_and_kills_its_descendant() {
     let env = Env::new(Script::new()).await;
     let daemon = env.serve().await;
-    let (mut holder, id) = Holder::open(&env, None).await;
-    mode(&mut holder, &id, "allow").await;
+    let (mut holder, id) = Holder::open_with(&env, None, json!({"dangerous": true})).await;
+    mode(&mut holder, &id, "dangerous").await;
     let request = request(
         &env,
         "cancel",
@@ -189,8 +190,8 @@ async fn cancel_reaps_stage_and_kills_its_descendant() {
 async fn daemon_death_is_terminal_unknown_not_replayed() {
     let env = Env::new(Script::new()).await;
     let mut daemon = env.serve().await;
-    let (mut holder, id) = Holder::open(&env, None).await;
-    mode(&mut holder, &id, "allow").await;
+    let (mut holder, id) = Holder::open_with(&env, None, json!({"dangerous": true})).await;
+    mode(&mut holder, &id, "dangerous").await;
     // exec leaves no orphaned grandchildren when the daemon is killed.
     let request = request(
         &env,
@@ -208,7 +209,7 @@ async fn daemon_death_is_terminal_unknown_not_replayed() {
     wait_dead(pid, true).await;
 
     let daemon = env.serve().await;
-    let (mut holder, _) = Holder::open(&env, Some(&id)).await;
+    let (mut holder, _) = Holder::open_with(&env, Some(&id), json!({"dangerous": true})).await;
     let row = status(&mut holder, &id, "interrupted").await;
     assert_eq!(row["state"], "interrupted", "{row}");
     assert!(row["detail"].as_str().unwrap().contains("unknown"));

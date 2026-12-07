@@ -28,6 +28,8 @@ pub(crate) fn regular_engine() -> PermissionEngine {
         repo_programs: true,
         auto_review: None,
         honor_tool_defaults: true,
+        launch_only: false,
+        inherit_env: false,
     });
     PermissionEngine::new(Arc::new(Mutex::new(registry)))
 }

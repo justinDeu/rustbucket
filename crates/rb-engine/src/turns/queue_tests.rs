@@ -892,8 +892,8 @@ fn an_older_held_admission_is_a_barrier_to_every_newer_message() {
 #[tokio::test]
 async fn a_cancelled_held_admission_unblocks_the_queue_behind_it_in_order() {
     let (provider, _requests) = crate::testing::FnProvider::new(|_, _| crate::testing::text("ok"));
-    let s =
-        crate::testing::test_session(crate::testing::fake_config(), provider, "allow", "").await;
+    let s = crate::testing::test_session(crate::testing::fake_config(), provider, "dangerous", "")
+        .await;
     let queue = s.app.session_queue(&s.id).await;
     let older = held(&queue, "older", Delivery::Queue);
     let newer = held(&queue, "newer", Delivery::Queue);
@@ -976,8 +976,8 @@ fn admissions_are_synced_and_settlements_are_written_without_a_directory_sync() 
 /// wait in the queue and nothing takes them until the test frees the slot.
 async fn held_queue_session() -> crate::testing::TestSession {
     let (provider, _requests) = crate::testing::FnProvider::new(|_, _| crate::testing::text("ok"));
-    let s =
-        crate::testing::test_session(crate::testing::fake_config(), provider, "allow", "").await;
+    let s = crate::testing::test_session(crate::testing::fake_config(), provider, "dangerous", "")
+        .await;
     s.app
         .active_turns
         .lock()

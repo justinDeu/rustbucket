@@ -577,6 +577,98 @@ async fn a_permission_mode_flag_is_in_the_init() {
     );
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn dangerous_starts_the_run_in_the_launch_only_mode() {
+    let env = Env::new(Script::new().text("ok")).await;
+    let out = env
+        .rb(&["run", "--dangerous", "--output-format", "stream-json", "x"])
+        .await;
+    assert_eq!(out.code, OK, "stderr: {}", out.stderr);
+    assert_eq!(out.lines()[0]["permission_mode"], "dangerous");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn permission_mode_refuses_the_launch_only_mode_and_names_the_flag() {
+    let env = Env::new(Script::new().text("ok")).await;
+    let out = env
+        .rb(&["run", "--permission-mode", "dangerous", "x"])
+        .await;
+    assert_eq!(out.code, USAGE, "stderr: {}", out.stderr);
+    assert!(out.stderr.contains("--dangerous"), "{}", out.stderr);
+    assert_eq!(env.server.request_count(), 0);
+
+    // The two flags exclude each other before anything reaches the daemon.
+    let both = env
+        .rb(&["run", "--dangerous", "--permission-mode", "plan", "x"])
+        .await;
+    assert_eq!(both.code, USAGE, "stderr: {}", both.stderr);
+    assert!(
+        both.stderr.contains("cannot be used with"),
+        "{}",
+        both.stderr
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn dangerous_is_refused_inside_a_tool_of_the_daemon() {
+    let env = Env::new(Script::new().text("ok")).await;
+    for args in [&["run", "--dangerous", "x"][..], &["--dangerous"][..]] {
+        let out = collect(
+            env.command(args)
+                .env(rb_daemon::control::TOOL_MARKER, &env.data_dir)
+                .spawn()
+                .expect("spawn rustbucket"),
+        )
+        .await;
+        assert_ne!(out.code, OK, "{args:?}");
+        assert!(
+            out.stderr.contains("owner's to start"),
+            "{args:?}: {}",
+            out.stderr
+        );
+    }
+    assert_eq!(env.server.request_count(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_resumed_session_needs_the_flag_again_to_run_in_dangerous() {
+    let env = Env::new(Script::new().text("one").text("two").text("three")).await;
+    let first = env
+        .rb(&["run", "--dangerous", "--output-format", "json", "first"])
+        .await;
+    assert_eq!(first.code, OK, "stderr: {}", first.stderr);
+    let id = first.json()["session_id"].as_str().unwrap().to_string();
+
+    // Without the flag the saved mode is gone, and the run goes on in the
+    // default mode.
+    let plain = env
+        .rb(&[
+            "run",
+            "--resume",
+            &id,
+            "--output-format",
+            "stream-json",
+            "second",
+        ])
+        .await;
+    assert_eq!(plain.code, OK, "stderr: {}", plain.stderr);
+    assert_eq!(plain.lines()[0]["permission_mode"], "regular");
+
+    let again = env
+        .rb(&[
+            "run",
+            "--resume",
+            &id,
+            "--dangerous",
+            "--output-format",
+            "stream-json",
+            "third",
+        ])
+        .await;
+    assert_eq!(again.code, OK, "stderr: {}", again.stderr);
+    assert_eq!(again.lines()[0]["permission_mode"], "dangerous");
+}
+
 /// What a host does with `--input-format stream-json`: a child it writes
 /// lines to and reads lines from.
 struct Host {
@@ -770,8 +862,7 @@ async fn a_wake_turn_does_not_swallow_the_next_message() {
     let mut host = Host::start(
         &env,
         &[
-            "--permission-mode",
-            "allow",
+            "--dangerous",
             "--output-format",
             "stream-json",
             "start a job",
@@ -988,8 +1079,7 @@ async fn a_sigterm_mid_turn_leaves_a_session_with_every_call_answered() {
     .await;
     let child = env.spawn(&[
         "run",
-        "--permission-mode",
-        "allow",
+        "--dangerous",
         "--output-format",
         "stream-json",
         "sleep a while",

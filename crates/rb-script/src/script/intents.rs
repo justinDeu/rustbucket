@@ -2,7 +2,7 @@
 //!
 //! `init.lua` runs before any plugin, as Neovim's does, so a mode, an agent,
 //! a tool or a command a plugin registers is not there yet. A call that
-//! changes one (`get_mode("allow"):deny{...}`, `rb.agents.patch`,
+//! changes one (`get_mode("dangerous"):deny{...}`, `rb.agents.patch`,
 //! `rb.permissions.disable`, `rb.tools.disable`, `rb.commands.disable`, ...)
 //! is recorded while the file runs and applied
 //! once every plugin's `config` has run, before the `after/` files, in the

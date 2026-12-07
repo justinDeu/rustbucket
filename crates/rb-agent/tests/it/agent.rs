@@ -145,6 +145,8 @@ fn asking_gate() -> Arc<dyn ToolGate> {
         repo_programs: true,
         auto_review: None,
         honor_tool_defaults: true,
+        launch_only: false,
+        inherit_env: false,
     });
     Arc::new(PermissionEngine::new(Arc::new(Mutex::new(registry))))
 }
@@ -238,6 +240,8 @@ async fn an_ask_of_a_checkpoint_under_the_allow_policy_is_denied() {
         repo_programs: true,
         auto_review: None,
         honor_tool_defaults: true,
+        launch_only: false,
+        inherit_env: false,
     });
     let agent = Agent::builder()
         .provider(provider(&f))

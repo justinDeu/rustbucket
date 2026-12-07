@@ -13,9 +13,9 @@ use tokio_util::sync::CancellationToken;
 
 async fn fixture() -> (TestSession, Arc<Mailbox>, SessionRecord, u64) {
     let (provider, _) = FnProvider::new(|_, _| text("unused"));
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
     let parent = s.app.get_runtime(&s.id).await.unwrap();
-    let mut child = parent.child("allow".into());
+    let mut child = parent.child("dangerous".into());
     child.ancestor_ids = vec![s.id.clone()];
     child.ancestors = vec![parent.clone()];
     let child = Arc::new(child);
@@ -273,7 +273,7 @@ async fn child_steering_contention_blocks_auto_review_and_replacement_revokes() 
     );
     drop(lock);
     let parent = s.app.get_runtime(&s.id).await.unwrap();
-    let replacement = Arc::new(parent.child("allow".into()));
+    let replacement = Arc::new(parent.child("dangerous".into()));
     s.app
         .sessions
         .insert_runtime(s.id.clone(), replacement)

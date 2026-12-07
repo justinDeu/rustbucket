@@ -121,10 +121,10 @@ fn plan_mode_asks_for_reads_and_refuses_writes() {
 }
 
 #[test]
-fn allow_mode_lets_the_call_through() {
+fn dangerous_mode_lets_the_call_through() {
     let f = fixture();
     // The directories the policy allowed come back as settled.
-    match read_verdict(&f, "allow", &[]) {
+    match read_verdict(&f, "dangerous", &[]) {
         ScopeVerdict::Clear { allowed } => {
             assert_eq!(allowed.len(), 1);
             assert_eq!(allowed[0].dir, f.other);
@@ -132,7 +132,7 @@ fn allow_mode_lets_the_call_through() {
         }
         other => panic!("expected Clear, got {other:?}"),
     }
-    match edit_verdict(&f, "allow") {
+    match edit_verdict(&f, "dangerous") {
         ScopeVerdict::Clear { allowed } => {
             assert_eq!(allowed.len(), 1);
             assert_eq!(allowed[0].access, PathAccess::Write);

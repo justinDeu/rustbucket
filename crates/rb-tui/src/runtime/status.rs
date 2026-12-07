@@ -180,6 +180,7 @@ impl TuiRuntime {
                     .unwrap_or_else(|_| ".".into())
             }),
             plugin_dirs: self.plugin_dirs.clone(),
+            unlock: self.unlock,
         };
         self.mode_list_requested = None;
         self.lua_ui.overlays.clear();
@@ -427,6 +428,71 @@ mod tests {
         assert_eq!(runtime.surface.input.text, "half a thought");
         assert_eq!(runtime.surface.input.cursor, 4);
         assert!(runtime.snapshot.daemon.status.starts_with("offline"));
+    }
+
+    /// A TUI started with `--dangerous` reopens its session with the flag
+    /// after the daemon restarted, and one started without it does not.
+    #[tokio::test]
+    async fn a_reconnect_that_reopens_the_session_unlocks_it_when_the_launch_did() {
+        for dangerous in [false, true] {
+            let (client, lost) = test_client_disconnected().await;
+            let mut runtime = make_runtime_with_client(client);
+            runtime.status.backoff = fast_backoff();
+            runtime.snapshot.provider.current = Some("p".into());
+            runtime.snapshot.model.current = Some("m".into());
+            runtime.unlock = dangerous;
+            let daemon = fake(TEST_BUILD, vec![]);
+            let seen = daemon.seen.clone();
+            serve_link(lost.successor(TEST_BUILD), daemon);
+
+            runtime.begin_reconnect().unwrap();
+            settle(&mut runtime).await;
+
+            let open = if dangerous {
+                "OpenSession(unlock)"
+            } else {
+                "OpenSession"
+            };
+            assert!(
+                seen.lock().unwrap().contains(&open.to_string()),
+                "{:?}",
+                seen.lock().unwrap()
+            );
+        }
+    }
+
+    /// A daemon blip clears the overlays without closing them. The startup
+    /// picker of `--resume --dangerous` is gone with them, and a session
+    /// picker opened afterwards is another instance: it cannot make the pick
+    /// the flag waits for.
+    #[tokio::test]
+    async fn a_reconnect_that_clears_the_startup_picker_leaves_the_flag_without_a_picker() {
+        let (_dir, mut runtime) = runtime_with_successor(TEST_BUILD, vec![]).await;
+        runtime.launch_wait = LaunchWait::Picker(None);
+        runtime.lua.open_builtin_picker("session").unwrap();
+        runtime.pump_ui_effects().await.unwrap();
+        let LaunchWait::Picker(Some(startup)) = runtime.launch_wait else {
+            panic!(
+                "the startup picker was not noted: {:?}",
+                runtime.launch_wait
+            );
+        };
+
+        runtime.begin_reconnect().unwrap();
+        assert!(runtime.lua_ui.overlays.is_empty(), "the blip cleared it");
+        runtime.lua.forget_overlay("session");
+        settle(&mut runtime).await;
+
+        runtime.lua.open_builtin_picker("session").unwrap();
+        runtime.pump_ui_effects().await.unwrap();
+        let reopened = runtime
+            .lua_ui
+            .overlays
+            .last()
+            .expect("a session picker")
+            .seq;
+        assert_ne!(reopened, startup, "another instance");
+        assert_eq!(runtime.launch_wait, LaunchWait::Picker(Some(startup)));
     }
 
     #[tokio::test]

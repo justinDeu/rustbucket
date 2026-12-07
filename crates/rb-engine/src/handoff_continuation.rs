@@ -293,12 +293,24 @@ impl Engine {
         rolled_back: Option<&str>,
     ) -> Result<()> {
         let marker = self.paths.data_dir.join("handoff/continuation-generation");
+        let unlocked = self.paths.data_dir.join(UNLOCKED_SESSIONS);
         match std::fs::read_to_string(&marker) {
-            Ok(value) if value.trim().parse::<u64>()? >= generation => return Ok(()),
+            // This generation was recorded already: a list still on disk is
+            // a leftover, and it is never read.
+            Ok(value) if value.trim().parse::<u64>()? >= generation => {
+                let _ = std::fs::remove_file(&unlocked);
+                return Ok(());
+            }
             Ok(_) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => return Err(e.into()),
         }
+        // The sessions the old daemon had unlocked keep it at their first
+        // open here, for a while. The list is consumed by being read.
+        let held = self.read_unlocked_sessions();
+        let _ = std::fs::remove_file(&unlocked);
+        self.sessions
+            .hold_handoff_unlocks(held, HANDOFF_UNLOCK_WINDOW);
         // Only the sessions the old daemon had live, and the parked ones,
         // learn of it: an old saved conversation gets no note and is not
         // even read.
@@ -331,6 +343,7 @@ impl Engine {
         std::fs::File::open(parent)?.sync_all()?;
         // Published: the list served its one purpose.
         let _ = std::fs::remove_file(self.paths.data_dir.join(LIVE_SESSIONS));
+        let _ = std::fs::remove_file(self.paths.data_dir.join(UNLOCKED_SESSIONS));
         Ok(())
     }
 
@@ -338,19 +351,30 @@ impl Engine {
     /// over. Called by the checkpoint; outside `sessions/`, so it is not part
     /// of the checkpoint digest.
     pub(crate) async fn write_handoff_live_sessions(&self) -> Result<()> {
-        use std::io::Write;
         let mut ids: Vec<String> = self.sessions.records().await.keys().cloned().collect();
         ids.sort();
-        let path = self.paths.data_dir.join(LIVE_SESSIONS);
-        let dir = path.parent().expect("handoff directory");
-        std::fs::create_dir_all(dir)?;
-        let temporary = path.with_extension("tmp");
-        let mut file = std::fs::File::create(&temporary)?;
-        file.write_all(&serde_json::to_vec(&ids)?)?;
-        file.sync_all()?;
-        std::fs::rename(temporary, &path)?;
-        std::fs::File::open(dir)?.sync_all()?;
+        let unlocked: Vec<String> = {
+            let runtimes = self.sessions.runtimes().await;
+            ids.iter()
+                .filter(|id| {
+                    runtimes
+                        .get(*id)
+                        .is_some_and(|runtime| runtime.plugins.run.dangerous)
+                })
+                .cloned()
+                .collect()
+        };
+        write_list(&self.paths.data_dir.join(UNLOCKED_SESSIONS), &unlocked)?;
+        write_list(&self.paths.data_dir.join(LIVE_SESSIONS), &ids)?;
         Ok(())
+    }
+
+    /// The sessions the old daemon had unlocked by their launch.
+    fn read_unlocked_sessions(&self) -> Vec<String> {
+        std::fs::read(self.paths.data_dir.join(UNLOCKED_SESSIONS))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default()
     }
 
     fn handoff_live_sessions(&self) -> std::collections::HashSet<String> {
@@ -361,6 +385,30 @@ impl Engine {
             .into_iter()
             .collect()
     }
+}
+
+/// How long after a handoff a session the launch had unlocked is unlocked
+/// again by its first open: enough for a TUI to reconnect and for the
+/// parked calls to continue.
+const HANDOFF_UNLOCK_WINDOW: std::time::Duration = std::time::Duration::from_secs(300);
+
+/// The sessions of the old daemon whose launch unlocked the launch-only
+/// modes (`--dangerous`). A list of its own, so the readers of the live
+/// list keep their shape. The unlock is never in a session record.
+const UNLOCKED_SESSIONS: &str = "handoff/unlocked-sessions.json";
+
+/// Write `ids` to `path`, durably.
+fn write_list(path: &std::path::Path, ids: &[String]) -> Result<()> {
+    use std::io::Write;
+    let dir = path.parent().expect("handoff directory");
+    std::fs::create_dir_all(dir)?;
+    let temporary = path.with_extension("tmp");
+    let mut file = std::fs::File::create(&temporary)?;
+    file.write_all(&serde_json::to_vec(ids)?)?;
+    file.sync_all()?;
+    std::fs::rename(temporary, path)?;
+    std::fs::File::open(dir)?.sync_all()?;
+    Ok(())
 }
 
 /// The sessions the daemon before a handoff had live.

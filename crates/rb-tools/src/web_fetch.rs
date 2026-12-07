@@ -13,7 +13,7 @@
 //! - An IPv4 address is taken as typed, loopback, private and link-local
 //!   ones included. The approval card shows it as it shows any host. The
 //!   permission layer judges it like any host: `regular` asks, `plan`
-//!   denies, and a rule or `allow` mode opens it. `shell` reaches the same
+//!   denies, and a rule or `dangerous` mode opens it. `shell` reaches the same
 //!   addresses in those modes, so refusing them here would protect nothing.
 //! - `http` is upgraded to `https`, except for an IP address.
 //! - A redirect to another host is not followed. The call reports the target,

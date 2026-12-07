@@ -1154,9 +1154,9 @@ mod permit_reload_tests {
     async fn exceptional_child_exit_terminalizes_and_evicts_steering() {
         for panic in [true, false] {
             let (provider, _) = FnProvider::new(|_, _| text("unused"));
-            let s = test_session(fake_config(), provider, "allow", "").await;
+            let s = test_session(fake_config(), provider, "dangerous", "").await;
             let parent = s.app.get_runtime(&s.id).await.unwrap();
-            let mut runtime = parent.child("allow".into());
+            let mut runtime = parent.child("dangerous".into());
             runtime.ancestor_ids = vec![s.id.clone()];
             let runtime = Arc::new(runtime);
             let mut record = s.app.get_session(&s.id).await.unwrap().lock().await.clone();
@@ -1310,7 +1310,8 @@ mod live_policy_tests {
     async fn auto_conjunction_preserves_every_ancestor_checkpoint() {
         use rb_tools::permissions::{PermissionEffect, PermissionRule, RuleMatcher, ToolName};
         let root = Arc::new(
-            SessionRuntime::new(std::path::Path::new("/nonexistent/init.lua"), None).unwrap(),
+            SessionRuntime::new_unlocked(std::path::Path::new("/nonexistent/init.lua"), None)
+                .unwrap(),
         );
         root.set_mode("auto".into()).await;
         {
@@ -1407,14 +1408,15 @@ mod live_policy_tests {
             matches!(gate.check(&call, &ctx).await.unwrap(), GateDecision::Ask(ask) if !ask.eligible_for_auto_review())
         );
         gate.same_review_defaults = true;
-        child.set_mode("allow".into()).await;
+        child.set_mode("dangerous".into()).await;
         assert!(
             matches!(gate.check(&call, &ctx).await.unwrap(), GateDecision::Ask(ask) if !ask.eligible_for_auto_review())
         );
         child.set_mode("auto".into()).await;
         let key = ancestors.key(&child);
         let replacement = Arc::new(
-            SessionRuntime::new(std::path::Path::new("/nonexistent/init.lua"), None).unwrap(),
+            SessionRuntime::new_unlocked(std::path::Path::new("/nonexistent/init.lua"), None)
+                .unwrap(),
         );
         replacement.set_mode("auto".into()).await;
         registry.insert_runtime("root".into(), replacement).await;
@@ -1427,14 +1429,14 @@ mod live_policy_tests {
     #[tokio::test]
     async fn root_replacement_and_tightening_veto_running_grandchild() {
         let root = Arc::new(
-            SessionRuntime::new(std::path::Path::new("/nonexistent/init.lua"), None)
+            SessionRuntime::new_unlocked(std::path::Path::new("/nonexistent/init.lua"), None)
                 .expect("runtime"),
         );
-        root.set_mode("allow".into()).await;
-        let mut parent = root.child("allow".into());
+        root.set_mode("dangerous".into()).await;
+        let mut parent = root.child("dangerous".into());
         parent.ancestors = vec![root.clone()];
         let parent = Arc::new(parent);
-        let mut grandchild = parent.child("allow".into());
+        let mut grandchild = parent.child("dangerous".into());
         grandchild.ancestors = vec![parent.clone(), root.clone()];
         let grandchild = Arc::new(grandchild);
         let registry = Arc::new(Sessions::new());
@@ -1462,7 +1464,7 @@ mod live_policy_tests {
         };
         let ctx = GateContext {
             session_id: "grandchild",
-            mode: "allow",
+            mode: "dangerous",
             cwd: &dir,
             scope: &scope,
         };
@@ -1472,7 +1474,7 @@ mod live_policy_tests {
             GateDecision::Allow { .. }
         ));
         root.set_mode("plan".into()).await;
-        assert_eq!(parent.mode_now(), "allow");
+        assert_eq!(parent.mode_now(), "dangerous");
         assert_ne!(ancestors.key(&grandchild), key);
         assert!(matches!(
             gate.check(&call, &ctx).await.unwrap(),
@@ -1496,11 +1498,11 @@ mod live_policy_tests {
                 .contains_key(std::ffi::OsStr::new("GIT_CONFIG_COUNT"))
         );
         let replacement = Arc::new(
-            SessionRuntime::new(std::path::Path::new("/nonexistent/init.lua"), None)
+            SessionRuntime::new_unlocked(std::path::Path::new("/nonexistent/init.lua"), None)
                 .expect("replacement runtime"),
         );
-        replacement.set_mode("allow".into()).await;
-        root.set_mode("allow".into()).await;
+        replacement.set_mode("dangerous".into()).await;
+        root.set_mode("dangerous".into()).await;
         let before_reload = ancestors.key(&grandchild);
         registry
             .insert_runtime("root".into(), replacement.clone())
@@ -1553,11 +1555,11 @@ mod live_policy_tests {
 
     async fn parent_and_child() -> (Arc<Sessions>, Arc<SessionRuntime>, Arc<SessionRuntime>) {
         let parent = Arc::new(
-            SessionRuntime::new(std::path::Path::new("/nonexistent/init.lua"), None)
+            SessionRuntime::new_unlocked(std::path::Path::new("/nonexistent/init.lua"), None)
                 .expect("runtime"),
         );
-        parent.set_mode("allow".into()).await;
-        let mut child = parent.child("allow".into());
+        parent.set_mode("dangerous".into()).await;
+        let mut child = parent.child("dangerous".into());
         child.ancestors = vec![parent.clone()];
         let child = Arc::new(child);
         let registry = Arc::new(Sessions::new());
@@ -1594,10 +1596,10 @@ mod live_policy_tests {
         };
         let before = ancestors.key(&child);
         let successor = Arc::new(
-            SessionRuntime::new(std::path::Path::new("/nonexistent/init.lua"), None)
+            SessionRuntime::new_unlocked(std::path::Path::new("/nonexistent/init.lua"), None)
                 .expect("runtime"),
         );
-        successor.set_mode("allow".into()).await;
+        successor.set_mode("dangerous".into()).await;
         registry
             .publish_runtime_if("parent", &parent, successor, || {})
             .await
@@ -1609,11 +1611,11 @@ mod live_policy_tests {
     #[tokio::test]
     async fn parent_tightening_vetoes_an_existing_childs_next_write() {
         let parent = Arc::new(
-            SessionRuntime::new(std::path::Path::new("/nonexistent/init.lua"), None)
+            SessionRuntime::new_unlocked(std::path::Path::new("/nonexistent/init.lua"), None)
                 .expect("runtime"),
         );
-        parent.set_mode("allow".into()).await;
-        let child = Arc::new(parent.child("allow".into()));
+        parent.set_mode("dangerous".into()).await;
+        let child = Arc::new(parent.child("dangerous".into()));
         let registry = Arc::new(Sessions::new());
         registry
             .insert_runtime("parent".into(), parent.clone())
@@ -1637,7 +1639,7 @@ mod live_policy_tests {
         };
         let ctx = GateContext {
             session_id: "child",
-            mode: "allow",
+            mode: "dangerous",
             cwd: &dir,
             scope: &scope,
         };

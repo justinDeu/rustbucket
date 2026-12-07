@@ -3309,3 +3309,27 @@ async fn a_picker_key_gets_the_highlighted_item_in_its_ctx() {
     runtime.handle_key(ctrl('x')).await.unwrap();
     assert!(global::<mlua::Value>(&runtime, "seen").is_nil());
 }
+
+/// Esc on the startup picker of `--resume --dangerous` drops the flag: it
+/// was for a pick, and a later session must not inherit it.
+#[tokio::test]
+async fn dismissing_the_startup_picker_drops_the_launch_flag() {
+    let (_dir, mut runtime, _log) = make_runtime_logging().await;
+    runtime.launch_wait = LaunchWait::Picker(None);
+    runtime.lua.open_builtin_picker("session").unwrap();
+    settle(&mut runtime).await;
+    assert_eq!(overlay_ids(&runtime), ["session"]);
+
+    runtime
+        .picker_key(
+            0,
+            crossterm::event::KeyEvent::new(
+                crossterm::event::KeyCode::Esc,
+                crossterm::event::KeyModifiers::NONE,
+            ),
+        )
+        .await
+        .unwrap();
+    assert!(overlay_ids(&runtime).is_empty());
+    assert_eq!(runtime.launch_wait, LaunchWait::None);
+}

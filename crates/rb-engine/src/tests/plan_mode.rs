@@ -240,7 +240,7 @@ async fn exit_plan_asks_with_four_choices_and_saves_the_plan_first() {
         choices,
         [
             ApprovalChoice::PlanRegular,
-            ApprovalChoice::PlanAllow,
+            ApprovalChoice::PlanAuto,
             ApprovalChoice::PlanFresh,
             ApprovalChoice::PlanKeep
         ]
@@ -253,14 +253,14 @@ async fn exit_plan_asks_with_four_choices_and_saves_the_plan_first() {
     assert_eq!(mode_of(&s).await, "plan", "nothing changed yet");
 }
 
-/// Approve and switch to `regular` or `allow`: the mode changes, `mode.changed`
+/// Approve and switch to `regular` or `auto`: the mode changes, `mode.changed`
 /// fires once with the old and the new mode, the call reports it, and the
 /// turn goes on in the new mode.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn approving_a_plan_switches_the_mode_and_the_turn_goes_on() {
     for (choice, mode) in [
         (ApprovalChoice::PlanRegular, "regular"),
-        (ApprovalChoice::PlanAllow, "allow"),
+        (ApprovalChoice::PlanAuto, "auto"),
     ] {
         let hooks = RecordingHooks::new();
         let (provider, requests) = exit_plan_provider();
@@ -459,7 +459,7 @@ async fn an_edited_plan_is_the_plan_that_is_saved() {
 /// Outside plan mode the call is never asked about and does nothing.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn exit_plan_outside_plan_mode_does_nothing() {
-    for mode in ["regular", "allow"] {
+    for mode in ["regular", "dangerous"] {
         let (provider, requests) = exit_plan_provider();
         let s = test_session(fake_config(), provider, mode, "").await;
 
@@ -480,7 +480,7 @@ async fn exit_plan_outside_plan_mode_does_nothing() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn exit_plan_is_offered_in_every_mode() {
     let mut lists = Vec::new();
-    for mode in ["plan", "regular", "allow"] {
+    for mode in ["plan", "regular", "dangerous"] {
         let (provider, requests) = FnProvider::new(|_, _| text("hi"));
         let s = test_session(fake_config(), provider, mode, "").await;
         s.send("hello", CancellationToken::new()).await;
@@ -522,7 +522,7 @@ async fn a_child_agent_is_not_offered_exit_plan() {
             task: "look around".into(),
             cwd: s.work.clone(),
             title: None,
-            mode_override: Some("allow".into()),
+            mode_override: Some("regular".into()),
             provider_override: None,
             model_override: None,
             surface: rb_agent::agents::SpawnSurface::Inline,

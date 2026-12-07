@@ -168,8 +168,7 @@ async fn read_file_on_a_picture_shows_it_to_the_model(wire: Wire) {
     let out = env
         .rb(&[
             "run",
-            "--permission-mode",
-            "allow",
+            "--dangerous",
             "--output-format",
             "json",
             "look at shot.png",
@@ -312,8 +311,7 @@ async fn a_text_only_model_gets_a_placeholder_for_every_picture() {
             "run",
             "--model",
             "glm-4.7",
-            "--permission-mode",
-            "allow",
+            "--dangerous",
             "-i",
             "logo.png",
             "--output-format",
@@ -439,8 +437,7 @@ async fn an_mcp_image_result_is_attached_to_the_tool_result() {
     let out = env
         .rb(&[
             "run",
-            "--permission-mode",
-            "allow",
+            "--dangerous",
             "--output-format",
             "json",
             "get the picture",

@@ -26,6 +26,9 @@ impl TuiRuntime {
         self.surface.abandoned_open = None;
         self.leave_session(previous).await?;
         if switched {
+            // The launch's unlock covered the session left, not this one.
+            self.unlock = false;
+            self.launch_wait = LaunchWait::None;
             self.surface.parent_approval_ids.clear();
             self.surface.staged_approvals.clear();
         }
@@ -72,6 +75,8 @@ impl TuiRuntime {
 
         let previous = self.snapshot.session_id.clone();
         self.mode_list_requested = None;
+        // A new session is not what `--resume --dangerous` was for.
+        self.launch_wait = LaunchWait::None;
         self.client
             .send(ClientRequest::OpenSession {
                 resume: None,
@@ -85,6 +90,8 @@ impl TuiRuntime {
                 session_id: None,
                 selection_override: None,
                 self_dev: false,
+                dangerous: false,
+                unlock: false,
             })
             .await?;
 
@@ -125,7 +132,9 @@ impl TuiRuntime {
     /// shown. A refusal stays in the transcript and the view keeps its
     /// session.
     pub(crate) async fn resume_session(&mut self, session_id: String) -> Result<LoopControl> {
-        self.switch_session(session_id).await?;
+        // Only a session picked from the startup picker is the launch's.
+        let launch = std::mem::take(&mut self.launch_wait) == LaunchWait::Picked;
+        self.switch_session(session_id, launch).await?;
         Ok(LoopControl::Continue)
     }
 
@@ -133,7 +142,11 @@ impl TuiRuntime {
     /// opened. Waits for `SessionOpened`, which resets the view, or for the
     /// daemon's refusal. A caller that goes on in the new session, such as a
     /// plan handoff, checks the answer.
-    pub(crate) async fn switch_session(&mut self, session_id: String) -> Result<bool> {
+    pub(crate) async fn switch_session(
+        &mut self,
+        session_id: String,
+        launch: bool,
+    ) -> Result<bool> {
         let provider = self
             .snapshot
             .provider
@@ -159,6 +172,10 @@ impl TuiRuntime {
             .clone()
             .filter(|current| *current != session_id);
         self.mode_list_requested = None;
+        // `launch`: the session was picked from the startup picker of
+        // `--resume --dangerous`, so it starts in the mode.
+        // Opening the session on screen again is the same launch.
+        let same_session = self.snapshot.session_id.as_deref() == Some(session_id.as_str());
         self.client
             .send(ClientRequest::OpenSession {
                 resume: Some(session_id.clone()),
@@ -172,6 +189,8 @@ impl TuiRuntime {
                 session_id: None,
                 selection_override: None,
                 self_dev: false,
+                dangerous: launch,
+                unlock: self.unlock && same_session,
             })
             .await?;
 
@@ -202,6 +221,9 @@ impl TuiRuntime {
         }
         let switched = previous.is_some();
         self.complete_switch(previous, switched).await?;
+        if launch {
+            self.unlock = true;
+        }
 
         Ok(true)
     }

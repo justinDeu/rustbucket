@@ -70,7 +70,7 @@ fn asked_about(events: &[(String, Value)]) -> Vec<String> {
 per_dialect!(
     an_approved_plan_switches_to_regular_and_the_model_carries_on,
     a_plan_sent_back_with_feedback_keeps_plan_mode,
-    an_allow_approval_switches_to_allow_and_the_next_write_runs_unasked,
+    an_auto_approval_switches_to_auto_and_the_next_write_runs_unasked,
 );
 
 async fn an_approved_plan_switches_to_regular_and_the_model_carries_on(wire: Wire) {
@@ -95,7 +95,7 @@ async fn an_approved_plan_switches_to_regular_and_the_model_carries_on(wire: Wir
         .collect();
     assert_eq!(
         choices,
-        ["plan_regular", "plan_allow", "plan_fresh", "plan_keep"]
+        ["plan_regular", "plan_auto", "plan_fresh", "plan_keep"]
     );
     assert_eq!(card["editable"], "plan");
     assert_eq!(
@@ -294,7 +294,7 @@ async fn an_edited_command_is_the_command_that_runs() {
     );
 }
 
-async fn an_allow_approval_switches_to_allow_and_the_next_write_runs_unasked(wire: Wire) {
+async fn an_auto_approval_switches_to_auto_and_the_next_write_runs_unasked(wire: Wire) {
     let env = Env::with_wire(
         Script::new()
             .tool("call_plan", "exit_plan", json!({ "plan": PLAN }))
@@ -316,7 +316,7 @@ async fn an_allow_approval_switches_to_allow_and_the_next_write_runs_unasked(wir
         &mut holder,
         &id,
         &card,
-        json!({"approved": true, "choice": "plan_allow"}),
+        json!({"approved": true, "choice": "plan_auto"}),
     )
     .await;
     env.server.wait_for_requests(3).await;
@@ -326,11 +326,11 @@ async fn an_allow_approval_switches_to_allow_and_the_next_write_runs_unasked(wir
         .iter()
         .find(|(name, _)| name == "PermissionModeChanged")
         .expect("the mode changed");
-    assert_eq!(changed.1["mode"], "allow");
+    assert_eq!(changed.1["mode"], "auto");
     assert_eq!(
         asked_about(&events),
         Vec::<String>::new(),
-        "allow mode runs the write without a card"
+        "auto mode runs a write in the workspace without a card"
     );
     assert_eq!(
         std::fs::read_to_string(env.work_dir.join("made.txt")).expect("the write ran"),

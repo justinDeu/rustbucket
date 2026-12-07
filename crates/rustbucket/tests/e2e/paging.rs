@@ -41,6 +41,8 @@ async fn a_client_pages_back_to_the_start_and_ends_with_the_whole_transcript() {
             session_id: None,
             selection_override: None,
             self_dev: false,
+            dangerous: false,
+            unlock: false,
         })
         .await
         .expect("resume the session");

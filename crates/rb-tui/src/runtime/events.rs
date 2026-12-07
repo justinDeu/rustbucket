@@ -358,7 +358,7 @@ impl TuiRuntime {
             let follows = self.surface.turns.awaiting_plan_handoff.take().as_deref()
                 == Some(source_session_id.as_str());
             reduce_server_event(&mut self.snapshot, &mut self.diagnostics, event)?;
-            if follows && self.switch_session(session_id).await? {
+            if follows && self.switch_session(session_id, false).await? {
                 self.handle_user_input(prompt).await?;
             }
             return Ok(());

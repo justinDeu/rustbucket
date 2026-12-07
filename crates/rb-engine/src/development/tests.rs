@@ -6,7 +6,7 @@ async fn development_lua_workflow_uses_typed_permission_gated_pipeline() {
     use crate::script::api::test_support::{host_in, plugins, run_as};
     use crate::testing::{FnProvider, fake_config, test_session, text};
     let (provider, _) = FnProvider::new(|_, _| text("unused"));
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
     let host = host_in(&s.work, &s.work);
     s.app.bind_session_api(&host, &s.id);
     let r = request(&s.work, "lua-one", "printf candidate > output");
@@ -341,7 +341,7 @@ async fn development_submission_keeps_session_exec_wrappers() {
     let s = test_session(
         fake_config(),
         provider,
-        "allow",
+        "dangerous",
         r#"rb.exec.register_wrapper("sandbox", function(spec) error("no container", 0) end)"#,
     )
     .await;

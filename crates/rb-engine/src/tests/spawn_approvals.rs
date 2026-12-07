@@ -197,7 +197,7 @@ async fn bundled_executor_inherits_allow_without_emitting_approval_cards() {
         )]),
         _ => text("finished"),
     });
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
     let mut rx = watch(&s).await;
     let result = finish(begin(&s, "executor", CancellationToken::new()).await).await;
     assert!(!result.is_error, "{}", result.output);
@@ -284,7 +284,7 @@ async fn child_approval_bubbles_and_resumes_the_same_restricted_turn_repeatedly(
         )]),
         _ => text("finished"),
     });
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
     define_writer(&s, "worker").await;
     let mut rx = watch(&s).await;
     let child = begin(&s, "worker", CancellationToken::new()).await;
@@ -337,7 +337,7 @@ async fn child_session_grant_does_not_grant_the_parent_or_a_sibling() {
         )]),
         _ => text("finished"),
     });
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
     define_writer(&s, "worker").await;
     define_writer(&s, "sibling").await;
     let mut rx = watch(&s).await;
@@ -388,7 +388,7 @@ async fn child_batch_is_atomic_and_every_item_requires_its_own_answer() {
         ]),
         _ => text("should not continue after denial"),
     });
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
     define_writer(&s, "worker").await;
     let mut rx = watch(&s).await;
     let child = begin(&s, "worker", CancellationToken::new()).await;
@@ -432,7 +432,7 @@ async fn cancelling_a_child_withdraws_its_prompt_and_closes_its_tool_result() {
             json!({"path":"never", "content":"no"}),
         )])
     });
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
     define_writer(&s, "worker").await;
     let mut rx = watch(&s).await;
     let cancel = CancellationToken::new();
@@ -464,7 +464,7 @@ async fn invalid_child_approval_edits_remain_pending_and_valid_edits_run() {
         )]),
         _ => text("finished"),
     });
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
     define_writer(&s, "worker").await;
     let mut rx = watch(&s).await;
     let child = begin(&s, "worker", CancellationToken::new()).await;
@@ -514,7 +514,7 @@ async fn concurrent_child_answers_are_scoped_and_unanswered_cards_survive() {
         0 => tool_calls(&[("write", "write_file", json!({"path":name, "content":name}))]),
         _ => text("finished"),
     });
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
     define_writer(&s, "one").await;
     define_writer(&s, "two").await;
     let mut rx = watch(&s).await;
@@ -563,7 +563,7 @@ async fn nested_child_approvals_reach_the_root_not_the_unattached_parent() {
         )]),
         _ => text("finished"),
     });
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
     define(&s, spawner("outer", &["write_file"], &["inner"])).await;
     define_writer(&s, "inner").await;
     let mut rx = watch(&s).await;
@@ -588,7 +588,7 @@ async fn disconnecting_the_last_approver_finishes_the_child_without_running_the_
             json!({"path":"never", "content":"no"}),
         )])
     });
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
     define_writer(&s, "worker").await;
     let mut rx = watch(&s).await;
     let child = begin(&s, "worker", CancellationToken::new()).await;
@@ -617,7 +617,7 @@ async fn child_and_grandchild_edit_cards_carry_complete_proposed_diff_before_exe
             )]),
             _ => text("finished"),
         });
-        let s = test_session(fake_config(), provider, "allow", "").await;
+        let s = test_session(fake_config(), provider, "dangerous", "").await;
         std::fs::write(s.work.join("file"), "before\n").unwrap();
         let mut definition = agent("inner", &["edit_file"], SpawnAllowList::None, 0);
         definition.permission.mode = Some("regular".into());
@@ -669,7 +669,7 @@ async fn child_edit_preview_revision_edit_missing_and_cancel_are_safe() {
             )]),
             _ => text("finished"),
         });
-        let s = test_session(fake_config(), provider, "allow", "").await;
+        let s = test_session(fake_config(), provider, "dangerous", "").await;
         let original = if case == "missing" {
             "no match\n"
         } else {

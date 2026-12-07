@@ -309,7 +309,7 @@ fn model_is_the_name_alone_and_the_effort_is_a_segment_of_its_own() {
 #[test]
 fn permission_mode_shows_the_current_mode() {
     let host = host();
-    for mode in ["plan", "regular", "auto", "allow"] {
+    for mode in ["plan", "regular", "auto", "dangerous"] {
         let seg = segment(
             &host,
             "permission_mode",

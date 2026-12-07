@@ -308,6 +308,8 @@ impl HeadlessUi {
             ui_plugins: loaded.plugins,
             ui_build: Default::default(),
             plugin_dirs: Vec::new(),
+            unlock: false,
+            launch_wait: Default::default(),
             render_cache: PanelRenderCache::new(),
             search_cache: Default::default(),
             last_frame_timing: FrameDrawTiming::default(),

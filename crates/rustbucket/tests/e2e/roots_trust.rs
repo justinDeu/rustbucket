@@ -54,8 +54,7 @@ end)"#,
             "--plugin-dir",
             &dir,
             "run",
-            "--permission-mode",
-            "allow",
+            "--dangerous",
             "make the marker",
         ])
         .await;
@@ -104,8 +103,7 @@ async fn project_code_runs_only_after_rb_trust_and_a_change_asks_again() {
             "run",
             "--output-format",
             "stream-json",
-            "--permission-mode",
-            "allow",
+            "--dangerous",
             "hello",
         ])
     };
@@ -169,8 +167,7 @@ async fn project_code_runs_only_after_rb_trust_and_a_change_asks_again() {
             "--trust",
             "--output-format",
             "stream-json",
-            "--permission-mode",
-            "allow",
+            "--dangerous",
             "hello",
         ])
         .await;

@@ -770,6 +770,8 @@ pub(super) fn make_runtime_with_client(client: impl DaemonLink + 'static) -> Tui
         ui_build: Default::default(),
         plugin_sources,
         plugin_dirs: Vec::new(),
+        unlock: false,
+        launch_wait: Default::default(),
         render_cache: {
             // Action-only tests assume a reviewable terminal. Rendering tests
             // replace this geometry with the actual final layout on first draw.
@@ -2614,7 +2616,7 @@ async fn delayed_mode_reply_cannot_open_a_picker_in_another_session() {
         }
         daemon
     });
-    assert!(runtime.switch_session("s-2".into()).await.unwrap());
+    assert!(runtime.switch_session("s-2".into(), false).await.unwrap());
     let mut daemon = responder.await.unwrap();
     runtime
         .handle_server_event(ServerEvent::PermissionModeList {
@@ -8331,7 +8333,7 @@ fn plan_item() -> BatchApprovalItem {
         preview: None,
         choices: vec![
             option(ApprovalChoice::PlanRegular, "regular"),
-            option(ApprovalChoice::PlanAllow, "allow"),
+            option(ApprovalChoice::PlanAuto, "auto"),
             option(ApprovalChoice::PlanFresh, "fresh"),
             option(ApprovalChoice::PlanKeep, "keep"),
         ],
@@ -8756,7 +8758,7 @@ async fn each_numbered_choice_of_a_plan_card_is_sent_as_that_choice() {
     use rb_ipc::ApprovalChoice;
     for (index, expected) in [
         (0, ApprovalChoice::PlanRegular),
-        (1, ApprovalChoice::PlanAllow),
+        (1, ApprovalChoice::PlanAuto),
         (2, ApprovalChoice::PlanFresh),
     ] {
         let (_dir, mut runtime, rx) = runtime_with_plan_card().await;
@@ -9959,7 +9961,7 @@ async fn child_control_targets_live_child_without_switching_parent() {
     runtime.snapshot.runs.by_id.clear();
     runtime
         .apply_command_result(CommandResult::Ipc(
-            serde_json::json!({"SetPermissionMode": {"session_id": "child", "mode": "allow"}}),
+            serde_json::json!({"SetPermissionMode": {"session_id": "child", "mode": "dangerous"}}),
         ))
         .await
         .unwrap();
@@ -9999,7 +10001,7 @@ async fn child_control_escape_and_stale_reply_keep_parent_approval() {
     runtime
         .handle_server_event(ServerEvent::PermissionModeList {
             modes: vec![],
-            current: "allow".into(),
+            current: "dangerous".into(),
             picker_id: Some(1),
         })
         .await
@@ -11339,6 +11341,151 @@ fn errors_then_opens(
     seen
 }
 
+/// A daemon that opens the session each `OpenSession` asks for (`new-N` for
+/// a new one) and records the requests.
+fn opens_what_is_asked(
+    mut daemon: MemoryDaemon,
+) -> std::sync::Arc<std::sync::Mutex<Vec<ClientRequest>>> {
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let record = seen.clone();
+    tokio::spawn(async move {
+        while let Some((id, request)) = daemon.next_request().await {
+            let opened = match &request {
+                ClientRequest::OpenSession { resume, .. } => {
+                    Some(resume.clone().unwrap_or_else(|| "new-session".into()))
+                }
+                _ => None,
+            };
+            record.lock().unwrap().push(request);
+            if let Some(session_id) = opened {
+                daemon.reply(
+                    id,
+                    vec![ServerEvent::SessionOpened {
+                        earlier: 0,
+                        session_id,
+                        messages: Vec::new(),
+                        permission_mode: "regular".into(),
+                        mode_stamp: None,
+                        usage_total: Default::default(),
+                        last_context_tokens: 0,
+                        session_cost: None,
+                        working_dir: None,
+                        provider: None,
+                        model: None,
+                        reasoning_effort: None,
+                        context_window: None,
+                        config_paths: Vec::new(),
+                        plugins: None,
+                        project: None,
+                    }],
+                );
+            }
+        }
+    });
+    seen
+}
+
+fn opens_of(seen: &std::sync::Mutex<Vec<ClientRequest>>) -> Vec<(bool, bool)> {
+    seen.lock()
+        .unwrap()
+        .iter()
+        .filter_map(|request| match request {
+            ClientRequest::OpenSession {
+                dangerous, unlock, ..
+            } => Some((*dangerous, *unlock)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The launch's unlock covers the session it opened. A new session, a session
+/// picked from the list and one the view moves to after an unrelated error
+/// are not covered; the same session picked again is, and is not forced into
+/// the mode it was in.
+#[tokio::test]
+async fn the_unlock_covers_only_the_session_it_was_made_for() {
+    let (link, daemon) = memory_link(TEST_BUILD);
+    let seen = opens_what_is_asked(daemon);
+    let mut runtime = make_runtime_with_client(link);
+    knows_a_model(&mut runtime);
+    runtime.unlock = true;
+
+    // The same session again: the unlock goes with it, the mode does not.
+    runtime.switch_session("s-1".into(), false).await.unwrap();
+    assert!(runtime.unlock);
+    assert_eq!(opens_of(&seen), [(false, true)]);
+
+    runtime.open_new_session().await.unwrap();
+    assert!(!runtime.unlock, "/new leaves the covered session");
+    assert_eq!(opens_of(&seen)[1], (false, false));
+
+    runtime.unlock = true;
+    runtime.switch_session("s-7".into(), false).await.unwrap();
+    assert!(!runtime.unlock, "another session is not covered");
+    assert_eq!(opens_of(&seen)[2], (false, false));
+}
+
+#[tokio::test]
+async fn a_switch_noticed_after_an_unrelated_error_drops_the_unlock_too() {
+    let (link, daemon) = memory_link(TEST_BUILD);
+    let _seen = errors_then_opens(daemon, "s-2");
+    let mut runtime = make_runtime_with_client(link);
+    knows_a_model(&mut runtime);
+    runtime.unlock = true;
+
+    runtime.open_new_session().await.unwrap();
+    let opened = runtime.client.next_event().await.expect("the real open");
+    runtime.handle_server_event(opened).await.unwrap();
+
+    assert_eq!(runtime.snapshot.session_id.as_deref(), Some("s-2"));
+    assert!(!runtime.unlock, "the next reconnect must not unlock s-2");
+}
+
+/// `--resume --dangerous` with the picker open: the placeholder session gets
+/// nothing, and the session picked from that picker is the one the flag is
+/// for. Any other switch is not, however long after.
+#[tokio::test]
+async fn the_launch_flag_is_for_the_session_picked_from_the_startup_picker_only() {
+    let (link, daemon) = memory_link(TEST_BUILD);
+    let seen = opens_what_is_asked(daemon);
+    let mut runtime = make_runtime_with_client(link);
+    knows_a_model(&mut runtime);
+
+    // The pick was made: the session opens in the mode and is unlocked.
+    runtime.launch_wait = LaunchWait::Picked;
+    runtime.resume_session("s-9".into()).await.unwrap();
+    assert_eq!(opens_of(&seen), [(true, false)]);
+    assert!(runtime.unlock, "the picked session is the launch's");
+    assert_eq!(runtime.launch_wait, LaunchWait::None);
+
+    // A later pick is not.
+    runtime.resume_session("s-8".into()).await.unwrap();
+    assert_eq!(opens_of(&seen)[1], (false, false));
+    assert!(!runtime.unlock);
+}
+
+/// The startup picker still open, or dismissed: a fork, a plan hand-off, a
+/// finished child or a later `/resume` opens without the flag.
+#[tokio::test]
+async fn a_switch_that_is_not_the_startup_pick_never_carries_the_launch_flag() {
+    let (link, daemon) = memory_link(TEST_BUILD);
+    let seen = opens_what_is_asked(daemon);
+    let mut runtime = make_runtime_with_client(link);
+    knows_a_model(&mut runtime);
+
+    // Waiting on the picker: a switch made by other means (a plan hand-off,
+    // a fork) is no pick, and it ends the wait.
+    runtime.launch_wait = LaunchWait::Picker(None);
+    assert!(runtime.switch_session("s-9".into(), false).await.unwrap());
+    assert_eq!(opens_of(&seen), [(false, false)]);
+    assert_eq!(runtime.launch_wait, LaunchWait::None);
+
+    // Nothing waits any more: a later `/resume` is just a resume.
+    runtime.resume_session("s-8".into()).await.unwrap();
+    assert_eq!(opens_of(&seen)[1], (false, false));
+    assert!(!runtime.unlock);
+}
+
 /// An `Error` that is not the answer to a `/new` ends its wait early. The
 /// real `SessionOpened` then reaches the event loop, and the session that was
 /// on show detaches there.
@@ -11384,7 +11531,7 @@ async fn a_resume_that_opens_after_an_unrelated_error_detaches_the_old_one() {
     let seen = errors_then_opens(daemon, "s-2");
     let mut runtime = make_runtime_with_client(link);
 
-    assert!(!runtime.switch_session("s-2".into()).await.unwrap());
+    assert!(!runtime.switch_session("s-2".into(), false).await.unwrap());
     let opened = runtime.client.next_event().await.expect("the real open");
     runtime.handle_server_event(opened).await.unwrap();
 

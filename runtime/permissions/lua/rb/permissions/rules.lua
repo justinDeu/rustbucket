@@ -41,7 +41,7 @@ rule({
 
 -- The model's `ask` puts a question to the user; asking is not a side
 -- effect, and the question card is the user's own say. Every mode lists
--- this rule: `allow` mode's default already allows it.
+-- this rule: `dangerous` mode's default already allows it.
 rule({
   id = "rule.allow-ask",
   effect = "allow",

@@ -224,6 +224,10 @@ pub struct ResumeTarget {
     /// The `--plugin-dir` entries the session was opened with: a session
     /// reopened from disk loads them again.
     pub plugin_dirs: Vec<String>,
+    /// The session was unlocked by the launch (`--dangerous`): the reopen
+    /// unlocks it again, since a restarted daemon lost the unlock. The mode
+    /// the session is in is the saved one, not forced.
+    pub unlock: bool,
     /// The last event of the session's stream the client saw.
     pub from_seq: Option<u64>,
 }
@@ -365,6 +369,8 @@ pub async fn resume_session(
             plugin_dirs: resume.plugin_dirs.clone(),
             // The resumed record already holds its self-dev rights.
             self_dev: false,
+            dangerous: false,
+            unlock: resume.unlock,
             trust_workspace: false,
             grants: Vec::new(),
             session_id: None,
@@ -545,7 +551,19 @@ pub mod testing {
                 serde_json::Value::Object(o) => o.keys().next().unwrap().clone(),
                 _ => String::new(),
             };
-            self.seen.lock().unwrap().push(name.clone());
+            // An open that carries the launch flag is logged as such.
+            let logged = match request {
+                ClientRequest::OpenSession {
+                    unlock: true,
+                    dangerous: false,
+                    ..
+                } => format!("{name}(unlock)"),
+                ClientRequest::OpenSession {
+                    dangerous: true, ..
+                } => format!("{name}(dangerous)"),
+                _ => name.clone(),
+            };
+            self.seen.lock().unwrap().push(logged);
             match name.as_str() {
                 "GetVersion" => vec![version_info(&self.version)],
                 "Subscribe" if self.holds_session => vec![subscribed(self.replays)],
@@ -779,6 +797,7 @@ mod tests {
             model: "m".into(),
             cwd: "/tmp".into(),
             plugin_dirs: Vec::new(),
+            unlock: false,
             from_seq: Some(5),
         }
     }
@@ -818,6 +837,45 @@ mod tests {
         assert!(matches!(got.resync, ServerEvent::SessionOpened { .. }));
         assert_eq!(got.daemon_version.as_deref(), Some(BUILD));
         assert_eq!(*seen.lock().unwrap(), vec!["Subscribe", "OpenSession"]);
+    }
+
+    /// The unlock is the launch's: a session opened with `--dangerous` is
+    /// reopened with it after a daemon restart, and one that was not is not.
+    #[tokio::test]
+    async fn a_reopen_unlocks_a_session_the_launch_unlocked_without_starting_in_the_mode() {
+        for dangerous in [false, true] {
+            let dir = rb_testing::TestDir::new();
+            let path = dir.socket("d.sock");
+            let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+            let _server = serve(
+                UnixListener::bind(&path).unwrap(),
+                FakeDaemon {
+                    holds_session: false,
+                    replays: false,
+                    version: BUILD.into(),
+                    seen: seen.clone(),
+                    messages: vec![],
+                },
+            );
+            let target = Target {
+                socket_path: path,
+                launcher: None,
+                expected_build: Some(BUILD.into()),
+                kind: Default::default(),
+            };
+            let resume = ResumeTarget {
+                unlock: dangerous,
+                ..resume()
+            };
+            let got = dial(&target, &resume).await.expect("dial");
+            assert_eq!(got.kind, ReattachKind::Reopened);
+            let open = if dangerous {
+                "OpenSession(unlock)"
+            } else {
+                "OpenSession"
+            };
+            assert_eq!(*seen.lock().unwrap(), vec!["Subscribe", open]);
+        }
     }
 
     #[tokio::test]

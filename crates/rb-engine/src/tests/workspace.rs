@@ -383,16 +383,16 @@ async fn a_denied_directory_tells_the_model_how_the_user_can_add_it() {
 // Modes and rules
 // ---------------------------------------------------------------------------
 
-/// Allow mode allows by default, outside paths included.
+/// Dangerous mode allows by default, outside paths included.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn allow_mode_reads_outside_without_asking() {
+async fn dangerous_mode_reads_outside_without_asking() {
     let outside = outside_dir();
     let file = path_of(&outside, "f.txt");
     let (provider, _) = FnProvider::new(move |call, _| match call {
         0 => tool_calls(&[("r1", "read_file", json!({ "path": file }))]),
         _ => text("done"),
     });
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
 
     let events = s.send("look", CancellationToken::new()).await;
     assert!(approval_request(&events).is_none());
@@ -427,10 +427,10 @@ async fn a_rule_that_denies_the_path_scope_refuses_the_call() {
         _ => text("done"),
     });
     let lua = r#"
-local allow = rb.permissions.get_mode("allow")
+local allow = rb.permissions.get_mode("dangerous")
 allow:deny({ id = "deny-scope", when = { tool = "path_scope" } })
 "#;
-    let s = test_session(fake_config(), provider, "allow", lua).await;
+    let s = test_session(fake_config(), provider, "dangerous", lua).await;
 
     let events = s.send("look", CancellationToken::new()).await;
     assert!(approval_request(&events).is_none());
@@ -596,7 +596,7 @@ async fn a_link_made_inside_an_allowed_batch_does_not_open_its_target() {
         ]),
         _ => text("done"),
     });
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
 
     let events = s.send("link", CancellationToken::new()).await;
     assert!(approval_request(&events).is_none(), "{events:?}");

@@ -1746,7 +1746,7 @@ impl TuiRuntime {
                         .by_id
                         .get(id)
                         .is_some_and(|row| row["status"] != "running")
-                        && self.switch_session(id.to_string()).await?
+                        && self.switch_session(id.to_string(), false).await?
                     {
                         if let Some(parent) = parent {
                             self.surface

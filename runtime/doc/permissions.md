@@ -1,7 +1,7 @@
 # permissions
 
 The default permission policy, a runtime component. It registers `plan`,
-`regular`, `auto` and `allow`, their rules, and the catalogs of read-only and
+`regular`, `auto` and the launch-only `dangerous`, their rules, and the catalogs of read-only and
 development shell commands.
 
 If no mode is registered (the component is off or broken), the session still
@@ -107,6 +107,13 @@ A saved or explicitly selected session mode still wins over configuration.
 Session construction and `/reload` rebuild this configuration; reload preserves
 the session's selected mode when it still exists.
 
+`dangerous` has `launch_only = true`: a session registers it only when the
+launch (`--dangerous`) or the user's own `default_mode` unlocks it, and every
+other session has no such mode. Any mode may set `launch_only`, and
+`inherit_env` (the mode's processes inherit the daemon's environment, minus
+secret-looking names; `regular` and `dangerous` set it, a plugin needs
+`permission_allow`).
+
 Advanced `rb.permissions.register_mode(name, spec)` accepts `reviewer = { ... }`
 with the same schema; legacy `auto_review` is also accepted, but not together
 with `reviewer`. Options patch reviewer configuration without replacing rules,
@@ -118,8 +125,8 @@ No other global options are migrated to `rb.opt` here.
 Patch rules separately from `init.lua`:
 
 ```lua
-local allow = rb.permissions.get_mode("allow")
-allow:deny({ id = "deny-git-push", when = { command = { program = "git", args = { "push" } } } })
+local dangerous = rb.permissions.get_mode("dangerous")
+dangerous:deny({ id = "deny-git-push", when = { command = { program = "git", args = { "push" } } } })
 ```
 
 ## Grants and tags

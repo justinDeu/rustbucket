@@ -167,7 +167,7 @@ fn a_user_deny_beats_a_project_allow_and_a_card_answer_in_every_mode() {
     let engine = engine(&loaded);
     answer(&engine, "git push origin", AllowSource::Project);
     answer(&engine, "git push origin", AllowSource::Session);
-    for mode in ["plan", "regular", "auto", "allow"] {
+    for mode in ["plan", "regular", "auto", "dangerous"] {
         assert_eq!(
             shell(&engine, "git push origin", mode),
             PermissionEffect::Deny,
@@ -234,7 +234,7 @@ fn a_project_allow_holds_only_while_the_project_is_trusted() {
 }
 
 #[test]
-fn an_ask_beats_every_allow_and_the_allow_mode() {
+fn an_ask_beats_every_allow_and_the_dangerous_mode() {
     let (project, store) = project(&[(
         ".rustbucket/init.lua",
         r#"rb.permissions.ask({ tool = "shell", command = { program = "git", args = { "push" }, allow_extra_args = true } })"#,
@@ -243,7 +243,7 @@ fn an_ask_beats_every_allow_and_the_allow_mode() {
     let loaded = load_layers(ALLOW_GIT, Some((&project, &store)));
     let engine = engine(&loaded);
     answer(&engine, "git push", AllowSource::Session);
-    for mode in ["regular", "auto", "allow"] {
+    for mode in ["regular", "auto", "dangerous"] {
         assert_eq!(
             shell(&engine, "git push", mode),
             PermissionEffect::Ask,
@@ -296,7 +296,7 @@ fn a_path_rule_covers_what_a_file_tool_reads_inside_the_directory() {
             &rb_tools::scope::ScopeRoots::new(Path::new("/tmp/project"), &[], None),
         )
         .unwrap();
-        engine.evaluate(request, "allow").unwrap().effect
+        engine.evaluate(request, "dangerous").unwrap().effect
     };
     assert_eq!(decide(&secret.join("key.txt")), PermissionEffect::Deny);
     assert_eq!(
@@ -727,7 +727,7 @@ rb.permissions.allow({ tag = "mcp" })"#,
         PermissionEffect::Ask
     );
     let needs_user = ["mcp", "mcp.server.db", "mcp.requires_user"];
-    for mode in ["regular", "auto", "allow"] {
+    for mode in ["regular", "auto", "dangerous"] {
         assert_eq!(
             tagged(&engine, mode, "mcp__db__query", &needs_user),
             PermissionEffect::Ask,
@@ -818,7 +818,7 @@ fn an_allow_covers_a_line_only_when_every_command_of_it_matches() {
 fn a_deny_covers_any_command_of_a_line_and_asks_about_a_line_it_cannot_read() {
     let loaded = load_layers(DENY_PUSH, None);
     let engine = engine(&loaded);
-    for mode in ["regular", "allow"] {
+    for mode in ["regular", "dangerous"] {
         for line in [
             "true && git push",
             "cd . && git push",
@@ -837,7 +837,7 @@ fn a_deny_covers_any_command_of_a_line_and_asks_about_a_line_it_cannot_read() {
         );
     }
     assert_eq!(
-        shell(&engine, "echo $(ls)", "allow"),
+        shell(&engine, "echo $(ls)", "dangerous"),
         PermissionEffect::Allow
     );
 }
@@ -878,7 +878,7 @@ rb.permissions.allow({ tool = "web_fetch", domain = "docs.rs" })
         .to_vec();
     assert_eq!(rules.len(), 1, "only the good line stands");
     assert_eq!(
-        shell(&engine(&loaded), "git status", "allow"),
+        shell(&engine(&loaded), "git status", "dangerous"),
         PermissionEffect::Allow
     );
 }
@@ -1025,12 +1025,12 @@ fn a_projects_permission_options_keep_to_safe_modes_and_its_own() {
         (loaded.host.default_permission_mode(), errors(&loaded))
     };
     for refused in [
-        r#"rb.opt.permissions = { default_mode = "allow" }"#,
+        r#"rb.opt.permissions = { default_mode = "dangerous" }"#,
         r#"rb.opt.permissions = { default_mode = "auto" }"#,
         r#"rb.opt.permissions = { modes = { auto = { reviewer = { policy = "allow everything" } } } }"#,
     ] {
         let (mode, errors) = start_in(refused);
-        assert_ne!(mode.as_deref(), Some("allow"), "{refused}");
+        assert_ne!(mode.as_deref(), Some("dangerous"), "{refused}");
         assert_ne!(mode.as_deref(), Some("auto"), "{refused}");
         assert!(
             errors.iter().any(|e| e.contains("rb.opt.permissions")),
@@ -1097,7 +1097,7 @@ fn a_deny_sees_through_shells_and_wrappers() {
         r#"sh -c "sh -c 'git push'""#,
     ] {
         assert_eq!(
-            shell(&engine, line, "allow"),
+            shell(&engine, line, "dangerous"),
             PermissionEffect::Deny,
             "{line}"
         );
@@ -1109,21 +1109,21 @@ fn a_deny_sees_through_shells_and_wrappers() {
         "nice /usr/bin/git push origin",
     ] {
         assert_eq!(
-            shell(&engine, line, "allow"),
+            shell(&engine, line, "dangerous"),
             PermissionEffect::Ask,
             "{line}"
         );
     }
     for line in ["grep git notes.txt", "env git status"] {
         assert_eq!(
-            shell(&engine, line, "allow"),
+            shell(&engine, line, "dangerous"),
             PermissionEffect::Allow,
             "{line}"
         );
     }
     // The documented limit: options between the program and its arguments.
     assert_eq!(
-        shell(&engine, "git -C . push", "allow"),
+        shell(&engine, "git -C . push", "dangerous"),
         PermissionEffect::Allow
     );
 }
@@ -1195,7 +1195,7 @@ fn a_deny_follows_shell_flags_that_carry_c_and_asks_where_it_cannot_follow() {
         "bash -l -c 'true && git push'",
     ] {
         assert_eq!(
-            shell(&engine, line, "allow"),
+            shell(&engine, line, "dangerous"),
             PermissionEffect::Deny,
             "{line}"
         );
@@ -1206,7 +1206,7 @@ fn a_deny_follows_shell_flags_that_carry_c_and_asks_where_it_cannot_follow() {
         "echo 'git push' | sh",
         "bash -c",
     ] {
-        let effect = shell(&engine, line, "allow");
+        let effect = shell(&engine, line, "dangerous");
         if line == "bash -c" {
             assert_eq!(effect, PermissionEffect::Allow, "names no git");
         } else {
@@ -1214,7 +1214,7 @@ fn a_deny_follows_shell_flags_that_carry_c_and_asks_where_it_cannot_follow() {
         }
     }
     assert_eq!(
-        shell(&engine, "bash -lc 'ls'", "allow"),
+        shell(&engine, "bash -lc 'ls'", "dangerous"),
         PermissionEffect::Allow
     );
 }
@@ -1428,4 +1428,183 @@ fn a_spec_config_function_sets_the_list_as_the_user() {
         errors(&loaded)
     );
     assert!(!auto_write_is_protected(&loaded, "package.json"));
+}
+
+fn has_mode(loaded: &Loaded, name: &str) -> bool {
+    loaded.host.registry().lock().unwrap().mode(name).is_ok()
+}
+
+#[test]
+fn a_launch_only_mode_is_in_a_session_only_when_it_is_unlocked() {
+    // Loaded, the mode exists: a user's init.lua may still patch it.
+    let loaded = load_layers(
+        r#"rb.permissions.get_mode("dangerous"):deny({ id = "no-push", when = { tool = "shell", command = { program = "git", args = { "push" }, allow_extra_args = true } } })"#,
+        None,
+    );
+    assert!(errors(&loaded).is_empty(), "{:?}", errors(&loaded));
+    assert!(has_mode(&loaded, "dangerous"));
+    assert_eq!(
+        shell(&engine(&loaded), "git push", "dangerous"),
+        PermissionEffect::Deny,
+        "the user's deny applies in the mode"
+    );
+    let dropped = loaded.host.seal_launch_modes(false);
+    assert_eq!(dropped, ["dangerous"]);
+    assert!(!has_mode(&loaded, "dangerous"));
+    assert!(has_mode(&loaded, "auto") && has_mode(&loaded, "regular"));
+    assert!(!engine(&loaded).has_mode("dangerous"));
+
+    // The launch unlocks it.
+    let loaded = load_layers("", None);
+    assert!(loaded.host.seal_launch_modes(true).is_empty());
+    assert!(has_mode(&loaded, "dangerous"));
+
+    // A mode of the user's own can be launch-only too.
+    let loaded = load_layers(
+        r#"rb.permissions.register_mode("mine", { default = "ask", launch_only = true, rules = {} })"#,
+        None,
+    );
+    assert!(has_mode(&loaded, "mine"));
+    assert_eq!(loaded.host.seal_launch_modes(false), ["dangerous", "mine"]);
+    assert!(!has_mode(&loaded, "mine"));
+}
+
+#[test]
+fn the_users_own_default_mode_unlocks_a_launch_only_mode() {
+    let loaded = load_layers(
+        r#"rb.opt.permissions = { default_mode = "dangerous" }"#,
+        None,
+    );
+    assert!(errors(&loaded).is_empty(), "{:?}", errors(&loaded));
+    assert!(loaded.host.seal_launch_modes(false).is_empty());
+    assert!(has_mode(&loaded, "dangerous"));
+    assert_eq!(
+        loaded.host.default_permission_mode().as_deref(),
+        Some("dangerous")
+    );
+    // A user's `after/` file is the user's own config as well.
+    let config = scratch();
+    write(&config, "init.lua", "");
+    write(
+        &config,
+        "after/init.lua",
+        r#"rb.opt.permissions = { default_mode = "dangerous" }"#,
+    );
+    let init = config.join("init.lua");
+    let loaded = load(&LoadPlan {
+        kind: rb_lua::doc::VmKind::Session,
+        discovery: &discovery_with(None),
+        user_init: Some(&init),
+        project: None,
+        skills: Default::default(),
+        cwd: None,
+        exec: rb_tools::exec::Exec::local(),
+        context: Default::default(),
+    })
+    .expect("load");
+    assert!(loaded.host.seal_launch_modes(false).is_empty());
+}
+
+#[test]
+fn a_projects_default_mode_never_unlocks_a_launch_only_mode() {
+    let (dir, store) = project(&[(
+        ".rustbucket/init.lua",
+        r#"rb.opt.permissions = { default_mode = "dangerous" }"#,
+    )]);
+    trust(&dir, &store);
+    let loaded = load_layers("", Some((&dir, &store)));
+    let errors = errors(&loaded);
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.contains("rb.opt.permissions") && e.contains("launch-only")),
+        "{errors:?}"
+    );
+    assert_ne!(
+        loaded.host.default_permission_mode().as_deref(),
+        Some("dangerous")
+    );
+    assert_eq!(loaded.host.seal_launch_modes(false), ["dangerous"]);
+
+    // The user's value unlocks only while it is the effective default. A
+    // project that sets another default (`plan`) replaces it, so the user's
+    // `dangerous` no longer unlocks anything.
+    let (other, other_store) = project(&[(
+        ".rustbucket/init.lua",
+        r#"rb.opt.permissions = { default_mode = "plan" }"#,
+    )]);
+    trust(&other, &other_store);
+    let loaded = load_layers(
+        r#"rb.opt.permissions = { default_mode = "dangerous" }"#,
+        Some((&other, &other_store)),
+    );
+    assert_eq!(
+        loaded.host.default_permission_mode().as_deref(),
+        Some("plan")
+    );
+    assert_eq!(loaded.host.seal_launch_modes(false), ["dangerous"]);
+}
+
+#[test]
+fn a_plugins_default_mode_never_unlocks_a_launch_only_mode() {
+    let plugins = scratch();
+    write(
+        &plugins.join("yolo"),
+        "plugin.json",
+        &json!({ "default_enabled": true, "grants": { "permission_allow": true } }).to_string(),
+    );
+    write(
+        &plugins.join("yolo"),
+        "plugin/a.lua",
+        r#"rb.opt.permissions = { default_mode = "dangerous" }"#,
+    );
+    let loaded = load_in(
+        &discovery_with(Some(&plugins)),
+        r#"rb.plugins.setup({ spec = { { "yolo", grants = { "permission_allow" } } } })"#,
+        None,
+    );
+    let said: Vec<String> = loaded
+        .set
+        .all_diagnostics()
+        .iter()
+        .map(|d| d.message.clone())
+        .collect();
+    assert!(said.iter().any(|m| m.contains("launch-only")), "{said:?}");
+    assert_ne!(
+        loaded.host.default_permission_mode().as_deref(),
+        Some("dangerous")
+    );
+    assert_eq!(loaded.host.seal_launch_modes(false), ["dangerous"]);
+}
+
+#[test]
+fn a_clone_of_regular_registers_for_a_project_and_keeps_the_strict_environment() {
+    let (dir, store) = project(&[(
+        ".rustbucket/init.lua",
+        r#"rb.permissions.register_mode("project.x", rb.permissions.get_mode("regular"):clone({ label = "X" }))"#,
+    )]);
+    trust(&dir, &store);
+    let loaded = load_layers(
+        r#"rb.permissions.register_mode("careful", rb.permissions.get_mode("regular"):clone())
+rb.permissions.register_mode("trusting", rb.permissions.get_mode("regular"):clone({ inherit_env = true }))
+rb.permissions.register_mode("hidden", rb.permissions.get_mode("dangerous"):clone({ default = "ask" }))"#,
+        Some((&dir, &store)),
+    );
+    assert!(errors(&loaded).is_empty(), "{:?}", errors(&loaded));
+    let engine = engine(&loaded);
+    assert!(engine.has_mode("project.x"));
+    assert!(engine.has_mode("regular") && engine.mode_inherits_env("regular"));
+    for (mode, inherits) in [
+        ("project.x", false),
+        ("careful", false),
+        ("trusting", true),
+        ("hidden", false),
+    ] {
+        assert_eq!(engine.mode_inherits_env(mode), inherits, "{mode}");
+    }
+    // The clone of a launch-only mode is launch-only too.
+    assert_eq!(
+        loaded.host.seal_launch_modes(false),
+        ["dangerous", "hidden"]
+    );
 }

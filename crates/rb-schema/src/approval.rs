@@ -155,8 +155,8 @@ impl ApprovalDecision {
 pub enum ApprovalChoice {
     /// Approve the plan and switch to the `regular` mode.
     PlanRegular,
-    /// Approve the plan and switch to the `allow` mode.
-    PlanAllow,
+    /// Approve the plan and switch to the `auto` mode.
+    PlanAuto,
     /// Approve the plan, leave plan mode, and continue in a fresh session
     /// whose first message is the plan. The session that planned ends.
     PlanFresh,

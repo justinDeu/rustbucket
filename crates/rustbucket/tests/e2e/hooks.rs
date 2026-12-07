@@ -46,9 +46,7 @@ async fn a_command_hook_that_prints_deny_vetoes_a_shell_call() {
         }]),
     );
 
-    let out = env
-        .rb(&["run", "--permission-mode", "allow", "make the marker"])
-        .await;
+    let out = env.rb(&["run", "--dangerous", "make the marker"]).await;
 
     assert_eq!(out.code, OK, "stderr: {}", out.stderr);
     assert!(
@@ -71,9 +69,7 @@ async fn a_hook_that_prints_nothing_changes_nothing() {
         }]),
     );
 
-    let out = env
-        .rb(&["run", "--permission-mode", "allow", "make the marker"])
-        .await;
+    let out = env.rb(&["run", "--dangerous", "make the marker"]).await;
 
     assert_eq!(out.code, OK, "stderr: {}", out.stderr);
     assert!(env.work_dir.join("ran.marker").exists());
@@ -87,9 +83,7 @@ async fn a_failing_hook_fails_open_and_a_failing_guard_fails_closed() {
         &env,
         json!([{"event": "tool.call", "command": ["sh", "-c", "exit 3"]}]),
     );
-    let out = env
-        .rb(&["run", "--permission-mode", "allow", "make the marker"])
-        .await;
+    let out = env.rb(&["run", "--dangerous", "make the marker"]).await;
     assert_eq!(out.code, OK, "stderr: {}", out.stderr);
     assert!(env.work_dir.join("ran.marker").exists(), "it failed open");
 
@@ -100,9 +94,7 @@ async fn a_failing_hook_fails_open_and_a_failing_guard_fails_closed() {
         json!([{"event": "tool.call", "guard": true,
                 "command": ["sh", "-c", "echo broken >&2; exit 3"]}]),
     );
-    let out = env
-        .rb(&["run", "--permission-mode", "allow", "make the marker"])
-        .await;
+    let out = env.rb(&["run", "--dangerous", "make the marker"]).await;
     assert_eq!(out.code, OK, "stderr: {}", out.stderr);
     assert!(
         !env.work_dir.join("ran.marker").exists(),
@@ -121,9 +113,7 @@ async fn a_hook_that_runs_past_its_timeout_is_killed() {
                 "command": ["sh", "-c", "sleep 30"]}]),
     );
 
-    let out = env
-        .rb(&["run", "--permission-mode", "allow", "make the marker"])
-        .await;
+    let out = env.rb(&["run", "--dangerous", "make the marker"]).await;
 
     assert_eq!(out.code, OK, "stderr: {}", out.stderr);
     assert!(!env.work_dir.join("ran.marker").exists());
@@ -143,9 +133,7 @@ async fn a_hook_reads_the_event_as_json_in_the_session_directory() {
         }]),
     );
 
-    let out = env
-        .rb(&["run", "--permission-mode", "allow", "make the marker"])
-        .await;
+    let out = env.rb(&["run", "--dangerous", "make the marker"]).await;
 
     assert_eq!(out.code, OK, "stderr: {}", out.stderr);
     let text = std::fs::read_to_string(&seen).expect("the hook ran");
@@ -156,7 +144,7 @@ async fn a_hook_reads_the_event_as_json_in_the_session_directory() {
     assert_eq!(ctx["tool_use_id"], "call_1");
     assert_eq!(ctx["input"]["command"], "touch ran.marker");
     assert_eq!(ctx["is_error"], false);
-    assert_eq!(ctx["mode"], "allow");
+    assert_eq!(ctx["mode"], "dangerous");
     assert_eq!(ctx["command"]["program"], "touch");
     assert_eq!(
         std::fs::canonicalize(lines.next().unwrap()).unwrap(),

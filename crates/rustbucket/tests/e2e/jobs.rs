@@ -26,9 +26,9 @@ fn job_script(command: &'static str, then: Reply) -> Script {
     })
 }
 
-async fn allow_mode(holder: &mut Holder, id: &str) {
+async fn dangerous_mode(holder: &mut Holder, id: &str) {
     holder
-        .send(json!({"SetPermissionMode": {"session_id": id, "mode": "allow"}}))
+        .send(json!({"SetPermissionMode": {"session_id": id, "mode": "dangerous"}}))
         .await;
     holder.until("PermissionModeChanged").await;
 }
@@ -50,8 +50,8 @@ async fn a_jobs_exit_notice_wakes_an_idle_session() {
     ))
     .await;
     let _daemon = env.serve().await;
-    let (mut holder, id) = Holder::open(&env, None).await;
-    allow_mode(&mut holder, &id).await;
+    let (mut holder, id) = Holder::open_with(&env, None, json!({"dangerous": true})).await;
+    dangerous_mode(&mut holder, &id).await;
 
     holder
         .send(json!({"SendMessage": {"session_id": id, "content": "build it in the background"}}))
@@ -99,8 +99,8 @@ async fn a_job_that_ends_during_a_turn_is_read_by_that_turn_without_a_wake() {
     );
     let env = Env::new(job_script("sleep 0.5; echo quick-ok", then)).await;
     let _daemon = env.serve().await;
-    let (mut holder, id) = Holder::open(&env, None).await;
-    allow_mode(&mut holder, &id).await;
+    let (mut holder, id) = Holder::open_with(&env, None, json!({"dangerous": true})).await;
+    dangerous_mode(&mut holder, &id).await;
 
     holder
         .send(json!({"SendMessage": {"session_id": id, "content": "start it and keep going"}}))

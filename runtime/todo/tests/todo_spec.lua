@@ -147,7 +147,7 @@ describe("permission", function()
   end
 
   it("runs in every mode of the permissions plugin", function()
-    for _, mode in ipairs({ "regular", "plan", "allow" }) do
+    for _, mode in ipairs({ "regular", "plan", "dangerous" }) do
       runs_without_asking(mode)
     end
   end)
@@ -170,10 +170,10 @@ describe("permission", function()
 
   it("still obeys a rule of the user", function()
     local s = rb.test.session({
-      mode = "allow",
+      mode = "dangerous",
       files = {
         [".rustbucket/after/init.lua"] = [[
-          rb.permissions.get_mode("allow"):deny({
+          rb.permissions.get_mode("dangerous"):deny({
             id = "project.no-todos", reason = "no lists today", when = { tool = "todo_write" },
           })
         ]],

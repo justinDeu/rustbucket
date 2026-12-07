@@ -270,7 +270,7 @@ async fn read_files_shows_what_the_read_tool_cached() {
     let s = test_session(
         fake_config(),
         provider,
-        "allow",
+        "dangerous",
         r#"
 rb.on("tool.result", function(ctx)
   if ctx.tool == "read_file" then
@@ -352,7 +352,7 @@ async fn a_queued_note_reaches_the_next_request() {
     let s = test_session(
         fake_config(),
         provider,
-        "allow",
+        "dangerous",
         r#"
 rb.on("tool.result", function(ctx)
   rb.inject.queue({ key = "hint", text = "The lockfile changed too." })
@@ -399,7 +399,7 @@ end)
         task: "say hi".into(),
         cwd: scratch_dir(),
         title: None,
-        mode_override: Some("allow".into()),
+        mode_override: Some("regular".into()),
         provider_override: None,
         model_override: None,
         surface: rb_agent::agents::SpawnSurface::Inline,
@@ -487,7 +487,7 @@ end)
         task: "say hi".into(),
         cwd: scratch_dir(),
         title: None,
-        mode_override: Some("allow".into()),
+        mode_override: Some("regular".into()),
         provider_override: None,
         model_override: None,
         surface: rb_agent::agents::SpawnSurface::Inline,

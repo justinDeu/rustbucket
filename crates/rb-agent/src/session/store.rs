@@ -1797,7 +1797,7 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             let store = store_in(&dir);
             let mut record = make_session("rewind-failure", "/w", 100);
-            record.permission_mode = Some("allow".into());
+            record.permission_mode = Some("dangerous".into());
             store.save(&record).await.unwrap();
             let path = store.log_path(&record.id);
             let before = tokio::fs::read(&path).await.unwrap();
@@ -1810,7 +1810,7 @@ mod tests {
             assert!(!path.with_extension("jsonl.tmp").exists());
             let loaded = log::replay(&record.id, &before).unwrap().record;
             assert_eq!(loaded.messages.len(), 2);
-            assert_eq!(loaded.permission_mode.as_deref(), Some("allow"));
+            assert_eq!(loaded.permission_mode.as_deref(), Some("dangerous"));
             assert_eq!(loaded.model_name, "claude-3");
             // A retry still commits the cut and mode together.
             store.save_with_mode(&record).await.unwrap();
@@ -1825,7 +1825,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = store_in(&dir);
         let mut record = make_session("rewind-committed", "/w", 100);
-        record.permission_mode = Some("allow".into());
+        record.permission_mode = Some("dangerous".into());
         record.entries.push(PluginEntry {
             plugin: "test".into(),
             kind: "kept".into(),
@@ -1857,7 +1857,7 @@ mod tests {
             Some("plan")
         );
         // A stale normal save must still respect the authoritative saved mode.
-        record.permission_mode = Some("allow".into());
+        record.permission_mode = Some("dangerous".into());
         store.save(&record).await.unwrap();
         let loaded = fresh(&store).await.load(&record.id).await.unwrap();
         assert_eq!(loaded.messages.len(), 1);

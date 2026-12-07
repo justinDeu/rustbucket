@@ -31,6 +31,13 @@ pub struct Cli {
     #[arg(long = "self-dev")]
     pub self_dev: bool,
 
+    /// Start the session in the dangerous permission mode: nothing asks
+    /// first, except what your own deny and ask rules and hooks stop. With
+    /// `--resume` the resumed session starts in it too. Only this flag, or a
+    /// `default_mode` in your own config, makes the mode exist.
+    #[arg(long)]
+    pub dangerous: bool,
+
     /// The view a client of another build saved before it started this one
     /// in its place, after an update. Not for people.
     #[arg(long = "resume-view", value_name = "FILE", hide = true)]
@@ -183,8 +190,7 @@ pub struct McpServeArgs {
     #[arg(long, value_name = "PATH", conflicts_with = "session")]
     pub cwd: Option<PathBuf>,
 
-    /// Permission mode of the headless session, such as plan, regular or
-    /// allow.
+    /// Permission mode of the headless session, such as plan or regular.
     #[arg(long, value_name = "MODE", conflicts_with = "session")]
     pub permission_mode: Option<String>,
 }
@@ -494,9 +500,15 @@ pub struct RunArgs {
     #[arg(long, requires = "agent")]
     pub child: bool,
 
-    /// Permission mode of the session, such as plan, regular or allow.
+    /// Permission mode of the session, such as plan, regular or auto.
     #[arg(long, value_name = "MODE")]
     pub permission_mode: Option<String>,
+
+    /// Start the session in the dangerous permission mode: nothing asks
+    /// first, except what your own deny and ask rules and hooks stop. The
+    /// only flag that starts it, so `--permission-mode` refuses it.
+    #[arg(long, conflicts_with = "permission_mode")]
+    pub dangerous: bool,
 
     /// What a tool call that would ask for approval does. Default: deny, or
     /// ask with `--input-format stream-json`.
@@ -794,7 +806,7 @@ mod tests {
             "--cwd",
             "/w",
             "--permission-mode",
-            "allow",
+            "plan",
         ])
         .unwrap();
         match parsed.command {
@@ -802,7 +814,7 @@ mod tests {
                 action: McpAction::Serve(args),
             }) => {
                 assert_eq!(args.cwd.as_deref(), Some(std::path::Path::new("/w")));
-                assert_eq!(args.permission_mode.as_deref(), Some("allow"));
+                assert_eq!(args.permission_mode.as_deref(), Some("plan"));
             }
             other => panic!("expected mcp serve, got {other:?}"),
         }
@@ -1044,6 +1056,37 @@ mod tests {
         }
         assert!(Cli::try_parse_from(["rustbucket", "serve", "restart"]).is_ok());
         assert!(Cli::try_parse_from(["rustbucket", "serve", "handoff", "recover"]).is_ok());
+    }
+
+    #[test]
+    fn dangerous_is_a_launch_flag_of_the_tui_and_of_run() {
+        assert!(!Cli::try_parse_from(["rustbucket"]).unwrap().dangerous);
+        assert!(
+            Cli::try_parse_from(["rustbucket", "--dangerous"])
+                .unwrap()
+                .dangerous
+        );
+        let resumed =
+            Cli::try_parse_from(["rustbucket", "--resume", "abc", "--dangerous"]).unwrap();
+        assert!(resumed.dangerous);
+        assert_eq!(resumed.resume.as_deref(), Some("abc"));
+        assert!(run_args(&["--dangerous", "x"]).dangerous);
+        assert!(!run_args(&["x"]).dangerous);
+        assert!(run_args(&["--dangerous", "--resume", "abc", "x"]).dangerous);
+        // `--permission-mode` never starts it, and the flags exclude each other.
+        let error = Cli::try_parse_from([
+            "rustbucket",
+            "run",
+            "--dangerous",
+            "--permission-mode",
+            "plan",
+            "x",
+        ])
+        .unwrap_err();
+        assert_eq!(error.kind(), clap::error::ErrorKind::ArgumentConflict);
+        // `attach` and `serve` take no such flag.
+        assert!(Cli::try_parse_from(["rustbucket", "attach", "abc", "--dangerous"]).is_err());
+        assert!(Cli::try_parse_from(["rustbucket", "serve", "--dangerous"]).is_err());
     }
 
     #[test]

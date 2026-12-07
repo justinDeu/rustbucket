@@ -36,7 +36,7 @@ local PLAN = "The permission mode is now plan. File writes other than the plan f
   .. "commands outside the read-only catalog, will be denied. Investigate, then present the plan "
   .. "with exit_plan."
 local REGULAR = "The permission mode is now regular. Shell commands and file writes ask the user first."
-local ALLOW = "The permission mode is now allow. Tool calls run without asking, within the remaining rules."
+local ALLOW = "The permission mode is now dangerous. Tool calls run without asking, within the remaining rules."
 
 describe("date", function()
   it("tells the model once when the day moved on", function()
@@ -110,9 +110,9 @@ describe("mode", function()
   end)
 
   it("pins the text of the other shipped modes", function()
-    local s = rb.test.session({ mode = "plan" })
+    local s = rb.test.session({ mode = "plan", dangerous = true })
     s:turn("one", { say() })
-    s:set_mode("allow")
+    s:set_mode("dangerous")
     assert.equal(s:turn("two", { say() }).notes[1].text, ALLOW)
     s:set_mode("regular")
     assert.equal(s:turn("three", { say() }).notes[1].text, REGULAR)
@@ -140,9 +140,9 @@ describe("mode", function()
   end)
 
   it("batches two switches before one request into two notes in order", function()
-    local s = rb.test.session()
+    local s = rb.test.session({ dangerous = true })
     s:set_mode("plan")
-    s:set_mode("allow")
+    s:set_mode("dangerous")
     local result = s:turn("go", { say() })
     assert.equal(#result.notes, 2)
     assert.equal(result.notes[1].text, PLAN)
@@ -191,7 +191,7 @@ describe("mode", function()
     assert.equal(plan[1].text, PLAN)
     assert.equal(plan[1].on_compact, "reinject")
     assert.equal(#after_compaction("regular"), 0, "the starting mode needs no note")
-    assert.equal(#after_compaction("allow"), 1)
+    assert.equal(#after_compaction("dangerous"), 1)
   end)
 
   it("takes the mode before the first switch as the starting one", function()

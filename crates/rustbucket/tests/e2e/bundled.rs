@@ -85,9 +85,11 @@ async fn the_binary_runs_a_session_on_its_embedded_plugins_with_no_lua_on_disk()
         .iter()
         .map(|m| m["name"].as_str().unwrap())
         .collect();
-    for mode in ["plan", "regular", "allow"] {
+    for mode in ["plan", "regular", "auto"] {
         assert!(modes.contains(&mode), "{modes:?}");
     }
+    // A session nobody unlocked has no launch-only mode.
+    assert!(!modes.contains(&"dangerous"), "{modes:?}");
 
     holder.send(json!({"ListAgents": {"session_id": id}})).await;
     let agents = holder.until("AgentList").await;
@@ -157,7 +159,7 @@ async fn an_owner_style_init_lua_that_patches_a_mode_still_works() {
         r#"
         local ro = require("rb.permissions.read_only_shell")
         assert(ro.entries["command.ro-ls"])
-        local allow = rb.permissions.get_mode("allow")
+        local allow = rb.permissions.get_mode("dangerous")
         allow:deny({
           id = "deny-touch",
           reason = "the owner's rule says no touching",
@@ -166,14 +168,12 @@ async fn an_owner_style_init_lua_that_patches_a_mode_still_works() {
         "#,
     );
 
-    let out = env
-        .rb(&["run", "--permission-mode", "allow", "make the marker"])
-        .await;
+    let out = env.rb(&["run", "--dangerous", "make the marker"]).await;
 
     assert_eq!(out.code, Some(0), "stderr: {}", out.stderr);
     assert!(
         !env.work_dir.join("ran.marker").exists(),
-        "the owner's rule in the allow mode denied the call"
+        "the owner's rule in the dangerous mode denied the call"
     );
     let requests = env.server.requests();
     let told = requests[1]["messages"]

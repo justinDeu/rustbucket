@@ -36,7 +36,7 @@ impl ToolGate for ModeGate {
         ctx: &GateContext<'_>,
     ) -> anyhow::Result<GateDecision> {
         Ok(match (ctx.mode, call.name) {
-            (_, "switch") | ("allow", _) => GateDecision::Allow {
+            (_, "switch") | ("dangerous", _) => GateDecision::Allow {
                 settled: vec![],
                 repo_programs_off: false,
             },
@@ -74,9 +74,9 @@ fn descriptor(name: &str) -> ToolDescriptor {
 #[tokio::test]
 async fn a_mode_switch_between_calls_rejudges_the_unexecuted_batch() {
     for (initial, next, expected) in [
-        ("allow", "regular", "ask"),
-        ("regular", "allow", "run"),
-        ("allow", "plan", "deny"),
+        ("dangerous", "regular", "ask"),
+        ("regular", "dangerous", "run"),
+        ("dangerous", "plan", "deny"),
     ] {
         let dir = rb_testing::TestDir::new();
         let mode = Arc::new(Mutex::new(initial.to_string()));
@@ -553,7 +553,7 @@ impl Tool for PausedTool {
 #[tokio::test]
 async fn an_external_mode_change_waits_for_the_running_tool_then_checks_the_next_one() {
     let dir = rb_testing::TestDir::new();
-    let mode = Arc::new(Mutex::new("allow".to_string()));
+    let mode = Arc::new(Mutex::new("dangerous".to_string()));
     let (started_tx, started_rx) = tokio::sync::oneshot::channel();
     let (release_tx, release_rx) = tokio::sync::oneshot::channel();
     let provider = ScriptedProvider::streams(vec![
@@ -570,7 +570,7 @@ async fn an_external_mode_change_waits_for_the_running_tool_then_checks_the_next
         dir.to_path_buf(),
         "m",
     );
-    setup.mode = "allow".into();
+    setup.mode = "dangerous".into();
     setup.live_mode = Some(Arc::new({
         let mode = mode.clone();
         move || mode.lock().unwrap().clone()
@@ -736,6 +736,8 @@ async fn held_review_rechecks_symlink_mode_authority_and_config() {
             repo_programs: false,
             auto_review: Some(Default::default()),
             honor_tool_defaults: true,
+            launch_only: false,
+            inherit_env: false,
         };
         let mut registry = PermissionRegistry::default();
         registry.register_mode(auto_mode.clone());
@@ -743,6 +745,8 @@ async fn held_review_rechecks_symlink_mode_authority_and_config() {
             name: "regular".into(),
             auto_review: None,
             honor_tool_defaults: true,
+            launch_only: false,
+            inherit_env: false,
             ..auto_mode.clone()
         });
         let registry = Arc::new(Mutex::new(registry));

@@ -23,12 +23,12 @@ rb.agents.patch("explore", { model = { max_tokens = 16384 } })
 ```
 
 `executor`, `verifier`, `writer` and `quick_task` inherit the parent's
-permission mode. Under `allow`, their ordinary tool calls need no approval;
+permission mode. Under `dangerous`, their ordinary tool calls need no approval;
 under `regular`, writes and shell commands still ask. `explore`, `planner`
 and `reviewer` keep `plan` mode. All retain the parent's permission veto.
 An explicit agent mode or spawn mode can tighten, not loosen, the parent.
 
-To require approvals from an executor even when its parent uses `allow`:
+To require approvals from an executor even when its parent uses `dangerous`:
 
 ```lua
 rb.agents.patch("executor", { permission = { mode = "regular" } })

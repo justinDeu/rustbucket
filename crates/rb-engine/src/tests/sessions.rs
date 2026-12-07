@@ -936,3 +936,67 @@ async fn a_daemon_process_opens_no_self_dev_session_and_checkout_grants_go() {
     assert!(status);
     assert_eq!(saved.map(|g| g.granted_by), Some(SelfDevSource::Flag));
 }
+
+// A tool, a hook or a job of the daemon never opens a session in the
+// dangerous mode, new or resumed, and the record keeps the mode it had.
+#[tokio::test]
+async fn a_daemon_process_opens_no_dangerous_session() {
+    let dir = rb_testing::TestDir::new();
+    let config = crate::testing::fake_config_in(&dir, &["anthropic"]);
+    let app = Arc::new(build_engine(config).unwrap());
+    let cwd = dir.to_string_lossy().into_owned();
+    let mut record = SessionRecord::new("anthropic", "default-model", &cwd);
+    record.messages.push(TranscriptMessage::user_text("hello"));
+    app.store.save(&record).await.unwrap();
+    app.store
+        .set_permission_mode(&record.id, "plan")
+        .await
+        .unwrap();
+    let open = |resume: Option<String>, from_daemon_process: bool, start: bool| {
+        let app = app.clone();
+        let cwd = cwd.clone();
+        async move {
+            app.open_session_with(
+                resume,
+                "anthropic".into(),
+                "default-model".into(),
+                cwd,
+                OpenOptions {
+                    dangerous: start,
+                    // The unlock alone is the owner's as well.
+                    unlocked: !start,
+                    from_daemon_process,
+                    ..Default::default()
+                },
+            )
+            .await
+        }
+    };
+    for resume in [None, Some(record.id.clone())] {
+        for start in [true, false] {
+            let error = open(resume.clone(), true, start)
+                .await
+                .unwrap_err()
+                .to_string();
+            assert!(
+                error.contains("the dangerous mode is the owner's to start"),
+                "{error}"
+            );
+        }
+    }
+    assert!(app.get_runtime(&record.id).await.is_none());
+    assert_eq!(
+        app.store.saved_mode(&record.id).await.unwrap().as_deref(),
+        Some("plan")
+    );
+    // The owner's own launch still opens it.
+    open(Some(record.id.clone()), false, true).await.unwrap();
+    assert_eq!(
+        app.get_runtime(&record.id)
+            .await
+            .unwrap()
+            .current_mode()
+            .await,
+        "dangerous"
+    );
+}

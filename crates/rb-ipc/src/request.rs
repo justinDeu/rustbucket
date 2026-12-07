@@ -108,6 +108,19 @@ pub enum ClientRequest {
         /// daemon refuses it from a process it started itself.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         self_dev: bool,
+        /// Start the session in the launch-only `dangerous` mode and unlock
+        /// it for the session's life, reloads and child agents included
+        /// (`rustbucket --dangerous`). On a resume it replaces the saved
+        /// mode. The daemon refuses it from a process it started itself.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        dangerous: bool,
+        /// Unlock the launch-only modes for the session without starting
+        /// in one: a client that reopens a session its launch flag covered
+        /// (a reconnect, the same session picked again) sends this, and the
+        /// saved mode restores through the ordinary path. Refused from a
+        /// process the daemon started itself, like `dangerous`.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        unlock: bool,
     },
     /// Give or take a session's self-dev rights: `/selfdev on|off` typed in
     /// the TUI. Only the session's input owner may, and never a process

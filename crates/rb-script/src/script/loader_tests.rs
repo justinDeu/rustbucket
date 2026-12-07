@@ -1333,7 +1333,7 @@ fn user_code_that_patches_runtime_registrations_runs_in_init_or_after() {
         &config,
         "after/init.lua",
         r#"
-        local allow = rb.permissions.get_mode("allow")
+        local allow = rb.permissions.get_mode("dangerous")
         allow:deny({
           id = "deny-git-push-force",
           when = { command = { program = "git", args = { "push", "--force" } } },
@@ -1354,7 +1354,7 @@ fn user_code_that_patches_runtime_registrations_runs_in_init_or_after() {
         registry
             .lock()
             .unwrap()
-            .mode("allow")
+            .mode("dangerous")
             .unwrap()
             .rule_ids
             .contains(&"deny-git-push-force".to_string())
@@ -1772,7 +1772,7 @@ fn a_module_edited_after_the_trust_check_runs_as_it_was_hashed() {
 fn load_policy_runs_the_permissions_plugin_alone() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../runtime");
     let registry = load_policy(&[PluginRoot::Dir(dir)]).expect("policy");
-    for mode in ["plan", "regular", "allow"] {
+    for mode in ["plan", "regular", "dangerous"] {
         assert!(registry.mode(mode).is_ok(), "{mode}");
     }
     assert!(registry.rule("rule.allow-read-file").is_ok());
@@ -2305,7 +2305,7 @@ const MODE_RULES: [(&str, &[&str]); 4] = [
             "rule.ask-mcp-requires-user",
         ],
     ),
-    ("allow", &["rule.ask-mcp-requires-user"]),
+    ("dangerous", &["rule.ask-mcp-requires-user"]),
 ];
 
 #[test]
@@ -2352,7 +2352,7 @@ fn the_permissions_plugin_registers_the_modes_with_their_rule_lists_and_exports_
         "every entry is a registered classifier"
     );
     assert_eq!(rules, locked.rule_ids());
-    assert_eq!(modes, ["allow", "auto", "plan", "regular"]);
+    assert_eq!(modes, ["auto", "dangerous", "plan", "regular"]);
 }
 
 #[test]
@@ -2475,7 +2475,7 @@ fn init_lua_changes_what_the_plugins_register_once_they_have_loaded() {
     let source = r#"
         local ro = require("rb.permissions.read_only_shell")
         assert(ro.entries["command.ro-ls"], "a bundled module is required from init.lua")
-        rb.permissions.get_mode("allow"):deny({
+        rb.permissions.get_mode("dangerous"):deny({
           id = "deny-git-push-force",
           when = { command = { program = "git", args = { "push", "--force" } } },
         })
@@ -2504,7 +2504,7 @@ fn init_lua_changes_what_the_plugins_register_once_they_have_loaded() {
         let locked = registry.lock().unwrap();
         assert!(
             locked
-                .mode("allow")
+                .mode("dangerous")
                 .unwrap()
                 .rule_ids
                 .contains(&"deny-git-push-force".to_string())
@@ -2551,7 +2551,7 @@ fn a_change_to_something_no_plugin_registers_is_an_error_of_its_line() {
 #[test]
 fn reading_what_a_plugin_registers_from_init_lua_raises() {
     for source in [
-        r#"local rules = rb.permissions.get_mode("allow"):clone().rules"#,
+        r#"local rules = rb.permissions.get_mode("dangerous"):clone().rules"#,
         r#"local model = rb.agents.get("explore").model"#,
         r#"for _ in pairs(rb.permissions.get_mode("plan"):clone()) do end"#,
     ] {
@@ -2691,7 +2691,7 @@ fn a_stand_in_kept_past_init_lua_acts_on_the_real_mode() {
     let loaded = load_with_init(
         &discovery_with(&scratch()),
         &config,
-        r#"allow = rb.permissions.get_mode("allow")
+        r#"allow = rb.permissions.get_mode("dangerous")
            plan_copy = rb.permissions.get_mode("plan"):clone({ label = "Copy" })
            missing = rb.permissions.get_mode("nope")"#,
     );
@@ -2699,7 +2699,7 @@ fn a_stand_in_kept_past_init_lua_acts_on_the_real_mode() {
     let locked = registry.lock().unwrap();
     assert!(
         locked
-            .mode("allow")
+            .mode("dangerous")
             .unwrap()
             .rule_ids
             .contains(&"later-deny".to_string()),

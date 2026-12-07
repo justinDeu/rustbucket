@@ -130,7 +130,7 @@ pub use rb_agent::turn::HeldCall;
 pub use self::core::{Engine, EngineBuilder};
 pub use jobs::{Monitor, MonitorCall, MonitorConfig, MonitorPredicate};
 pub use mcp::host::{EngineToolHost, ServedCall, ServedEnd};
-pub use plugin_set::{SessionPlugins, assess_workspace};
+pub use plugin_set::{RunAuthority, SessionPlugins, assess_workspace};
 pub use queries::{
     ModeListing, ModelListing, ProviderListing, RootsListing, SessionActivity, Subscription,
 };

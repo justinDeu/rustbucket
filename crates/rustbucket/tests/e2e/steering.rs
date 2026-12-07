@@ -114,7 +114,7 @@ fn users(wire: Wire, body: &Value) -> Vec<String> {
 
 async fn allow(holder: &mut Holder, id: &str) {
     holder
-        .send(json!({"SetPermissionMode": {"session_id": id, "mode": "allow"}}))
+        .send(json!({"SetPermissionMode": {"session_id": id, "mode": "dangerous"}}))
         .await;
     holder.until("PermissionModeChanged").await;
 }
@@ -181,7 +181,7 @@ async fn a_steer_sent_during_a_tool_batch_arrives_after_both_results(wire: Wire)
     )
     .await;
     let _daemon = env.serve().await;
-    let (mut holder, id) = Holder::open(&env, None).await;
+    let (mut holder, id) = Holder::open_with(&env, None, json!({"dangerous": true})).await;
     allow(&mut holder, &id).await;
 
     holder.send(submit(&id, "run both", "steer", "m1")).await;
@@ -258,7 +258,7 @@ async fn queued_messages_run_one_per_turn_in_the_order_they_were_admitted() {
     )
     .await;
     let _daemon = env.serve().await;
-    let (mut holder, id) = Holder::open(&env, None).await;
+    let (mut holder, id) = Holder::open_with(&env, None, json!({"dangerous": true})).await;
     allow(&mut holder, &id).await;
 
     holder.send(submit(&id, "first", "steer", "m1")).await;
@@ -320,7 +320,7 @@ async fn an_interrupt_leaves_no_orphan_tool_use(wire: Wire) {
     )
     .await;
     let _daemon = env.serve().await;
-    let (mut holder, id) = Holder::open(&env, None).await;
+    let (mut holder, id) = Holder::open_with(&env, None, json!({"dangerous": true})).await;
     allow(&mut holder, &id).await;
 
     holder
@@ -403,7 +403,7 @@ async fn a_daemon_restart_keeps_the_queued_messages() {
     )
     .await;
     let daemon = env.serve().await;
-    let (mut holder, id) = Holder::open(&env, None).await;
+    let (mut holder, id) = Holder::open_with(&env, None, json!({"dangerous": true})).await;
     allow(&mut holder, &id).await;
     holder
         .send(submit(&id, "start the long job", "steer", "m1"))

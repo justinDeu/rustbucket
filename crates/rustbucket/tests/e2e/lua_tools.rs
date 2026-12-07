@@ -132,11 +132,9 @@ async fn a_tools_json_of_a_plugin_is_a_process_tool_with_no_lua() {
     )
     .expect("tool file");
 
-    // An allow-mode run: the tool is a process like any other and asks in
+    // A dangerous-mode run: the tool is a process like any other and asks in
     // `regular`.
-    let out = env
-        .rb(&["run", "--permission-mode", "allow", "greet someone"])
-        .await;
+    let out = env.rb(&["run", "--dangerous", "greet someone"]).await;
     assert_eq!(out.code, OK, "stderr: {}", out.stderr);
     let requests = env.server.requests();
     assert!(offered(&requests[0]).contains(&"greet".to_string()));

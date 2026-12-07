@@ -113,6 +113,9 @@ async fn a_client_reattaches_after_serve_is_killed_and_restarted() {
             session_id: None,
             selection_override: None,
             self_dev: false,
+            // The TUI's launch flag: the session survives the restart in it.
+            dangerous: true,
+            unlock: false,
         })
         .await
         .expect("open the session");
@@ -150,6 +153,7 @@ async fn a_client_reattaches_after_serve_is_killed_and_restarted() {
             model: "fake-1".into(),
             cwd: env.work_dir.to_string_lossy().into_owned(),
             plugin_dirs: Vec::new(),
+            unlock: true,
             from_seq: Some(last_seen),
         },
         Backoff {
@@ -172,6 +176,14 @@ async fn a_client_reattaches_after_serve_is_killed_and_restarted() {
         }
     };
     assert_eq!(reattached.kind, ReattachKind::Reopened);
+    assert!(
+        matches!(
+            &reattached.resync,
+            ServerEvent::SessionOpened { permission_mode, .. } if permission_mode == "dangerous"
+        ),
+        "the reopen carried the launch flag: {:?}",
+        reattached.resync
+    );
     // The daemon the reconnect started is stopped when `env` drops.
 
     // The answer carries the whole transcript once, and the status.
@@ -254,4 +266,116 @@ async fn a_client_reattaches_after_serve_is_killed_and_restarted() {
         sent.contains("first reply") && sent.contains("two"),
         "{sent}"
     );
+}
+
+/// The unlock of a launch is not its mode: a session that left `dangerous`
+/// comes back where it was after a restart, and can still go back.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_reconnect_unlocks_the_session_without_putting_it_back_in_dangerous() {
+    let env = Env::new(Script::new().text("first reply")).await;
+    let daemon = env.serve().await;
+    let mut client = DaemonClient::connect_quiet(&env.daemon_paths().socket_path)
+        .await
+        .expect("connect");
+    let launcher = env.daemon_launcher();
+    let paths = env.daemon_paths();
+    client.set_launcher(Some(std::sync::Arc::new(move || {
+        let (paths, launcher) = (paths.clone(), launcher.clone());
+        Box::pin(async move { rb_client::daemon::ensure_daemon_running(&paths, &launcher).await })
+    })));
+    let mut view = SessionView::default();
+    let opened = client
+        .request(ClientRequest::OpenSession {
+            resume: None,
+            provider: "fake".into(),
+            model: "fake-1".into(),
+            cwd: env.work_dir.to_string_lossy().into_owned(),
+            add_dirs: Vec::new(),
+            plugin_dirs: Vec::new(),
+            trust_workspace: false,
+            grants: Vec::new(),
+            session_id: None,
+            selection_override: None,
+            self_dev: false,
+            dangerous: true,
+            unlock: false,
+        })
+        .await
+        .expect("open the session");
+    let id = opened
+        .iter()
+        .find_map(|e| match e {
+            ServerEvent::SessionOpened { session_id, .. } => Some(session_id.clone()),
+            _ => None,
+        })
+        .expect("SessionOpened");
+    for event in opened {
+        view.apply(Incoming::Server(event)).expect("reduce");
+    }
+    client.request(say(&id, "one")).await.expect("send");
+    until_idle(&client, &mut view).await;
+    // The user leaves the mode the launch started in.
+    client
+        .request(ClientRequest::SetPermissionMode {
+            session_id: id.clone(),
+            mode: "plan".into(),
+        })
+        .await
+        .expect("switch to plan");
+    let last_seen = client.last_seq(&id);
+
+    env.stop_with_clients(daemon).await;
+    tokio::time::timeout(WAIT, async {
+        while client.next_message().await.is_some() {}
+    })
+    .await
+    .expect("the connection stayed open after the daemon died");
+
+    let mut handle = client.reconnect(
+        ResumeTarget {
+            session_id: id.clone(),
+            provider: "fake".into(),
+            model: "fake-1".into(),
+            cwd: env.work_dir.to_string_lossy().into_owned(),
+            plugin_dirs: Vec::new(),
+            unlock: true,
+            from_seq: last_seen,
+        },
+        Backoff {
+            after_restart: Duration::ZERO,
+            base: Duration::from_millis(50),
+            cap: Duration::from_millis(200),
+            jitter: Duration::ZERO,
+        },
+        8,
+        true,
+        None,
+    );
+    let reattached = loop {
+        let update = tokio::time::timeout(CHILD_LIMIT, handle.recv())
+            .await
+            .expect("the reconnect never finished")
+            .expect("the reconnect ended without a session");
+        if let ReconnectUpdate::Done(done) = update {
+            break *done;
+        }
+    };
+    assert_eq!(reattached.kind, ReattachKind::Reopened);
+    assert!(
+        matches!(
+            &reattached.resync,
+            ServerEvent::SessionOpened { permission_mode, .. } if permission_mode == "plan"
+        ),
+        "the session comes back in the mode it was in: {:?}",
+        reattached.resync
+    );
+    // The unlock held, so the user can go back.
+    reattached
+        .client
+        .request(ClientRequest::SetPermissionMode {
+            session_id: id,
+            mode: "dangerous".into(),
+        })
+        .await
+        .expect("the launch's unlock survived the restart");
 }

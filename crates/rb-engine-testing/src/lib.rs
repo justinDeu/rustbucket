@@ -38,7 +38,8 @@ pub use rb_script::testing::{
 
 /// The session plugins of [`bundled_set`], as a session opened with no
 /// plugin directories of its own gets them. Skills are read from
-/// `skill_roots` and the plugins'.
+/// `skill_roots` and the plugins'. The session is locked, as a session the
+/// owner did not launch with `--dangerous` is: it has no launch-only mode.
 pub fn bundled_session_plugins(
     skill_roots: rb_tools::skills::SkillRoots,
 ) -> Arc<rb_engine::SessionPlugins> {
@@ -54,6 +55,19 @@ pub fn bundled_session_plugins(
         )),
         ..rb_engine::SessionPlugins::default()
     })
+}
+
+/// [`bundled_session_plugins`] for a session the launch unlocked: a test
+/// can run it in the launch-only `dangerous` mode.
+pub fn unlocked_session_plugins(
+    skill_roots: rb_tools::skills::SkillRoots,
+) -> Arc<rb_engine::SessionPlugins> {
+    let mut plugins = bundled_session_plugins(skill_roots);
+    Arc::make_mut(&mut plugins).run = rb_engine::RunAuthority {
+        dangerous: true,
+        ..rb_engine::RunAuthority::default()
+    };
+    plugins
 }
 
 /// The hooks a test session runs before its Lua handlers: the engine's and
@@ -389,6 +403,46 @@ pub async fn test_session_with_init(
     init_lua: &str,
     extra_lua: &str,
 ) -> TestSession {
+    // A session that runs in the launch-only mode is one the launch unlocked.
+    let unlocked = mode == rb_tools::permissions::registry::DANGEROUS_MODE;
+    test_session_with_init_unlocking(config, build, provider, mode, init_lua, extra_lua, unlocked)
+        .await
+}
+
+/// [`test_session_with_hooks`] for a session the launch unlocked, whatever
+/// mode it runs in: a test of what a request for `dangerous` does there.
+pub async fn test_session_with_hooks_unlocked(
+    config: AppConfig,
+    provider: Arc<dyn Provider>,
+    mode: &str,
+    extra_lua: &str,
+    hooks: Option<Arc<dyn Hooks>>,
+) -> TestSession {
+    test_session_with_init_unlocking(
+        config,
+        |config| match hooks {
+            Some(hooks) => build_engine_with_hooks(config, hooks),
+            None => build_engine(config),
+        },
+        provider,
+        mode,
+        "",
+        extra_lua,
+        true,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn test_session_with_init_unlocking(
+    config: AppConfig,
+    build: impl FnOnce(AppConfig) -> Result<Engine>,
+    provider: Arc<dyn Provider>,
+    mode: &str,
+    init_lua: &str,
+    extra_lua: &str,
+    unlocked: bool,
+) -> TestSession {
     rb_script::script::test_bindings::enable();
     let work = std::fs::canonicalize(scratch_dir()).expect("canonicalize");
 
@@ -442,7 +496,11 @@ end)
         // wrappers its scripts register reach the command hooks.
         |_, exec| session_hooks(&app, exec),
         app.exec_for_test(),
-        bundled_session_plugins(app.paths_for_test().skill_roots()),
+        if unlocked {
+            unlocked_session_plugins(app.paths_for_test().skill_roots())
+        } else {
+            bundled_session_plugins(app.paths_for_test().skill_roots())
+        },
     )
     .expect("SessionRuntime::with_hooks");
     assert!(

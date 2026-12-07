@@ -32,8 +32,9 @@ pub(crate) const EXIT_PLAN_TOOL: &str = "exit_plan";
 
 /// The permission mode `PlanRegular` switches to.
 const REGULAR_MODE: &str = "regular";
-/// The permission mode `PlanAllow` switches to.
-const ALLOW_MODE: &str = "allow";
+/// The permission mode `PlanAuto` switches to. Never `dangerous`: that mode
+/// starts only with a launch.
+const AUTO_MODE: &str = "auto";
 
 /// What the user's answer did, for the call to report to the model.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -178,10 +179,7 @@ impl Tool for ExitPlanTool {
                 ApprovalChoice::PlanRegular,
                 "Approve, then ask before edits and commands",
             ),
-            option(
-                ApprovalChoice::PlanAllow,
-                "Approve, then run edits and commands without asking",
-            ),
+            option(ApprovalChoice::PlanAuto, "Approve, then run in auto mode"),
             option(ApprovalChoice::PlanFresh, "Approve in a fresh session"),
             option(ApprovalChoice::PlanKeep, "Keep planning, with feedback"),
         ]
@@ -301,9 +299,9 @@ impl Engine {
                 tracing::warn!(error = %err, path = %path.display(), "cannot save the plan");
             }
             let outcome = match choice {
-                ApprovalChoice::PlanRegular | ApprovalChoice::PlanAllow => {
-                    let mode = if choice == ApprovalChoice::PlanAllow {
-                        ALLOW_MODE
+                ApprovalChoice::PlanRegular | ApprovalChoice::PlanAuto => {
+                    let mode = if choice == ApprovalChoice::PlanAuto {
+                        AUTO_MODE
                     } else {
                         REGULAR_MODE
                     };

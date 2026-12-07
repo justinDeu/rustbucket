@@ -234,7 +234,7 @@ async fn an_isolated_child_works_in_its_copy_and_lists_its_changes() {
         ("writer", 1) => text("done"),
         _ => text("ok"),
     });
-    let s = workspace_session("allow", provider, &[("keep.txt", "kept\n")]).await;
+    let s = workspace_session("dangerous", provider, &[("keep.txt", "kept\n")]).await;
     git(&s.work, &["init", "-q"]);
     git(&s.work, &["add", "keep.txt"]);
     git(&s.work, &["commit", "-q", "-m", "base"]);
@@ -331,7 +331,7 @@ async fn nested_repositories_are_skipped_not_reported_as_changes() {
         ("writer", 1) => text("done"),
         _ => text("ok"),
     });
-    let s = workspace_session("allow", provider, &[("keep.txt", "kept\n")]).await;
+    let s = workspace_session("dangerous", provider, &[("keep.txt", "kept\n")]).await;
     git(&s.work, &["init", "-q"]);
     git(&s.work, &["add", "keep.txt"]);
     git(&s.work, &["commit", "-q", "-m", "base"]);
@@ -409,7 +409,7 @@ async fn a_copy_directory_over_the_file_cap_is_named_as_skipped() {
     let s = test_session(
         fake_config(),
         provider,
-        "allow",
+        "dangerous",
         "rb.opt.snapshots = { max_files = 2 }",
     )
     .await;
@@ -465,7 +465,7 @@ async fn committed_tracked_files_over_the_limits_are_named_as_skipped() {
     let s = test_session(
         fake_config(),
         provider,
-        "allow",
+        "dangerous",
         "rb.opt.snapshots = { max_files = 2 }",
     )
     .await;
@@ -525,7 +525,7 @@ async fn a_data_directory_inside_the_workspace_refuses_isolation() {
     let parent = rb_agent::agents::SpawnContext::top_level(
         "root",
         ("anthropic", "claude-sonnet-4-5"),
-        "allow",
+        "dangerous",
         Default::default(),
         3,
     );
@@ -537,7 +537,7 @@ async fn a_data_directory_inside_the_workspace_refuses_isolation() {
         workspace_roots: Vec::new(),
         provider: "anthropic".to_string(),
         model: "claude-sonnet-4-5".to_string(),
-        mode: "allow".to_string(),
+        mode: "dangerous".to_string(),
         visible_tools: None,
         lineage: SpawnLineage {
             root_session_id: "root".to_string(),
@@ -611,7 +611,7 @@ async fn an_isolated_child_reads_the_real_tree_but_cannot_write_it() {
             _ => text("ok"),
         }
     });
-    let s = workspace_session("allow", provider, &[("keep.txt", "kept\n")]).await;
+    let s = workspace_session("dangerous", provider, &[("keep.txt", "kept\n")]).await;
     *real.lock().unwrap() = s.work.clone();
     define(&s, agent("writer", &["read_file", "write_file"])).await;
 
@@ -671,7 +671,7 @@ async fn a_child_of_an_isolated_child_cannot_write_the_real_tree_either() {
             _ => text("ok"),
         }
     });
-    let s = workspace_session("allow", provider, &[("keep.txt", "kept\n")]).await;
+    let s = workspace_session("dangerous", provider, &[("keep.txt", "kept\n")]).await;
     *real.lock().unwrap() = s.work.clone();
     let mut mid = agent("mid", &["spawn", "write_file"]);
     mid.spawn = SpawnCapability {
@@ -754,7 +754,7 @@ async fn a_script_spawn_from_an_isolated_child_keeps_the_zones() {
             _ => text("ok"),
         }
     });
-    let s = workspace_session("allow", provider, &[("keep.txt", "kept\n")]).await;
+    let s = workspace_session("dangerous", provider, &[("keep.txt", "kept\n")]).await;
     *real.lock().unwrap() = s.work.clone();
     // The mid agent's own list is what its children are visible through, so
     // it names the shell it waits in and the write the helper tries.
@@ -824,7 +824,7 @@ async fn a_script_spawn_from_an_isolated_child_keeps_the_zones() {
                 cwd: Some(copy),
                 model: None,
                 backend: None,
-                mode: Some("allow".to_string()),
+                mode: Some("dangerous".to_string()),
                 output_schema: None,
                 owner: "user".to_string(),
             },
@@ -884,7 +884,7 @@ async fn spawning_past_max_worktrees_is_refused_with_the_count() {
         )]),
         _ => text("done"),
     });
-    let s = workspace_session("allow", provider, &[("keep.txt", "kept\n")]).await;
+    let s = workspace_session("dangerous", provider, &[("keep.txt", "kept\n")]).await;
     super::session_options::install(&s, "rb.opt.spawn = { max_worktrees = 1 }").await;
     define(&s, agent("writer", &[])).await;
 
@@ -914,7 +914,7 @@ async fn a_workspace_snapshots_refuse_gives_no_isolated_child() {
         _ => text("done"),
     });
     let s = workspace_session(
-        "allow",
+        "dangerous",
         provider,
         &[("keep.txt", "kept\n"), ("more.txt", "more\n")],
     )
@@ -965,7 +965,7 @@ async fn a_resume_of_an_isolated_child_goes_back_to_its_copy() {
         ("writer", 3) => text("done two"),
         _ => text("ok"),
     });
-    let s = workspace_session("allow", provider, &[("keep.txt", "kept\n")]).await;
+    let s = workspace_session("dangerous", provider, &[("keep.txt", "kept\n")]).await;
     define(&s, agent("writer", &["write_file"])).await;
 
     s.send("go", CancellationToken::new()).await;
@@ -1017,7 +1017,7 @@ async fn a_resume_is_refused_when_the_copy_is_gone() {
         ("writer", _) => text("done"),
         _ => text("ok"),
     });
-    let s = workspace_session("allow", provider, &[("keep.txt", "kept\n")]).await;
+    let s = workspace_session("dangerous", provider, &[("keep.txt", "kept\n")]).await;
     define(&s, agent("writer", &[])).await;
 
     s.send("go", CancellationToken::new()).await;
@@ -1050,7 +1050,7 @@ async fn deleting_the_session_removes_the_childs_copy() {
         ("writer", _) => text("done"),
         _ => text("ok"),
     });
-    let s = workspace_session("allow", provider, &[("keep.txt", "kept\n")]).await;
+    let s = workspace_session("dangerous", provider, &[("keep.txt", "kept\n")]).await;
     define(&s, agent("writer", &[])).await;
     s.send("go", CancellationToken::new()).await;
 
@@ -1094,7 +1094,7 @@ async fn deleting_the_session_while_an_apply_holds_the_child_is_refused() {
         )]),
         _ => text("done"),
     });
-    let s = workspace_session("allow", provider, &[("keep.txt", "kept\n")]).await;
+    let s = workspace_session("dangerous", provider, &[("keep.txt", "kept\n")]).await;
     define(&s, agent("writer", &["write_file"])).await;
     s.send("go", CancellationToken::new()).await;
 
@@ -1242,7 +1242,7 @@ async fn a_child_that_could_not_start_leaves_no_copy_behind() {
         )]),
         _ => text("ok"),
     });
-    let s = workspace_session("allow", provider, &[("keep.txt", "kept\n")]).await;
+    let s = workspace_session("dangerous", provider, &[("keep.txt", "kept\n")]).await;
     define(&s, agent("writer", &[])).await;
 
     s.send("go", CancellationToken::new()).await;
@@ -1275,7 +1275,7 @@ async fn a_marker_with_no_session_left_behind_is_swept() {
         ("writer", _) => text("done"),
         _ => text("ok"),
     });
-    let s = workspace_session("allow", provider, &[("keep.txt", "kept\n")]).await;
+    let s = workspace_session("dangerous", provider, &[("keep.txt", "kept\n")]).await;
     define(&s, agent("writer", &[])).await;
     s.send("go", CancellationToken::new()).await;
     let child_id = spawn_child_id(&requests);
@@ -1358,7 +1358,7 @@ async fn a_sweep_that_cannot_read_the_store_takes_nothing() {
         ("writer", _) => text("done"),
         _ => text("ok"),
     });
-    let s = workspace_session("allow", provider, &[("keep.txt", "kept\n")]).await;
+    let s = workspace_session("dangerous", provider, &[("keep.txt", "kept\n")]).await;
     define(&s, agent("writer", &[])).await;
     s.send("go", CancellationToken::new()).await;
     let child_id = spawn_child_id(&requests);
@@ -1423,7 +1423,7 @@ async fn a_copy_the_spawn_table_still_knows_is_not_swept() {
         ("writer", _) => text("done"),
         _ => text("ok"),
     });
-    let s = workspace_session("allow", provider, &[("keep.txt", "kept\n")]).await;
+    let s = workspace_session("dangerous", provider, &[("keep.txt", "kept\n")]).await;
     define(&s, agent("writer", &[])).await;
     s.send("go", CancellationToken::new()).await;
     let child_id = spawn_child_id(&requests);
@@ -1483,7 +1483,7 @@ async fn a_marker_whose_stem_is_no_session_id_is_ignored() {
         ("writer", _) => text("done"),
         _ => text("ok"),
     });
-    let s = workspace_session("allow", provider, &[("keep.txt", "kept\n")]).await;
+    let s = workspace_session("dangerous", provider, &[("keep.txt", "kept\n")]).await;
     define(&s, agent("writer", &[])).await;
     s.send("go", CancellationToken::new()).await;
     let child_id = spawn_child_id(&requests);
@@ -1532,7 +1532,7 @@ async fn deleting_a_session_removes_the_copy_after_the_workspace_is_gone() {
         ("writer", _) => text("done"),
         _ => text("ok"),
     });
-    let s = workspace_session("allow", provider, &[("keep.txt", "kept\n")]).await;
+    let s = workspace_session("dangerous", provider, &[("keep.txt", "kept\n")]).await;
     define(&s, agent("writer", &[])).await;
     s.send("go", CancellationToken::new()).await;
 
@@ -1667,7 +1667,7 @@ async fn a_full_apply_writes_the_childs_file_and_takes_the_copy() {
         ("writer", 1) => text("done"),
         _ => text("ok"),
     });
-    let s = workspace_session("allow", provider, &[("keep.txt", "kept\n")]).await;
+    let s = workspace_session("dangerous", provider, &[("keep.txt", "kept\n")]).await;
     git(&s.work, &["init", "-q"]);
     git(&s.work, &["add", "keep.txt"]);
     git(&s.work, &["commit", "-q", "-m", "base"]);
@@ -1736,7 +1736,7 @@ async fn a_full_apply_works_in_a_workspace_that_is_no_git_repository() {
         ("writer", 1) => text("done"),
         _ => text("ok"),
     });
-    let s = workspace_session("allow", provider, &[("keep.txt", "kept\n")]).await;
+    let s = workspace_session("dangerous", provider, &[("keep.txt", "kept\n")]).await;
     define(&s, agent("writer", &["write_file"])).await;
 
     // The apply runs in one turn, the discard in the next, so the copy the
@@ -1785,7 +1785,7 @@ async fn a_conflicted_apply_writes_nothing_and_names_the_path() {
         ("writer", 1) => text("done"),
         _ => text("ok"),
     });
-    let s = workspace_session("allow", provider, &[("keep.txt", "line\n")]).await;
+    let s = workspace_session("dangerous", provider, &[("keep.txt", "line\n")]).await;
     git(&s.work, &["init", "-q"]);
     git(&s.work, &["add", "keep.txt"]);
     git(&s.work, &["commit", "-q", "-m", "base"]);
@@ -1879,7 +1879,7 @@ async fn a_partial_apply_keeps_the_copy_and_never_writes_over_a_parent_edit() {
         ("writer", 1) => text("done"),
         _ => text("ok"),
     });
-    let s = workspace_session("allow", provider, &[("keep.txt", "kept\n")]).await;
+    let s = workspace_session("dangerous", provider, &[("keep.txt", "kept\n")]).await;
     git(&s.work, &["init", "-q"]);
     git(&s.work, &["add", "keep.txt"]);
     git(&s.work, &["commit", "-q", "-m", "base"]);
@@ -1951,7 +1951,7 @@ async fn a_discard_removes_the_copy_without_applying_anything() {
         ("writer", 1) => text("done"),
         _ => text("ok"),
     });
-    let s = workspace_session("allow", provider, &[("keep.txt", "kept\n")]).await;
+    let s = workspace_session("dangerous", provider, &[("keep.txt", "kept\n")]).await;
     git(&s.work, &["init", "-q"]);
     git(&s.work, &["add", "keep.txt"]);
     git(&s.work, &["commit", "-q", "-m", "base"]);
@@ -2026,7 +2026,7 @@ async fn an_apply_and_a_discard_settle_the_roster_row_and_push_it() {
         ("writer", 1) | ("scriber", 1) => text("done"),
         _ => text("ok"),
     });
-    let s = workspace_session("allow", provider, &[("keep.txt", "kept\n")]).await;
+    let s = workspace_session("dangerous", provider, &[("keep.txt", "kept\n")]).await;
     define(&s, agent("writer", &["write_file"])).await;
     define(&s, agent("scriber", &["write_file"])).await;
 
@@ -2169,7 +2169,7 @@ async fn listing_a_childs_changes_names_the_files_or_why_not() {
         ("writer", 1) | ("scriber", 1) => text("done"),
         _ => text("ok"),
     });
-    let s = workspace_session("allow", provider, &[("keep.txt", "kept\n")]).await;
+    let s = workspace_session("dangerous", provider, &[("keep.txt", "kept\n")]).await;
     define(&s, agent("writer", &["write_file"])).await;
     define(&s, agent("scriber", &["write_file"])).await;
 
@@ -2280,7 +2280,7 @@ async fn an_apply_refuses_a_protected_path_and_applies_the_rest() {
         ("writer", 1) => text("done"),
         _ => text("ok"),
     });
-    let s = workspace_session("allow", provider, &[("keep.txt", "kept\n")]).await;
+    let s = workspace_session("dangerous", provider, &[("keep.txt", "kept\n")]).await;
     define(&s, agent("writer", &["write_file"])).await;
 
     // The apply runs in one turn, the discard in the next, so the copy the
@@ -2353,7 +2353,7 @@ async fn an_apply_refuses_a_symlink_by_its_target() {
         ("writer", 1) => text("done"),
         _ => text("ok"),
     });
-    let s = workspace_session("allow", provider, &[("keep.txt", "kept\n")]).await;
+    let s = workspace_session("dangerous", provider, &[("keep.txt", "kept\n")]).await;
     define(&s, agent("writer", &["shell"])).await;
 
     s.send("go", CancellationToken::new()).await;
@@ -2422,7 +2422,7 @@ async fn an_apply_refuses_links_that_escape_through_each_other() {
         )]),
         _ => text("done"),
     });
-    let s = workspace_session("allow", provider, &[("keep.txt", "kept\n")]).await;
+    let s = workspace_session("dangerous", provider, &[("keep.txt", "kept\n")]).await;
     define(&s, agent("writer", &["shell"])).await;
     s.send("go", CancellationToken::new()).await;
     let child_id = spawn_child_id(&requests);
@@ -2461,7 +2461,7 @@ async fn retarget_tools(links: &[(&str, &str)]) -> (crate::AppliedChanges, TestS
         )]),
         _ => text("done"),
     });
-    let s = workspace_session("allow", provider, &[("keep.txt", "kept\n")]).await;
+    let s = workspace_session("dangerous", provider, &[("keep.txt", "kept\n")]).await;
     std::fs::create_dir_all(s.work.join("a/b/p/q")).unwrap();
     std::fs::create_dir_all(s.work.join("c")).unwrap();
     std::os::unix::fs::symlink("p/q", s.work.join("a/b/tools")).unwrap();
@@ -2556,7 +2556,7 @@ async fn a_rewind_is_refused_while_a_shared_background_child_runs() {
         ("writer", 1) => text("done"),
         _ => text("ok"),
     });
-    let s = workspace_session("allow", provider, &[("keep.txt", "kept\n")]).await;
+    let s = workspace_session("dangerous", provider, &[("keep.txt", "kept\n")]).await;
     define(&s, agent("writer", &["shell"])).await;
 
     s.send("go", CancellationToken::new()).await;
@@ -2684,7 +2684,7 @@ async fn a_rewind_is_allowed_while_an_isolated_background_child_runs() {
     let s = test_session(
         fake_config(),
         provider,
-        "allow",
+        "dangerous",
         "rb.opt.snapshots = { enabled = true }",
     )
     .await;
@@ -2757,7 +2757,7 @@ async fn an_apply_lands_in_the_turns_snapshot_so_a_rewind_undoes_it() {
     let s = test_session(
         fake_config(),
         provider,
-        "allow",
+        "dangerous",
         "rb.opt.snapshots = { enabled = true }",
     )
     .await;
@@ -2869,7 +2869,7 @@ async fn a_rewound_apply_takes_its_paths_again() {
     let s = test_session(
         fake_config(),
         provider,
-        "allow",
+        "dangerous",
         "rb.opt.snapshots = { enabled = true }",
     )
     .await;
@@ -2998,7 +2998,7 @@ async fn three_file_session(provider: Arc<FnProvider>) -> TestSession {
     let s = test_session(
         fake_config(),
         provider,
-        "allow",
+        "dangerous",
         "rb.opt.snapshots = { enabled = true }",
     )
     .await;
@@ -3185,7 +3185,7 @@ async fn an_apply_is_refused_while_a_shared_background_child_runs() {
         ("parker", 1) => text("done"),
         _ => text("ok"),
     });
-    let s = workspace_session("allow", provider, &[("keep.txt", "kept\n")]).await;
+    let s = workspace_session("dangerous", provider, &[("keep.txt", "kept\n")]).await;
     define(&s, agent("writer", &["write_file"])).await;
     define(&s, agent("parker", &["shell"])).await;
 
@@ -3273,7 +3273,7 @@ async fn an_apply_and_a_discard_wait_for_the_child_to_finish() {
         ("writer", 1) => text("done"),
         _ => text("ok"),
     });
-    let s = workspace_session("allow", provider, &[("keep.txt", "kept\n")]).await;
+    let s = workspace_session("dangerous", provider, &[("keep.txt", "kept\n")]).await;
     define(&s, agent("writer", &["write_file", "shell"])).await;
 
     s.send("go", CancellationToken::new()).await;
@@ -3359,7 +3359,7 @@ async fn an_apply_refuses_a_child_a_resume_has_claimed() {
         ("writer", 1) => text("done"),
         _ => text("ok"),
     });
-    let s = workspace_session("allow", provider, &[("keep.txt", "kept\n")]).await;
+    let s = workspace_session("dangerous", provider, &[("keep.txt", "kept\n")]).await;
     define(&s, agent("writer", &["write_file"])).await;
 
     daemon_turn(&s, "spawn the child").await;
@@ -3441,7 +3441,7 @@ async fn a_client_apply_refuses_plan_mode_and_running_work() {
         ("writer", 1) => text("done"),
         _ => text("ok"),
     });
-    let s = workspace_session("allow", provider, &[("keep.txt", "kept\n")]).await;
+    let s = workspace_session("dangerous", provider, &[("keep.txt", "kept\n")]).await;
     define(&s, agent("writer", &["write_file"])).await;
 
     s.send("go", CancellationToken::new()).await;
@@ -3499,9 +3499,9 @@ async fn a_client_apply_refuses_plan_mode_and_running_work() {
 
     // Back in a mode that writes, and idle, the apply goes through.
     s.app
-        .set_permission_mode(&s.id, "allow".into())
+        .set_permission_mode(&s.id, "dangerous".into())
         .await
-        .expect("allow mode is set");
+        .expect("dangerous mode is set");
     let changes = loop {
         match s
             .app
@@ -3552,7 +3552,7 @@ async fn a_client_apply_refuses_a_mode_change_made_while_it_waited() {
         )]),
         _ => text("done"),
     });
-    let s = workspace_session("allow", provider, &[("keep.txt", "kept\n")]).await;
+    let s = workspace_session("dangerous", provider, &[("keep.txt", "kept\n")]).await;
     define(&s, agent("writer", &["write_file"])).await;
     daemon_turn(&s, "spawn the child").await;
     let child_id = spawn_child_id(&requests);
@@ -3626,7 +3626,7 @@ async fn a_turn_that_spawns_isolated_during_a_client_apply_finishes() {
         )]),
         _ => text("done"),
     });
-    let s = workspace_session("allow", provider, &[("keep.txt", "kept\n")]).await;
+    let s = workspace_session("dangerous", provider, &[("keep.txt", "kept\n")]).await;
     define(&s, agent("writer", &["write_file"])).await;
     daemon_turn(&s, "spawn the child").await;
     let child_id = spawn_child_id(&requests);
@@ -3740,7 +3740,7 @@ async fn a_resumed_childs_new_edit_of_an_applied_path_comes_over() {
         ("writer", 1) => text("done"),
         _ => text("ok"),
     });
-    let s = workspace_session("allow", provider, &[("keep.txt", "kept\n")]).await;
+    let s = workspace_session("dangerous", provider, &[("keep.txt", "kept\n")]).await;
     define(&s, agent("writer", &["write_file"])).await;
 
     // One turn runs the spawn and the partial apply; the next one applies
@@ -3830,7 +3830,7 @@ async fn an_apply_names_a_path_the_child_took_back_to_the_base() {
         _ => text("ok"),
     });
     let s = workspace_session(
-        "allow",
+        "dangerous",
         provider,
         &[("keep.txt", "kept\n"), ("a.txt", "base a\n")],
     )
@@ -3916,7 +3916,7 @@ async fn an_apply_answers_a_path_the_workspace_already_holds() {
         _ => text("ok"),
     });
     let s = workspace_session(
-        "allow",
+        "dangerous",
         provider,
         &[("a.txt", "base a\n"), ("old.txt", "base old\n")],
     )
@@ -3995,7 +3995,7 @@ async fn an_apply_finds_the_child_after_a_daemon_restart() {
         let s = test_session(
             fake_config_in(dir.path(), &["anthropic"]),
             provider,
-            "allow",
+            "dangerous",
             "",
         )
         .await;
@@ -4076,7 +4076,7 @@ async fn an_apply_with_a_repeated_action_id_reports_the_first_reply() {
         ("writer", 1) => text("done"),
         _ => text("ok"),
     });
-    let s = workspace_session("allow", provider, &[("keep.txt", "kept\n")]).await;
+    let s = workspace_session("dangerous", provider, &[("keep.txt", "kept\n")]).await;
     define(&s, agent("writer", &["write_file"])).await;
     s.send("go", CancellationToken::new()).await;
     let child_id = spawn_child_id(&requests);
@@ -4186,7 +4186,7 @@ async fn an_apply_refuses_a_path_the_child_never_changed_or_never_copied() {
         ("writer", 1) => text("done"),
         _ => text("ok"),
     });
-    let s = workspace_session("allow", provider, &[("keep.txt", "kept\n")]).await;
+    let s = workspace_session("dangerous", provider, &[("keep.txt", "kept\n")]).await;
     git(&s.work, &["init", "-q"]);
     git(&s.work, &["add", "keep.txt"]);
     git(&s.work, &["commit", "-q", "-m", "base"]);

@@ -175,7 +175,7 @@ async fn an_init_that_reads_registries_still_registers_its_providers() {
     let env = Env::new(Script::new()).await;
     env.append_init_lua(
         r#"
-local allow = rb.permissions.get_mode("allow")
+local allow = rb.permissions.get_mode("dangerous")
 rb.permissions.register_mode("mine", { label = "Mine", description = "d", default = "ask", rules = allow:clone().rules })
 rb.providers.register("zai-coding")
 "#,

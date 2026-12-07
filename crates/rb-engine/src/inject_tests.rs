@@ -369,7 +369,7 @@ async fn a_compaction_restates_the_plan_and_the_running_jobs() {
         2 => text("## Goal\nKeep the server running."),
         _ => text("still on it"),
     });
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
     let _client = s.app.register_client();
     s.send("start the server", CancellationToken::new()).await;
     let job = s.app.job_snapshot(&s.id).remove(0);

@@ -81,3 +81,167 @@ async fn resume_with_an_id_or_without_the_flag_never_asks_the_daemon() {
     drop(runtime);
     assert!(rx.await.is_err(), "no ListSessions was sent");
 }
+
+type Opens = std::sync::Arc<std::sync::Mutex<Vec<(Option<String>, bool, bool)>>>;
+
+/// A daemon that lists two saved sessions and opens whichever one it is
+/// asked for, noting each open's `(resume, dangerous, unlock)`.
+fn session_daemon(mut daemon: rb_client::link::MemoryDaemon) -> Opens {
+    let opens = Opens::default();
+    let record = opens.clone();
+    tokio::spawn(async move {
+        while let Some((id, request)) = daemon.next_request().await {
+            match request {
+                ClientRequest::ListSessions { .. } => {
+                    let sessions = (0..2)
+                        .map(|i| summary(&format!("s{i}"), "t", "p", "/w", i as u64))
+                        .collect();
+                    daemon.reply(id, vec![ServerEvent::SessionList { sessions }]);
+                }
+                ClientRequest::OpenSession {
+                    resume,
+                    dangerous,
+                    unlock,
+                    ..
+                } => {
+                    let session_id = resume.clone().unwrap_or_default();
+                    record.lock().unwrap().push((resume, dangerous, unlock));
+                    daemon.reply(
+                        id,
+                        vec![ServerEvent::SessionOpened {
+                            earlier: 0,
+                            session_id,
+                            messages: Vec::new(),
+                            permission_mode: "dangerous".into(),
+                            mode_stamp: None,
+                            usage_total: Default::default(),
+                            last_context_tokens: 0,
+                            session_cost: None,
+                            working_dir: None,
+                            provider: None,
+                            model: None,
+                            reasoning_effort: None,
+                            context_window: None,
+                            config_paths: Vec::new(),
+                            plugins: None,
+                            project: None,
+                        }],
+                    );
+                }
+                _ => {}
+            }
+        }
+    });
+    opens
+}
+
+fn known_model(runtime: &mut TuiRuntime) {
+    runtime.snapshot.provider.current = Some("p".into());
+    runtime.snapshot.model.current = Some("m".into());
+}
+
+/// Open the session picker and let its list arrive.
+async fn open_session_picker(runtime: &mut TuiRuntime) {
+    runtime.lua.open_builtin_picker("session").unwrap();
+    for _ in 0..20 {
+        runtime.pump_ui_effects().await.unwrap();
+        if let Ok(Some(event)) = tokio::time::timeout(
+            std::time::Duration::from_millis(50),
+            runtime.client.next_event(),
+        )
+        .await
+        {
+            runtime.handle_server_event(event).await.unwrap();
+        }
+        if runtime
+            .lua_ui
+            .overlays
+            .first()
+            .is_some_and(|o| !o.shown.is_empty())
+        {
+            return;
+        }
+    }
+    panic!("the session picker never showed its list");
+}
+
+async fn press_enter(runtime: &mut TuiRuntime) {
+    runtime
+        .picker_key(
+            0,
+            crossterm::event::KeyEvent::new(
+                crossterm::event::KeyCode::Enter,
+                crossterm::event::KeyModifiers::NONE,
+            ),
+        )
+        .await
+        .unwrap();
+    runtime.pump_ui_effects().await.unwrap();
+}
+
+/// Choosing a session in the startup picker of `--resume --dangerous` opens
+/// that session with the flag: the whole path, from the picker's Enter to the
+/// request the daemon gets.
+#[tokio::test]
+async fn the_session_picked_in_the_startup_picker_opens_with_the_launch_flag() {
+    let (client, daemon) = rb_client::link::memory_link(super::tests::TEST_BUILD);
+    let opens = session_daemon(daemon);
+    let mut runtime = make_runtime_with_client(client);
+    known_model(&mut runtime);
+    runtime.launch_wait = LaunchWait::Picker(None);
+    open_session_picker(&mut runtime).await;
+    assert!(matches!(runtime.launch_wait, LaunchWait::Picker(Some(_))));
+    runtime
+        .picker_key(
+            0,
+            crossterm::event::KeyEvent::new(
+                crossterm::event::KeyCode::Enter,
+                crossterm::event::KeyModifiers::NONE,
+            ),
+        )
+        .await
+        .unwrap();
+    assert_eq!(runtime.launch_wait, LaunchWait::Picked);
+    runtime.pump_ui_effects().await.unwrap();
+
+    let opens = opens.lock().unwrap().clone();
+    assert_eq!(opens.len(), 1, "{opens:?}");
+    assert!(
+        opens[0].0.is_some() && opens[0].1 && !opens[0].2,
+        "{opens:?}"
+    );
+    assert_eq!(runtime.launch_wait, LaunchWait::None);
+    assert!(runtime.unlock);
+}
+
+/// The startup picker can vanish without being closed: a daemon blip clears
+/// the overlays, and so does a rebuilt UI VM. A session picker that opens
+/// after that has the same id and is not the startup picker, so a pick from
+/// it carries no flag.
+#[tokio::test]
+async fn a_picker_that_replaces_a_vanished_startup_picker_cannot_carry_the_flag() {
+    for how in ["host_replaced", "overlays_cleared"] {
+        let (client, daemon) = rb_client::link::memory_link(super::tests::TEST_BUILD);
+        let opens = session_daemon(daemon);
+        let mut runtime = make_runtime_with_client(client);
+        known_model(&mut runtime);
+        runtime.launch_wait = LaunchWait::Picker(None);
+        open_session_picker(&mut runtime).await;
+        assert!(matches!(runtime.launch_wait, LaunchWait::Picker(Some(_))));
+
+        // The picker is gone, and nobody closed it.
+        match how {
+            "host_replaced" => runtime.lua_ui.host_replaced(),
+            _ => runtime.lua_ui.overlays.clear(),
+        }
+        runtime.lua.forget_overlay("session");
+
+        // An ordinary /resume opens the same picker, and a pick is made.
+        open_session_picker(&mut runtime).await;
+        press_enter(&mut runtime).await;
+        let opens = opens.lock().unwrap().clone();
+        assert_eq!(opens.len(), 1, "{how}: {opens:?}");
+        assert!(!opens[0].1 && !opens[0].2, "{how}: {opens:?}");
+        assert!(!runtime.unlock, "{how}");
+    }
+}

@@ -68,7 +68,7 @@ async fn spawn_child_runs_turn_and_emits_lifecycle_events() {
         task: "say hi".into(),
         cwd: scratch_dir(),
         title: Some("Inspect module".into()),
-        mode_override: Some("allow".into()),
+        mode_override: Some("dangerous".into()),
         provider_override: None,
         model_override: None,
         surface: rb_agent::agents::SpawnSurface::Inline,
@@ -158,7 +158,7 @@ async fn spawn_heavy_session_does_not_leak_child_map_entries() {
             task: format!("task {i}"),
             cwd: scratch_dir(),
             title: None,
-            mode_override: Some("allow".into()),
+            mode_override: Some("dangerous".into()),
             provider_override: None,
             model_override: None,
             surface: rb_agent::agents::SpawnSurface::Inline,
@@ -299,7 +299,7 @@ async fn spawn_child_honors_agent_model() {
         task: "look around".into(),
         cwd: scratch_dir(),
         title: None,
-        mode_override: Some("allow".into()),
+        mode_override: Some("dangerous".into()),
         provider_override: None,
         model_override: None,
         surface: rb_agent::agents::SpawnSurface::Inline,
@@ -347,7 +347,7 @@ async fn spawn_child_rejects_unknown_model_for_provider() {
         task: "look".into(),
         cwd: scratch_dir(),
         title: None,
-        mode_override: Some("allow".into()),
+        mode_override: Some("dangerous".into()),
         provider_override: None,
         // Anthropic-shaped name but not in the configured list. This
         // is exactly the failure mode that triggered this fix —
@@ -408,7 +408,7 @@ async fn spawn_call_model_override_beats_agent_model() {
         task: "look around".into(),
         cwd: scratch_dir(),
         title: None,
-        mode_override: Some("allow".into()),
+        mode_override: Some("dangerous".into()),
         provider_override: None,
         model_override: Some("claude-opus-4-7".into()),
         surface: rb_agent::agents::SpawnSurface::Inline,
@@ -653,7 +653,7 @@ async fn a_plan_mode_parent_cannot_hand_its_child_a_wider_mode() {
         ("lead", 0) => tool_calls(&[(
             "call-spawn",
             "spawn",
-            json!({ "agent": "writer", "task": "write it", "mode": "allow" }),
+            json!({ "agent": "writer", "task": "write it", "mode": "regular" }),
         )]),
         ("writer", 0) => tool_calls(&[(
             "child-write",
@@ -953,7 +953,7 @@ async fn cancelling_the_parent_stops_a_foreground_child_and_its_command() {
         ("runner", 0) => tool_calls(&[("call-sleep", "shell", json!({ "command": command }))]),
         _ => text("done"),
     });
-    let s = Arc::new(test_session(fake_config(), provider, "allow", "").await);
+    let s = Arc::new(test_session(fake_config(), provider, "dangerous", "").await);
     define(&s, agent("runner", &["shell"], SpawnAllowList::None, 0)).await;
 
     let cancel = CancellationToken::new();
@@ -1017,7 +1017,7 @@ async fn spawn_cancel_stops_background_children() {
         }
         _ => text("done"),
     });
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
     define(&s, agent("one", &["shell"], SpawnAllowList::None, 0)).await;
     define(&s, agent("two", &["shell"], SpawnAllowList::None, 0)).await;
 
@@ -1080,7 +1080,7 @@ async fn closing_the_parent_stops_its_background_children() {
         ("runner", 0) => tool_calls(&[("call-sleep", "shell", json!({ "command": command }))]),
         _ => text("done"),
     });
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
     define(&s, agent("runner", &["shell"], SpawnAllowList::None, 0)).await;
 
     daemon_turn(&s, "start it").await;
@@ -1188,7 +1188,7 @@ async fn a_background_child_wakes_its_idle_parent() {
         ("scout", _) => text("found it"),
         _ => text("noted"),
     });
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
     define(&s, agent("scout", &["shell"], SpawnAllowList::None, 0)).await;
 
     daemon_turn(&s, "go").await;
@@ -1236,7 +1236,7 @@ async fn a_busy_parent_gets_the_notice_with_its_next_request() {
         ("scout", _) => text("found it"),
         _ => text("done"),
     });
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
     define(&s, agent("scout", &[], SpawnAllowList::None, 0)).await;
 
     daemon_turn(&s, "go").await;
@@ -1274,7 +1274,7 @@ async fn wait_returns_the_first_ended_child_with_the_rest_still_running() {
         ("scout", _) => scout_script(request, "sleep 2", "done", "scouted"),
         _ => text("done"),
     });
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
     define(&s, agent("scout", &["shell"], SpawnAllowList::None, 0)).await;
 
     daemon_turn(&s, "go").await;
@@ -1333,7 +1333,7 @@ async fn wait_until_all_holds_for_every_named_child() {
         ("scout", _) => scout_script(request, "sleep 0.4", "done-b", "done-a"),
         _ => text("done"),
     });
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
     define(&s, agent("scout", &["shell"], SpawnAllowList::None, 0)).await;
 
     daemon_turn(&s, "go").await;
@@ -1380,7 +1380,7 @@ async fn wait_ends_for_a_delegation_message() {
         ("worker", 1) => tool_calls(&[("hold", "shell", json!({ "command": "sleep 0.6" }))]),
         _ => text("done"),
     });
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
     define(
         &s,
         agent("worker", &["agent_send", "shell"], SpawnAllowList::None, 0),
@@ -1415,7 +1415,7 @@ async fn wait_ends_for_a_user_steer() {
         ("scout", 0) => tool_calls(&[("hold", "shell", json!({ "command": "sleep 2" }))]),
         _ => text("done"),
     });
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
     define(&s, agent("scout", &["shell"], SpawnAllowList::None, 0)).await;
 
     // The first message starts the turn; the steer joins it while its wait
@@ -1504,7 +1504,7 @@ async fn wait_returns_at_once_for_a_steer_already_queued() {
         ]),
         _ => text("done"),
     });
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
 
     let first = s
         .app
@@ -1563,7 +1563,7 @@ async fn wait_times_out_with_a_child_still_going() {
         ("scout", 0) => tool_calls(&[("hold", "shell", json!({ "command": "sleep 2" }))]),
         _ => text("done"),
     });
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
     define(&s, agent("scout", &["shell"], SpawnAllowList::None, 0)).await;
 
     daemon_turn(&s, "go").await;
@@ -1629,7 +1629,7 @@ async fn a_passive_message_does_not_end_a_wait() {
         ("worker", 1) => tool_calls(&[("hold", "shell", json!({ "command": "sleep 0.8" }))]),
         _ => text("done"),
     });
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
     define(
         &s,
         agent("worker", &["agent_send", "shell"], SpawnAllowList::None, 0),
@@ -1670,7 +1670,7 @@ async fn cancelling_the_turn_stops_a_wait() {
         )]),
         _ => text("done"),
     });
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
     define(&s, agent("scout", &["shell"], SpawnAllowList::None, 0)).await;
 
     let runner = TurnRunner::new(s.app.clone());
@@ -1768,7 +1768,7 @@ async fn spawning_past_max_live_is_refused_with_the_count() {
         ("scout", _) => tool_calls(&[("call-sleep", "shell", json!({ "command": command }))]),
         _ => text("done"),
     });
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
     super::session_options::install(&s, "rb.opt.spawn = { max_live = 1 }").await;
     define(&s, agent("scout", &["shell"], SpawnAllowList::None, 0)).await;
 
@@ -1955,7 +1955,7 @@ async fn wait_resolves_aliases_among_the_callers_own_children() {
         ("scout", _) => text("scouted"),
         _ => text("done"),
     });
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
     define(&s, agent("scout", &["shell"], SpawnAllowList::None, 0)).await;
     // Another session's run in the same service, which `s` must not reach.
     s.app.spawns.register(
@@ -2215,7 +2215,7 @@ async fn a_host_backend_runs_the_planned_child() {
         0 => tool_calls(&[(
             "call-spawn",
             "spawn",
-            json!({ "agent": "explore", "task": "map it", "mode": "allow" }),
+            json!({ "agent": "explore", "task": "map it", "mode": "dangerous" }),
         )]),
         _ => text("done"),
     });
@@ -2613,7 +2613,7 @@ async fn a_forks_first_request_continues_the_parents_last_one() {
         2 => text("fork answer"),
         _ => text("done"),
     });
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
     std::fs::write(s.work.join("notes.txt"), "a note\n").expect("write note");
 
     s.send("warm up", CancellationToken::new()).await;
@@ -2700,7 +2700,7 @@ async fn three_forks_of_one_message_each_answer_every_call() {
         1..=3 => text("fork answer"),
         _ => text("done"),
     });
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
 
     s.send("go", CancellationToken::new()).await;
 
@@ -2772,7 +2772,7 @@ async fn a_fork_cannot_wait_or_spawn_in_the_background() {
         ]),
         _ => text("done"),
     });
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
 
     s.send("go", CancellationToken::new()).await;
 
@@ -2805,7 +2805,7 @@ async fn a_fork_of_a_fork_is_refused_at_call_time() {
         )]),
         _ => text("done"),
     });
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
     // A fork that may start agents, so the nested call reaches the
     // fork-of-fork rule and not the allowlist or the depth limit.
     let mut branching = agent("brancher", &[], SpawnAllowList::All, 2);
@@ -2838,7 +2838,7 @@ async fn a_fork_with_a_provider_or_model_override_is_refused() {
             0 => tool_calls(&[("call-fork", "spawn", input.clone())]),
             _ => text("done"),
         });
-        let s = test_session(fake_config(), provider, "allow", "").await;
+        let s = test_session(fake_config(), provider, "dangerous", "").await;
         s.send("go", CancellationToken::new()).await;
         assert!(
             child_requests(&requests, &s.id).is_empty(),
@@ -2946,7 +2946,7 @@ async fn a_fork_with_an_output_schema_gets_submit_result_after_the_parents_tools
         )]),
         _ => text("done"),
     });
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
 
     s.send("go", CancellationToken::new()).await;
 
@@ -3082,7 +3082,7 @@ async fn a_resume_runs_another_turn_of_the_child_in_its_own_session() {
         ("scout", _) => text("scouted"),
         _ => text("done"),
     });
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
     define(&s, agent("scout", &[], SpawnAllowList::None, 0)).await;
 
     daemon_turn(&s, "go").await;
@@ -3162,7 +3162,7 @@ async fn a_resume_refuses_while_the_child_is_still_running() {
         ("scout", 0) => tool_calls(&[("call-sleep", "shell", json!({ "command": command }))]),
         _ => text("done"),
     });
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
     define(&s, agent("scout", &["shell"], SpawnAllowList::None, 0)).await;
 
     daemon_turn(&s, "start it").await;
@@ -3209,7 +3209,7 @@ async fn a_background_resume_answers_running_and_reports_its_end() {
         ("scout", _) => text("scouted"),
         _ => text("done"),
     });
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
     define(&s, agent("scout", &[], SpawnAllowList::None, 0)).await;
 
     daemon_turn(&s, "go").await;
@@ -3310,7 +3310,7 @@ async fn a_resume_keeps_the_kind_of_child_the_first_run_ran() {
             _ => text("done"),
         }
     });
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
     define(&s, agent("scout", &[], SpawnAllowList::None, 0)).await;
 
     daemon_turn(&s, "go").await;
@@ -3396,7 +3396,7 @@ async fn agent_send_reaches_a_resumed_child_through_its_reopened_mailbox() {
             release: release.clone(),
             worker_requests: Default::default(),
         }),
-        "allow",
+        "dangerous",
         "",
     )
     .await;
@@ -3469,7 +3469,7 @@ async fn a_resume_finds_the_child_after_a_daemon_restart_by_id_and_alias() {
                 task: task.into(),
                 cwd: scratch_dir(),
                 title: Some(title.into()),
-                mode_override: Some("allow".into()),
+                mode_override: Some("dangerous".into()),
                 provider_override: None,
                 model_override: None,
                 surface: rb_agent::agents::SpawnSurface::Inline,
@@ -3554,7 +3554,7 @@ async fn a_resume_is_refused_when_the_agents_definition_is_gone() {
             task: "look".into(),
             cwd: scratch_dir(),
             title: Some("Look around".into()),
-            mode_override: Some("allow".into()),
+            mode_override: Some("dangerous".into()),
             provider_override: None,
             model_override: None,
             surface: rb_agent::agents::SpawnSurface::Inline,
@@ -3627,7 +3627,7 @@ async fn a_resume_falls_back_when_the_saved_provider_is_gone() {
             task: "look".into(),
             cwd: scratch_dir(),
             title: Some("Look around".into()),
-            mode_override: Some("allow".into()),
+            mode_override: Some("dangerous".into()),
             provider_override: None,
             model_override: None,
             surface: rb_agent::agents::SpawnSurface::Inline,
@@ -3696,7 +3696,7 @@ async fn a_resume_is_refused_for_a_child_without_spawn_facts() {
             task: "look".into(),
             cwd: scratch_dir(),
             title: Some("Look around".into()),
-            mode_override: Some("allow".into()),
+            mode_override: Some("dangerous".into()),
             provider_override: None,
             model_override: None,
             surface: rb_agent::agents::SpawnSurface::Inline,
@@ -3758,7 +3758,7 @@ async fn resume_child_runs_in_the_background_once_per_action_id_for_the_input_ow
             task: "look".into(),
             cwd: scratch_dir(),
             title: Some("Look around".into()),
-            mode_override: Some("allow".into()),
+            mode_override: Some("dangerous".into()),
             provider_override: None,
             model_override: None,
             surface: rb_agent::agents::SpawnSurface::Inline,
@@ -3906,7 +3906,7 @@ async fn two_resumes_of_one_child_in_one_reply_do_not_both_run() {
             _ => text("done"),
         }
     });
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
     define(&s, agent("scout", &[], SpawnAllowList::None, 0)).await;
 
     daemon_turn(&s, "go").await;
@@ -3997,7 +3997,7 @@ async fn an_ipc_resume_racing_a_tool_resume_is_refused() {
         release: release.clone(),
         child_requests: std::sync::atomic::AtomicUsize::new(0),
     });
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
     define(&s, agent("scout", &[], SpawnAllowList::None, 0)).await;
     let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
     let bus = s.app.get_bus(&s.id).await.expect("bus");
@@ -4134,7 +4134,7 @@ async fn a_resume_waits_for_the_parent_to_hear_the_last_run_s_end() {
         lead_requests: std::sync::atomic::AtomicUsize::new(0),
         child_requests: std::sync::atomic::AtomicUsize::new(0),
     });
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
     define(&s, agent("scout", &[], SpawnAllowList::None, 0)).await;
     let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
     let bus = s.app.get_bus(&s.id).await.expect("bus");
@@ -4314,7 +4314,7 @@ async fn an_ipc_resume_answers_while_the_parent_s_request_is_in_flight() {
         lead_requests: std::sync::atomic::AtomicUsize::new(0),
         scout_requests: std::sync::atomic::AtomicUsize::new(0),
     });
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
     define(&s, agent("scout", &[], SpawnAllowList::None, 0)).await;
     let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
     let bus = s.app.get_bus(&s.id).await.expect("bus");
@@ -4396,7 +4396,7 @@ async fn an_ipc_resume_of_a_child_s_children_is_refused() {
         ("leaf", 0) => text("leaf done"),
         _ => text("done"),
     });
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
     define(&s, agent("middle", &[], SpawnAllowList::All, 10)).await;
     define(&s, agent("leaf", &[], SpawnAllowList::None, 0)).await;
     daemon_turn(&s, "go").await;
@@ -4523,7 +4523,7 @@ async fn a_cancelled_resume_does_not_strand_the_child() {
         ("scout", _) => text("scouted"),
         _ => text("done"),
     });
-    let s = test_session(fake_config(), provider, "allow", slow_hook).await;
+    let s = test_session(fake_config(), provider, "dangerous", slow_hook).await;
     define(&s, agent("scout", &[], SpawnAllowList::None, 0)).await;
 
     daemon_turn(&s, "go").await;
@@ -4641,7 +4641,7 @@ async fn an_abandoned_resume_run_releases_the_child() {
         entered: entered.clone(),
         scout_requests: std::sync::atomic::AtomicUsize::new(0),
     });
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
     define(&s, agent("scout", &[], SpawnAllowList::None, 0)).await;
 
     daemon_turn(&s, "go").await;
@@ -4702,7 +4702,7 @@ async fn an_abandoned_resume_run_releases_the_child() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn closing_a_session_frees_the_claims_of_its_children() {
     let (provider, _) = per_agent(|_, _, _| text("unused"));
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
     // A run of the session, and a claim of it nothing drops.
     let child = uuid::Uuid::new_v4().to_string();
     s.app.spawns.register(
@@ -4742,7 +4742,7 @@ async fn closing_a_session_frees_the_claims_of_its_children() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_claim_cleared_by_a_close_never_frees_the_next_claim() {
     let (provider, _) = per_agent(|_, _, _| text("unused"));
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
     let child = uuid::Uuid::new_v4().to_string();
     s.app.spawns.register(
         &child,
@@ -4801,7 +4801,7 @@ async fn a_resume_refuses_when_the_child_parent_s_record_cannot_be_read() {
         ("leaf", 0) => text("leaf done"),
         _ => text("done"),
     });
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
     define(&s, agent("middle", &[], SpawnAllowList::All, 10)).await;
     define(&s, agent("leaf", &[], SpawnAllowList::None, 0)).await;
     daemon_turn(&s, "go").await;
@@ -4873,7 +4873,7 @@ async fn a_failed_start_releases_the_child_once_its_session_is_forgotten() {
         ("scout", _) => text("scouted"),
         _ => text("done"),
     });
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
     define(&s, agent("scout", &[], SpawnAllowList::None, 0)).await;
 
     daemon_turn(&s, "go").await;
@@ -4972,10 +4972,10 @@ async fn a_resume_does_not_carry_the_child_s_old_directory_grants() {
     // A denial of the path scope, so a read outside the workspace is
     // refused outright instead of asking a parent that would grant it.
     let lua = r#"
-local allow = rb.permissions.get_mode("allow")
+local allow = rb.permissions.get_mode("dangerous")
 allow:deny({ id = "deny-scope", when = { tool = "path_scope" } })
 "#;
-    let s = test_session(fake_config(), provider, "allow", lua).await;
+    let s = test_session(fake_config(), provider, "dangerous", lua).await;
     define(&s, agent("scout", &["read_file"], SpawnAllowList::None, 0)).await;
 
     daemon_turn(&s, "go").await;
@@ -5046,7 +5046,7 @@ async fn an_alias_of_two_saved_children_is_refused_with_both_named() {
                 task: "look".into(),
                 cwd: scratch_dir(),
                 title: Some(title.into()),
-                mode_override: Some("allow".into()),
+                mode_override: Some("dangerous".into()),
                 provider_override: None,
                 model_override: None,
                 surface: rb_agent::agents::SpawnSurface::Inline,

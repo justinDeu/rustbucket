@@ -245,7 +245,7 @@ async fn cancel_stops_a_running_shell_command_and_records_its_output() {
         ]),
         _ => text("done"),
     });
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
 
     let cancel = CancellationToken::new();
     let canceller = cancel.clone();
@@ -755,9 +755,9 @@ async fn spilled_output_can_be_paged_through_with_read_file() {
         _ => text("done"),
     });
     let refuse_outside = r#"
-rb.permissions.get_mode("allow"):deny({ id = "refuse-outside", when = { tool = "path_scope" } })
+rb.permissions.get_mode("dangerous"):deny({ id = "refuse-outside", when = { tool = "path_scope" } })
 "#;
-    let s = test_session(config, provider, "allow", refuse_outside).await;
+    let s = test_session(config, provider, "dangerous", refuse_outside).await;
 
     s.send("count to 3000", CancellationToken::new()).await;
 

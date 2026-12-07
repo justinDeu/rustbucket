@@ -13,6 +13,7 @@ use rb_schema::hook::{SessionSource, SessionStartCtx};
 use rb_schema::session::SessionOrigin;
 use rb_schema::status::{ContextStatus, StatusSnapshot};
 use rb_schema::transcript::{ContentBlock, TranscriptMessage};
+use rb_tools::permissions::registry::DANGEROUS_MODE;
 use std::sync::Arc;
 use tokio::sync::Mutex;
 
@@ -42,6 +43,12 @@ pub struct OpenOptions {
     /// Give the session self-dev rights (`rustbucket --self-dev`). The host
     /// checked that the owner asked, from outside the daemon.
     pub self_dev: bool,
+    /// Start the session in `dangerous` and unlock the launch-only modes for
+    /// its life (`rustbucket --dangerous`).
+    pub dangerous: bool,
+    /// Unlock the launch-only modes without starting in one: for a host that
+    /// sets the mode itself, such as the plugin test harness.
+    pub unlocked: bool,
     /// A process the daemon started (its tool marker) opens the session:
     /// it gets no self-dev rights, not even a grant its record holds.
     pub from_daemon_process: bool,
@@ -84,6 +91,8 @@ impl Engine {
             override_model,
             origin,
             self_dev,
+            dangerous,
+            unlocked,
             from_daemon_process,
         } = options;
         // The bindings of the session's Lua reach this engine through the
@@ -94,6 +103,15 @@ impl Engine {
             .map(|spec| crate::plugins::GrantApproval::for_run(spec))
             .collect::<std::result::Result<Vec<_>, String>>()
             .map_err(|e| anyhow!(e))?;
+        // The dangerous mode is the owner's to start and to unlock: a tool, a
+        // hook or a job of the daemon never opens a session in it, and nothing has changed
+        // yet when it is told so.
+        if (dangerous || unlocked) && from_daemon_process {
+            return Err(anyhow!(
+                "the dangerous mode is the owner's to start, from a terminal or the TUI: this \
+                 request comes from a process the daemon started"
+            ));
+        }
         let new_id = self.checked_new_id(resume.as_deref(), new_id).await?;
         self.store.ensure_dirs().await?;
         tokio::fs::create_dir_all(&self.paths.data_dir).await?;
@@ -262,6 +280,12 @@ impl Engine {
             crate::plugin_set::RunAuthority {
                 trust: trust_workspace,
                 grants,
+                // A swap carries the unlock of a session the launch covered.
+                // A tool's open neither uses nor consumes the entry: the unlock
+                // is the owner's.
+                dangerous: dangerous
+                    || unlocked
+                    || (!from_daemon_process && self.sessions.take_handoff_unlock(&session_id)),
             },
         );
         resolved.context.session_id = Some(session_id.clone());
@@ -282,6 +306,22 @@ impl Engine {
         let mut dirs = runtime.host.configured_dirs(self.startup_dirs(&[]).await);
         dirs.extend(add_dirs);
         let dir_problems = add_startup_roots(&mut session, &dirs);
+        // `--dangerous` starts the session in the mode and replaces a saved
+        // one: the record keeps it, so the daemon's own resume path restores
+        // it the same way a mode the user chose.
+        if dangerous {
+            if !runtime.engine.has_mode(DANGEROUS_MODE) {
+                return Err(Refusal::new(
+                    rb_ipc::ErrorCode::UnknownPermissionMode,
+                    format!(
+                        "--dangerous needs the {DANGEROUS_MODE} permission mode, which no \
+                         config or plugin of this session registers"
+                    ),
+                )
+                .into());
+            }
+            session.permission_mode = Some(DANGEROUS_MODE.to_string());
+        }
         // The loaded record may already be stale if a live session changed
         // mode. Use it only as a provisional value for session.start; the
         // store is validated under the lifecycle lock before publication.
@@ -302,6 +342,12 @@ impl Engine {
         };
         let selfdev = session.selfdev.clone();
         self.log.save(&session).await?;
+        // A save keeps the mode the log already holds, so a resume says it.
+        if dangerous && resuming {
+            self.store
+                .set_permission_mode(&session_id, DANGEROUS_MODE)
+                .await?;
+        }
         // The input a client queued before this daemon (or this session's
         // last run) stopped waits in the session's directory.
         self.load_queue(&session, live_bus);

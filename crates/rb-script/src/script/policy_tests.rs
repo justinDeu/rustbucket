@@ -37,7 +37,7 @@ fn engine_lists_default_modes() {
     let names: Vec<&str> = modes.iter().map(|m| m.name.as_str()).collect();
     assert!(names.contains(&"plan"));
     assert!(names.contains(&"regular"));
-    assert!(names.contains(&"allow"));
+    assert!(names.contains(&"dangerous"));
     assert!(names.contains(&"auto"));
 }
 
@@ -56,7 +56,7 @@ fn user_init_can_patch_default_mode() {
     std::fs::write(
         &path,
         r#"
-local allow = rb.permissions.get_mode("allow")
+local allow = rb.permissions.get_mode("dangerous")
 allow:deny({
   id = "deny-from-user-init",
   when = { tool = "shell" },
@@ -68,7 +68,7 @@ allow:deny({
     let _ = std::fs::remove_file(&path);
 
     let decision = engine
-        .evaluate(shell_request("allow"), "allow")
+        .evaluate(shell_request("dangerous"), "dangerous")
         .expect("eval");
     assert_eq!(decision.effect, PermissionEffect::Deny);
     assert_eq!(decision.matched_rules, vec!["deny-from-user-init"]);
@@ -79,7 +79,7 @@ fn stdlib_modes_load_and_evaluate() {
     let (_host, engine) = bundled_engine();
     assert!(engine.has_mode("plan"));
     assert!(engine.has_mode("regular"));
-    assert!(engine.has_mode("allow"));
+    assert!(engine.has_mode("dangerous"));
 
     let plan = engine
         .evaluate(shell_request("plan"), "plan")
@@ -92,9 +92,42 @@ fn stdlib_modes_load_and_evaluate() {
     assert_eq!(regular.effect, PermissionEffect::Ask);
 
     let allow = engine
-        .evaluate(shell_request("allow"), "allow")
+        .evaluate(shell_request("dangerous"), "dangerous")
         .expect("allow eval");
     assert_eq!(allow.effect, PermissionEffect::Allow);
+}
+
+/// A write into `.git` or `.rustbucket` always asks, unless the mode lets
+/// everything through without asking: `dangerous` allows by default, so it
+/// runs such a write like any other. `regular` still asks.
+#[test]
+fn dangerous_writes_into_git_and_rustbucket_run_without_asking() {
+    use rb_tools::write_file::WriteFileTool;
+    let dir = scratch_dir();
+    let cwd = std::fs::canonicalize(&dir).unwrap();
+    std::fs::create_dir_all(cwd.join(".git")).unwrap();
+    std::fs::create_dir_all(cwd.join(".rustbucket")).unwrap();
+    let (_host, engine) = bundled_engine();
+    let write = |path: &str, mode: &str| {
+        let request = rb_tools::permissions::request::build_permission_request(
+            "test-session",
+            mode,
+            WriteFileTool::default().descriptor(),
+            &serde_json::json!({ "path": path, "content": "x" }),
+            &cwd,
+            &rb_tools::scope::ScopeRoots::new(&cwd, &[], None),
+        )
+        .expect("build_permission_request");
+        engine.evaluate(request, mode).expect("eval").effect
+    };
+    for path in [
+        ".git/config",
+        ".git/hooks/pre-commit",
+        ".rustbucket/init.lua",
+    ] {
+        assert_eq!(write(path, "dangerous"), PermissionEffect::Allow, "{path}");
+        assert_eq!(write(path, "regular"), PermissionEffect::Ask, "{path}");
+    }
 }
 
 #[test]
@@ -256,7 +289,7 @@ fn an_mcp_tool_asks_in_regular_mode_and_is_denied_in_plan_mode() {
     };
     assert_eq!(effect("regular"), PermissionEffect::Ask);
     assert_eq!(effect("plan"), PermissionEffect::Deny);
-    assert_eq!(effect("allow"), PermissionEffect::Allow);
+    assert_eq!(effect("dangerous"), PermissionEffect::Allow);
 }
 
 #[test]
@@ -271,10 +304,13 @@ fn a_trusted_read_only_mcp_tool_runs_without_asking() {
 }
 
 #[test]
-fn an_mcp_tool_that_needs_the_user_asks_even_in_allow_mode() {
+fn an_mcp_tool_that_needs_the_user_asks_even_in_dangerous_mode() {
     let (_host, engine) = bundled_engine();
     let decision = engine
-        .evaluate(mcp_request("allow", &["mcp.requires_user"]), "allow")
+        .evaluate(
+            mcp_request("dangerous", &["mcp.requires_user"]),
+            "dangerous",
+        )
         .unwrap();
     assert_eq!(decision.effect, PermissionEffect::Ask);
 }
@@ -286,7 +322,7 @@ fn a_user_deny_rule_on_one_mcp_tool_names_its_reason() {
     std::fs::write(
         &path,
         r#"
-for _, name in ipairs({ "plan", "regular", "allow" }) do
+for _, name in ipairs({ "plan", "regular", "dangerous" }) do
   rb.permissions.get_mode(name):deny({
     id = "no-fs-writes",
     when = { tool = "mcp__fs__write" },
@@ -298,7 +334,9 @@ end
     .unwrap();
     host.load_user_init(&path).expect("init");
     let _ = std::fs::remove_file(&path);
-    let decision = engine.evaluate(mcp_request("allow", &[]), "allow").unwrap();
+    let decision = engine
+        .evaluate(mcp_request("dangerous", &[]), "dangerous")
+        .unwrap();
     assert_eq!(decision.effect, PermissionEffect::Deny);
     assert_eq!(
         decision.reason.as_deref(),

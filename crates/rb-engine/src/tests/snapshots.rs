@@ -145,7 +145,7 @@ async fn two_turn_workspace() -> TestSession {
         )]),
         _ => text("done"),
     });
-    let s = test_session(fake_config(), provider, "allow", ON).await;
+    let s = test_session(fake_config(), provider, "dangerous", ON).await;
     std::fs::write(s.work.join("a.txt"), "one\n").expect("seed a");
     send(&s, "turn 1").await;
     send(&s, "turn 2").await;
@@ -260,7 +260,7 @@ async fn files_a_turn_changed_through_a_tool_come_back() {
         )]),
         _ => text("done"),
     });
-    let s = test_session(fake_config(), provider, "allow", ON).await;
+    let s = test_session(fake_config(), provider, "dangerous", ON).await;
     send(&s, "make a file").await;
     assert_eq!(read(&s.work.join("made.txt")), "made by the model\n");
 

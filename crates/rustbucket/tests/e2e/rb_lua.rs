@@ -47,9 +47,7 @@ async fn a_module_under_the_config_lua_folder_reaches_a_hook_that_sees_null_as_t
         "#,
     );
 
-    let out = env
-        .rb(&["run", "--permission-mode", "allow", "make the marker"])
-        .await;
+    let out = env.rb(&["run", "--dangerous", "make the marker"]).await;
 
     assert_eq!(out.code, OK, "stderr: {}", out.stderr);
     assert!(
@@ -74,9 +72,7 @@ async fn a_flat_module_in_the_config_directory_still_resolves() {
     .expect("write flatguard.lua");
     env.append_init_lua(r#"rb.on("tool.call", require("flatguard").check)"#);
 
-    let out = env
-        .rb(&["run", "--permission-mode", "allow", "make the marker"])
-        .await;
+    let out = env.rb(&["run", "--dangerous", "make the marker"]).await;
 
     assert_eq!(out.code, OK, "stderr: {}", out.stderr);
     let requests = env.server.requests();

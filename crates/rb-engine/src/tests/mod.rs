@@ -53,6 +53,7 @@ mod config_follow;
 mod config_models;
 mod context_window;
 mod daemon_vm;
+mod dangerous_mode;
 mod exec;
 mod grants;
 mod handoff_owners;
@@ -264,7 +265,8 @@ pub(super) async fn install_test_runtime(app: &Arc<Engine>, session_id: &str) {
         None,
         |_, exec| crate::testing::session_hooks(app, exec),
         app.exec.clone(),
-        crate::testing::bundled_session_plugins(app.paths.skill_roots()),
+        // Unlocked, so a test may run the session in the launch-only mode.
+        crate::testing::unlocked_session_plugins(app.paths.skill_roots()),
     )
     .expect("SessionRuntime::with_hooks");
     app.bind_session_api(&rt.host, session_id);

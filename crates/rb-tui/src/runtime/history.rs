@@ -66,7 +66,7 @@ impl TuiRuntime {
         let prompt = self.surface.turns.restore_prompt.take();
         let images = std::mem::take(&mut self.surface.turns.restore_images);
         // The prompt stays with the user when the copy does not open.
-        self.switch_session(session_id).await?;
+        self.switch_session(session_id, false).await?;
         if let Some(prompt) = prompt {
             let prompt = self.restore_message(&prompt, &images);
             // Messages that came back from the old session's queue stay

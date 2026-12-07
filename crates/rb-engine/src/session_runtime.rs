@@ -136,6 +136,22 @@ impl SessionRuntime {
         )
     }
 
+    /// [`SessionRuntime::new`] for a session the launch unlocked, which has
+    /// the launch-only modes.
+    #[cfg(test)]
+    pub fn new_unlocked(
+        global_init_path: &std::path::Path,
+        project: Option<crate::plugins::ProjectInit>,
+    ) -> Result<Self> {
+        Self::with_hooks(
+            global_init_path,
+            project,
+            |_, _| Vec::new(),
+            Exec::local(),
+            crate::testing::unlocked_session_plugins(rb_tools::skills::SkillRoots::default()),
+        )
+    }
+
     /// [`SessionRuntime::new`] with `producers`, the hooks that run before the
     /// session's Lua handlers: the engine's Rust hooks, then command hooks.
     /// They are built from the plugins the session ends up with, which are
@@ -227,6 +243,10 @@ impl SessionRuntime {
             None => crate::script::loader::load(&plan),
         }?;
         let mut loaded = loaded;
+        // The launch-only modes stay only in an unlocked session: the launch
+        // flag, or the user's own `default_mode`. Everything downstream then
+        // sees an unknown mode.
+        let sealed = loaded.host.seal_launch_modes(plugins.run.dangerous);
         // The mode the session opens in. Without one registered (the
         // permissions component is off or failed) the session still opens,
         // in a built-in mode that asks before every action, and says why.
@@ -240,11 +260,18 @@ impl SessionRuntime {
             if engine.has_mode(&wanted) {
                 wanted
             } else if engine.has_mode("regular") {
+                let why = if sealed.contains(&wanted) {
+                    "is launch-only and this session is not unlocked: start it with \
+                     --dangerous, or set rb.opt.permissions.default_mode in your own \
+                     init.lua"
+                } else {
+                    "is not registered"
+                };
                 config_errors.push(ConfigError {
                     path: global_path.to_string_lossy().into_owned(),
                     message: format!(
-                        "the default permission mode '{wanted}' is not registered. The \
-                         session opens in 'regular'"
+                        "the default permission mode '{wanted}' {why}. The session opens in \
+                         'regular'"
                     ),
                 });
                 "regular".to_string()

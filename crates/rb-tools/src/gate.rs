@@ -362,6 +362,8 @@ mod tests {
             repo_programs: true,
             auto_review: None,
             honor_tool_defaults: true,
+            launch_only: false,
+            inherit_env: false,
         });
         PermissionEngine::new(Arc::new(Mutex::new(registry)))
     }
@@ -771,6 +773,8 @@ mod tests {
             repo_programs: true,
             auto_review: None,
             honor_tool_defaults: true,
+            launch_only: false,
+            inherit_env: false,
         });
         let gate = PermissionEngine::new(Arc::new(Mutex::new(registry)));
         let allow = declared(vec![PermissionParamSpec::DefaultEffect {
@@ -808,6 +812,8 @@ mod tests {
             repo_programs: true,
             auto_review: None,
             honor_tool_defaults: true,
+            launch_only: false,
+            inherit_env: false,
         });
         let gate = PermissionEngine::new(Arc::new(Mutex::new(registry)));
         let GateDecision::Ask(ask) = decide(&gate, &f, &declared(vec![])).await else {
@@ -831,6 +837,8 @@ mod tests {
             repo_programs: true,
             auto_review: Some(Default::default()),
             honor_tool_defaults: true,
+            launch_only: false,
+            inherit_env: false,
         });
         let engine = PermissionEngine::new(Arc::new(Mutex::new(registry)));
         let tool = crate::write_file::WriteFileTool::new();
@@ -929,6 +937,8 @@ mod tests {
             repo_programs: true,
             auto_review: Some(Default::default()),
             honor_tool_defaults: true,
+            launch_only: false,
+            inherit_env: false,
         });
         Arc::new(Mutex::new(registry))
     }

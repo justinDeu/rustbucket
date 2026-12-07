@@ -147,7 +147,7 @@ async fn a_tool_raising_three_times_is_unavailable_for_the_session_with_the_fixe
     let s = test_session(
         fake_config(),
         provider,
-        "allow",
+        "dangerous",
         r#"rb.tools.register({ name = "flaky", description = "d",
              input_schema = { type = "object" },
              run = function() error("always broken") end })"#,
@@ -185,7 +185,7 @@ async fn a_lua_tool_shadowing_a_builtin_by_the_user_takes_its_place() {
     let s = test_session(
         fake_config(),
         provider,
-        "allow",
+        "dangerous",
         r#"rb.tools.register({ name = "grep", replace = true, description = "my grep",
              input_schema = { type = "object", properties = { pattern = { type = "string" } } },
              run = function(input) return "mine " .. input.pattern end })"#,
@@ -204,7 +204,7 @@ async fn a_tool_the_user_turned_off_is_not_offered_and_a_call_to_it_is_unknown()
     let s = test_session(
         fake_config(),
         provider,
-        "allow",
+        "dangerous",
         r#"rb.tools.disable("web_fetch")"#,
     )
     .await;
@@ -225,7 +225,7 @@ async fn a_tools_resources_reach_the_hooks_as_read_and_write_paths() {
     let s = test_session(
         fake_config(),
         provider,
-        "allow",
+        "dangerous",
         r#"
         rb.tools.register({ name = "stamp", description = "d",
           input_schema = { type = "object", properties = { path = { type = "string" } },
@@ -301,7 +301,7 @@ fn echo_tool_judged_by_a_rule(answers: &[&str]) -> String {
         .join(", ");
     format!(
         r#"
-        rb.permissions.get_mode("allow"):deny({{
+        rb.permissions.get_mode("dangerous"):deny({{
           id = "user.no-push",
           when = {{ command = {{ program = "echo", args = {{ "push" }} }} }},
           reason = "never push",
@@ -333,7 +333,7 @@ async fn a_function_that_raised_at_the_check_gets_the_call_refused_not_run_on_it
     let s = test_session(
         fake_config(),
         provider,
-        "allow",
+        "dangerous",
         &echo_tool_judged_by_a_rule(&["error", "push"]),
     )
     .await;
@@ -358,7 +358,7 @@ async fn the_hooks_asking_again_do_not_change_the_command_line_the_call_runs() {
     let s = test_session(
         fake_config(),
         provider,
-        "allow",
+        "dangerous",
         &echo_tool_judged_by_a_rule(&["status", "push", "push", "push", "push", "push"]),
     )
     .await;
@@ -374,7 +374,7 @@ async fn a_served_call_runs_the_command_line_the_gate_judged() {
     let s = test_session(
         fake_config(),
         provider,
-        "allow",
+        "dangerous",
         // A default, so the input the gate saw and the one the run gets differ
         // until both are normalized.
         &echo_tool_judged_by_a_rule(&["status", "push", "push", "push", "push"]).replace(
@@ -412,7 +412,7 @@ async fn a_served_call_has_its_defaults_filled_before_the_input_is_checked() {
     let s = test_session(
         fake_config(),
         provider,
-        "allow",
+        "dangerous",
         r#"rb.tools.register({ name = "counted", description = "d",
              input_schema = { type = "object",
                properties = { count = { type = "integer", default = 10 } },
@@ -455,7 +455,7 @@ async fn a_script_turns_off_and_replaces_the_engines_own_tools() {
     let s = test_session(
         fake_config(),
         provider,
-        "allow",
+        "dangerous",
         r#"
         rb.tools.disable("spawn")
         rb.tools.disable("job_output")
@@ -524,7 +524,7 @@ async fn a_child_agent_runs_a_lua_tool_its_definition_names_for_its_own_session(
     let s = test_session(
         fake_config(),
         provider,
-        "allow",
+        "dangerous",
         r#"rb.tools.register({ name = "whoami", description = "d",
              input_schema = { type = "object" },
              run = function(input, ctx) return "session " .. ctx.session_id end })"#,
@@ -611,11 +611,11 @@ impl Fixture {
         let config = fake_config_in(tmp.path(), &["anthropic"]);
         let path = tmp.path().join("init.lua");
         let mut source = std::fs::read_to_string(&path).expect("init.lua");
-        // Sessions start in allow. A switch after the open would run the
+        // Sessions start in dangerous. A switch after the open would run the
         // reminders' `mode.changed` hook on the session's VM thread, which
         // writes the session's note journal on its own time: a test could end,
         // and its data dir go, while that write still lands in it.
-        source.push_str("rb.opt.permissions = { default_mode = 'allow' }\n");
+        source.push_str("rb.opt.permissions = { default_mode = 'dangerous' }\n");
         source.push_str(init);
         std::fs::write(&path, source).expect("init.lua");
         let project = tmp.path().join("project");
@@ -653,7 +653,7 @@ impl Fixture {
             .expect("SessionOpened");
         assert_eq!(
             self.app.status_snapshot(&id).await.expect("status").mode,
-            "allow"
+            "dangerous"
         );
         id
     }
@@ -841,7 +841,7 @@ async fn the_engines_own_tools_are_all_reserved_names() {
     let context = rb_agent::agents::SpawnContext::top_level(
         &id,
         ("anthropic", "claude-sonnet-4-5"),
-        "allow",
+        "dangerous",
         crate::spawn::mode_leniencies(&runtime.engine),
         3,
     );

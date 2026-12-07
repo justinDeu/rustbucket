@@ -16,9 +16,9 @@ local function row_of(view, source)
 end
 
 describe("a rule the config wrote", function()
-  it("denies in allow mode too, with its reason", function()
+  it("denies in dangerous mode too, with its reason", function()
     rb.test.process.fake("git", function() return {} end)
-    local s = rb.test.session({ mode = "allow", init = DENY_PUSH })
+    local s = rb.test.session({ mode = "dangerous", init = DENY_PUSH })
     local result = s:turn("push it", {
       { { tool = "shell", input = { command = "git push origin main" } } },
       { { text = "done" } },

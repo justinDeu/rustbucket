@@ -260,7 +260,7 @@ mod tests {
     fn permission_options_of_a_plugin_need_its_grant() {
         let host = host();
         host.set_hook_owner("plugin:unapproved");
-        let source = "rb.opt.permissions = {default_mode='allow'}";
+        let source = "rb.opt.permissions = {default_mode='dangerous'}";
         let ran = host.vm.with_root(
             Root::new(
                 Owner::Plugin("unapproved".into()),

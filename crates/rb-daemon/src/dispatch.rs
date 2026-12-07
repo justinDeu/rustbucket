@@ -576,6 +576,8 @@ impl<'a> Dispatcher<'a> {
                 session_id,
                 selection_override,
                 self_dev,
+                dangerous,
+                unlock,
             } => {
                 tracing::info!(resume = ?resume, provider = %provider, model = %model, cwd = %cwd, "opening session");
                 let options = rb_engine::OpenOptions {
@@ -589,6 +591,8 @@ impl<'a> Dispatcher<'a> {
                     // The client's kind, which `open_session` reads.
                     origin: Default::default(),
                     self_dev,
+                    dangerous,
+                    unlocked: unlock,
                     // A tool, a hook or a job opens no session with self-dev
                     // rights, a resumed one's saved grant included.
                     from_daemon_process: self.peer_started_by_daemon(),

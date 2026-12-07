@@ -22,7 +22,7 @@ M.defaults = {
   ["ui.statusline.perm.plan"] = "ui.key",
   ["ui.statusline.perm.regular"] = "ui.muted",
   ["ui.statusline.perm.auto"] = "ui.warn",
-  ["ui.statusline.perm.allow"] = { fg = "err", bold = true },
+  ["ui.statusline.perm.dangerous"] = { fg = "err", bold = true },
 }
 
 ---Declare every default of `M.defaults`.

@@ -21,7 +21,7 @@ const PROMPT: Duration = Duration::from_secs(2);
 #[tokio::test]
 async fn bad_openings_do_not_hold_up_a_healthy_client() {
     let (provider, _) = FnProvider::new(|_, _| text("unused"));
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
     for opening in [b"not json\n".as_slice(), &[b'x'; 65]] {
         let mut bad = Client::connect_with_limits(
             &s.app,
@@ -50,7 +50,7 @@ async fn bad_openings_do_not_hold_up_a_healthy_client() {
 #[tokio::test]
 async fn shutdown_cancels_a_silent_opening() {
     let (provider, _) = FnProvider::new(|_, _| text("unused"));
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
     let (_silent, server) = UnixStream::pair().unwrap();
     let (tx, rx) = watch::channel(true);
     tokio::time::timeout(
@@ -86,7 +86,7 @@ async fn bounded_frames_reject_without_waiting_for_newline() {
 async fn development_ipc_survives_disconnect_dedups_and_cancels() {
     use rb_ipc::development::*;
     let (provider, _) = FnProvider::new(|_, _| text("unused"));
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
     std::fs::write(s.work.join("input"), "source").unwrap();
     let request: DevelopmentSubmit = serde_json::from_value(json!({
         "operation_id":"ipc-one", "workflow":"fixture", "source":{
@@ -752,7 +752,7 @@ async fn a_child_approval_is_answered_while_its_parent_holds_the_turn_slot() {
         )]),
         _ => text("done"),
     });
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
     let mut client = Client::connect(&s.app);
     client.attach(&s.id).await;
     client
@@ -2203,7 +2203,7 @@ async fn a_tool_result_crosses_the_wire_once_inside_the_envelope() {
         0 => tool_calls(&[("r1", "read_file", json!({ "path": "note.txt" }))]),
         _ => text("done"),
     });
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
     std::fs::write(s.work.join("note.txt"), "MARKER-7f3a\n").unwrap();
     let mut client = Client::connect(&s.app);
     client.attach(&s.id).await;
@@ -2892,7 +2892,7 @@ async fn a_steer_is_admitted_while_the_turn_runs_and_joins_it() {
     let dir = scratch_dir();
     let (started, gate) = (dir.join("started"), dir.join("gate"));
     let (provider, requests) = gated_provider(&started, &gate);
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
     let mut client = Client::connect(&s.app);
     client.attach(&s.id).await;
 
@@ -2966,7 +2966,7 @@ async fn a_steer_is_admitted_while_the_turn_runs_and_joins_it() {
 async fn only_the_owner_submits_input_and_every_client_sees_the_queue() {
     use rb_ipc::Delivery;
     let (provider, _requests) = FnProvider::new(|_, _| text("done"));
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
     let mut owner = Client::connect(&s.app);
     owner.attach(&s.id).await;
     let mut observer = Client::connect(&s.app);
@@ -3091,7 +3091,7 @@ async fn escape_in_input_lane_follows_submissions_and_delivers_the_oldest_once()
     let dir = scratch_dir();
     let (started, gate) = (dir.join("started"), dir.join("gate"));
     let (provider, requests) = gated_provider(&started, &gate);
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
     let mut client = Client::connect(&s.app);
     client.attach(&s.id).await;
     client
@@ -3169,7 +3169,7 @@ async fn messages_sent_in_a_burst_are_admitted_in_the_order_sent() {
     let dir = scratch_dir();
     let (started, gate) = (dir.join("started"), dir.join("gate"));
     let (provider, _requests) = gated_provider(&started, &gate);
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
     let mut client = Client::connect(&s.app);
     client.attach(&s.id).await;
     client
@@ -3853,7 +3853,7 @@ async fn owned_live_child_mode_control_over_socket() {
     owner
         .send(ClientRequest::SetPermissionMode {
             session_id: other_id,
-            mode: "allow".into(),
+            mode: "dangerous".into(),
         })
         .await;
     owner
@@ -3887,7 +3887,7 @@ async fn owned_live_child_mode_control_over_socket() {
             },
             ClientRequest::SetPermissionMode {
                 session_id: target.into(),
-                mode: "allow".into(),
+                mode: "dangerous".into(),
             },
         ] {
             stranger.send(request).await;
@@ -3964,7 +3964,7 @@ async fn owned_live_child_mode_control_over_socket() {
     owner
         .send(ClientRequest::SetPermissionMode {
             session_id: child_id,
-            mode: "allow".into(),
+            mode: "dangerous".into(),
         })
         .await;
     owner
@@ -3981,7 +3981,7 @@ async fn owned_live_child_mode_control_over_socket() {
 #[tokio::test]
 async fn child_steer_spawn_holds_admission_until_its_mutation_finishes() {
     let (provider, _) = FnProvider::new(|_, _| text("unused"));
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
     let mut owner = Client::connect(&s.app);
     owner.attach(&s.id).await;
     owner
@@ -4402,7 +4402,7 @@ async fn child_steering_socket_next_request_without_owner_switch_or_parent_turn(
             requests: tx,
             release: release.clone(),
         }),
-        "allow",
+        "dangerous",
         "",
     )
     .await;
@@ -4691,7 +4691,7 @@ async fn child_steering_parent_keeps_running_and_tool_batch_finishes_first() {
             tool_calls(&[("child-call", "shell", json!({"command":child_command}))])
         }
     });
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
     rb_engine_testing::register_test_agent_with_tools(
         &s.app,
         &s.id,
@@ -4828,7 +4828,7 @@ async fn child_steering_watcher_owner_transfer(revoke_while_connected: bool) {
             requests: tx,
             release: release.clone(),
         }),
-        "allow",
+        "dangerous",
         "",
     )
     .await;
@@ -5004,7 +5004,7 @@ async fn child_steering_watcher_owner_transfer(revoke_while_connected: bool) {
 #[tokio::test]
 async fn a_writer_behind_on_deltas_joins_them_without_losing_any() {
     let (provider, _) = FnProvider::new(|_, _| text("unused"));
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
     let mut client = Client::connect(&s.app);
     client.attach(&s.id).await;
     let bus = s.app.get_bus(&s.id).await.expect("the session's bus");
@@ -5051,7 +5051,7 @@ async fn a_writer_behind_on_deltas_joins_them_without_losing_any() {
 #[tokio::test]
 async fn a_fenced_handoff_still_cancels_and_reads_and_says_why_it_refuses() {
     let (provider, _) = FnProvider::new(|_, _| text("unused"));
-    let s = test_session(fake_config(), provider, "allow", "").await;
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
     let cancel = CancellationToken::new();
     s.app
         .active_turns()

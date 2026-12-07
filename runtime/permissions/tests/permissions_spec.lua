@@ -59,11 +59,34 @@ local function mode(s, name)
 end
 
 describe("the modes", function()
-  it("are plan, regular and allow, with the defaults the docs state", function()
-    local s = rb.test.session()
+  it("are plan, regular and dangerous, with the defaults the docs state", function()
+    -- A session that runs in `dangerous` is an unlocked one.
+    local s = rb.test.session({ mode = "dangerous" })
     assert.equal(mode(s, "plan").default, "deny")
     assert.equal(mode(s, "regular").default, "ask")
-    assert.equal(mode(s, "allow").default, "allow")
+    assert.equal(mode(s, "dangerous").default, "allow")
+  end)
+
+  it("keep dangerous out of a session that was not unlocked", function()
+    local s = rb.test.session()
+    assert.equal(s:eval("return pcall(rb.permissions.get_mode, 'dangerous')"), false)
+    local names = s:eval([[
+      local names = {}
+      for _, m in ipairs(rb.permissions.list_modes()) do names[#names + 1] = m.name end
+      table.sort(names)
+      return names
+    ]])
+    assert.same(names, { "auto", "plan", "regular" })
+  end)
+
+  it("mark dangerous launch-only, and a clone keeps that but not the inherited environment", function()
+    local s = rb.test.session({ mode = "dangerous" })
+    assert.equal(mode(s, "dangerous").launch_only, true)
+    assert.equal(mode(s, "regular").launch_only, false)
+    -- A clone of `regular` is a mode of its own: its processes get the
+    -- strict environment unless it says otherwise.
+    assert.falsy(mode(s, "regular").inherit_env)
+    assert.falsy(mode(s, "dangerous").inherit_env)
   end)
 
   it("list the rules of plan exactly", function()
@@ -83,9 +106,9 @@ describe("the modes", function()
     assert.falsy(at["rule.deny-unknown-shell"], "regular denies nothing by default")
   end)
 
-  it("leave allow with one rule: MCP tools that need the user still ask", function()
-    local s = rb.test.session()
-    assert.same(mode(s, "allow").rules, { "rule.ask-mcp-requires-user" })
+  it("leave dangerous with one rule: MCP tools that need the user still ask", function()
+    local s = rb.test.session({ mode = "dangerous" })
+    assert.same(mode(s, "dangerous").rules, { "rule.ask-mcp-requires-user" })
   end)
 end)
 
@@ -298,12 +321,12 @@ describe("a user's own rule", function()
   it("patches a default mode and wins over the plugin's rules", function()
     rb.test.process.fake("touch", function() return {} end)
     local s = rb.test.session({
-      mode = "allow",
+      mode = "dangerous",
       files = {
         -- The plugins register the modes after this file runs: the change
         -- is recorded and applies once they have.
         [".rustbucket/init.lua"] = [[
-          rb.permissions.get_mode("allow"):deny({
+          rb.permissions.get_mode("dangerous"):deny({
             id = "project.deny-touch",
             reason = "no touching",
             when = { command = { program = "touch" } },

@@ -512,6 +512,8 @@ impl Run {
                         },
                     ),
                     self_dev: false,
+                    dangerous: args.dangerous,
+                    unlock: false,
                 },
                 |event| match event {
                     ServerEvent::SessionOpened {

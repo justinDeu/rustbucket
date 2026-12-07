@@ -4054,9 +4054,9 @@ mod tests {
         assert_eq!(view.permission.current_mode.as_deref(), Some("regular"));
         reduce_one(
             &mut view,
-            open("other", "allow", Some(stamp("daemon-a", 1))),
+            open("other", "dangerous", Some(stamp("daemon-a", 1))),
         );
-        assert_eq!(view.permission.current_mode.as_deref(), Some("allow"));
+        assert_eq!(view.permission.current_mode.as_deref(), Some("dangerous"));
         reduce_one(
             &mut view,
             ServerEvent::PermissionsReloaded {
@@ -4066,7 +4066,7 @@ mod tests {
                 config_paths: vec![],
             },
         );
-        assert_eq!(view.permission.current_mode.as_deref(), Some("allow"));
+        assert_eq!(view.permission.current_mode.as_deref(), Some("dangerous"));
         reduce_one(
             &mut view,
             ServerEvent::PermissionModeChanged {
@@ -4075,7 +4075,7 @@ mod tests {
                 mode_stamp: Some(stamp("daemon-a", 101)),
             },
         );
-        assert_eq!(view.permission.current_mode.as_deref(), Some("allow"));
+        assert_eq!(view.permission.current_mode.as_deref(), Some("dangerous"));
     }
 
     /// `/reload` answers with a notice that says what it reloaded and which
@@ -4168,18 +4168,18 @@ mod tests {
             };
         let mut view = SessionView::default();
         reduce_one(&mut view, changed("a", "plan", "first", 20));
-        reduce_one(&mut view, attached("b", "allow", "first", 1));
-        assert_eq!(view.permission.current_mode.as_deref(), Some("allow"));
+        reduce_one(&mut view, attached("b", "dangerous", "first", 1));
+        assert_eq!(view.permission.current_mode.as_deref(), Some("dangerous"));
         reduce_one(&mut view, changed("b", "plan", "first", 3));
-        reduce_one(&mut view, attached("b", "allow", "first", 1));
+        reduce_one(&mut view, attached("b", "dangerous", "first", 1));
         for replayed in [false, true] {
-            reduce_one(&mut view, subscribed("allow", "first", 2, replayed));
-            reduce_one(&mut view, subscribed("allow", "first", 3, replayed));
+            reduce_one(&mut view, subscribed("dangerous", "first", 2, replayed));
+            reduce_one(&mut view, subscribed("dangerous", "first", 3, replayed));
         }
         assert_eq!(view.permission.current_mode.as_deref(), Some("plan"));
         reduce_one(&mut view, subscribed("regular", "restart", 1, true));
         assert_eq!(view.permission.current_mode.as_deref(), Some("regular"));
-        reduce_one(&mut view, changed("b", "allow", "restart", 2));
+        reduce_one(&mut view, changed("b", "dangerous", "restart", 2));
         reduce_one(&mut view, changed("b", "plan", "first", 30));
         reduce_one(&mut view, attached("b", "plan", "first", 31));
         reduce_one(&mut view, subscribed("plan", "first", 32, false));
@@ -4192,8 +4192,8 @@ mod tests {
                 },
             },
         );
-        assert_eq!(view.permission.current_mode.as_deref(), Some("allow"));
-        assert_eq!(view.status.mode, "allow");
+        assert_eq!(view.permission.current_mode.as_deref(), Some("dangerous"));
+        assert_eq!(view.status.mode, "dangerous");
 
         // Missing fields on old daemons remain readable; same-session legacy
         // snapshots cannot remove stamped authority, unrelated ones reset it.
@@ -4205,7 +4205,7 @@ mod tests {
             .unwrap()
         };
         reduce_one(&mut view, legacy("b"));
-        assert_eq!(view.permission.current_mode.as_deref(), Some("allow"));
+        assert_eq!(view.permission.current_mode.as_deref(), Some("dangerous"));
         reduce_one(&mut view, legacy("legacy"));
         reduce_one(
             &mut view,

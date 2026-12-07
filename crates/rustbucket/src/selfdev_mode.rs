@@ -63,6 +63,10 @@ const USE_THE_TOOL: &str = "A self-dev session's agent moves the daemon onto a b
      only the owner gives them, from a terminal (`rustbucket --self-dev`) or the TUI \
      (`/selfdev on`).";
 
+/// What an agent should do instead of starting the dangerous mode.
+const USE_THE_OWNER: &str = "Only the owner starts a session in it, with `rustbucket --dangerous` \
+     or `rustbucket run --dangerous` from a terminal outside the agent's tools.";
+
 /// Refuse `command` when it runs inside a tool of the daemon on `data_dir`.
 pub fn refuse_inside_tool(data_dir: &Path, command: &str) -> Result<()> {
     refuse_marked(std::env::var_os(TOOL_MARKER).as_deref(), data_dir, command)
@@ -81,9 +85,17 @@ fn refuse_marked(marker: Option<&OsStr>, data_dir: &Path, command: &str) -> Resu
             "it runs inside a tool of the daemon it would move: a shell command cannot park your \
              own turn, so the swap would wait on it"
         }
+        "--dangerous" => {
+            "the dangerous mode is the owner's to start, and this runs inside a tool of that daemon"
+        }
         _ => "self-dev rights are the owner's to give, and this runs inside a tool of that daemon",
     };
-    anyhow::bail!("`rustbucket {command}` refused: {why}. {USE_THE_TOOL}")
+    let instead = if command == "--dangerous" {
+        USE_THE_OWNER
+    } else {
+        USE_THE_TOOL
+    };
+    anyhow::bail!("`rustbucket {command}` refused: {why}. {instead}")
 }
 
 #[cfg(test)]
@@ -101,6 +113,19 @@ mod tests {
             assert!(message.contains(command), "{message}");
             assert!(message.contains("selfdev_reload"), "{message}");
         }
+    }
+
+    #[test]
+    fn dangerous_is_refused_inside_a_tool_with_its_own_advice() {
+        let dir = rb_testing::TestDir::new();
+        let marker = dir.path().as_os_str().to_owned();
+        let message = refuse_marked(Some(&marker), dir.path(), "--dangerous")
+            .unwrap_err()
+            .to_string();
+        assert!(message.contains("--dangerous"), "{message}");
+        assert!(message.contains("owner's to start"), "{message}");
+        assert!(!message.contains("selfdev_reload"), "{message}");
+        assert!(refuse_marked(None, dir.path(), "--dangerous").is_ok());
     }
 
     #[test]

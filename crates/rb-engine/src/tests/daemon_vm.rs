@@ -167,7 +167,7 @@ fn an_after_file_that_reads_session_registries_goes_on_in_the_daemon_vm() {
         &dir,
         "after/init.lua",
         r#"
-local allow = rb.permissions.get_mode("allow")
+local allow = rb.permissions.get_mode("dangerous")
 local rules = allow:clone().rules
 rb.permissions.register_mode("mine", { label = "Mine", description = "d", default = "ask", rules = rules })
 for _, agent in ipairs(rb.agents.list()) do error("no agent in the daemon VM: " .. agent.name) end
@@ -209,7 +209,7 @@ async fn the_session_namespaces_are_thrown_away_with_the_scratch_registries() {
     // And a later call says why, in place of answering from nothing.
     let error = vm
         .host()
-        .eval("return rb.permissions.get_mode('allow')")
+        .eval("return rb.permissions.get_mode('dangerous')")
         .await
         .expect_err("the namespace refuses");
     assert!(

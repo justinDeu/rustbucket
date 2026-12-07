@@ -293,6 +293,21 @@ impl Engine {
         }
         // Everything is checked first, so a refusal leaves the session as it
         // was.
+        // A session that was not unlocked has no such mode to find, so the
+        // shipped one is named as well: the message is the same either way.
+        if let Some(mode) = &permission_mode
+            && (runtime.engine.mode_is_launch_only(mode)
+                || mode == rb_tools::permissions::registry::DANGEROUS_MODE)
+        {
+            return Err(Refusal::new(
+                rb_ipc::ErrorCode::UnknownPermissionMode,
+                format!(
+                    "permission mode {mode} starts only with a launch: use --dangerous, not \
+                     --permission-mode"
+                ),
+            )
+            .into());
+        }
         if let Some(mode) = &permission_mode
             && !runtime.engine.has_mode(mode)
         {
@@ -322,6 +337,22 @@ impl Engine {
                         "the system prompt is already in use by this session and cannot take \
                          an agent"
                     ));
+                }
+                // An agent's mode is a startup request as well: only the
+                // launch itself starts a launch-only mode.
+                if let Some(mode) = &definition.permission.mode
+                    && !runtime.plugins.run.dangerous
+                    && (runtime.engine.mode_is_launch_only(mode)
+                        || mode == rb_tools::permissions::registry::DANGEROUS_MODE)
+                {
+                    return Err(Refusal::new(
+                        rb_ipc::ErrorCode::UnknownPermissionMode,
+                        format!(
+                            "agent {name} starts in permission mode {mode}, which starts only \
+                             with a launch: use --dangerous"
+                        ),
+                    )
+                    .into());
                 }
                 if let Some(mode) = &definition.permission.mode
                     && !runtime.engine.has_mode(mode)
@@ -372,7 +403,14 @@ impl Engine {
         if let Some(definition) = agent {
             // The agent's mode is where the session starts. A client that
             // wants another sets it after.
-            if let Some(mode) = definition.permission.mode.clone() {
+            // A launch that asked for `dangerous` keeps it: the agent's mode
+            // is the default of a launch that named none.
+            if let Some(mode) = definition
+                .permission
+                .mode
+                .clone()
+                .filter(|_| !runtime.plugins.run.dangerous)
+            {
                 let mode_stamp = self.apply_startup_mode(session_id, mode.clone()).await?;
                 events.push(ServerEvent::PermissionModeChanged {
                     mode,

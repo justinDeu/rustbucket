@@ -40,7 +40,7 @@ async fn transcript_has_monitor_notice(app: &Arc<Engine>, id: &str) -> bool {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn monitor_register_arms_lists_and_cancels() {
     let app = Arc::new(build_engine(fake_config()).expect("build_engine"));
-    let id = live_monitor_session(&app, "allow").await;
+    let id = live_monitor_session(&app, "dangerous").await;
 
     // Success predicate never matches, so it stays armed for the test window.
     let armed = app
@@ -85,7 +85,7 @@ async fn monitor_register_arms_lists_and_cancels() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn monitor_register_rejects_invalid_input() {
     let app = Arc::new(build_engine(fake_config()).expect("build_engine"));
-    let id = live_monitor_session(&app, "allow").await;
+    let id = live_monitor_session(&app, "dangerous").await;
 
     let no_command = app
         .clone()
@@ -106,7 +106,7 @@ async fn monitor_register_rejects_invalid_input() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn monitor_cancel_unknown_id_errors() {
     let app = Arc::new(build_engine(fake_config()).expect("build_engine"));
-    let id = live_monitor_session(&app, "allow").await;
+    let id = live_monitor_session(&app, "dangerous").await;
     let err = app
         .clone()
         .monitor_cancel(monitor_call(
@@ -146,7 +146,7 @@ async fn monitor_register_denied_in_plan_mode_does_not_arm() {
 async fn monitor_terminal_state_injects_exactly_one_wake_turn() {
     let app = Arc::new(build_engine(fake_config()).expect("build_engine"));
     install_echo_provider(&app).await;
-    let id = live_monitor_session(&app, "allow").await;
+    let id = live_monitor_session(&app, "dangerous").await;
 
     // `true` succeeds immediately (exit 0) on the first check.
     app.clone()
@@ -203,7 +203,7 @@ async fn monitor_terminal_state_injects_exactly_one_wake_turn() {
 async fn monitor_wake_is_deferred_while_a_turn_is_in_flight() {
     let app = Arc::new(build_engine(fake_config()).expect("build_engine"));
     install_echo_provider(&app).await;
-    let id = live_monitor_session(&app, "allow").await;
+    let id = live_monitor_session(&app, "dangerous").await;
 
     // Simulate a client turn already in flight for this session.
     let in_flight = CancellationToken::new();
@@ -255,7 +255,7 @@ fn pid_alive(pid: i32) -> bool {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn close_session_kills_monitor_check_process_group() {
     let app = Arc::new(build_engine(fake_config()).expect("build_engine"));
-    let id = live_monitor_session(&app, "allow").await;
+    let id = live_monitor_session(&app, "dangerous").await;
 
     let pidfile = scratch_dir().join("monitor-pgroup.pid");
     let pidfile_str = pidfile.to_str().unwrap().to_string();

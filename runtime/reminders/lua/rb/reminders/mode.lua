@@ -15,7 +15,7 @@ local TEXT = {
     .. "commands outside the read-only catalog, will be denied. Investigate, then present "
     .. "the plan with exit_plan.",
   regular = "The permission mode is now regular. Shell commands and file writes ask the user first.",
-  allow = "The permission mode is now allow. Tool calls run without asking, within the remaining rules.",
+  dangerous = "The permission mode is now dangerous. Tool calls run without asking, within the remaining rules.",
 }
 
 local trimmed = require("rb.util.str").trim

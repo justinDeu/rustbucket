@@ -120,7 +120,7 @@ async fn a_wrapper_sees_every_shell_job_monitor_hook_and_mcp_server_process() {
                 .build()
         },
         provider,
-        "allow",
+        "dangerous",
         // A command hook a script registers reaches the Exec by another path
         // than a plugin's: through the Lua host.
         r#"rb.hooks.register_command({
