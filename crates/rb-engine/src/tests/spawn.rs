@@ -3216,6 +3216,7 @@ fn resume_ask(name: impl Into<String>, task: &str) -> crate::spawn::ResumeAsk {
         agent: None,
         output_schema: None,
         workspace_roots: Vec::new(),
+        refuse_owner_stopped: true,
     }
 }
 

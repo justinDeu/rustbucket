@@ -176,6 +176,7 @@ impl super::SpawnService {
                     request: record.request.clone(),
                     receipt,
                     journal: Some((path, record)),
+                    starting: false,
                 },
             );
         }
@@ -267,6 +268,7 @@ mod tests {
                         sender_session_id: "finished-worker".into(),
                         target_session_id: id.clone(),
                         status: AgentMessageStatus::Queued,
+                        resumed: None,
                     },
                     note,
                 },

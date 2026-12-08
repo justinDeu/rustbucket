@@ -114,6 +114,131 @@ pub struct ToolExecutor<'a> {
     pub(crate) parked: Arc<std::sync::Mutex<Option<String>>>,
 }
 
+/// Let the `tool.check` hooks tighten what the gate decided about a call.
+async fn tighten_by_hooks(
+    hooks: &dyn Hooks,
+    site: &CallSite<'_>,
+    descriptor: &ToolDescriptor,
+    name: &str,
+    id: &str,
+    input: &serde_json::Value,
+    decision: GateDecision,
+) -> GateDecision {
+    if !hooks.wants(HookEvent::ToolCheck) {
+        return decision;
+    }
+    let (label, reason, rule) = match &decision {
+        GateDecision::Allow { .. } => (GateLabel::Allow, None, None),
+        GateDecision::Ask(ask) => (
+            GateLabel::Ask,
+            ask.reason.clone(),
+            ask.matched_rules.first().cloned(),
+        ),
+        GateDecision::Deny { reason } => (GateLabel::Deny, Some(reason.clone()), None),
+    };
+    let ctx = ToolCheckCtx {
+        call: tool_call_ctx(site, descriptor, name, id, input),
+        decision: label,
+        reason,
+        rule,
+    };
+    match hooks.tool_check(&ctx).await {
+        ToolCheckVerdict::Keep => decision,
+        ToolCheckVerdict::Deny { reason } => match decision {
+            GateDecision::Deny { .. } => decision,
+            _ => GateDecision::Deny { reason },
+        },
+        ToolCheckVerdict::Ask { reason } => match decision {
+            GateDecision::Allow { settled, .. } => GateDecision::Ask(AskInfo {
+                origin: rb_tools::AskOrigin::Hook,
+                standing: true,
+                checkpoint: None,
+                reason: Some(reason),
+                matched_rules: Vec::new(),
+                tool_asked: true,
+                scope: Vec::new(),
+                settled,
+            }),
+            GateDecision::Ask(mut ask) => {
+                // An explicit checkpoint must not be treated as the mode's
+                // default Ask, even when the hook did not change the label.
+                ask.origin = rb_tools::AskOrigin::Hook;
+                ask.reason = Some(reason);
+                GateDecision::Ask(ask)
+            }
+            other => other,
+        },
+    }
+}
+
+/// What the permission layer and the hooks say about a call the harness makes
+/// on a model's behalf, from inside another tool's run: `agent_send` resuming
+/// a finished child as the `spawn` tool would. The gate decides, the
+/// `tool.check` hooks may tighten it and the `tool.call` hooks may refuse it.
+/// Nothing runs, and nobody can be asked from inside a running call, so a
+/// call that would ask is refused too, with the reason the user would see.
+/// `agent` is the agent definition the session runs as, which hook filters
+/// match. `Err` is the reason the model reads.
+#[allow(clippy::too_many_arguments)]
+pub async fn judge_proxied_call(
+    gate: &dyn ToolGate,
+    hooks: &dyn Hooks,
+    descriptor: &ToolDescriptor,
+    session_id: &str,
+    mode: &str,
+    cwd: &Path,
+    scope: &ScopeRoots,
+    agent: Option<&str>,
+    id: &str,
+    name: &str,
+    input: &serde_json::Value,
+) -> std::result::Result<(), String> {
+    let call = GateCall {
+        name,
+        descriptor,
+        input,
+    };
+    let ctx = GateContext {
+        session_id,
+        mode,
+        cwd,
+        scope,
+    };
+    let decision = gate.check(&call, &ctx).await.map_err(|e| e.to_string())?;
+    let site = CallSite {
+        session_id,
+        turn_id: "",
+        mode: std::borrow::Cow::Borrowed(mode),
+        cwd,
+        agent,
+    };
+    match tighten_by_hooks(hooks, &site, descriptor, name, id, input, decision).await {
+        GateDecision::Allow { .. } => {}
+        GateDecision::Deny { reason } => return Err(reason),
+        GateDecision::Ask(ask) => {
+            return Err(format!(
+                "{name} needs approval here ({}), and nobody can be asked from inside this call",
+                ask.reason.as_deref().unwrap_or("approval required")
+            ));
+        }
+    }
+    if !hooks.wants(HookEvent::ToolCall) {
+        return Ok(());
+    }
+    let ctx = ToolRunCtx {
+        call: tool_call_ctx(&site, descriptor, name, id, input),
+        approved: false,
+    };
+    match hooks.tool_call_marked(&ctx).await.0 {
+        ToolVerdict::Proceed => Ok(()),
+        ToolVerdict::Deny { reason } => Err(reason),
+        ToolVerdict::Replace { output, .. } => Err(output),
+        ToolVerdict::Rewrite { .. } => Err(format!(
+            "a tool.call hook rewrites {name} calls, which cannot be applied here"
+        )),
+    }
+}
+
 /// The file extension an image's bytes are saved under.
 fn image_extension(media_type: &str) -> &'static str {
     match media_type {
@@ -389,54 +514,16 @@ impl ToolExecutor<'_> {
         if !self.hooks.wants(HookEvent::ToolCheck) {
             return decision;
         }
-        let (label, reason, rule) = match &decision {
-            GateDecision::Allow { .. } => (GateLabel::Allow, None, None),
-            GateDecision::Ask(ask) => (
-                GateLabel::Ask,
-                ask.reason.clone(),
-                ask.matched_rules.first().cloned(),
-            ),
-            GateDecision::Deny { reason } => (GateLabel::Deny, Some(reason.clone()), None),
-        };
-        let ctx = ToolCheckCtx {
-            call: tool_call_ctx(
-                &self.site(session_id),
-                &*judged_descriptor(tool.as_ref(), id, input).await,
-                name,
-                id,
-                input,
-            ),
-            decision: label,
-            reason,
-            rule,
-        };
-        match self.hooks.tool_check(&ctx).await {
-            ToolCheckVerdict::Keep => decision,
-            ToolCheckVerdict::Deny { reason } => match decision {
-                GateDecision::Deny { .. } => decision,
-                _ => GateDecision::Deny { reason },
-            },
-            ToolCheckVerdict::Ask { reason } => match decision {
-                GateDecision::Allow { settled, .. } => GateDecision::Ask(AskInfo {
-                    origin: rb_tools::AskOrigin::Hook,
-                    standing: true,
-                    checkpoint: None,
-                    reason: Some(reason),
-                    matched_rules: Vec::new(),
-                    tool_asked: true,
-                    scope: Vec::new(),
-                    settled,
-                }),
-                GateDecision::Ask(mut ask) => {
-                    // An explicit checkpoint must not be treated as the mode's
-                    // default Ask, even when the hook did not change the label.
-                    ask.origin = rb_tools::AskOrigin::Hook;
-                    ask.reason = Some(reason);
-                    GateDecision::Ask(ask)
-                }
-                other => other,
-            },
-        }
+        tighten_by_hooks(
+            self.hooks,
+            &self.site(session_id),
+            &*judged_descriptor(tool.as_ref(), id, input).await,
+            name,
+            id,
+            input,
+            decision,
+        )
+        .await
     }
 
     /// Run one call that the permission layer let through, and settle its

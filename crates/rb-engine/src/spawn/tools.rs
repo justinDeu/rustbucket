@@ -95,7 +95,7 @@ fn spawn_schema(background: bool) -> serde_json::Value {
     schema
 }
 
-fn spawn_descriptor(agents: &[AgentDefinition], background: bool) -> ToolDescriptor {
+pub(super) fn spawn_descriptor(agents: &[AgentDefinition], background: bool) -> ToolDescriptor {
     let description = if background {
         format!(
             "Run a child agent on a focused sub-task and return its final text. Several \
@@ -213,6 +213,7 @@ fn resume_ask(
         output_schema,
         workspace_roots: workspace_roots(ctx),
         write_refusals: write_refusals(ctx),
+        refuse_owner_stopped: true,
     })
 }
 

@@ -99,6 +99,8 @@ pub struct SpawnService {
     /// The last run generation of each child session, so a resume reopens
     /// under the next one even when the run before it left the table.
     run_generations: std::sync::Mutex<HashMap<String, u64>>,
+    /// Children the owner stopped through a client, by session id.
+    owner_stops: std::sync::Mutex<std::collections::HashSet<String>>,
     #[cfg(test)]
     pub(crate) refresh_pause: std::sync::Mutex<Option<Arc<(Notify, Notify)>>>,
 }
@@ -396,6 +398,7 @@ impl SpawnService {
             attention,
             ended: Notify::new(),
             messages: std::sync::Mutex::new(HashMap::new()),
+            owner_stops: Default::default(),
             loaded_mailboxes: std::sync::Mutex::new(std::collections::HashSet::new()),
             resume_actions: std::sync::Mutex::new(HashMap::new()),
             apply_actions: std::sync::Mutex::new(HashMap::new()),
@@ -1036,6 +1039,30 @@ impl SpawnService {
             .filter(|run| run.parent_session_id == session_id)?;
         run.cancel.cancel();
         Some(view(id, run))
+    }
+
+    /// Remember that the owner stopped child `id` through a client. Kept
+    /// whatever becomes of the run's table entry: closing the parent
+    /// removes the entry while the child still winds down.
+    pub(crate) fn mark_owner_stopped(&self, id: &str) {
+        self.owner_stops
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(id.to_string());
+    }
+
+    pub(crate) fn owner_stopped(&self, id: &str) -> bool {
+        self.owner_stops
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains(id)
+    }
+
+    pub(crate) fn clear_owner_stopped(&self, id: &str) {
+        self.owner_stops
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(id);
     }
 
     /// Stop every run `session_id` started and forget them. The runs' own

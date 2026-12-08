@@ -373,24 +373,7 @@ impl Engine {
             }]);
         }
         let parent = self.top_level_spawn_context(parent_session_id).await?;
-        // The parent's workspace roots as they stand now, not the ones the
-        // child's own record saved. The live record is read only when
-        // nothing holds it: a turn of the parent keeps the record across
-        // its provider requests, and an IPC resume must never wait out the
-        // parent's turn — the record as last saved is the authority that
-        // turn itself runs under.
-        let workspace_roots = match self.get_session(parent_session_id).await {
-            Some(record) => match record.try_lock() {
-                Ok(guard) => guard.workspace_roots.clone(),
-                Err(_) => self
-                    .store
-                    .peek(parent_session_id)
-                    .await
-                    .map(|record| record.workspace_roots)
-                    .unwrap_or_default(),
-            },
-            None => Vec::new(),
-        };
+        let (_, workspace_roots) = self.parent_workspace(parent_session_id).await;
         let ask = ResumeAsk {
             name: remembered,
             task: message.to_string(),
@@ -401,6 +384,8 @@ impl Engine {
             // saved record; a worktree child still gets its own zone from
             // the marker of its copy when the resume is claimed.
             write_refusals: Default::default(),
+            // The owner asks here, and may resume a child it stopped.
+            refuse_owner_stopped: false,
         };
         match self.clone().resume_background(&parent, &ask).await {
             Ok(_) => Ok(vec![ServerEvent::RunList {
@@ -411,6 +396,88 @@ impl Engine {
                     .forget_resume_action(parent_session_id, action_id, child_session_id);
                 Err(error)
             }
+        }
+    }
+
+    /// Remember that the owner stopped child `child_id` through a client:
+    /// in memory, which a closing parent does not clear, and in a marker
+    /// file of the child's session, which a restart does not. The marker is
+    /// missing only for a child with no session on disk yet, and the end of
+    /// its run writes it then.
+    pub(crate) async fn record_owner_stop(&self, child_id: &str) {
+        self.spawns.mark_owner_stopped(child_id);
+        self.persist_owner_stop(child_id).await;
+    }
+
+    /// Write the marker of an owner stop that the daemon remembers.
+    pub(crate) async fn persist_owner_stop(&self, child_id: &str) {
+        if !self.spawns.owner_stopped(child_id) {
+            return;
+        }
+        let Some(dir) = self.store.session_dir(child_id) else {
+            return;
+        };
+        if let Err(error) = tokio::fs::write(
+            dir.join(rb_agent::session::layout::STOPPED_BY_OWNER_FILE),
+            b"",
+        )
+        .await
+        {
+            tracing::warn!(child = %child_id, %error, "could not save that the owner stopped the child");
+        }
+    }
+
+    /// Whether the owner stopped the last run of `child_id`: a daemon that
+    /// remembers it, or the marker of its session.
+    pub(crate) async fn owner_stopped(&self, child_id: &str) -> bool {
+        if self.spawns.owner_stopped(child_id) {
+            return true;
+        }
+        match self.store.session_dir(child_id) {
+            Some(dir) => {
+                tokio::fs::try_exists(dir.join(rb_agent::session::layout::STOPPED_BY_OWNER_FILE))
+                    .await
+                    .unwrap_or(false)
+            }
+            None => false,
+        }
+    }
+
+    /// A new run of the child starts: the stop of the run before it is
+    /// settled.
+    async fn clear_owner_stop(&self, child_id: &str) {
+        self.spawns.clear_owner_stopped(child_id);
+        if let Some(dir) = self.store.session_dir(child_id) {
+            let _ =
+                tokio::fs::remove_file(dir.join(rb_agent::session::layout::STOPPED_BY_OWNER_FILE))
+                    .await;
+        }
+    }
+
+    /// The working directory and workspace roots of `parent_session_id` as
+    /// they stand now, not the ones a child's own record saved. The live
+    /// record is read only when nothing holds it: a turn of the parent keeps
+    /// the record across its provider requests, and a resume must never wait
+    /// out the parent's turn. The record as last saved is the authority that
+    /// turn itself runs under.
+    pub(crate) async fn parent_workspace(
+        &self,
+        parent_session_id: &str,
+    ) -> (Option<String>, Vec<rb_schema::session::WorkspaceRoot>) {
+        let facts = |record: &rb_agent::session::SessionRecord| {
+            (record.working_dir.clone(), record.workspace_roots.clone())
+        };
+        match self.get_session(parent_session_id).await {
+            Some(record) => match record.try_lock() {
+                Ok(guard) => facts(&guard),
+                Err(_) => self
+                    .store
+                    .peek(parent_session_id)
+                    .await
+                    .map(|record| facts(&record))
+                    .unwrap_or_default(),
+            },
+            None => Default::default(),
         }
     }
 
@@ -515,6 +582,12 @@ impl Engine {
         anyhow::ensure!(
             record.parent_id.as_deref() == Some(parent.session_id.as_str()),
             "the session of {:?} is not this session's child",
+            ask.name
+        );
+        anyhow::ensure!(
+            !(ask.refuse_owner_stopped && self.owner_stopped(&child_id).await),
+            "child {:?} was cancelled by the user: only the user resumes it, a message or \
+             resume from the model does not",
             ask.name
         );
         let saved = record.spawn.clone().ok_or_else(|| {
@@ -708,6 +781,10 @@ impl Engine {
             ));
         }
         record.spawn = Some(saved);
+        // Everything that can refuse the resume has. The stop settles here,
+        // before the run is in the table: a stop that arrives once the run
+        // is live is the run's own, and nothing of the run erases it.
+        self.clear_owner_stop(&child_id).await;
         Ok((
             plan,
             backend,
@@ -1307,6 +1384,10 @@ pub(crate) struct ResumeAsk {
     /// The write refusal zones the parent holds, which the resumed child
     /// keeps: isolation carries down whatever agent runs it.
     pub write_refusals: rb_tools::scope::WriteRefusals,
+    /// Refuse a child the owner stopped through a client. Every resume a
+    /// model asks for sets it: the owner's stop is not the model's to undo.
+    /// The owner's own resume over IPC does not.
+    pub refuse_owner_stopped: bool,
 }
 
 /// A resume in flight: the child's saved record, what its payload says

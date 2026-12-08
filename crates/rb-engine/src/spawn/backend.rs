@@ -1093,6 +1093,11 @@ impl Engine {
                 Ok(_) => (AgentNoticeStatus::Completed, reply),
                 Err(e) => (AgentNoticeStatus::Failed, format!("{e:#}")),
             };
+            // The owner's stop is saved when it is asked for. A stop that came
+            // before the child had a session on disk is saved here.
+            if status == AgentNoticeStatus::Cancelled {
+                engine.persist_owner_stop(&child_id).await;
+            }
             hooks
                 .session_end(&SessionEndCtx {
                     session_id: child_id.clone(),

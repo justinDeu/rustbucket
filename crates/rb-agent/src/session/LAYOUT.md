@@ -19,6 +19,7 @@ constant there.
         plan.md
       blobs/
         <sha-256 hex>
+      stopped_by_owner
       imported.json
       superseded.jsonl
 ```
@@ -53,6 +54,7 @@ directory for `<id>/log.jsonl`. A directory with no log is not a session.
 | `tool_outputs/` | Tool output too long for the transcript, one `<tool use id>.txt` per call. The model reads it back with `read_file`, which may always read this directory. Background jobs log to `tool_outputs/jobs/<job id>.log`. | the tool executor, the job manager |
 | `plan/plan.md` | The plan plan mode writes. The file tools may write this directory, which is why the plan has one to itself and the log and lock do not share it. Made on the first write of a plan. | the `write_file` tool, the `exit_plan` approval |
 | `blobs/` | Binary content the transcript refers to by hash. A file is named by the lowercase hex SHA-256 of its bytes, so the same picture twice is one file. An image block names the copy the model is sent (downscaled when it was over the provider's limits) and, when there is one, the original, which is kept and never sent. Written whole to a temporary name and renamed into place, never rewritten. A fork links or copies the blobs its messages name into its own directory. See `blobs.rs` and `crates/rb-agent/src/images.rs`. | the engine (a client's upload, a tool's image), the fork |
+| `stopped_by_owner` | An empty file in a child's directory: the user stopped its last run through a client (`CancelAgent`). A model's `agent_send` or `spawn` with `resume` refuses such a child, and the user's own resume clears the file as the next run starts. Written when the stop is asked for, so a close or a restart while the run winds down keeps it. | the engine (`spawn/mod.rs`) |
 | `imported.json`, `imported.json.1`, ... | The single-file session (`<id>.json`) of the format before the log, when the session was converted. Kept for rollback. Nothing reads it. | the one-time move |
 | `superseded.jsonl`, `superseded.jsonl.1`, ... | A log the one-time move set aside because a flat log of the same session turned up next to the directory's log: a daemon of the earlier version was still running and rewrote its flat file after the first move. The log with more messages stays `log.jsonl`, the other lands here. Nothing reads it. | the one-time move |
 

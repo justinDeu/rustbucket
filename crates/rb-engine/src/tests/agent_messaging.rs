@@ -145,11 +145,16 @@ async fn agent_messaging_running_child_delivery_and_parent_boundary_without_lock
         0,
         "non-owner context must not be owner input"
     );
+    // The child has ended: a passive note cannot reach it any more. A
+    // queue or steer message would resume it instead.
+    let late = AgentSend {
+        delivery: AgentMessageDelivery::Passive,
+        ..downward(&id, "late")
+    };
+    let error = s.app.agent_send(&s.id, late).await.unwrap_err();
     assert!(
-        s.app
-            .agent_send(&s.id, downward(&id, "late"))
-            .await
-            .is_err()
+        error.to_string().contains("passive note cannot wake"),
+        "{error:#}"
     );
 }
 
@@ -629,4 +634,703 @@ async fn agent_messaging_passive_is_deferred_to_next_turn_and_ack_requires_saved
         AgentMessageStatus::Delivered
     );
     s.app.spawns.close_session(&s.id);
+}
+
+/// The lead's request that carries the agent notice of a background run.
+fn wake_with_notice(requests: &Arc<std::sync::Mutex<Vec<ProviderRequest>>>) -> bool {
+    requests_of(requests, "lead")
+        .iter()
+        .any(|request| !notices_in(request).is_empty())
+}
+
+fn queue_to(child: &str, action: &str, message: &str) -> AgentSend {
+    AgentSend {
+        action_id: action.into(),
+        target: AgentMessageTarget::Run {
+            run_id: child.into(),
+        },
+        message: message.into(),
+        delivery: AgentMessageDelivery::Queue,
+    }
+}
+
+/// A message to the sender's own finished child resumes it in the
+/// background with the message as its task, its end reaches the parent as a
+/// notice, and a retry of the action id reports that resume and starts no
+/// second run.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn agent_send_to_a_finished_child_resumes_it_once_per_action_id() {
+    let (provider, requests) = per_agent(|who, n, request| match (who, n) {
+        ("lead", 0) => tool_calls(&[(
+            "call-spawn",
+            "spawn",
+            json!({ "agent": "worker", "task": "inspect the parser", "title": "Inspect parser" }),
+        )]),
+        ("lead", 1) => text("noted"),
+        ("lead", 2) => {
+            let ids = spawn_ids_in(request);
+            tool_calls(&[(
+                "call-send",
+                "agent_send",
+                json!({
+                    "action_id": "follow-up",
+                    "target": { "kind": "run", "run_id": ids[0] },
+                    "message": "also handle CRLF line endings",
+                    "delivery": "queue"
+                }),
+            )])
+        }
+        ("worker", 0) => text("first done"),
+        ("worker", _) => text("resumed done"),
+        _ => text("done"),
+    });
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
+    define(
+        &s,
+        agent("worker", &["agent_send"], SpawnAllowList::None, 0),
+    )
+    .await;
+
+    daemon_turn(&s, "go").await;
+    daemon_turn(&s, "message it").await;
+    let (output, is_error) = s.result_of("call-send").await;
+    assert!(!is_error, "{output}");
+    let receipt: AgentMessageReceipt = serde_json::from_str(&output).expect("a receipt");
+    let child = s.app.spawns.runs_of(&s.id)[0].id.clone();
+    assert_eq!(receipt.status, AgentMessageStatus::Delivered);
+    assert_eq!(receipt.target_session_id, child);
+    assert_eq!(
+        receipt.resumed,
+        Some(ResumedChild {
+            spawn_id: child.clone(),
+            alias: "inspect-parser".into(),
+            status: "running".into(),
+        })
+    );
+
+    until("the resumed run's end to reach the parent", || {
+        wake_with_notice(&requests)
+    })
+    .await;
+    let notice = notices_in(
+        requests_of(&requests, "lead")
+            .iter()
+            .rev()
+            .find(|request| !notices_in(request).is_empty())
+            .unwrap(),
+    )
+    .remove(0);
+    assert!(notice.contains(r#"alias="inspect-parser""#), "{notice}");
+    assert!(notice.contains("resumed done"), "{notice}");
+
+    // The child ran twice in its one session: its history, then the message.
+    let worker = requests_of(&requests, "worker");
+    assert_eq!(worker.len(), 2);
+    let texts = transcript_texts(&saved_child(&s.app, &s.id).await);
+    assert!(
+        texts.iter().any(|t| t == "inspect the parser")
+            && texts.iter().any(|t| t == "also handle CRLF line endings"),
+        "{texts:?}"
+    );
+
+    // A retry reports the same resume and starts nothing.
+    let again = s
+        .app
+        .agent_send(
+            &s.id,
+            queue_to(&child, "follow-up", "also handle CRLF line endings"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(again, receipt);
+    assert!(
+        s.app
+            .agent_send(&s.id, queue_to(&child, "follow-up", "something else"))
+            .await
+            .is_err(),
+        "the action id belongs to the first message"
+    );
+    assert_eq!(requests_of(&requests, "worker").len(), 2, "no second run");
+}
+
+/// Messages to a finished child that cannot resume it say why, and
+/// messages to a child that is not the sender's own stay refused.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn agent_send_to_a_finished_child_refuses_what_a_resume_would_not_allow() {
+    let app = Arc::new(build_engine(fake_config()).expect("build_engine"));
+    install_echo_provider(&app).await;
+    let parent_id = parent_ready_to_spawn(&app, "explore-test").await;
+    let other_id = parent_ready_to_spawn(&app, "explore-test").await;
+    let child = app
+        .clone()
+        .spawn_child(SpawnRequest {
+            write_refusals: Default::default(),
+            parent_session_id: parent_id.clone(),
+            agent: "explore-test".into(),
+            task: "look".into(),
+            cwd: scratch_dir(),
+            title: Some("Look around".into()),
+            mode_override: Some("dangerous".into()),
+            provider_override: None,
+            model_override: None,
+            surface: rb_agent::agents::SpawnSurface::Inline,
+            workspace_roots: Vec::new(),
+            parent_tool_use_id: None,
+            output_schema: None,
+            isolation: None,
+        })
+        .await
+        .expect("spawn_child")
+        .child_session_id;
+
+    // A passive note cannot wake it.
+    let passive = AgentSend {
+        delivery: AgentMessageDelivery::Passive,
+        ..queue_to(&child, "passive", "fyi")
+    };
+    let error = app.agent_send(&parent_id, passive).await.unwrap_err();
+    assert!(
+        error.to_string().contains("passive note cannot wake"),
+        "{error:#}"
+    );
+    // Another root's session and a stranger are refused as before.
+    assert!(
+        app.agent_send(&other_id, queue_to(&child, "foreign", "hi"))
+            .await
+            .is_err()
+    );
+    assert!(
+        app.agent_send(&parent_id, queue_to("no-such-child", "unknown", "hi"))
+            .await
+            .is_err()
+    );
+
+    // The parent's message resumes the child, named by its alias.
+    let receipt = app
+        .agent_send(&parent_id, queue_to("look-around", "by-alias", "more"))
+        .await
+        .expect("the alias names the child");
+    assert_eq!(receipt.resumed.expect("resumed").spawn_id, child);
+}
+
+/// A background run whose end the model has not heard yet is not resumed:
+/// the error says to let the end reach it first.
+#[tokio::test]
+async fn agent_send_to_an_unreported_child_says_to_wait_for_its_end() {
+    let (provider, _) = FnProvider::new(|_, _| text("done"));
+    let s = test_session(fake_config(), provider, "regular", "").await;
+    s.app.spawns.register(
+        "child",
+        &s.id,
+        &s.id,
+        "worker",
+        "Inspect task",
+        true,
+        CancellationToken::new(),
+        Default::default(),
+    );
+    s.app.spawns.finish(
+        "child",
+        rb_schema::transcript::AgentNoticeStatus::Completed,
+        "done".into(),
+        None,
+        None,
+        Default::default(),
+    );
+    let error = s
+        .app
+        .agent_send(&s.id, queue_to("child", "too-soon", "more"))
+        .await
+        .unwrap_err();
+    let error = format!("{error:#}");
+    assert!(
+        error.contains("has not heard how the last run") && error.contains("wait"),
+        "{error}"
+    );
+    // The refusal gave the action id back: it is free for a later try.
+    s.app.spawns.claim_report("child");
+    let error = s
+        .app
+        .agent_send(&s.id, queue_to("child", "too-soon", "more"))
+        .await
+        .unwrap_err();
+    assert!(
+        !format!("{error:#}").contains("has not heard"),
+        "the end is reported now: {error:#}"
+    );
+}
+
+/// A child the user stopped is not resumed by a model's message, now or
+/// after a restart. A child the model stopped with `spawn_cancel` is.
+async fn stopped_worker_then_message(by_owner: bool) -> (Result<AgentMessageReceipt>, TestSession) {
+    let (inner, requests) = per_agent(|who, n, _| match (who, n) {
+        ("lead", 0) => tool_calls(&[(
+            "call-spawn",
+            "spawn",
+            json!({ "agent": "worker", "task": "inspect", "background": true }),
+        )]),
+        _ => text("done"),
+    });
+    let entered = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let s = test_session(
+        fake_config(),
+        Arc::new(PausedChild {
+            inner,
+            entered: entered.clone(),
+            release: release.clone(),
+        }),
+        "dangerous",
+        "",
+    )
+    .await;
+    define(
+        &s,
+        agent("worker", &["agent_send"], SpawnAllowList::None, 0),
+    )
+    .await;
+    daemon_turn(&s, "go").await;
+    tokio::time::timeout(Duration::from_secs(20), entered.notified())
+        .await
+        .unwrap();
+    let child = s.app.spawns.runs_of(&s.id)[0].id.clone();
+    if by_owner {
+        s.app.cancel_agent(&s.id, &child).await.unwrap();
+    } else {
+        s.app.spawns.cancel(&s.id, &child).unwrap();
+    }
+    release.notify_one();
+    until("the stopped run's end to reach the parent", || {
+        wake_with_notice(&requests)
+    })
+    .await;
+    assert_eq!(
+        s.app.owner_stopped(&child).await,
+        by_owner,
+        "the daemon knows who stopped it"
+    );
+    let result = s
+        .app
+        .agent_send(&s.id, queue_to(&child, "again", "carry on"))
+        .await;
+    (result, s)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn agent_send_does_not_resume_a_child_the_user_stopped() {
+    let (result, _s) = stopped_worker_then_message(true).await;
+    let error = result.unwrap_err();
+    assert!(
+        error.to_string().contains("cancelled by the user"),
+        "{error:#}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn agent_send_resumes_a_child_the_model_stopped() {
+    let (result, s) = stopped_worker_then_message(false).await;
+    let receipt = result.expect("the model's own cancel does not block a resume");
+    let resumed = receipt.resumed.expect("resumed");
+    assert_eq!(resumed.status, "running");
+    assert_eq!(resumed.spawn_id, s.app.spawns.runs_of(&s.id)[0].id);
+}
+
+/// Holds the first provider request until released, then answers like the
+/// echo provider.
+struct GateOnce {
+    /// Only a request that carries this text is held, so a wake of the
+    /// parent never takes the gate.
+    needle: &'static str,
+    armed: std::sync::atomic::AtomicBool,
+    entered: Arc<Notify>,
+    release: Arc<Notify>,
+}
+
+#[async_trait::async_trait]
+impl Provider for GateOnce {
+    async fn send(&self, request: ProviderRequest) -> Result<rb_providers::ProviderEventStream> {
+        let carries = request
+            .messages
+            .iter()
+            .flat_map(|message| &message.content)
+            .any(
+                |block| matches!(block, ContentBlock::Text { text } if text.contains(self.needle)),
+            );
+        if carries && self.armed.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            self.entered.notify_one();
+            self.release.notified().await;
+        }
+        EchoProvider.send(request).await
+    }
+}
+
+fn spawn_request(parent_id: &str) -> SpawnRequest {
+    SpawnRequest {
+        write_refusals: Default::default(),
+        parent_session_id: parent_id.into(),
+        agent: "explore-test".into(),
+        task: "look".into(),
+        cwd: scratch_dir(),
+        title: Some("Look around".into()),
+        mode_override: Some("dangerous".into()),
+        provider_override: None,
+        model_override: None,
+        surface: rb_agent::agents::SpawnSurface::Inline,
+        workspace_roots: Vec::new(),
+        parent_tool_use_id: None,
+        output_schema: None,
+        isolation: None,
+    }
+}
+
+/// The owner stops a child that is busy and the parent closes before the
+/// child has wound down: the stop is not lost, not by the close and not by
+/// a restart. A model's message or `spawn` call cannot resume the child,
+/// and the owner's own resume can, which settles the stop.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_owner_stop_survives_the_parent_closing_and_a_restart() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let first = Arc::new(
+        build_engine(crate::testing::fake_config_in(dir.path(), &["anthropic"]))
+            .expect("build_engine"),
+    );
+    let entered = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    first
+        .providers
+        .set_default_provider(Arc::new(GateOnce {
+            needle: "look",
+            armed: true.into(),
+            entered: entered.clone(),
+            release: release.clone(),
+        }))
+        .await;
+    let parent_id = parent_ready_to_spawn(&first, "explore-test").await;
+    let context = first.top_level_spawn_context(&parent_id).await.unwrap();
+    let (child, _) = first
+        .clone()
+        .spawn_background(&context, spawn_request(&parent_id))
+        .await
+        .expect("spawn_background");
+    tokio::time::timeout(Duration::from_secs(20), entered.notified())
+        .await
+        .unwrap();
+    first.cancel_agent(&parent_id, &child).await.unwrap();
+    // The last client leaves: the parent's runs leave the table at once.
+    first.spawns.close_session(&parent_id);
+    release.notify_one();
+    until("the child to wind down", || {
+        first.spawns.try_claim_child_run(&child).is_some()
+    })
+    .await;
+    assert!(first.owner_stopped(&child).await);
+    let parent_record = first
+        .get_session(&parent_id)
+        .await
+        .unwrap()
+        .lock()
+        .await
+        .clone();
+    restart_daemon(first).await;
+
+    let second = Arc::new(
+        build_engine(crate::testing::fake_config_in(dir.path(), &["anthropic"]))
+            .expect("build_engine"),
+    );
+    install_echo_provider(&second).await;
+    second.insert_session_for_test(parent_record).await;
+    restarted_side(&second, &parent_id, Some("explore-test")).await;
+    assert!(second.owner_stopped(&child).await, "the marker is on disk");
+
+    let error = second
+        .agent_send(&parent_id, queue_to(&child, "model-asks", "carry on"))
+        .await
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("cancelled by the user"),
+        "{error:#}"
+    );
+    let parent = second.top_level_spawn_context(&parent_id).await.unwrap();
+    let error = second
+        .clone()
+        .resume_foreground(
+            &parent,
+            &resume_ask(child.clone(), "carry on"),
+            None,
+            CancellationToken::new(),
+        )
+        .await
+        .expect_err("spawn with resume is the model's too");
+    assert!(
+        error.to_string().contains("cancelled by the user"),
+        "{error:#}"
+    );
+
+    // The owner resumes it from a client, and the stop is settled.
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let bus = second.get_bus(&parent_id).await.expect("bus");
+    let owner = bus.attach_as(tx, rb_ipc::ClientKind::Tui);
+    second
+        .clone()
+        .resume_child(
+            &parent_id,
+            &child,
+            owner.client_id,
+            "owner-resumes",
+            "go on",
+        )
+        .await
+        .expect("the owner may resume what the owner stopped");
+    until("the owner's resume to end", || {
+        second
+            .spawns
+            .view(&child)
+            .is_some_and(|run| run.outcome.is_some())
+    })
+    .await;
+    assert!(!second.owner_stopped(&child).await);
+}
+
+async fn finished_child_of(s: &TestSession) -> String {
+    define(s, agent("worker", &[], SpawnAllowList::None, 0)).await;
+    let mut request = spawn_request(&s.id);
+    request.agent = "worker".into();
+    request.mode_override = None;
+    s.app
+        .clone()
+        .spawn_child(request)
+        .await
+        .expect("spawn_child")
+        .child_session_id
+}
+
+/// A resume by message is judged as the `spawn` call it stands for: a deny
+/// rule, a `tool.call` hook and a disabled `spawn` all stop it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn agent_send_resume_answers_to_the_rules_and_hooks_of_spawn() {
+    for (lua, expected) in [
+        (
+            r#"rb.permissions.deny({ tool = "spawn", reason = "no-spawn rule" })"#,
+            "no-spawn rule",
+        ),
+        (
+            r#"rb.on("tool.call", function() return { deny = "spawn is frozen" } end, { match = { tool = "spawn" } })"#,
+            "spawn is frozen",
+        ),
+        (r#"rb.tools.disable("spawn")"#, "disabled"),
+        (
+            r#"rb.on("tool.call", function() return { deny = "spawn is frozen for lead-x" } end, { match = { tool = "spawn", agent = "lead-x" } })"#,
+            "frozen for lead-x",
+        ),
+    ] {
+        let (provider, _) = FnProvider::new(|_, _| text("done"));
+        let s = test_session(fake_config(), provider, "regular", lua).await;
+        let child = finished_child_of(&s).await;
+        // The session runs as an agent: hooks filtered on it see the proxy
+        // as they see the real call.
+        s.app
+            .get_runtime(&s.id)
+            .await
+            .unwrap()
+            .set_lead_agent(agent(
+                "lead-x",
+                &["spawn", "agent_send"],
+                SpawnAllowList::None,
+                0,
+            ));
+        let error = s
+            .app
+            .agent_send(&s.id, queue_to(&child, "resume-it", "more"))
+            .await
+            .err()
+            .unwrap_or_else(|| panic!("{lua}: the resume went through"));
+        let error = format!("{error:#}");
+        assert!(
+            error.contains("takes the spawn tool") && error.contains(expected),
+            "{lua}: {error}"
+        );
+        assert!(
+            !s.app.spawns.message_known(&s.id, "resume-it"),
+            "a refused resume leaves no action behind"
+        );
+        assert!(
+            s.app.spawns.runs_of(&s.id).is_empty(),
+            "{lua}: nothing was resumed"
+        );
+    }
+}
+
+/// A message to a live child by its alias is routed by the child's id.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn agent_send_reaches_a_live_child_by_alias() {
+    let (inner, _) = per_agent(|who, n, _| match (who, n) {
+        ("lead", 0) => tool_calls(&[(
+            "call-spawn",
+            "spawn",
+            json!({ "agent": "worker", "task": "inspect", "title": "Inspect module", "background": true }),
+        )]),
+        _ => text("done"),
+    });
+    let entered = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let s = test_session(
+        fake_config(),
+        Arc::new(PausedChild {
+            inner,
+            entered: entered.clone(),
+            release: release.clone(),
+        }),
+        "dangerous",
+        "",
+    )
+    .await;
+    define(
+        &s,
+        agent("worker", &["agent_send"], SpawnAllowList::None, 0),
+    )
+    .await;
+    daemon_turn(&s, "go").await;
+    tokio::time::timeout(Duration::from_secs(20), entered.notified())
+        .await
+        .unwrap();
+    let child = s.app.spawns.runs_of(&s.id)[0].id.clone();
+    let receipt = s
+        .app
+        .agent_send(&s.id, queue_to("inspect-module", "by-alias", "also this"))
+        .await
+        .expect("the alias names the live child");
+    assert_eq!(receipt.status, AgentMessageStatus::Queued);
+    assert_eq!(receipt.target_session_id, child);
+    assert_eq!(receipt.resumed, None);
+    release.notify_one();
+}
+
+/// A session that is itself a child does not resume by message, and is told
+/// so whatever the delivery.
+#[tokio::test]
+async fn a_child_is_told_to_use_spawn_to_resume_its_own_child() {
+    let (provider, _) = FnProvider::new(|_, _| text("done"));
+    let s = test_session(fake_config(), provider, "regular", "").await;
+    let mut record = SessionRecord::new("anthropic", "claude-sonnet-4-5", "/tmp");
+    record.id = "middle".into();
+    record.parent_id = Some(s.id.clone());
+    s.app.insert_session_for_test(record).await;
+    install_test_runtime(&s.app, "middle").await;
+    s.app.spawns.register(
+        "leaf",
+        "middle",
+        &s.id,
+        "worker",
+        "Inspect task",
+        true,
+        CancellationToken::new(),
+        Default::default(),
+    );
+    s.app.spawns.finish(
+        "leaf",
+        rb_schema::transcript::AgentNoticeStatus::Completed,
+        "done".into(),
+        None,
+        None,
+        Default::default(),
+    );
+    for delivery in [AgentMessageDelivery::Passive, AgentMessageDelivery::Queue] {
+        let request = AgentSend {
+            delivery,
+            ..queue_to(
+                "leaf",
+                &format!("from-middle-{delivery:?}").to_lowercase(),
+                "more",
+            )
+        };
+        let error = s.app.agent_send("middle", request).await.unwrap_err();
+        assert!(
+            error.to_string().contains("only the top-level session"),
+            "{delivery:?}: {error:#}"
+        );
+    }
+}
+
+/// A stop that arrives while the resumed run is live is the run's own: the
+/// resume settles the old stop before the run exists, and nothing of the run
+/// erases a newer one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_owner_stop_of_a_resumed_run_is_kept() {
+    let app = Arc::new(build_engine(fake_config()).expect("build_engine"));
+    let gate = |needle| {
+        let entered = Arc::new(Notify::new());
+        let release = Arc::new(Notify::new());
+        let provider = Arc::new(GateOnce {
+            needle,
+            armed: true.into(),
+            entered: entered.clone(),
+            release: release.clone(),
+        });
+        (provider, entered, release)
+    };
+    let (first, entered, release) = gate("look");
+    app.providers.set_default_provider(first).await;
+    let parent_id = parent_ready_to_spawn(&app, "explore-test").await;
+    let context = app.top_level_spawn_context(&parent_id).await.unwrap();
+    let (child, _) = app
+        .clone()
+        .spawn_background(&context, spawn_request(&parent_id))
+        .await
+        .expect("spawn_background");
+    tokio::time::timeout(Duration::from_secs(20), entered.notified())
+        .await
+        .unwrap();
+    app.cancel_agent(&parent_id, &child).await.unwrap();
+    release.notify_one();
+    until("the child to wind down", || {
+        app.spawns.try_claim_child_run(&child).is_some()
+    })
+    .await;
+    assert!(app.owner_stopped(&child).await);
+
+    // The owner's resume settles the old stop before the run is started.
+    // This is the regression guard: a clear that ran only once the run was
+    // live could erase a stop the owner made of that very run.
+    let owner_ask = crate::spawn::ResumeAsk {
+        refuse_owner_stopped: false,
+        ..resume_ask(child.clone(), "go on")
+    };
+    let (_plan, _backend, start) = app
+        .prepare_resume(&context, &owner_ask)
+        .await
+        .expect("the owner's resume is prepared");
+    assert!(!app.owner_stopped(&child).await, "settled before the run");
+    drop(start);
+
+    // The owner stops the run it started, and the stop stays.
+    let (second, entered, release) = gate("go on");
+    app.providers.set_default_provider(second).await;
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let owner = app
+        .get_bus(&parent_id)
+        .await
+        .expect("bus")
+        .attach_as(tx, rb_ipc::ClientKind::Tui);
+    app.clone()
+        .resume_child(&parent_id, &child, owner.client_id, "resume-1", "go on")
+        .await
+        .expect("the owner resumes it");
+    tokio::time::timeout(Duration::from_secs(20), entered.notified())
+        .await
+        .unwrap();
+    app.cancel_agent(&parent_id, &child).await.unwrap();
+    release.notify_one();
+    until("the resumed run to wind down", || {
+        app.spawns.try_claim_child_run(&child).is_some()
+    })
+    .await;
+    assert!(app.owner_stopped(&child).await, "the run did not erase it");
+    let error = app
+        .agent_send(&parent_id, queue_to(&child, "model-asks", "again"))
+        .await
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("cancelled by the user"),
+        "{error:#}"
+    );
 }

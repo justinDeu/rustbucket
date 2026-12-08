@@ -39,4 +39,18 @@ pub struct AgentMessageReceipt {
     pub sender_session_id: String,
     pub target_session_id: String,
     pub status: AgentMessageStatus,
+    /// Set when the message woke a finished child of the sender: the child's
+    /// run started with the message as its task, so nothing is queued.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resumed: Option<ResumedChild>,
+}
+
+/// The run a message to a finished child started.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResumedChild {
+    pub spawn_id: String,
+    pub alias: String,
+    /// Always `running`: the run has started, and its end arrives as a
+    /// notice, like any background child's.
+    pub status: String,
 }

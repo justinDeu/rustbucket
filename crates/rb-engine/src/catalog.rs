@@ -63,9 +63,14 @@ impl Engine {
     pub async fn cancel_agent(&self, session_id: &str, child_id: &str) -> Result<()> {
         let _operation = self.admit_operation()?;
         self.spawns
-            .cancel(session_id, child_id)
-            .filter(|run| run.outcome.is_none())
+            .runs_of(session_id)
+            .into_iter()
+            .find(|run| run.id == child_id && run.outcome.is_none())
             .ok_or_else(|| anyhow!("no running child {child_id} of session {session_id}"))?;
+        // Saved before the stop reaches the run, so a close or a crash while
+        // it winds down cannot lose that the owner asked for it.
+        self.record_owner_stop(child_id).await;
+        self.spawns.cancel(session_id, child_id);
         Ok(())
     }
 

@@ -29,6 +29,10 @@ pub const IMPORTED_FILE: &str = "imported.json";
 /// The log the one-time move set aside when a flat log of the same session
 /// turned up beside it (an older daemon still writing).
 pub const SUPERSEDED_FILE: &str = "superseded.jsonl";
+/// Present in a child's directory when the user stopped its last run through
+/// a client. A model's message or `spawn` call does not resume such a child.
+/// The next run clears it.
+pub const STOPPED_BY_OWNER_FILE: &str = "stopped_by_owner";
 /// The key of a session that has no working directory.
 pub const NO_WORKSPACE_KEY: &str = "-";
 
