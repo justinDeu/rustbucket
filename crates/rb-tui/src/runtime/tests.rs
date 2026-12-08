@@ -707,6 +707,7 @@ pub(super) fn make_runtime_with_client(client: impl DaemonLink + 'static) -> Tui
         dictation_hold_repeating: false,
         pending_editor: None,
         clipboard_images: std::sync::Arc::new(FakeClipboard::default()),
+        leave: Default::default(),
         snapshot: CachedSnapshot::new(TuiSnapshot::from(crate::state::SessionView {
             session_id: Some("s-1".into()),
             ..Default::default()
@@ -8523,6 +8524,7 @@ async fn check_child_observation(observe_only: bool) {
         snapshot: initial,
         events,
         ended,
+        earlier: 0,
     };
     runtime
         .handle_server_event(scoped(
@@ -9091,7 +9093,7 @@ async fn a_plan_handoff_opens_the_new_session_and_sends_the_plan_to_it() {
 
     let daemon_side = tokio::spawn(async move {
         let mut seen = Vec::new();
-        while let Some((id, request)) = daemon.next_request().await {
+        while let Some((id, request)) = next_request(&mut daemon).await {
             if let ClientRequest::OpenSession { resume, .. } = &request {
                 assert_eq!(resume.as_deref(), Some("s-2"));
                 // The old session's last event comes first.
@@ -9177,6 +9179,43 @@ async fn a_plan_handoff_of_another_session_is_ignored() {
     assert_eq!(runtime.snapshot.session_id.as_deref(), Some("s-1"));
 }
 
+/// What the daemon says of a session this client alone holds, with nothing
+/// running for it: leaving it ends it, and nothing is lost.
+pub(super) fn lone_idle_status(session_id: &str) -> ServerEvent {
+    session_status(session_id, 1, false, rb_ipc::SessionWork::default())
+}
+
+/// A live session's status: who holds it and what runs for it.
+pub(super) fn session_status(
+    session_id: &str,
+    clients: u32,
+    turn: bool,
+    work: rb_ipc::SessionWork,
+) -> ServerEvent {
+    ServerEvent::SessionStatus {
+        session_id: session_id.to_string(),
+        live: true,
+        held: clients > 0,
+        busy: turn || !work.is_idle(),
+        clients,
+        turn,
+        work,
+    }
+}
+
+/// The next request past the status a client asks before it leaves its
+/// session, which this answers: the client alone holds it, and nothing runs.
+pub(super) async fn next_request(daemon: &mut MemoryDaemon) -> Option<(u64, ClientRequest)> {
+    loop {
+        let (id, request) = daemon.next_request().await?;
+        if let ClientRequest::GetSessionStatus { session_id } = &request {
+            daemon.reply(id, vec![lone_idle_status(session_id)]);
+            continue;
+        }
+        return Some((id, request));
+    }
+}
+
 /// A daemon that refuses `OpenSession` with an `Error` and nothing else.
 /// Returns the requests it saw.
 pub(super) fn refusing_daemon(
@@ -9184,7 +9223,7 @@ pub(super) fn refusing_daemon(
 ) -> tokio::task::JoinHandle<Vec<ClientRequest>> {
     tokio::spawn(async move {
         let mut seen = Vec::new();
-        while let Some((id, request)) = daemon.next_request().await {
+        while let Some((id, request)) = next_request(&mut daemon).await {
             if matches!(request, ClientRequest::OpenSession { .. }) {
                 daemon.reply(
                     id,
@@ -9334,7 +9373,7 @@ async fn answering_with_the_fresh_choice_arms_the_handoff_until_the_turn_ends() 
 /// detach of the old one.
 fn opens_any_session(mut daemon: MemoryDaemon, opened: &'static str) {
     tokio::spawn(async move {
-        while let Some((id, request)) = daemon.next_request().await {
+        while let Some((id, request)) = next_request(&mut daemon).await {
             if matches!(request, ClientRequest::OpenSession { .. }) {
                 daemon.reply(
                     id,
@@ -9370,7 +9409,7 @@ fn opens_session_reporting_model(
     let (tx, rx) = tokio::sync::oneshot::channel();
     tokio::spawn(async move {
         let mut tx = Some(tx);
-        while let Some((id, request)) = daemon.next_request().await {
+        while let Some((id, request)) = next_request(&mut daemon).await {
             if let ClientRequest::OpenSession {
                 provider, model, ..
             } = request
@@ -11142,7 +11181,7 @@ async fn a_new_session_waits_for_its_own_open() {
     knows_a_model(&mut runtime);
     runtime.snapshot.session_id = Some("s-old".into());
     let responder = tokio::spawn(async move {
-        let (id, request) = daemon.next_request().await.expect("the open request");
+        let (id, request) = next_request(&mut daemon).await.expect("the open request");
         assert!(matches!(request, ClientRequest::OpenSession { .. }));
         // An event of the old session comes first.
         daemon.reply(
@@ -11170,7 +11209,7 @@ async fn a_new_session_waits_for_its_own_open() {
             ],
         );
         // The old session is let go afterwards; answer whatever follows.
-        while let Some((id, _)) = daemon.next_request().await {
+        while let Some((id, _)) = next_request(&mut daemon).await {
             daemon.reply(id, Vec::new());
         }
     });
@@ -11304,7 +11343,7 @@ fn errors_then_opens(
     let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let record = seen.clone();
     tokio::spawn(async move {
-        while let Some((id, request)) = daemon.next_request().await {
+        while let Some((id, request)) = next_request(&mut daemon).await {
             let open = matches!(request, ClientRequest::OpenSession { .. });
             record.lock().unwrap().push(request);
             if open {
@@ -11349,7 +11388,7 @@ fn opens_what_is_asked(
     let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let record = seen.clone();
     tokio::spawn(async move {
-        while let Some((id, request)) = daemon.next_request().await {
+        while let Some((id, request)) = next_request(&mut daemon).await {
             let opened = match &request {
                 ClientRequest::OpenSession { resume, .. } => {
                     Some(resume.clone().unwrap_or_else(|| "new-session".into()))
@@ -11544,4 +11583,523 @@ async fn a_resume_that_opens_after_an_unrelated_error_detaches_the_old_one() {
         "the old session detached: {:?}",
         seen.lock().unwrap()
     );
+}
+
+/// A daemon that says `status` of the session on show when asked, opens the
+/// session each `OpenSession` asks for (`new-session` for a new one), answers
+/// the rest with nothing, and records every request but the status.
+fn opens_with_status(
+    mut daemon: MemoryDaemon,
+    status: ServerEvent,
+) -> std::sync::Arc<std::sync::Mutex<Vec<ClientRequest>>> {
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let record = seen.clone();
+    tokio::spawn(async move {
+        while let Some((id, request)) = daemon.next_request().await {
+            if matches!(request, ClientRequest::GetSessionStatus { .. }) {
+                daemon.reply(id, vec![status.clone()]);
+                continue;
+            }
+            let opened = match &request {
+                ClientRequest::OpenSession { resume, .. } => {
+                    Some(resume.clone().unwrap_or_else(|| "new-session".into()))
+                }
+                _ => None,
+            };
+            record.lock().unwrap().push(request);
+            match opened {
+                Some(session_id) => daemon.reply(
+                    id,
+                    vec![ServerEvent::SessionOpened {
+                        earlier: 0,
+                        session_id,
+                        messages: Vec::new(),
+                        permission_mode: "regular".into(),
+                        mode_stamp: None,
+                        usage_total: Default::default(),
+                        last_context_tokens: 0,
+                        session_cost: None,
+                        working_dir: None,
+                        provider: None,
+                        model: None,
+                        reasoning_effort: None,
+                        context_window: None,
+                        config_paths: Vec::new(),
+                        plugins: None,
+                        project: None,
+                    }],
+                ),
+                None => daemon.reply(id, Vec::new()),
+            }
+        }
+    });
+    seen
+}
+
+fn opens(seen: &std::sync::Mutex<Vec<ClientRequest>>) -> usize {
+    seen.lock()
+        .unwrap()
+        .iter()
+        .filter(|request| matches!(request, ClientRequest::OpenSession { .. }))
+        .count()
+}
+
+/// How a switch goes, by what the daemon says of the session on show. A
+/// session lives while a client holds it, so leaving one this client alone
+/// holds ends it: a running turn refuses the switch, other work asks first,
+/// and nothing running, or another client holding it, lets it go at once.
+#[tokio::test]
+async fn a_switch_away_from_a_session_waits_on_what_leaving_it_ends() {
+    let agents = rb_ipc::SessionWork {
+        agents: 2,
+        ..Default::default()
+    };
+    // (clients, turn, work, opens at once, is asked, refused)
+    let cases = [
+        (1, false, Default::default(), true, false, false),
+        (2, true, agents, true, false, false),
+        (1, true, Default::default(), false, false, true),
+        (1, false, agents, false, true, false),
+    ];
+    for (clients, turn, work, goes, asked, refused) in cases {
+        for new in [false, true] {
+            let (link, daemon) = memory_link(TEST_BUILD);
+            let seen = opens_with_status(daemon, session_status("s-1", clients, turn, work));
+            let mut runtime = make_runtime_with_client(link);
+            knows_a_model(&mut runtime);
+            runtime.snapshot.session_id = Some("s-1".into());
+            if new {
+                runtime.open_new_session().await.unwrap();
+            } else {
+                runtime.resume_session("s-2".into()).await.unwrap();
+            }
+            let case = format!("clients={clients} turn={turn} work={work:?} new={new}");
+            assert_eq!(opens(&seen) == 1, goes, "{case}");
+            assert_eq!(runtime.leave.pending.is_some(), asked, "{case}");
+            assert_eq!(
+                last_notice(&runtime).contains("A turn is running"),
+                refused,
+                "{case}: {}",
+                last_notice(&runtime)
+            );
+            if !goes {
+                assert_eq!(runtime.snapshot.session_id.as_deref(), Some("s-1"));
+            }
+        }
+    }
+}
+
+/// Asked before leaving a session that has work running, a yes leaves, and
+/// any other answer stays. The question names what stops.
+#[tokio::test]
+async fn leaving_a_busy_session_goes_on_a_yes_only() {
+    for yes in [true, false] {
+        let (link, daemon) = memory_link(TEST_BUILD);
+        let work = rb_ipc::SessionWork {
+            agents: 1,
+            monitors: 2,
+            ..Default::default()
+        };
+        let seen = opens_with_status(daemon, session_status("s-1", 1, false, work));
+        let mut runtime = make_runtime_with_client(link);
+        runtime.snapshot.session_id = Some("s-1".into());
+        runtime.resume_session("s-2".into()).await.unwrap();
+
+        let mut terminal = ratatui::Terminal::new(TestBackend::new(120, 36)).unwrap();
+        terminal.draw(|frame| runtime.draw(frame).unwrap()).unwrap();
+        let rendered = screen_rows(&terminal).join("\n");
+        assert!(rendered.contains("Leave this session"), "{rendered}");
+        assert!(
+            rendered.contains("Leaving stops its 1 agent and 2 monitors."),
+            "{rendered}"
+        );
+
+        let answer = if yes { 'l' } else { 's' };
+        runtime
+            .handle_key(make_key(KeyCode::Char(answer), KeyModifiers::NONE))
+            .await
+            .unwrap();
+        let session = if yes { "s-2" } else { "s-1" };
+        assert_eq!(runtime.snapshot.session_id.as_deref(), Some(session));
+        assert_eq!(opens(&seen), usize::from(yes));
+        assert!(runtime.leave.pending.is_none());
+    }
+}
+
+/// A plan approved for a fresh session ends the planning turn: the turn
+/// that still runs does not hold the switch to the new session.
+#[tokio::test]
+async fn a_plan_handoff_is_not_held_by_the_planning_turn() {
+    let (link, daemon) = memory_link(TEST_BUILD);
+    let seen = opens_with_status(daemon, session_status("s-1", 1, true, Default::default()));
+    let mut runtime = make_runtime_with_client(link);
+    runtime.snapshot.session_id = Some("s-1".into());
+    runtime.surface.turns.awaiting_plan_handoff = Some("s-1".into());
+    runtime
+        .handle_server_event(ServerEvent::PlanHandoff {
+            source_session_id: "s-1".into(),
+            session_id: "s-fresh".into(),
+            prompt: "the plan".into(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(runtime.snapshot.session_id.as_deref(), Some("s-fresh"));
+    assert_eq!(opens(&seen), 1);
+}
+
+/// A child that finishes while its view is up keeps the view: its final
+/// messages stay on screen, the parent's own events go on reducing behind it,
+/// and typing there says the agent finished, once, and sends nothing. A run
+/// of it that starts again (a resume) or is cancelled does not change that.
+#[tokio::test]
+async fn a_finished_childs_view_stays_and_says_it_finished() {
+    use rb_ipc::TranscriptMessage;
+    let (_dir, mut runtime, log) = make_runtime_logging().await;
+    runtime.surface.mode = "insert".into();
+    runtime
+        .snapshot
+        .runs
+        .by_id
+        .insert("child".into(), serde_json::json!({"status":"running"}));
+    runtime
+        .apply_command_result(CommandResult::UiAction("agent.observe.child".into()))
+        .await
+        .unwrap();
+    let observer = runtime
+        .snapshot
+        .observation
+        .as_ref()
+        .expect("the child's view")
+        .observer_id
+        .clone();
+    let scoped = |initial, events, ended| ServerEvent::ChildObservation {
+        observer_id: observer.clone(),
+        parent_session_id: "s-1".into(),
+        child_session_id: "child".into(),
+        snapshot: initial,
+        events,
+        ended,
+        earlier: 0,
+    };
+    runtime
+        .handle_server_event(scoped(
+            true,
+            vec![ServerEvent::MessageAdded {
+                message: TranscriptMessage::user_text("child task"),
+            }],
+            false,
+        ))
+        .await
+        .unwrap();
+    // The child's last words, its end, and the parent hearing of it.
+    let last = TranscriptMessage::new(
+        rb_ipc::Role::Assistant,
+        vec![rb_ipc::ContentBlock::Text {
+            text: "child final answer".into(),
+        }],
+    );
+    runtime
+        .handle_server_event(scoped(
+            false,
+            vec![
+                ServerEvent::AssistantMessageStart,
+                ServerEvent::AssistantMessageFinished { message: last },
+            ],
+            false,
+        ))
+        .await
+        .unwrap();
+    runtime
+        .handle_server_event(scoped(false, Vec::new(), true))
+        .await
+        .unwrap();
+    runtime
+        .handle_server_event(ServerEvent::RunList { runs: Vec::new() })
+        .await
+        .unwrap();
+    runtime
+        .handle_server_event(ServerEvent::MessageAdded {
+            message: TranscriptMessage::user_text("the parent hears the child finished"),
+        })
+        .await
+        .unwrap();
+    runtime
+        .handle_server_event(ServerEvent::TurnReady {
+            session_id: "s-1".into(),
+        })
+        .await
+        .unwrap();
+
+    assert!(
+        runtime
+            .snapshot
+            .observation
+            .as_ref()
+            .is_some_and(|o| o.ended)
+    );
+    let mut terminal = ratatui::Terminal::new(TestBackend::new(120, 36)).unwrap();
+    terminal.draw(|frame| runtime.draw(frame).unwrap()).unwrap();
+    let rendered = screen_rows(&terminal).join("\n");
+    assert!(rendered.contains("child final answer"), "{rendered}");
+
+    for key in [KeyCode::Char('h'), KeyCode::Char('i'), KeyCode::Enter] {
+        runtime
+            .handle_key(make_key(key, KeyModifiers::NONE))
+            .await
+            .unwrap();
+    }
+    let told = runtime
+        .snapshot
+        .transcript
+        .messages
+        .iter()
+        .filter(|m| {
+            m.content.iter().any(|block| {
+                matches!(block, rb_ipc::ContentBlock::Text { text } if text.contains("This agent has finished"))
+            })
+        })
+        .count();
+    assert_eq!(told, 1, "said once");
+    assert!(runtime.snapshot.observation.is_some(), "still on the child");
+
+    // A resumed run, or a cancel, of the child changes nothing on screen.
+    runtime
+        .snapshot
+        .runs
+        .by_id
+        .insert("child".into(), serde_json::json!({"status":"running"}));
+    runtime
+        .handle_key(make_key(KeyCode::Char('x'), KeyModifiers::NONE))
+        .await
+        .unwrap();
+    runtime
+        .snapshot
+        .runs
+        .by_id
+        .insert("child".into(), serde_json::json!({"status":"cancelled"}));
+    terminal.draw(|frame| runtime.draw(frame).unwrap()).unwrap();
+    assert!(runtime.snapshot.observation.is_some());
+
+    let requests = sent(&log).await;
+    assert!(
+        requests
+            .iter()
+            .all(|request| matches!(request, ClientRequest::WatchChild { .. })),
+        "nothing goes to the finished child: {requests:?}"
+    );
+
+    // Esc is the way back, to the parent and all it heard meanwhile.
+    runtime
+        .handle_key(make_key(KeyCode::Esc, KeyModifiers::NONE))
+        .await
+        .unwrap();
+    assert!(runtime.snapshot.observation.is_none());
+    assert!(runtime.snapshot.transcript.messages.iter().any(|m| {
+        m.content.iter().any(|block| {
+            matches!(block, rb_ipc::ContentBlock::Text { text } if text == "the parent hears the child finished")
+        })
+    }));
+}
+
+/// Opening a finished child from the agent list is a view inside the
+/// parent's session, never a move away from it: while the parent's turn runs
+/// it opens at once, with no question, shows the saved transcript, and Esc
+/// comes back with the parent still attached. Only the watch goes out.
+#[tokio::test]
+async fn a_finished_child_opens_as_a_view_while_the_parents_turn_runs() {
+    use rb_ipc::TranscriptMessage;
+    let (_dir, mut runtime, log) = make_runtime_logging().await;
+    runtime.surface.mode = "insert".into();
+    simulate_turn_in_progress(&mut runtime);
+    runtime
+        .snapshot
+        .runs
+        .by_id
+        .insert("child".into(), serde_json::json!({"status":"succeeded"}));
+    runtime
+        .apply_command_result(CommandResult::UiAction("agent.open.child".into()))
+        .await
+        .unwrap();
+    let observer = runtime
+        .snapshot
+        .observation
+        .as_ref()
+        .expect("the finished child's view")
+        .observer_id
+        .clone();
+    assert!(runtime.leave.pending.is_none(), "nothing asked");
+    runtime
+        .handle_server_event(ServerEvent::ChildObservation {
+            observer_id: observer,
+            parent_session_id: "s-1".into(),
+            child_session_id: "child".into(),
+            snapshot: true,
+            events: vec![ServerEvent::MessageAdded {
+                message: TranscriptMessage::user_text("saved child words"),
+            }],
+            ended: true,
+            earlier: 1,
+        })
+        .await
+        .unwrap();
+    let mut terminal = ratatui::Terminal::new(TestBackend::new(120, 36)).unwrap();
+    terminal.draw(|frame| runtime.draw(frame).unwrap()).unwrap();
+    let rendered = screen_rows(&terminal).join("\n");
+    assert!(rendered.contains("saved child words"), "{rendered}");
+
+    // What comes before the saved tail pages in as the main transcript's
+    // does, into the child's view.
+    let parent_messages = runtime.snapshot.transcript.messages.clone();
+    let first = runtime
+        .snapshot
+        .observation
+        .as_ref()
+        .unwrap()
+        .view
+        .transcript
+        .messages[0]
+        .id
+        .clone();
+    runtime.lua_ui.earlier.wanted = true;
+    runtime.load_earlier().await;
+    runtime
+        .handle_server_event(ServerEvent::TranscriptPage {
+            session_id: "child".into(),
+            before: first.clone(),
+            messages: vec![TranscriptMessage::user_text("the child's first words")],
+            earlier: 0,
+            missing: false,
+        })
+        .await
+        .unwrap();
+    let view = &runtime
+        .snapshot
+        .observation
+        .as_ref()
+        .unwrap()
+        .view
+        .transcript;
+    assert_eq!(view.earlier, 0);
+    assert_eq!(view.messages.len(), 2);
+    assert_eq!(runtime.snapshot.transcript.messages, parent_messages);
+    runtime
+        .handle_key(make_key(KeyCode::Char('a'), KeyModifiers::NONE))
+        .await
+        .unwrap();
+    assert!(last_notice(&runtime).contains("This agent has finished"));
+
+    runtime
+        .apply_command_result(CommandResult::UiAction("agent.back".into()))
+        .await
+        .unwrap();
+    assert!(runtime.snapshot.observation.is_none());
+    assert_eq!(runtime.snapshot.session_id.as_deref(), Some("s-1"));
+    let requests = sent(&log).await;
+    assert!(
+        matches!(
+            requests.as_slice(),
+            [
+                ClientRequest::WatchChild { child_session_id, .. },
+                ClientRequest::LoadTranscript { session_id, before, .. },
+                ClientRequest::UnwatchChild { .. },
+            ] if child_session_id == "child" && session_id == "child" && *before == first
+        ),
+        "no detach, open or status: {requests:?}"
+    );
+}
+
+/// A daemon that answers the status of the session on show with each of
+/// `statuses` in turn (the last one from then on), opens what is asked, and
+/// records the rest.
+fn opens_with_statuses(
+    mut daemon: MemoryDaemon,
+    statuses: Vec<ServerEvent>,
+) -> std::sync::Arc<std::sync::Mutex<Vec<ClientRequest>>> {
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let record = seen.clone();
+    tokio::spawn(async move {
+        let mut statuses = std::collections::VecDeque::from(statuses);
+        while let Some((id, request)) = daemon.next_request().await {
+            if matches!(request, ClientRequest::GetSessionStatus { .. }) {
+                let status = if statuses.len() > 1 {
+                    statuses.pop_front().unwrap()
+                } else {
+                    statuses[0].clone()
+                };
+                daemon.reply(id, vec![status]);
+                continue;
+            }
+            let opened = match &request {
+                ClientRequest::OpenSession { resume, .. } => resume.clone(),
+                _ => None,
+            };
+            record.lock().unwrap().push(request);
+            match opened {
+                Some(session_id) => daemon.reply(
+                    id,
+                    vec![ServerEvent::SessionOpened {
+                        earlier: 0,
+                        session_id,
+                        messages: Vec::new(),
+                        permission_mode: "regular".into(),
+                        mode_stamp: None,
+                        usage_total: Default::default(),
+                        last_context_tokens: 0,
+                        session_cost: None,
+                        working_dir: None,
+                        provider: None,
+                        model: None,
+                        reasoning_effort: None,
+                        context_window: None,
+                        config_paths: Vec::new(),
+                        plugins: None,
+                        project: None,
+                    }],
+                ),
+                None => daemon.reply(id, Vec::new()),
+            }
+        }
+    });
+    seen
+}
+
+/// A yes to leaving is checked again against the daemon: a turn that
+/// started while the question was up refuses the switch, and work past what
+/// the question named asks again. A paused approval counts as a turn.
+#[tokio::test]
+async fn a_yes_to_leaving_is_checked_again() {
+    let one = rb_ipc::SessionWork {
+        agents: 1,
+        ..Default::default()
+    };
+    let more = rb_ipc::SessionWork {
+        agents: 3,
+        ..Default::default()
+    };
+    // (status after the yes, opens, asked again, refused)
+    let cases = [
+        (session_status("s-1", 1, true, one), false, false, true),
+        (session_status("s-1", 1, false, more), false, true, false),
+        (session_status("s-1", 1, false, one), true, false, false),
+    ];
+    for (after, opens_it, asked_again, refused) in cases {
+        let (link, daemon) = memory_link(TEST_BUILD);
+        let seen = opens_with_statuses(daemon, vec![session_status("s-1", 1, false, one), after]);
+        let mut runtime = make_runtime_with_client(link);
+        runtime.snapshot.session_id = Some("s-1".into());
+        runtime.resume_session("s-2".into()).await.unwrap();
+        assert!(runtime.leave.pending.is_some());
+        runtime
+            .apply_command_result(CommandResult::UiAction("session.leave".into()))
+            .await
+            .unwrap();
+        assert_eq!(opens(&seen) == 1, opens_it);
+        assert_eq!(runtime.leave.pending.is_some(), asked_again);
+        assert_eq!(
+            last_notice(&runtime).contains("A turn is running"),
+            refused,
+            "{}",
+            last_notice(&runtime)
+        );
+    }
 }

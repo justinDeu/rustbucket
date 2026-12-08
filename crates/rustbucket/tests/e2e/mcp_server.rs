@@ -286,6 +286,11 @@ async fn a_call_that_asks_with_no_client_attached_is_denied_at_once() {
     let env = Env::new(Script::new()).await;
     let _daemon = env.serve().await;
     let (mut holder, id) = Holder::open(&env, None).await;
+    // The connection holds the session without a client attached to it, as
+    // `mcp serve` holds the session it makes: a detach alone would end it.
+    holder
+        .send(json!({"CloseSessionOnDisconnect": {"session_id": id}}))
+        .await;
     holder
         .send(json!({"DetachSession": {"session_id": id}}))
         .await;

@@ -16,6 +16,7 @@ mod open;
 pub mod transcript;
 mod turn;
 
+pub use attach::Release;
 pub use open::OpenOptions;
 pub(crate) use open::{format_config_errors, format_plugin_errors};
 
@@ -42,12 +43,62 @@ impl Engine {
     /// Whether the session is in memory, whether a client owns its input and
     /// whether it has work that closing or reopening it would lose.
     pub async fn session_status(&self, session_id: &str) -> SessionActivity {
+        // A session that is closing is reported once it closed.
+        self.wait_closed(session_id).await;
         let bus = self.get_bus(session_id).await;
         let live = bus.is_some();
+        let (turn, work) = if live {
+            (
+                self.turn_in_progress(session_id).await,
+                self.session_work(session_id).await,
+            )
+        } else {
+            (false, rb_ipc::SessionWork::default())
+        };
         SessionActivity {
             live,
-            held: bus.is_some_and(|bus| bus.has_input_owner()),
+            held: bus.as_ref().is_some_and(|bus| bus.has_input_owner()),
             busy: live && self.has_running_work(session_id).await,
+            clients: bus.map_or(0, |bus| bus.client_count()),
+            turn,
+            work,
+        }
+    }
+
+    /// A turn runs in the session: one that holds its slot, or one paused
+    /// on an approval the user has not answered, which leaving would void.
+    async fn turn_in_progress(&self, session_id: &str) -> bool {
+        if self.active_turns.lock().await.contains_key(session_id) {
+            return true;
+        }
+        self.pending_approvals
+            .lock()
+            .await
+            .values()
+            .any(|pending| pending.session_id == session_id)
+    }
+
+    /// What runs for a live session besides its turn, counted: what ending
+    /// the session stops.
+    async fn session_work(&self, session_id: &str) -> rb_ipc::SessionWork {
+        let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
+        rb_ipc::SessionWork {
+            agents: count(self.spawns.running_background(session_id).len()),
+            monitors: count(self.monitors.armed_count(session_id).await),
+            jobs: count(
+                self.job_snapshot(session_id)
+                    .iter()
+                    .filter(|job| job.status == rb_schema::job::JobStatus::Running)
+                    .count(),
+            ),
+            teams: count(
+                self.team_runtime
+                    .teams
+                    .read()
+                    .await
+                    .list_for_session(session_id)
+                    .len(),
+            ),
         }
     }
 

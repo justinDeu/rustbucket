@@ -71,6 +71,10 @@ pub use handoff::{
     AdmissionError, HandoffBlocker, HandoffRefusal, Operation, SelfdevRequest, SwapHost,
 };
 pub use handoff_continuation::ParkedOutcome;
+/// How long a client that lost its link has to claim its sessions back:
+/// the input owner across a handoff, and the last holder of a session whose
+/// link the daemon cut.
+pub use handoff_owners::RESERVATION as RECLAIM_WINDOW;
 pub mod health;
 mod images;
 pub mod inject;
@@ -135,6 +139,7 @@ pub use queries::{
     ModeListing, ModelListing, ProviderListing, RootsListing, SessionActivity, Subscription,
 };
 pub use session_ops::OpenOptions;
+pub use session_ops::Release;
 pub use session_ops::transcript::TranscriptTail;
 pub use session_runtime::{ConfigError, SessionRuntime};
 pub use spawn::{

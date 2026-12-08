@@ -64,7 +64,34 @@ pub(crate) async fn handle_watch_child(
         .await
     {
         Ok(watch) => watch,
-        Err(error) => return reply.event(rejection(error.to_string())),
+        Err(error) => {
+            drop(state);
+            // A child that finished is viewed from its saved transcript, in
+            // the parent's attachment like a live one: the view opens and
+            // ends at once, and nothing of it needs undoing.
+            return match app
+                .finished_child_view(&parent_session_id, owner, &child_session_id)
+                .await
+            {
+                Ok((events, earlier)) => {
+                    let conn = reply.conn().clone();
+                    reply.send(Vec::new());
+                    push(
+                        &conn,
+                        ServerEvent::ChildObservation {
+                            observer_id,
+                            parent_session_id,
+                            child_session_id,
+                            snapshot: true,
+                            events,
+                            ended: true,
+                            earlier,
+                        },
+                    );
+                }
+                Err(_) => reply.event(rejection(error.to_string())),
+            };
+        }
     };
     let observed_bus = bus.clone();
     let cancel = CancellationToken::new();
@@ -127,6 +154,7 @@ pub(crate) async fn handle_watch_child(
                     snapshot,
                     events: message.to_server_events(),
                     ended: false,
+                    earlier: 0,
                 };
                 let state = attachments.lock().await;
                 if state.closed
@@ -158,10 +186,62 @@ pub(crate) async fn handle_watch_child(
                     snapshot: false,
                     events: vec![],
                     ended: true,
+                    earlier: 0,
                 },
             );
         }
     });
+}
+
+/// Let go of `session_id` for client `client_id`, ending the session when
+/// it was the last holder. One whose last holder left while a swap holds
+/// admission closed goes to the next daemon, or, when the swap rolls back
+/// and reopens this one, ends then if nobody holds it.
+pub(crate) async fn release(app: &SharedApp, session_id: &str, client_id: u64) {
+    if app.release_client(session_id, client_id).await == rb_engine::Release::Fenced {
+        let session_id = session_id.to_string();
+        after_admission_opens(app, move |app| async move {
+            app.close_unclaimed(&[session_id]).await;
+        });
+    }
+}
+
+/// Close a session a connection that ended owned
+/// (`CloseSessionOnDisconnect`). A close a swap's fence refused runs once
+/// admission reopens, if the swap rolled back and the session is still live.
+pub(crate) async fn close_owned(app: &SharedApp, session_id: String) {
+    if let Err(error) = app.close_session(&session_id).await {
+        tracing::debug!(session_id, %error, "the owned session did not close now");
+        after_admission_opens(app, move |app| async move {
+            if app.get_bus(&session_id).await.is_some()
+                && let Err(error) = app.close_session(&session_id).await
+            {
+                tracing::debug!(session_id, %error, "the owned session did not close");
+            }
+        });
+    }
+}
+
+/// Run `work` once a swap's fence opens again: a rollback. The wait holds the
+/// fence alone, not the engine, so it never keeps the engine alive; `work`
+/// runs only on an engine that is still there and not stopping. After a
+/// handoff that went ahead the fence never opens, and the wait ends with
+/// the daemon.
+fn after_admission_opens<F, Fut>(app: &SharedApp, work: F)
+where
+    F: FnOnce(SharedApp) -> Fut + Send + 'static,
+    Fut: std::future::Future<Output = ()> + Send,
+{
+    let admission = app.admission();
+    let engine = Arc::downgrade(app);
+    drop(tokio::spawn(async move {
+        admission.wait_open().await;
+        if let Some(app) = engine.upgrade()
+            && !app.is_stopping()
+        {
+            work(app).await;
+        }
+    }));
 }
 
 /// Attach this connection to a live session. Runs on its own task: the
@@ -190,6 +270,13 @@ pub(crate) async fn handle_attach(
         return;
     }
 
+    // Attach is for a session that runs: one that does not is resumed. One
+    // that is closing is not, once it closed.
+    app.wait_closed(&session_id).await;
+    if app.get_bus(&session_id).await.is_none() {
+        reply.event(rejection(not_live(&session_id)));
+        return;
+    }
     let conn = reply.conn().clone();
     let client = attachments.lock().await.attach_client();
     let attached = match subscribe {
@@ -233,10 +320,18 @@ pub(crate) async fn handle_attach(
         }
     };
     if let Some(reason) = refusal {
-        app.detach_writer(&session_id, handle.client_id).await;
+        // A connection that closed meanwhile left: the session goes with it
+        // if it was the last to hold it. A second attach of this connection
+        // holds it still.
+        release(app, &session_id, handle.client_id).await;
         reply.event(rejection(reason.to_string()));
         return;
     }
+    // Recorded: a hold kept for this client's process while it was away
+    // goes, now that it holds the session itself. An attach refused above
+    // never takes it.
+    let peer = attachments.lock().await.peer;
+    app.claim_return(&session_id, peer).await;
     let (provider, model) = app.session_selection(&session_id).await;
     let reasoning_effort = app.session_reasoning_effort(&session_id).await;
     let plugins = app.session_plugin_infos(&session_id).await;
@@ -339,7 +434,9 @@ pub(crate) async fn handle_detach(
         state.by_session.remove(&session_id)
     };
     if let Some(id) = client_id {
-        app.detach_writer(&session_id, id).await;
+        // A session this client was the last to hold has ended when the
+        // answer comes.
+        release(app, &session_id, id).await;
         reply.event(ServerEvent::DetachAcknowledged { session_id });
     } else {
         reply.error(format!("not attached to session {session_id}"));
@@ -462,6 +559,15 @@ pub(crate) async fn run_command(
             reply.error(format!("{e:#}"));
         }
     }
+}
+
+/// Why an attach to a session that does not run is refused, and what to
+/// do instead.
+fn not_live(session_id: &str) -> String {
+    format!(
+        "no live session: {session_id}. It is not open in the daemon; resume it with \
+         `rustbucket --resume {session_id}`"
+    )
 }
 
 fn turn_in_progress() -> ServerEvent {

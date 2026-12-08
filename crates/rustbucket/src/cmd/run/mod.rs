@@ -57,8 +57,11 @@ const RETRY_AFTER: Duration = Duration::from_millis(500);
 /// How long a cancelled turn may take to wind down.
 const CANCEL_GRACE: Duration = Duration::from_secs(10);
 
-/// How long to wait for the daemon to confirm the session is closed.
-const CLOSE_WAIT: Duration = Duration::from_secs(2);
+/// How long to wait for the daemon to confirm the session is closed. A
+/// close stops the session's turn (the daemon gives it up to 10 s) and runs
+/// its end hooks before it says so. A run that goes sooner leaves its close
+/// running: the daemon's close at the run's disconnect waits for that one.
+const CLOSE_WAIT: Duration = Duration::from_secs(15);
 
 /// Run `args` to completion and return the process exit code.
 pub async fn execute(
@@ -634,8 +637,9 @@ impl Run {
     /// Fail when opening the saved session would take it from another
     /// client, or tear down work the daemon still runs for it. Opening it
     /// again rebuilds its runtime, and the run's close at the end drops its
-    /// monitors, async agents and teams. A session that is live and idle,
-    /// which is what a TUI leaves behind when it quits, is fine.
+    /// monitors, async agents and teams. A session that is live and that no
+    /// client holds, which a daemon handoff can leave until its owner comes
+    /// back, is fine when idle.
     async fn refuse_in_use(&mut self, session_id: &str) -> Result<(), Stop> {
         let (held, busy) = self
             .call(
@@ -643,7 +647,12 @@ impl Run {
                     session_id: session_id.to_string(),
                 },
                 |event| match event {
-                    ServerEvent::SessionStatus { held, busy, .. } => Pick::Done((*held, *busy)),
+                    ServerEvent::SessionStatus {
+                        held,
+                        busy,
+                        clients,
+                        ..
+                    } => Pick::Done((*held || *clients > 0, *busy)),
                     _ => Pick::Skip,
                 },
             )
@@ -1458,8 +1467,9 @@ fn is_usage_mistake(message: &str) -> bool {
 
 fn held_message(session_id: &str) -> String {
     format!(
-        "session {session_id} is open in another client. Close it there, name another \
-         session with --resume, or run without --resume to start a new one"
+        "session {session_id} is open in another client. Close it there, watch it with \
+         `rustbucket attach {session_id}`, name another session with --resume, or run \
+         without --resume to start a new one"
     )
 }
 

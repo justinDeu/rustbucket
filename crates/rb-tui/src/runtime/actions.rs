@@ -49,6 +49,44 @@ impl TuiRuntime {
         Ok(())
     }
 
+    /// Whether the child on show has finished: its watch ended, or its run
+    /// is over. Its view stays, read-only, until the user leaves it.
+    pub(crate) fn observed_child_finished(&self) -> bool {
+        self.snapshot
+            .observation
+            .as_ref()
+            .is_some_and(|observation| {
+                observation.ended
+                    || self
+                        .snapshot
+                        .runs
+                        .by_id
+                        .get(&observation.child_session_id)
+                        .is_some_and(|run| run["status"] != "running")
+            })
+    }
+
+    /// Typing in a finished child's view: say once that it finished, and
+    /// where the way back is. What was typed goes nowhere.
+    pub(crate) fn tell_child_finished(&mut self) {
+        let Some(observer) = self
+            .snapshot
+            .observation
+            .as_ref()
+            .map(|observation| observation.observer_id.clone())
+        else {
+            return;
+        };
+        if self.leave.told_finished.as_ref() == Some(&observer) {
+            return;
+        }
+        self.leave.told_finished = Some(observer);
+        self.notice(
+            "This agent has finished, so its view is read-only and takes no message. \
+             Esc returns to the parent.",
+        );
+    }
+
     /// Open the view of the running child `child_session_id`. The input
     /// becomes the child's, empty; the main session's draft waits for the
     /// way back.
@@ -1725,98 +1763,24 @@ impl TuiRuntime {
                         self.notice("That child is no longer running.");
                         return Ok((LoopControl::Continue, None));
                     }
-                    self.leave_child_observation().await?;
-                    if self
-                        .snapshot
-                        .runs
-                        .by_id
-                        .get(id)
-                        .is_some_and(|row| row["status"] == "running")
-                    {
-                        if self.snapshot.session_id.is_none() {
-                            return Ok((LoopControl::Continue, None));
-                        }
-                        self.begin_child_observation(id.to_string()).await?;
+                    // A child, running or finished, opens as a view inside the
+                    // parent's attachment: a running one live, a finished one
+                    // from its saved transcript. The parent is never left.
+                    if !self.snapshot.runs.by_id.contains_key(id) {
+                        self.notice("agent not available in this session");
                         return Ok((LoopControl::Continue, None));
                     }
-                    let parent = self.snapshot.session_id.clone();
-                    if self
-                        .snapshot
-                        .runs
-                        .by_id
-                        .get(id)
-                        .is_some_and(|row| row["status"] != "running")
-                        && self.switch_session(id.to_string(), false).await?
-                    {
-                        if let Some(parent) = parent {
-                            self.surface
-                                .panel_state
-                                .insert("agent.parent".into(), parent.into());
-                        }
-                    } else {
-                        self.notice("agent not available in this session");
+                    self.leave_child_observation().await?;
+                    if self.snapshot.session_id.is_some() {
+                        self.begin_child_observation(id.to_string()).await?;
                     }
                     return Ok((LoopControl::Continue, None));
                 }
                 if name == "agent.back" {
                     if self.snapshot.observation.is_some() {
                         self.leave_child_observation().await?;
-                        return Ok((LoopControl::Continue, None));
-                    }
-                    if let Some(parent) = self
-                        .surface
-                        .panel_state
-                        .get("agent.parent")
-                        .and_then(|v| v.as_str())
-                        .map(str::to_string)
-                    {
-                        // The parent may still have a live turn or background
-                        // agents. Attach to it; resuming it would replace its
-                        // live engine state with a disk copy.
-                        let previous = self.snapshot.session_id.clone();
-                        self.client
-                            .send(ClientRequest::AttachSession {
-                                session_id: parent.clone(),
-                            })
-                            .await?;
-                        loop {
-                            let Some(event) = self.client.next_event().await else {
-                                return Err(anyhow!("daemon disconnected during parent attach"));
-                            };
-                            let done = match &event {
-                                ServerEvent::AttachAccepted { session_id, .. }
-                                    if *session_id == parent =>
-                                {
-                                    Some(true)
-                                }
-                                ServerEvent::AttachRejected { session_id, .. }
-                                    if *session_id == parent =>
-                                {
-                                    Some(false)
-                                }
-                                _ => None,
-                            };
-                            let _ = reduce_server_event(
-                                &mut self.snapshot,
-                                &mut self.diagnostics,
-                                event,
-                            );
-                            if let Some(ok) = done {
-                                if ok {
-                                    self.leave_session(previous).await?;
-                                    self.sync_ui_plugins()?;
-                                    self.surface.scroll_offsets.clear();
-                                    self.surface.modal_stack.clear();
-                                    self.render_cache = PanelRenderCache::new();
-                                    self.surface.panel_state.remove("agent.parent");
-                                } else {
-                                    self.notice("parent session is no longer live; use /sessions");
-                                }
-                                break;
-                            }
-                        }
                     } else {
-                        self.notice("no parent session to return to");
+                        self.notice("no agent view to return from");
                     }
                     return Ok((LoopControl::Continue, None));
                 }
@@ -1839,6 +1803,15 @@ impl TuiRuntime {
                     }
                     "restart_daemon" => {
                         self.restart_daemon().await?;
+                        Ok((LoopControl::Continue, None))
+                    }
+                    // The yes to leaving a session that ends with it.
+                    "session.leave" => {
+                        Box::pin(self.leave_confirmed()).await?;
+                        Ok((LoopControl::Continue, None))
+                    }
+                    "session.stay" => {
+                        self.leave_declined();
                         Ok((LoopControl::Continue, None))
                     }
                     "open_provider_picker" | "open-provider-picker" => {

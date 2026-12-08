@@ -245,6 +245,7 @@ impl HeadlessUi {
             dictation_hold_repeating: false,
             pending_editor: None,
             clipboard_images: Arc::new(NoClipboard),
+            leave: Default::default(),
             snapshot: CachedSnapshot::new(TuiSnapshot::from(crate::state::SessionView {
                 session_id: Some("s-1".into()),
                 working_dir: Some(config_dir.to_string_lossy().into_owned()),

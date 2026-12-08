@@ -867,8 +867,10 @@ rb.ui.command.register("export", {
 })
 
 rb.ui.command.register("new", {
-  -- The old session stays and can be resumed, so nothing here is lost and
-  -- nothing waits for a turn. The new one starts on the model in use now.
+  -- The old session is saved and can be resumed. It ends when no other
+  -- client holds it, so the runtime refuses the switch while its turn runs
+  -- and asks first while other work runs for it. The new one starts on the
+  -- model in use now.
   group       = "Session",
   description = "Start a fresh session on the same model",
   aliases     = { "clear" },

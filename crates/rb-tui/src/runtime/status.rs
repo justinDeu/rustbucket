@@ -351,7 +351,7 @@ impl TuiRuntime {
         self.retry_pending_submissions().await;
         // An update replaced this client's binary: the new one takes over,
         // once what this client held went out to the daemon.
-        self.reexec_if_replaced();
+        self.reexec_if_replaced().await;
         Ok(())
     }
 }

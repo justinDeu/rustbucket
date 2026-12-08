@@ -19,7 +19,6 @@ use crate::handoff::{Journal, Phase, Supervisor, Unfinished};
 use anyhow::bail;
 use rb_engine::{SharedApp, config::AppConfig};
 use rb_ipc::swap::{SwapPhase, WaitItem};
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
 use std::sync::{Arc, Mutex as StdMutex};
@@ -1333,6 +1332,13 @@ impl Shared {
         // Before admission opens: every client reconnects at once, and the
         // one that owned a session's input must get it back.
         self.app.restore_handoff_owners();
+        // A session lives while a client holds it. The ones carried over
+        // wait for their clients to come back as long as the input waits
+        // for its owner, and a session none came back for ends then.
+        drop(
+            self.app
+                .close_unclaimed_after(live.clone(), rb_engine::RECLAIM_WINDOW),
+        );
         self.app
             .reopen_handoff(epoch.context("engine is not fenced")?)?;
         let mut s = self.state();
@@ -1359,7 +1365,7 @@ impl Shared {
             });
             token
         };
-        let watch = match SupervisorWatch::open(pid) {
+        let watch = match crate::pid_watch::PidWatch::open(pid) {
             Ok(watch) => watch,
             Err(error) => {
                 tracing::warn!(%pid, %error, "the swap supervisor is already gone");
@@ -1430,7 +1436,8 @@ impl Shared {
             }
             s.watching_start = true;
         }
-        let Some(watch) = peer.and_then(|pid| SupervisorWatch::open(pid as u32).ok()) else {
+        let Some(watch) = peer.and_then(|pid| crate::pid_watch::PidWatch::open(pid as u32).ok())
+        else {
             self.state().watching_start = false;
             return;
         };
@@ -1628,34 +1635,6 @@ async fn write_response(stream: &mut UnixStream, response: &Response) -> Result<
     bytes.push(b'\n');
     stream.write_all(&bytes).await?;
     Ok(())
-}
-
-/// A process the daemon waits on through a pidfd: no polling, and no PID
-/// reuse, because the descriptor is taken while the peer is known alive.
-struct SupervisorWatch {
-    fd: tokio::io::unix::AsyncFd<OwnedFd>,
-}
-
-impl SupervisorWatch {
-    fn open(pid: u32) -> Result<Self> {
-        // SAFETY: pidfd_open takes a pid and flags and returns a new fd or -1.
-        let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
-        if fd < 0 {
-            return Err(std::io::Error::last_os_error().into());
-        }
-        // SAFETY: the syscall returned a fresh descriptor this owns.
-        let fd = unsafe { OwnedFd::from_raw_fd(fd as i32) };
-        debug_assert!(fd.as_raw_fd() >= 0);
-        Ok(Self {
-            fd: tokio::io::unix::AsyncFd::with_interest(fd, tokio::io::Interest::READABLE)?,
-        })
-    }
-
-    /// Resolves once the process exited.
-    async fn exited(&self) {
-        // A pidfd polls readable when its process exits, and stays so.
-        let _ = self.fd.readable().await;
-    }
 }
 
 impl Drop for Control {

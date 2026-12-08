@@ -39,12 +39,22 @@ pub(crate) fn mode_list(listing: ModeListing, picker_id: Option<u64>) -> ServerE
 }
 
 pub(crate) fn session_status(session_id: String, activity: SessionActivity) -> ServerEvent {
-    let SessionActivity { live, held, busy } = activity;
+    let SessionActivity {
+        live,
+        held,
+        busy,
+        clients,
+        turn,
+        work,
+    } = activity;
     ServerEvent::SessionStatus {
         session_id,
         live,
         held,
         busy,
+        clients,
+        turn,
+        work,
     }
 }
 

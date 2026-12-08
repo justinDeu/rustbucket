@@ -358,7 +358,16 @@ impl TuiRuntime {
             let follows = self.surface.turns.awaiting_plan_handoff.take().as_deref()
                 == Some(source_session_id.as_str());
             reduce_server_event(&mut self.snapshot, &mut self.diagnostics, event)?;
-            if follows && self.switch_session(session_id, false).await? {
+            // The planning turn ends with the approval: it does not hold the
+            // switch. Work still running for the session asks first.
+            let then = super::pickers::LeaveThen::Plan {
+                session_id: session_id.clone(),
+                prompt: prompt.clone(),
+            };
+            if follows
+                && self.may_leave(then, true).await?
+                && self.switch_session(session_id, false).await?
+            {
                 self.handle_user_input(prompt).await?;
             }
             return Ok(());

@@ -74,17 +74,20 @@ impl TuiRuntime {
     /// page rebuilds the transcript panel's index once.
     pub(super) async fn load_earlier(&mut self) {
         let earlier = &mut self.lua_ui.earlier;
-        if !std::mem::take(&mut earlier.wanted)
-            || earlier.reply.is_some()
-            || self.snapshot.observation.is_some()
-        {
+        if !std::mem::take(&mut earlier.wanted) || earlier.reply.is_some() {
             return;
         }
-        let transcript = &self.snapshot.transcript;
-        let (Some(session_id), Some(first)) = (
-            self.snapshot.session_id.clone(),
-            transcript.messages.first(),
-        ) else {
+        // The transcript on show: the session's, or a child's in its view. A
+        // live child's view holds all of it; a finished child's pages in
+        // what comes before its saved tail.
+        let (session_id, transcript) = match &self.snapshot.observation {
+            Some(observation) => (
+                Some(observation.child_session_id.clone()),
+                &observation.view.transcript,
+            ),
+            None => (self.snapshot.session_id.clone(), &self.snapshot.transcript),
+        };
+        let (Some(session_id), Some(first)) = (session_id, transcript.messages.first()) else {
             return;
         };
         let asking = (session_id, first.id.clone());

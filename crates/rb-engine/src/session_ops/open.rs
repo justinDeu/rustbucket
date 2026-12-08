@@ -80,6 +80,10 @@ impl Engine {
         cwd: String,
         options: OpenOptions,
     ) -> Result<Vec<ServerEvent>> {
+        // A session that is closing opens again from disk once it closed.
+        if let Some(id) = &resume {
+            self.wait_closed(id).await;
+        }
         let _operation = self.admit_operation()?;
         let OpenOptions {
             add_dirs,

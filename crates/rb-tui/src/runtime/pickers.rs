@@ -1,10 +1,194 @@
 use super::*;
 
+/// What a switch away from the session on show waits for.
+#[derive(Debug, Default)]
+pub(crate) struct LeaveState {
+    /// The switch the user is asked to confirm.
+    pub(crate) pending: Option<PendingLeave>,
+    /// The child view whose finish the user was told of, by observer id: one
+    /// notice per view, not one per key.
+    pub(crate) told_finished: Option<String>,
+}
+
+/// A switch waiting for the user's yes.
+#[derive(Debug)]
+pub(crate) struct PendingLeave {
+    /// The session it leaves.
+    session_id: String,
+    then: LeaveThen,
+    /// What the question named as stopping.
+    work: rb_ipc::SessionWork,
+    /// The turn that runs ends of its own and does not hold the switch.
+    turn_ends: bool,
+}
+
+/// Where a switch goes once the session on show may be left.
+#[derive(Debug)]
+pub(crate) enum LeaveThen {
+    /// `/new`.
+    New,
+    /// A saved session picked to resume.
+    Resume(String),
+    /// The copy a fork made, with the prompt it puts back in the input.
+    Fork {
+        session_id: String,
+        prompt: Option<String>,
+        images: Vec<rb_schema::transcript::ImageRef>,
+    },
+    /// The fresh session a plan was approved for, and its first message.
+    Plan { session_id: String, prompt: String },
+}
+
+/// What the daemon says leaving the session on show would end. Nothing when
+/// another client holds it too.
+#[derive(Default)]
+struct Leaving {
+    /// Its turn, which a switch never stops.
+    turn: bool,
+    /// Work besides a turn, which the user is asked about.
+    work: rb_ipc::SessionWork,
+}
+
 impl TuiRuntime {
+    /// Whether the view may leave the session on show for `then` now. A
+    /// session lives while a client holds it, so leaving one this client is
+    /// the last to hold ends it. A running turn refuses the switch: the
+    /// user waits for it or cancels it first. Other work running for it asks
+    /// first, and a yes runs `then` (`session.leave`). Nothing else waits.
+    /// `turn_ends`: the turn that runs is ending of its own (a plan approved
+    /// for a fresh session), and does not hold the switch.
+    pub(crate) async fn may_leave(&mut self, then: LeaveThen, turn_ends: bool) -> Result<bool> {
+        let Some(current) = self.snapshot.session_id.clone() else {
+            return Ok(true);
+        };
+        let Leaving { turn, work } = self.leaving(&current).await?;
+        if turn && !turn_ends {
+            self.refuse_leaving_a_turn();
+            return Ok(false);
+        }
+        if work.is_idle() {
+            return Ok(true);
+        }
+        self.ask_to_leave(PendingLeave {
+            session_id: current,
+            then,
+            work,
+            turn_ends,
+        })
+        .await?;
+        Ok(false)
+    }
+
+    fn refuse_leaving_a_turn(&mut self) {
+        self.notice(
+            "A turn is running in this session, and leaving it would end it: no other \
+             client holds it. Wait for the turn or cancel it (Esc) first.",
+        );
+    }
+
+    /// Ask the user whether to leave, naming what stops: `rb.ui.session_leave`
+    /// answers with `session.leave` or `session.stay`.
+    async fn ask_to_leave(&mut self, pending: PendingLeave) -> Result<()> {
+        self.before_lua();
+        let ctx = serde_json::json!({
+            "session_id": pending.session_id,
+            "work": pending.work,
+        });
+        self.leave.pending = Some(pending);
+        match self.lua.call_module("rb.ui.session_leave", "confirm", ctx) {
+            Ok(result) => {
+                self.sync_effects();
+                // A replacement may answer at once instead of asking.
+                if !matches!(result, CommandResult::None) {
+                    let (_, action) = Box::pin(self.apply_command_result(result)).await?;
+                    if let Some(action) = action {
+                        Box::pin(self.dispatch_action(action)).await?;
+                    }
+                }
+            }
+            Err(error) => {
+                self.leave.pending = None;
+                self.notice(format!("Could not ask before leaving the session: {error}"));
+            }
+        }
+        Ok(())
+    }
+
+    /// Ask the daemon what leaving `session_id` would end.
+    async fn leaving(&mut self, session_id: &str) -> Result<Leaving> {
+        let reply = self
+            .client
+            .request(ClientRequest::GetSessionStatus {
+                session_id: session_id.to_string(),
+            })
+            .await?;
+        let status = reply.into_iter().find_map(|event| match event {
+            ServerEvent::SessionStatus {
+                live,
+                clients,
+                turn,
+                work,
+                ..
+            } => Some((live, clients, turn, work)),
+            _ => None,
+        });
+        Ok(match status {
+            // This client is one of the holders: with more, another one
+            // holds it too.
+            Some((true, clients, turn, work)) if clients <= 1 => Leaving { turn, work },
+            _ => Leaving::default(),
+        })
+    }
+
+    /// The user said yes to leaving the session: go where the switch was
+    /// going. Nothing when the view moved on meanwhile.
+    /// What runs may have changed while the question was up, so the daemon
+    /// is asked again: a turn that started refuses the switch, and work past
+    /// what the question named asks again.
+    pub(crate) async fn leave_confirmed(&mut self) -> Result<()> {
+        let Some(pending) = self.leave.pending.take() else {
+            return Ok(());
+        };
+        if self.snapshot.session_id.as_deref() != Some(pending.session_id.as_str()) {
+            return Ok(());
+        }
+        let Leaving { turn, work } = self.leaving(&pending.session_id).await?;
+        if turn && !pending.turn_ends {
+            self.refuse_leaving_a_turn();
+            return Ok(());
+        }
+        if !within(&work, &pending.work) {
+            return self.ask_to_leave(PendingLeave { work, ..pending }).await;
+        }
+        self.leave_for(pending.then).await
+    }
+
+    /// The user said no: the view stays, and the switch is forgotten.
+    pub(crate) fn leave_declined(&mut self) {
+        self.leave.pending = None;
+    }
+
+    async fn leave_for(&mut self, then: LeaveThen) -> Result<()> {
+        match then {
+            LeaveThen::New => self.open_new_session_now().await,
+            LeaveThen::Resume(session_id) => self.resume_now(session_id).await,
+            LeaveThen::Fork {
+                session_id,
+                prompt,
+                images,
+            } => self.open_fork(session_id, prompt, images).await,
+            LeaveThen::Plan { session_id, prompt } => {
+                if self.switch_session(session_id, false).await? {
+                    self.handle_user_input(prompt).await?;
+                }
+                Ok(())
+            }
+        }
+    }
+
     /// Stop watching `previous` after the client moved to another session.
-    /// The connection stays attached to a session until it says otherwise.
-    /// Its background jobs keep running: they stop with the session, with the
-    /// daemon, or when no client is connected at all.
+    /// A session lives while a client holds it: when this client was the last
+    /// one, the session ends with the detach, and what ran for it stops.
     pub(crate) async fn leave_session(&mut self, previous: Option<String>) -> Result<()> {
         if let Some(session_id) = previous {
             self.client
@@ -55,15 +239,31 @@ impl TuiRuntime {
         Ok(())
     }
 
-    /// Open a fresh session without restarting the process.
+    /// Open a fresh session without restarting the process, once the
+    /// session on show may be left.
     pub(crate) async fn open_new_session(&mut self) -> Result<()> {
-        // The new session starts on the model this one runs on. With none
-        // known there is nothing to keep, and a guess would start the
-        // session on a provider the user may not have.
-        let (Some(provider), Some(model)) = (
-            self.snapshot.provider.current.clone(),
-            self.snapshot.model.current.clone(),
-        ) else {
+        if self.new_session_model().is_none() {
+            self.notice("No model is selected yet. Pick one with /model, then run /new.");
+            return Ok(());
+        }
+        if !self.may_leave(LeaveThen::New, false).await? {
+            return Ok(());
+        }
+        self.open_new_session_now().await
+    }
+
+    /// The provider and model a new session starts on: the ones this one runs
+    /// on. With none known there is nothing to keep, and a guess would start
+    /// the session on a provider the user may not have.
+    fn new_session_model(&self) -> Option<(String, String)> {
+        Some((
+            self.snapshot.provider.current.clone()?,
+            self.snapshot.model.current.clone()?,
+        ))
+    }
+
+    async fn open_new_session_now(&mut self) -> Result<()> {
+        let Some((provider, model)) = self.new_session_model() else {
             self.notice("No model is selected yet. Pick one with /model, then run /new.");
             return Ok(());
         };
@@ -129,13 +329,54 @@ impl TuiRuntime {
     }
 
     /// Open the saved session `session_id` in this client, leaving the one
-    /// shown. A refusal stays in the transcript and the view keeps its
-    /// session.
+    /// shown once it may be left. A refusal stays in the transcript and the
+    /// view keeps its session. The session on show, picked again, is opened
+    /// again in place.
     pub(crate) async fn resume_session(&mut self, session_id: String) -> Result<LoopControl> {
+        let same = self.snapshot.session_id.as_deref() == Some(session_id.as_str());
+        if !same
+            && !self
+                .may_leave(LeaveThen::Resume(session_id.clone()), false)
+                .await?
+        {
+            return Ok(LoopControl::Continue);
+        }
+        self.resume_now(session_id).await?;
+        Ok(LoopControl::Continue)
+    }
+
+    async fn resume_now(&mut self, session_id: String) -> Result<()> {
         // Only a session picked from the startup picker is the launch's.
         let launch = std::mem::take(&mut self.launch_wait) == LaunchWait::Picked;
         self.switch_session(session_id, launch).await?;
-        Ok(LoopControl::Continue)
+        Ok(())
+    }
+
+    /// Open the copy a fork made, with the prompt of the turn it was cut
+    /// at back in the input.
+    pub(crate) async fn open_fork(
+        &mut self,
+        session_id: String,
+        prompt: Option<String>,
+        images: Vec<rb_schema::transcript::ImageRef>,
+    ) -> Result<()> {
+        // The prompt stays with the user when the copy does not open.
+        if !self.switch_session(session_id, false).await? {
+            return Ok(());
+        }
+        if let Some(prompt) = prompt {
+            let prompt = self.restore_message(&prompt, &images);
+            // Messages that came back from the old session's queue stay
+            // below the prompt of the turn.
+            let kept = std::mem::take(&mut self.surface.input.text);
+            self.surface.input.text = if kept.is_empty() {
+                prompt
+            } else {
+                format!("{prompt}\n{kept}")
+            };
+            self.surface.input.cursor = self.surface.input.text.len();
+        }
+        Ok(())
     }
 
     /// [`resume_session`](Self::resume_session), and whether the session
@@ -227,4 +468,12 @@ impl TuiRuntime {
 
         Ok(true)
     }
+}
+
+/// Whether `now` runs no more of anything than `named`.
+fn within(now: &rb_ipc::SessionWork, named: &rb_ipc::SessionWork) -> bool {
+    now.agents <= named.agents
+        && now.monitors <= named.monitors
+        && now.jobs <= named.jobs
+        && now.teams <= named.teams
 }

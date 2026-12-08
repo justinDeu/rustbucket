@@ -145,6 +145,12 @@ pub enum ClientRequest {
     CloseSessionOnDisconnect {
         session_id: String,
     },
+    /// This client's process comes back on a new connection soon: it is
+    /// about to exec itself (an update replaced its binary). When this
+    /// connection ends, the sessions it holds wait for the process instead
+    /// of ending with the connection: until a client attaches to them, or
+    /// the process is gone. Replies with nothing.
+    Returning,
     /// List the sessions the daemon can resume, newest first. Every field
     /// narrows the list. Replies `SessionList`.
     ListSessions {

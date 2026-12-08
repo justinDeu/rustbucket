@@ -25,7 +25,9 @@ pub mod ui_inspection;
 mod wire;
 
 pub use codec::{MAX_FRAME_BYTES, decode_line, encode_frame, encode_line, frame_size};
-pub use event::{CodeRestore, ErrorCode, ModeStamp, ServerEvent, SkippedPath, TURN_IN_PROGRESS};
+pub use event::{
+    CodeRestore, ErrorCode, ModeStamp, ServerEvent, SessionWork, SkippedPath, TURN_IN_PROGRESS,
+};
 pub use input::{Admission, ChildSteerStatus, Delivery, QueuedInput};
 pub use provider::{
     KeyCheck, ModelListSource, ProviderAuthStatus, ProviderInfo, RegisterAuthChoice,

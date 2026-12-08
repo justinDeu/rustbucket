@@ -299,6 +299,8 @@ pub struct TuiRuntime {
     /// Where a paste looks for a copied image. The system clipboard, or a
     /// fake in a test.
     clipboard_images: std::sync::Arc<dyn clipboard::ClipboardImages>,
+    /// A switch away from the session on show that waits for the user's yes.
+    leave: pickers::LeaveState,
 }
 
 mod helpers;

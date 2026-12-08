@@ -3,6 +3,14 @@
     "session_id": "sess-1",
     "live": true,
     "held": false,
-    "busy": true
+    "busy": true,
+    "clients": 1,
+    "turn": false,
+    "work": {
+      "agents": 1,
+      "monitors": 0,
+      "jobs": 2,
+      "teams": 0
+    }
   }
 }

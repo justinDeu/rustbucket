@@ -37,6 +37,12 @@ pub struct SessionActivity {
     pub live: bool,
     pub held: bool,
     pub busy: bool,
+    /// The clients and holds that keep it open.
+    pub clients: u32,
+    /// A turn runs in it.
+    pub turn: bool,
+    /// What runs for it besides the turn.
+    pub work: rb_ipc::SessionWork,
 }
 
 /// A session's workspace directories, with the text `/add-dir` shows.

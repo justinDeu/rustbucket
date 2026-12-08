@@ -24,6 +24,7 @@ fn passes_handoff_fence(request: &ClientRequest) -> bool {
             | ClientRequest::CancelServedTool { .. }
             | ClientRequest::UnwatchChild { .. }
             | ClientRequest::GetVersion
+            | ClientRequest::Returning
             | ClientRequest::GetSessionStatus { .. }
             | ClientRequest::CostReport { .. }
             | ClientRequest::ListSessions { .. }
@@ -457,6 +458,11 @@ impl<'a> Dispatcher<'a> {
             ClientRequest::CloseSessionOnDisconnect { session_id } => {
                 h.close_session_on_disconnect(reply, session_id).await;
             }
+            ClientRequest::Returning => {
+                tracing::info!("the client says it comes back on a new connection");
+                h.attachments.lock().await.returning = true;
+                reply.send(Vec::new());
+            }
             ClientRequest::CancelServedTool { call_id } => {
                 if let Some(call) = h.attachments.lock().await.served_calls.get(&call_id) {
                     call.cancel();
@@ -653,18 +659,48 @@ impl<'a> Dispatcher<'a> {
                 );
             }
             ClientRequest::GetSessionStatus { session_id } => {
-                let activity = h.app.session_status(&session_id).await;
-                reply.result(Ok(vec![replies::session_status(session_id, activity)]));
+                // Off the loop: the status of a session that is closing
+                // waits for the close.
+                let app = h.app.clone();
+                spawn_admitted(admission, async move {
+                    let activity = app.session_status(&session_id).await;
+                    reply.result(Ok(vec![replies::session_status(session_id, activity)]));
+                });
             }
             ClientRequest::LoadTranscript {
                 session_id,
                 before,
                 max_bytes,
             } => {
+                // A session this connection is attached to, or a descendant
+                // of one whose input it owns (a finished child's view).
+                let attached: Vec<(String, u64)> = h
+                    .attachments
+                    .lock()
+                    .await
+                    .by_session
+                    .iter()
+                    .map(|(id, client)| (id.clone(), *client))
+                    .collect();
                 // Off the loop: while a turn runs the page is read from the
                 // log, and a message the log lacks waits for the record.
                 let app = h.app.clone();
                 spawn_admitted(admission, async move {
+                    if !attached.iter().any(|(id, _)| *id == session_id) {
+                        let mut descends = false;
+                        for (parent, owner) in &attached {
+                            if app.may_read_descendant(parent, *owner, &session_id).await {
+                                descends = true;
+                                break;
+                            }
+                        }
+                        if !descends {
+                            return reply.error(format!(
+                                "session {session_id} is not attached on this connection, and \
+                                 no session this connection owns spawned it"
+                            ));
+                        }
+                    }
                     reply.result(app.transcript_page(&session_id, &before, max_bytes).await);
                 });
             }
@@ -991,6 +1027,28 @@ impl<'a> Dispatcher<'a> {
         let Handler { app, attachments } = &self.handler;
         let client = attachments.lock().await.attach_client();
         options.origin = client.kind.into();
+        // A session another client holds is that client's: this one may
+        // watch it, not take it over. The connection's own session, opened
+        // again, and a live one nobody holds (its owner gone, or not back yet
+        // after a handoff) may be resumed.
+        if let Some(id) = &resume {
+            // A session that is closing is held by nobody once it closed.
+            app.wait_closed(id).await;
+        }
+        // Clients of this connection's own process are not another client: a
+        // client that execs itself may reconnect before its old connection
+        // let go.
+        let peer = attachments.lock().await.peer;
+        if let Some(id) = &resume
+            && let Some(bus) = app.get_bus(id).await
+            && bus.clients_besides(peer) > 0
+            && !attachments.lock().await.by_session.contains_key(id)
+        {
+            return reply.result(Err(anyhow::anyhow!(
+                "session {id} is open in another client. Run `rustbucket attach {id}` to \
+                 watch it, or close it there first"
+            )));
+        }
         let r = app
             .open_session_with(resume, provider, model, cwd, options)
             .await;
@@ -1002,13 +1060,24 @@ impl<'a> Dispatcher<'a> {
                 ServerEvent::SessionOpened { session_id, .. } => Some(session_id.clone()),
                 _ => None,
             })
-            && let Ok(handle) = app.attach_as(&sid, reply.conn().clone(), client).await
+            && let Ok(handle) = {
+                // The session on show opened again: the attachment this
+                // connection had goes first, or it would hold the session for
+                // good and keep the input from the new one. Ids are unique
+                // across buses, so one of a bus that is gone names nothing.
+                let old = attachments.lock().await.by_session.get(&sid).copied();
+                if let Some(old) = old {
+                    app.detach_writer(&sid, old).await;
+                }
+                app.attach_as(&sid, reply.conn().clone(), client).await
+            }
         {
             attachments
                 .lock()
                 .await
                 .by_session
                 .insert(sid.clone(), handle.client_id);
+            app.claim_return(&sid, peer).await;
             // The first event of the stream, now that this client is on it.
             app.announce_init(&sid, self.build_id).await;
             opened = Some((sid, reply.conn().clone(), handle));

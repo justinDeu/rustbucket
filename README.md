@@ -44,8 +44,8 @@ rb.providers.register("zai-coding")
 Providers in the catalog: `anthropic`, `openai-chatgpt`, `zai`,
 `zai-coding`. You can declare any OpenAI-compatible endpoint too.
 
-Then type a request. `/help` lists the commands. `/exit` quits the TUI. The
-daemon keeps running.
+Then type a request. `/help` lists the commands. `/exit` quits the TUI and
+ends its session. The daemon keeps running.
 
 ## How it runs
 
@@ -55,7 +55,11 @@ daemon keeps running.
 - They talk over a Unix socket in the data directory. The protocol is
   newline-delimited JSON.
 - The first client starts the daemon. It keeps running after the last
-  client leaves, so a session can outlive its terminal.
+  client leaves.
+- A session lives while a client holds it. When its last client leaves, by
+  `/exit`, Ctrl-C or a closed terminal, the session ends: its turn, agents,
+  monitors, jobs and MCP servers stop, and it is saved. `--resume` opens it
+  again.
 - Several clients can use one daemon. `rustbucket attach ID` opens a second
   view of a live session.
 - `rustbucket run "prompt"` is a client with no UI, for scripts and CI.

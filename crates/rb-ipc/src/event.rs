@@ -83,6 +83,35 @@ pub enum ErrorCode {
     Other,
 }
 
+fn is_zero_count(n: &usize) -> bool {
+    *n == 0
+}
+
+/// What runs for a session besides its turn: what stops when the session
+/// ends. Each is a count.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionWork {
+    /// Child agents running in the background.
+    #[serde(default)]
+    pub agents: u32,
+    /// Monitors that have not ended.
+    #[serde(default)]
+    pub monitors: u32,
+    /// Background jobs still running.
+    #[serde(default)]
+    pub jobs: u32,
+    /// Teams of the session.
+    #[serde(default)]
+    pub teams: u32,
+}
+
+impl SessionWork {
+    /// Nothing runs.
+    pub fn is_idle(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum ServerEvent {
     DevelopmentStatus {
@@ -102,6 +131,11 @@ pub enum ServerEvent {
         snapshot: bool,
         events: Vec<ServerEvent>,
         ended: bool,
+        /// With the snapshot of a finished child's saved transcript: how many
+        /// messages come before the ones it holds, which `LoadTranscript` of
+        /// the child pages in.
+        #[serde(default, skip_serializing_if = "is_zero_count")]
+        earlier: usize,
     },
     SessionOpened {
         session_id: String,
@@ -602,6 +636,17 @@ pub enum ServerEvent {
         /// Absent from older daemons, which never reported it.
         #[serde(default)]
         busy: bool,
+        /// The connections that hold the session open: every attached
+        /// client, of any kind, and one that asked to close it when it
+        /// ends. A top-level session ends when the last one lets go.
+        #[serde(default)]
+        clients: u32,
+        /// A turn runs in it now.
+        #[serde(default)]
+        turn: bool,
+        /// What runs for it besides a turn, which ending it stops.
+        #[serde(default)]
+        work: SessionWork,
     },
     DetachAcknowledged {
         session_id: String,

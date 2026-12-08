@@ -25,6 +25,21 @@ impl Monitors {
         self.armed_in(session_id).await.is_some()
     }
 
+    /// How many monitors of `session_id` have not ended.
+    pub(crate) async fn armed_count(&self, session_id: &str) -> usize {
+        let monitors = self.map.read().await;
+        let mut count = 0;
+        for monitor in monitors
+            .values()
+            .filter(|monitor| monitor.parent_session_id == session_id)
+        {
+            if !monitor.status.lock().await.is_terminal() {
+                count += 1;
+            }
+        }
+        count
+    }
+
     /// The id of a monitor of `session_id` that has not ended yet.
     pub(crate) async fn armed_in(&self, session_id: &str) -> Option<String> {
         let monitors = self.map.read().await;

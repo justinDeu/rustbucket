@@ -56,10 +56,10 @@ regular:allow({
 }
 
 /// A question the client that opened the session never answered is still
-/// there for the client that attaches next, as for a TUI that restarted,
-/// and answering it there does what it says.
+/// there for another client that holds the session, and answering it there
+/// does what it says.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn an_unanswered_question_waits_for_the_next_client() {
+async fn an_unanswered_question_waits_for_another_client() {
     let env = Env::new(Script::new().text("ok")).await;
     env.write_file(".git/HEAD", "ref: refs/heads/main\n");
     let marker = env.work_dir.join("project-ran");
@@ -80,36 +80,46 @@ async fn an_unanswered_question_waits_for_the_next_client() {
             .contains(".rustbucket/init.lua"),
         "{asked}"
     );
-    // The client goes away without answering.
-    drop(first);
-
+    // A second client holds the session while the first one, which owns its
+    // input, leaves without answering.
     let mut second = Holder::connect(&env).await;
     second
         .send(json!({ "AttachSession": { "session_id": id } }))
         .await;
     second.until("AttachAccepted").await;
-    let again = second.until("Question").await["question"].clone();
-    assert_eq!(again["id"], asked["id"]);
-    assert!(!marker.exists());
-
-    second
-        .send(json!({ "Answer": { "id": asked["id"], "choice": "trust" } }))
+    first
+        .send(json!({ "DetachSession": { "session_id": id } }))
         .await;
-    let closed = second.until("QuestionClosed").await;
-    assert_eq!(closed["choice"], "trust");
-    second.until("PermissionsReloaded").await;
-    assert!(marker.exists(), "the trusted project's init.lua ran");
-    assert!(!recorded(&env, "trust").is_null(), "trust recorded");
+    first.until("DetachAcknowledged").await;
+    drop(first);
 
-    // A third client finds nothing waiting.
+    // The client that attaches next owns the input and finds the question.
     let mut third = Holder::connect(&env).await;
     third
         .send(json!({ "AttachSession": { "session_id": id } }))
         .await;
     third.until("AttachAccepted").await;
-    let rest = third.drain(std::time::Duration::from_millis(300)).await;
+    let again = third.until("Question").await["question"].clone();
+    assert_eq!(again["id"], asked["id"]);
+    assert!(!marker.exists());
+    third
+        .send(json!({ "Answer": { "id": asked["id"], "choice": "trust" } }))
+        .await;
+    let closed = third.until("QuestionClosed").await;
+    assert_eq!(closed["choice"], "trust");
+    third.until("PermissionsReloaded").await;
+    assert!(marker.exists(), "the trusted project's init.lua ran");
+    assert!(!recorded(&env, "trust").is_null(), "trust recorded");
+
+    // A fourth client finds nothing waiting.
+    let mut fourth = Holder::connect(&env).await;
+    fourth
+        .send(json!({ "AttachSession": { "session_id": id } }))
+        .await;
+    fourth.until("AttachAccepted").await;
+    let rest = fourth.drain(std::time::Duration::from_millis(300)).await;
     assert!(!rest.iter().any(|(name, _)| name == "Question"), "{rest:?}");
-    drop((second, third));
+    drop((second, third, fourth));
     env.stop(daemon).await;
 }
 

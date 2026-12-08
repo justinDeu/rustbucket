@@ -267,6 +267,7 @@ impl TuiRuntime {
             dictation_hold_repeating: false,
             pending_editor: None,
             clipboard_images: std::sync::Arc::new(clipboard::SystemClipboard),
+            leave: Default::default(),
             snapshot: CachedSnapshot::default(),
             surface: SurfaceState {
                 parent_draft: None,
@@ -455,6 +456,7 @@ impl TuiRuntime {
             dictation_hold_repeating: false,
             pending_editor: None,
             clipboard_images: std::sync::Arc::new(clipboard::SystemClipboard),
+            leave: Default::default(),
             snapshot: CachedSnapshot::new(snapshot),
             surface: SurfaceState {
                 parent_draft: None,

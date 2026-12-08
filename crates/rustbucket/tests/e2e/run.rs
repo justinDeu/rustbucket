@@ -1100,3 +1100,71 @@ async fn a_sigterm_mid_turn_leaves_a_session_with_every_call_answered() {
     let record = env.store().load(id).await.expect("the session was saved");
     assert!(open_tool_uses(&record).is_empty(), "no orphan tool_use");
 }
+
+/// A run killed outright (a CI job's SIGKILL, which no handler sees) still
+/// leaves its session as its last client: the daemon ends the session, and
+/// the turn in it is cancelled with it. A run that resumed a saved session
+/// ends that one the same way.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_killed_run_ends_its_session_and_the_turn_in_it() {
+    for resume in [false, true] {
+        let mut script = Script::new();
+        if resume {
+            script = script.text("first");
+        }
+        let env = Env::new(
+            script
+                .tool(
+                    "call_1",
+                    "shell",
+                    json!({"command": "touch started.marker; sleep 30"}),
+                )
+                .text("never"),
+        )
+        .await;
+        // The daemon's own handlers say when the turn and the session end.
+        let marks = env.work_dir.join("marks");
+        env.append_user_init(&format!(
+            r#"
+rb.on("turn.finished", function(ctx)
+  rb.fs.write({marks:?} .. "/finished-" .. ctx.session_id, ctx.stop_reason, {{ mkdir = true }})
+end)
+rb.on("session.closed", function(ctx)
+  rb.fs.write({marks:?} .. "/closed-" .. ctx.session_id, "closed", {{ mkdir = true }})
+end)
+"#,
+            marks = marks.display().to_string()
+        ));
+        let mut args = vec!["run", "--dangerous", "--output-format", "stream-json"];
+        let saved;
+        if resume {
+            let first = env
+                .rb(&["run", "--output-format", "stream-json", "hello"])
+                .await;
+            assert_eq!(first.code, OK, "stderr: {}", first.stderr);
+            saved = first.lines().last().unwrap()["session_id"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            // That run's own turn and close are not the ones looked for.
+            std::fs::remove_dir_all(&marks).expect("clear the marks");
+            args.extend(["--resume", saved.as_str()]);
+        }
+        args.push("sleep a while");
+        let child = env.spawn(&args);
+        rb_engine_testing::wait_for_file(&env.work_dir.join("started.marker")).await;
+
+        signal(&child, libc::SIGKILL);
+        let out = collect(child).await;
+        let id = out.lines()[0]["session_id"]
+            .as_str()
+            .expect("the init names the session")
+            .to_string();
+        rb_engine_testing::wait_for_file(&marks.join(format!("closed-{id}"))).await;
+        rb_engine_testing::wait_for_file(&marks.join(format!("finished-{id}"))).await;
+        let stop = std::fs::read_to_string(marks.join(format!("finished-{id}"))).unwrap();
+        assert_eq!(stop, "cancelled", "resume={resume}");
+        let record = env.store().load(&id).await.expect("the session was saved");
+        assert!(open_tool_uses(&record).is_empty(), "no orphan tool_use");
+    }
+}

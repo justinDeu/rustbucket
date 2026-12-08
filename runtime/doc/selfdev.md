@@ -88,7 +88,8 @@ served tools are `development_submit`, `development_status`,
 `development_cancel`. They are not advertised in default model prompts. A user
 workflow can expose a Lua tool or command to a model explicitly if desired.
 
-Work outlives a client disconnect. Identical requests with the same operation
+Work outlives a client disconnect while another client holds the session; the
+session, and its work with it, ends when its last client leaves. Identical requests with the same operation
 ID deduplicate. Conflicting reuse is refused. Cancel kills and reaps the
 process group. After a daemon interruption, unfinished stages are marked
 interrupted, never replayed.

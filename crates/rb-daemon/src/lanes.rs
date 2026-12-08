@@ -68,20 +68,30 @@ impl Handler {
 
     pub(crate) async fn close_session(self, reply: ReplyTo, session_id: String) {
         tracing::info!(session_id, "closing session");
-        // Forget our attachment for this session before the bus is torn down
-        // so the cleanup loop doesn't try to detach from a dropped bus.
-        self.forget(&session_id).await;
-        reply.result(self.app.close_session(&session_id).await);
+        // The attachment and hold go with the session. A close that was
+        // refused (a swap holds admission closed) leaves them: they still
+        // hold the session.
+        let closed = self.app.close_session(&session_id).await;
+        if closed.is_ok() {
+            self.forget(&session_id).await;
+        }
+        reply.result(closed);
     }
 
     pub(crate) async fn delete_session(self, reply: ReplyTo, session_id: String) {
         tracing::info!(session_id, "deleting session");
         // Delete closes an open session, so it stays behind any attach or
-        // close already queued for the same id.
-        self.forget(&session_id).await;
-        reply.result(self.app.delete_session(&session_id).await);
+        // close already queued for the same id. A delete that was refused
+        // leaves the attachment.
+        let deleted = self.app.delete_session(&session_id).await;
+        if deleted.is_ok() {
+            self.forget(&session_id).await;
+        }
+        reply.result(deleted);
     }
 
+    /// Forget this connection's attachment and hold of a session it closes
+    /// or deletes. The close takes the bus, and both with it.
     async fn forget(&self, session_id: &str) {
         let mut attachments = self.attachments.lock().await;
         attachments.by_session.remove(session_id);

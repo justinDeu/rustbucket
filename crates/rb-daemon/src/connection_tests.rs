@@ -18,6 +18,11 @@ use tokio::net::unix::OwnedReadHalf;
 /// How long a reply that needs no long work may take.
 const PROMPT: Duration = Duration::from_secs(2);
 
+/// How long a teardown that ends a session may take: the close stops the
+/// session's turn and runs its end hooks, which on a loaded machine takes
+/// seconds. A hang still fails, a slow but working close does not.
+pub(super) const TEARDOWN: Duration = Duration::from_secs(30);
+
 #[tokio::test]
 async fn bad_openings_do_not_hold_up_a_healthy_client() {
     let (provider, _) = FnProvider::new(|_, _| text("unused"));
@@ -96,6 +101,9 @@ async fn development_ipc_survives_disconnect_dedups_and_cancels() {
     })).unwrap();
     let mut client = Client::connect(&s.app);
     client.attach(&s.id).await;
+    // A second client holds the session while the first one reconnects.
+    let mut keeper = Client::connect(&s.app);
+    keeper.attach(&s.id).await;
     client
         .send(ClientRequest::DevelopmentSubmit {
             session_id: s.id.clone(),
@@ -1293,12 +1301,16 @@ async fn detach_behind_a_waiting_attach_runs_after_it() {
         "the detach found the attachment: {before_attach:?}"
     );
     client
-        .until("DetachAcknowledged", PROMPT, |e| {
+        .until("DetachAcknowledged", TEARDOWN, |e| {
             matches!(e, ServerEvent::DetachAcknowledged { .. }).then_some(())
         })
         .await;
-    let bus = s.app.get_bus(&s.id).await.expect("bus");
-    assert_eq!(bus.writer_count(), 0, "the connection is detached");
+    // The detach found the attachment, and it was the session's only
+    // client: the session ended with it.
+    assert!(
+        s.app.get_bus(&s.id).await.is_none(),
+        "the connection is detached"
+    );
 }
 
 /// A connection that closes while its attach waits on a busy session must not
@@ -1323,16 +1335,15 @@ async fn closing_the_connection_during_an_attach_leaves_no_writer() {
 
     // The connection finishes only when no task holds its channel. A writer
     // left on the bus would hold a clone of it for good.
-    tokio::time::timeout(Duration::from_secs(3), client.server)
+    tokio::time::timeout(TEARDOWN, client.server)
         .await
         .expect("the connection winds down")
         .expect("connection task");
-    let bus = s.app.get_bus(&s.id).await.expect("bus");
-    assert_eq!(bus.writer_count(), 0, "no writer left on the bus");
-    let (tx, _rx) = mpsc::unbounded_channel();
+    // It was the session's only client, and it left: the session ended. A
+    // writer left behind would have held it open.
     assert!(
-        bus.attach(tx).is_input_owner,
-        "input ownership is free for the next client"
+        s.app.get_bus(&s.id).await.is_none(),
+        "no writer is left to hold the session"
     );
 }
 
@@ -2484,6 +2495,8 @@ async fn attach_and_subscribe_snapshot_runtime_mode_and_stamp() {
     else {
         panic!("stamped change expected");
     };
+    // Each client stays: the session ends when its last client leaves.
+    let mut clients = Vec::new();
     for subscribe in [None, Some(None), Some(Some(0))] {
         let mut client = Client::connect(&s.app);
         let request = match subscribe {
@@ -2513,6 +2526,7 @@ async fn attach_and_subscribe_snapshot_runtime_mode_and_stamp() {
             .await;
         assert_eq!(mode.as_deref(), Some("plan"));
         assert_eq!(stamp.as_ref(), Some(expected));
+        clients.push(client);
     }
     assert_eq!(
         s.app.permission_mode_snapshot(&s.id).await,
@@ -3701,6 +3715,9 @@ async fn live_run_metrics_and_reconnect_snapshot_over_socket() {
     register_test_agent(&s.app, &s.id, "worker").await;
     let mut client = Client::connect(&s.app);
     client.attach(&s.id).await;
+    // A second client holds the session while the first one reconnects.
+    let mut keeper = Client::connect(&s.app);
+    keeper.attach(&s.id).await;
     let request = rb_agent::agents::SpawnRequest {
         write_refusals: Default::default(),
         parent_session_id: s.id.clone(),
@@ -4086,7 +4103,7 @@ async fn child_observation_relay_byte_overflow_ends_only_the_watch() {
         .await;
     owner.assert_loop_reads().await;
     let parent_bus = s.app.get_bus(&s.id).await.unwrap();
-    assert!(parent_bus.is_input_owner(0));
+    assert!(parent_bus.input_owner().is_some());
     assert!(s.app.get_session(&s.id).await.is_some());
     assert!(!child.is_finished());
 
@@ -4273,8 +4290,8 @@ async fn child_observation_socket_authorization_handoff_completion_and_cleanup()
             matches!(e, ServerEvent::ChildObservation { snapshot: true, .. }).then_some(())
         })
         .await;
-    assert!(parent_bus.is_input_owner(0));
-    parent_bus.detach(0); // revoke independently of connection bookkeeping
+    let owner_id = parent_bus.input_owner().expect("the owner");
+    parent_bus.detach(owner_id); // revoke independently of connection bookkeeping
     owner
         .until("revoked watch ended while child runs", PROMPT, |event| {
             matches!(event, ServerEvent::ChildObservation { ended: true, .. }).then_some(())
@@ -4343,6 +4360,8 @@ async fn child_observation_socket_authorization_handoff_completion_and_cleanup()
     ));
     assert_eq!(bus.observer_count(), 0);
     assert!(!bus.has_input_owner());
+    // A completed child is viewed from its saved transcript: the view opens
+    // and ends at once, and registers nothing on any bus.
     owner
         .send(ClientRequest::WatchChild {
             observer_id: "stale".into(),
@@ -4351,8 +4370,16 @@ async fn child_observation_socket_authorization_handoff_completion_and_cleanup()
         })
         .await;
     owner
-        .until("completed watch denied", PROMPT, |e| {
-            matches!(e, ServerEvent::ChildObservationRejected { .. }).then_some(())
+        .until("completed child's saved view", PROMPT, |e| {
+            matches!(
+                e,
+                ServerEvent::ChildObservation {
+                    snapshot: true,
+                    ended: true,
+                    ..
+                }
+            )
+            .then_some(())
         })
         .await;
     drop(owner.writer);
@@ -4906,8 +4933,8 @@ async fn child_steering_watcher_owner_transfer(revoke_while_connected: bool) {
         // A still-connected watcher loses control as soon as its retained parent
         // ownership is revoked; the watch is not an independent authority grant.
         let parent_bus = s.app.get_bus(&s.id).await.unwrap();
-        assert!(parent_bus.is_input_owner(0));
-        parent_bus.detach(0);
+        let owner_id = parent_bus.input_owner().expect("the owner");
+        parent_bus.detach(owner_id);
         owner
             .until("watch revoked", PROMPT, |e| {
                 matches!(e, ServerEvent::ChildObservation { ended: true, .. }).then_some(())
@@ -5142,3 +5169,6 @@ async fn reload_requests_start_no_process() {
         spawns.started()
     );
 }
+
+#[path = "session_lifetime_tests.rs"]
+mod session_lifetime_tests;

@@ -119,9 +119,16 @@ pub(crate) struct Attachments {
     /// The tool calls of an MCP client this connection has running, by the
     /// id it named them with. They end with the connection.
     pub(crate) served_calls: HashMap<String, CancellationToken>,
-    /// The sessions this connection asked to close when it ends. A client
-    /// that dies cannot close the session it made for itself.
-    pub(crate) owned_sessions: std::collections::HashSet<String>,
+    /// The client's process, from the socket's peer credentials.
+    pub(crate) peer: Option<i32>,
+    /// The client said it comes back on a new connection (it execs itself):
+    /// its sessions wait for its process when this connection ends.
+    pub(crate) returning: bool,
+    /// The sessions this connection asked to close when it ends, with the
+    /// hold each keeps on its session's bus. A client that dies cannot close
+    /// the session it made for itself, and one that detached from it still
+    /// holds it open until then.
+    pub(crate) owned_sessions: HashMap<String, u64>,
 }
 
 impl Attachments {
@@ -131,6 +138,7 @@ impl Attachments {
         rb_engine::bus::AttachClient {
             kind: self.client_kind,
             instance: self.instance.clone(),
+            pid: self.peer,
         }
     }
 }
@@ -231,6 +239,14 @@ pub(crate) struct ConnLimits {
     /// How long teardown waits for the writer to finish its queue before
     /// cutting it, so a stalled reader cannot hold the connection forever.
     pub drain_grace: Duration,
+    /// How long a session waits for a client that is coming back (one this
+    /// daemon cut off for not reading, or one that execs itself) when its
+    /// process cannot be watched. A watched one waits until it exits.
+    pub reclaim: Duration,
+    /// The process a test's client stands for, in place of the socket's
+    /// peer, which is the test itself for every client.
+    #[cfg(test)]
+    pub fake_peer: Option<i32>,
 }
 
 impl Default for ConnLimits {
@@ -241,6 +257,9 @@ impl Default for ConnLimits {
             write: Duration::from_secs(30),
             queued_small: 64 * 1024 * 1024,
             drain_grace: Duration::from_secs(10),
+            reclaim: rb_engine::RECLAIM_WINDOW,
+            #[cfg(test)]
+            fake_peer: None,
         }
     }
 }
@@ -338,7 +357,10 @@ pub(crate) async fn handle_connection(
     let _client = app.register_client();
     // Who connected: a request that grants self-dev rights is refused from a
     // process the daemon started.
-    let peer = stream.peer_cred().ok().and_then(|cred| cred.pid());
+    let peer = known_pid(stream.peer_cred().ok().and_then(|cred| cred.pid()));
+    // A test stands its clients for processes of their own.
+    #[cfg(test)]
+    let peer = limits.fake_peer.or(peer);
     let (read_half, mut write_half) = stream.into_split();
     let mut frames = Frames::new(read_half, limits.frame);
 
@@ -421,6 +443,11 @@ pub(crate) async fn handle_connection(
     // client that reconnects resumes the session's stream, or reads its
     // transcript when the gap is past what the bus kept.
     let writer_link = link.clone();
+    // Set when a write to the client timed out: it stopped reading, as one
+    // whose queue overflowed did (`Writer::overflowed`), as against a client
+    // that went away. Such a client is likely to come back.
+    let stalled = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let writer_stalled = stalled.clone();
     let mut drain = tokio::spawn(async move {
         let mut writer = write_half;
         let mut batch = Vec::new();
@@ -462,6 +489,7 @@ pub(crate) async fn handle_connection(
                 }
                 Err(_) => {
                     tracing::warn!("cutting a client whose socket would not take a frame in time");
+                    writer_stalled.store(true, Ordering::Relaxed);
                     writer_link.cancel();
                     break;
                 }
@@ -475,6 +503,7 @@ pub(crate) async fn handle_connection(
         client,
         client_kind,
         instance,
+        peer,
         ..Attachments::default()
     }));
 
@@ -568,7 +597,7 @@ pub(crate) async fn handle_connection(
 
     // Detach from every bus we registered with so the bus stops trying
     // to send to a closed channel.
-    let (to_detach, owned): (Vec<(String, u64)>, Vec<String>) = {
+    let (to_detach, owned, instance, returning) = {
         let mut attachments = attachments.lock().await;
         attachments.closed = true;
         attachments.observations.clear();
@@ -576,20 +605,50 @@ pub(crate) async fn handle_connection(
             call.cancel();
         }
         (
-            attachments.by_session.drain().collect(),
-            attachments.owned_sessions.drain().collect(),
+            attachments.by_session.drain().collect::<Vec<_>>(),
+            attachments.owned_sessions.drain().collect::<Vec<_>>(),
+            attachments.instance.clone(),
+            attachments.returning,
         )
     };
+    // Why the connection ended decides what its sessions do. A daemon that
+    // shuts down (a handoff among the ways) ends no session: it saves them,
+    // or hands them over. A client the daemon cut off for not reading, or
+    // one that said it comes back (it execs itself), keeps its sessions
+    // while its process lives: a hold stands in for it until a client
+    // attaches. A client that left, however, takes a session it was the
+    // last to hold with it.
+    let shutting_down = *shutdown_rx.borrow();
+    let stalled = stalled.load(Ordering::Relaxed) || conn_tx.overflowed();
+    let mut kept = Vec::new();
     for (session_id, client_id) in to_detach {
-        app.detach_writer(&session_id, client_id).await;
+        if shutting_down {
+            app.detach_writer(&session_id, client_id).await;
+        } else if stalled || returning {
+            if let Some(hold) = app
+                .hold_for_return(&session_id, client_id, instance.clone(), peer)
+                .await
+            {
+                kept.push((session_id, hold));
+            }
+        } else {
+            release(&app, &session_id, client_id).await;
+        }
+    }
+    if !kept.is_empty() {
+        tokio::spawn(release_when_gone(
+            Arc::downgrade(&app),
+            kept,
+            peer,
+            limits.reclaim,
+        ));
     }
     // The sessions the client made for itself go with it, with the calls
     // and jobs still running in them. One it closed already is not open.
-    for session_id in owned {
+    for (session_id, hold) in owned {
+        app.detach_writer(&session_id, hold).await;
         tracing::info!(session_id, "closing the session of a connection that ended");
-        if let Err(e) = app.close_session(&session_id).await {
-            tracing::debug!(session_id, error = %e, "session already closed");
-        }
+        close_owned(&app, session_id).await;
     }
 
     // Closing conn_tx ends the drain task once its queue is empty. A writer
@@ -607,6 +666,47 @@ pub(crate) async fn handle_connection(
 
     tracing::info!("client disconnected");
     result
+}
+
+/// The peer's pid as the socket gives it, when it names a process: a peer in
+/// a pid namespace the daemon cannot see comes as 0, which is no process.
+fn known_pid(pid: Option<i32>) -> Option<i32> {
+    pid.filter(|&pid| pid > 0)
+}
+
+/// Let go of the holds a client that is coming back left on its sessions,
+/// once its process `pid` is gone (a pidfd says when), or after `fallback`
+/// when the process cannot be watched. A hold the next client to attach took
+/// over is gone already, and its session stays with that client.
+///
+/// The wait holds no engine, so it never keeps one alive: the holds are let
+/// go only on an engine that is still there and not stopping. A daemon that
+/// shuts down meanwhile saves the sessions itself.
+pub(crate) async fn release_when_gone(
+    app: std::sync::Weak<rb_engine::Engine>,
+    holds: Vec<(String, u64)>,
+    pid: Option<i32>,
+    fallback: Duration,
+) {
+    match pid.map(|pid| crate::pid_watch::PidWatch::open(pid as u32)) {
+        Some(Ok(watch)) => watch.exited().await,
+        // The process is gone already, before the watch could open: nothing
+        // is left to wait for.
+        Some(Err(error))
+            if error
+                .downcast_ref::<io::Error>()
+                .is_some_and(|e| e.raw_os_error() == Some(libc::ESRCH)) => {}
+        _ => tokio::time::sleep(fallback).await,
+    }
+    let Some(app) = app.upgrade() else {
+        return;
+    };
+    if app.is_stopping() {
+        return;
+    }
+    for (session_id, hold) in holds {
+        release(&app, &session_id, hold).await;
+    }
 }
 
 /// Queued messages to the socket: each line within the frame bound, all of

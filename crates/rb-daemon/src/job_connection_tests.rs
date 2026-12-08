@@ -345,11 +345,15 @@ async fn a_job_does_not_outlive_the_connection_that_started_it() {
 
     drop(client);
 
+    // The session ends with its last client, and its jobs with it.
     let began = Instant::now();
     loop {
         let jobs = s.app.job_snapshot(&s.id);
         if jobs.iter().all(|j| j.status != JobStatus::Running) {
-            assert_eq!(jobs[0].status, JobStatus::Killed);
+            assert!(
+                jobs.iter().all(|j| j.status == JobStatus::Killed),
+                "{jobs:?}"
+            );
             break;
         }
         assert!(
@@ -360,29 +364,18 @@ async fn a_job_does_not_outlive_the_connection_that_started_it() {
     }
 }
 
-/// Regression: detaching from a session, as a client does when it moves to
-/// another one, stopped the session's jobs although the client stayed
-/// connected. Only the last connection going away stops them.
+/// A client that detaches from a session another client holds leaves its
+/// jobs running: the session lives on. The last one to let go ends the
+/// session, and its jobs stop with it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn detaching_from_the_session_keeps_the_jobs_while_a_connection_lives() {
+async fn detaching_keeps_the_jobs_while_another_client_holds_the_session() {
     let s = test_session(fake_config(), background_sleep_script(), "dangerous", "").await;
-    s.app.set_job_detach_grace(Duration::from_millis(300));
     let mut first = Client::connect(&s.app);
     first.attach(&s.id).await;
     first.say(&s.id, "go").await;
     first.turn_ready().await;
-    // A connection that watches nothing. The reply shows it is counted.
     let mut second = Client::connect(&s.app);
-    second
-        .send(ClientRequest::ListJobs {
-            session_id: s.id.clone(),
-        })
-        .await;
-    second
-        .until("JobList", PROMPT, |e| {
-            matches!(e, ServerEvent::JobList { .. }).then_some(())
-        })
-        .await;
+    second.attach(&s.id).await;
 
     first
         .send(ClientRequest::DetachSession {
@@ -390,30 +383,40 @@ async fn detaching_from_the_session_keeps_the_jobs_while_a_connection_lives() {
         })
         .await;
     first
-        .until("DetachAcknowledged", PROMPT, |e| {
-            matches!(e, ServerEvent::DetachAcknowledged { .. }).then_some(())
+        .until(
+            "DetachAcknowledged",
+            super::connection_tests::TEARDOWN,
+            |e| matches!(e, ServerEvent::DetachAcknowledged { .. }).then_some(()),
+        )
+        .await;
+    assert!(s.app.get_bus(&s.id).await.is_some(), "the second holds it");
+    assert_eq!(
+        s.app.job_snapshot(&s.id)[0].status,
+        JobStatus::Running,
+        "the session lives, and its job runs"
+    );
+
+    second
+        .send(ClientRequest::DetachSession {
+            session_id: s.id.clone(),
         })
         .await;
-    tokio::time::sleep(Duration::from_millis(800)).await;
-    assert_eq!(
-        s.app.job_snapshot(&s.id)[0].status,
-        JobStatus::Running,
-        "the client is still connected, just looking elsewhere"
+    second
+        .until(
+            "DetachAcknowledged",
+            super::connection_tests::TEARDOWN,
+            |e| matches!(e, ServerEvent::DetachAcknowledged { .. }).then_some(()),
+        )
+        .await;
+    assert!(
+        s.app.get_bus(&s.id).await.is_none(),
+        "the last one out ended it"
     );
-
-    drop(first);
-    tokio::time::sleep(Duration::from_millis(800)).await;
-    assert_eq!(
-        s.app.job_snapshot(&s.id)[0].status,
-        JobStatus::Running,
-        "a second connection is left"
+    assert!(
+        s.app
+            .job_snapshot(&s.id)
+            .iter()
+            .all(|job| job.status != JobStatus::Running),
+        "its job stopped with it"
     );
-
-    drop(second);
-    let began = Instant::now();
-    while s.app.job_snapshot(&s.id)[0].status == JobStatus::Running {
-        assert!(began.elapsed() < rb_testing::HANG_LIMIT, "never stopped");
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    assert_eq!(s.app.job_snapshot(&s.id)[0].status, JobStatus::Killed);
 }

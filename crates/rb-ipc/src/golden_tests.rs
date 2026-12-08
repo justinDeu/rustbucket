@@ -115,6 +115,7 @@ fn request_file(request: &ClientRequest) -> &'static str {
         ClientRequest::Subscribe { .. } => "Subscribe",
         ClientRequest::DetachSession { .. } => "DetachSession",
         ClientRequest::GetSessionStatus { .. } => "GetSessionStatus",
+        ClientRequest::Returning => "Returning",
         ClientRequest::CostReport { .. } => "CostReport",
         ClientRequest::ListTeams { .. } => "ListTeams",
         ClientRequest::CreateTeamFromTemplate { .. } => "CreateTeamFromTemplate",

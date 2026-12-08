@@ -4471,11 +4471,28 @@ async fn spawn_result_of(s: &TestSession, call: &str) -> serde_json::Value {
 /// Wait until the saved transcript of the session `child` ends with these
 /// texts, read without touching its lock, so a run of it can be going.
 async fn until_child_texts(app: &Arc<Engine>, child: &str, suffix: &[&str]) {
+    until_child_texts_besides(app, child, suffix, None).await;
+}
+
+/// [`until_child_texts`] with every `skip` text left out of the transcript
+/// before it is compared.
+async fn until_child_texts_besides(
+    app: &Arc<Engine>,
+    child: &str,
+    suffix: &[&str],
+    skip: Option<&str>,
+) {
     let want: Vec<String> = suffix.iter().map(|text| text.to_string()).collect();
+    let texts = |record: &SessionRecord| {
+        transcript_texts(record)
+            .into_iter()
+            .filter(|text| Some(text.as_str()) != skip)
+            .collect::<Vec<_>>()
+    };
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
         if let Ok(record) = app.store().peek(child).await
-            && transcript_texts(&record).ends_with(&want)
+            && texts(&record).ends_with(&want)
         {
             return;
         }
@@ -4484,7 +4501,7 @@ async fn until_child_texts(app: &Arc<Engine>, child: &str, suffix: &[&str]) {
                 .store()
                 .peek(child)
                 .await
-                .map(|record| transcript_texts(&record))
+                .map(|record| texts(&record))
                 .unwrap_or_default();
             panic!("the session never ended with {want:?}; it holds {texts:?}");
         }
@@ -4692,7 +4709,15 @@ async fn an_abandoned_resume_run_releases_the_child() {
         )
         .await
         .expect("the abandoned run released the child");
-    until_child_texts(&s.app, &child, &["more work", "try again", "scouted"]).await;
+    // The abandoned run's turn may see the cancel while its request waits,
+    // and leave its notice, or be dropped first and leave none.
+    until_child_texts_besides(
+        &s.app,
+        &child,
+        &["more work", "try again", "scouted"],
+        Some("Turn cancelled by user."),
+    )
+    .await;
 }
 
 /// A session's close takes the claims of its children with it: a claim

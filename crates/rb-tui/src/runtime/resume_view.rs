@@ -98,7 +98,7 @@ impl TuiRuntime {
     /// replaced this client's binary, start the new one in its place with
     /// the view as it is. Returns only when it does not (nothing replaced,
     /// no session); an exec that fails ends the process with a hint.
-    pub(super) fn reexec_if_replaced(&mut self) {
+    pub(super) async fn reexec_if_replaced(&mut self) {
         if self.snapshot.connection.build_mismatch.is_none() {
             return;
         }
@@ -131,6 +131,16 @@ impl TuiRuntime {
             return;
         }
         tracing::info!(program = %program.display(), "an update replaced this client; starting it");
+        // The exec closes this connection. The daemon keeps the session for
+        // this process, which comes back on a new one, instead of ending it
+        // with the connection.
+        let returning = self.client.request(ClientRequest::Returning);
+        if !matches!(
+            tokio::time::timeout(std::time::Duration::from_secs(2), returning).await,
+            Ok(Ok(_))
+        ) {
+            tracing::warn!("the daemon did not hear that this client comes back");
+        }
         crate::terminal::restore();
         let mut command = std::process::Command::new(&program);
         command

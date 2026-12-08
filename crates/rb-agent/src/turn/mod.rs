@@ -589,7 +589,19 @@ async fn run_loop(
         // What the request holds, as it goes out: the last word on where
         // the context's tokens are, reported with the response's usage.
         let breakdown = crate::context::compact::request_breakdown(&request);
-        let send_result = provider.send(request).await;
+        // A cancel stops a request that has not answered yet, not only one
+        // that streams: a provider that never answers cannot hold the turn.
+        let send_result = match &cancel_token {
+            Some(token) => tokio::select! {
+                biased;
+                () = token.cancelled() => {
+                    finish_cancelled_turn(session, store, sink).await?;
+                    return Ok(TurnOutcome::Cancelled);
+                }
+                result = provider.send(request) => result,
+            },
+            None => provider.send(request).await,
+        };
         let stream = match send_result {
             Ok(stream) => stream,
             Err(err) => {

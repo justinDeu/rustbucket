@@ -72,6 +72,35 @@ pub(crate) struct Sessions {
     /// until each opens once here. The unlock is the launch's, never in the
     /// session record, so a swap carries it in memory.
     handoff_unlocks: std::sync::Mutex<HandoffUnlocks>,
+    /// The sessions a close is taking down now, each with the signal that it
+    /// is done. An open, an attach or a status of one waits for it, so none
+    /// lands on a session the close then removes.
+    closing: std::sync::Mutex<HashMap<String, Arc<tokio::sync::watch::Sender<bool>>>>,
+}
+
+/// A close in progress, from [`Sessions::begin_closing`]. Dropping it says
+/// the close is over.
+pub(crate) struct ClosingMark {
+    sessions: Arc<Sessions>,
+    id: String,
+    done: Arc<tokio::sync::watch::Sender<bool>>,
+}
+
+impl Drop for ClosingMark {
+    fn drop(&mut self) {
+        let mut closing = self
+            .sessions
+            .closing
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if closing
+            .get(&self.id)
+            .is_some_and(|done| Arc::ptr_eq(done, &self.done))
+        {
+            closing.remove(&self.id);
+        }
+        self.done.send_replace(true);
+    }
 }
 
 /// The unlocks a handoff left, until their deadline.
@@ -101,6 +130,36 @@ impl Sessions {
             handoff_owners: std::sync::Mutex::default(),
             selfdev: std::sync::Mutex::default(),
             handoff_unlocks: std::sync::Mutex::default(),
+            closing: std::sync::Mutex::default(),
+        }
+    }
+
+    /// Mark `id` as closing until the mark drops. `None` when a close of it
+    /// is in progress already.
+    pub(crate) fn begin_closing(self: &Arc<Self>, id: &str) -> Option<ClosingMark> {
+        let mut closing = self.closing.lock().unwrap_or_else(|e| e.into_inner());
+        if closing.contains_key(id) {
+            return None;
+        }
+        let done = Arc::new(tokio::sync::watch::Sender::new(false));
+        closing.insert(id.to_string(), done.clone());
+        Some(ClosingMark {
+            sessions: self.clone(),
+            id: id.to_string(),
+            done,
+        })
+    }
+
+    /// Wait until no close of `id` is in progress.
+    pub(crate) async fn closed(&self, id: &str) {
+        let done = self
+            .closing
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(id)
+            .map(|done| done.subscribe());
+        if let Some(mut done) = done {
+            let _ = done.wait_for(|done| *done).await;
         }
     }
 

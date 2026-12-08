@@ -66,12 +66,12 @@ Each call stores the list as a `todos` record of the session
   places the panel, and starts no chat turn.
 - `/agents` (a command of the `ui` component) opens a picker of the session's
   children. Choosing a running one observes its live
-  transcript read-only, without detaching its parent, and choosing a finished
-  one opens its saved transcript. `tab` offers cancel for a running child. Esc disposes a live watch and
-  restores the retained parent's current transcript, draft and approvals.
-  Live observation never attaches to or resumes the child, claims its input,
-  or permits approval responses. Saved-transcript navigation returns by
-  attaching to the live parent, never restarting it. This is not steering.
+  transcript read-only, and choosing a finished one shows its saved
+  transcript read-only; either way the parent stays attached and its events
+  go on underneath. `tab` offers cancel for a running child. Esc leaves the
+  view and restores the retained parent's current transcript, draft and
+  approvals. A view never attaches to or resumes the child, claims its input,
+  or permits approval responses. This is not steering.
   The child roster is kept for the current daemon only: reconnecting restores
   it, but restarting the daemon clears it. Saved child transcripts remain on
   disk. `/agents types` lists definitions.

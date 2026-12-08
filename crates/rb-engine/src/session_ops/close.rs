@@ -9,6 +9,10 @@ use rb_ipc::{ServerEvent, SessionSummary};
 use rb_schema::hook::{SessionDeleteReason, SessionEndCtx, SessionEndReason};
 use rb_schema::session::ExportFormat;
 use std::sync::Arc;
+use tokio_util::sync::CancellationToken;
+
+/// How long a close waits for the session's cancelled turn to stop.
+const TURN_STOP_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
 impl Engine {
     /// Persist every in-flight session to disk, after telling the hooks the
@@ -49,7 +53,22 @@ impl Engine {
 
     pub async fn close_session(&self, session_id: &str) -> Result<Vec<ServerEvent>> {
         let _operation = self.admit_operation()?;
+        // An open, an attach or a status that comes now waits for the end. A
+        // close that finds one in progress waits for it too, and is done
+        // with it: a second teardown would take down what came after.
+        let Some(_closing) = self.sessions.begin_closing(session_id) else {
+            self.wait_closed(session_id).await;
+            return Ok(vec![]);
+        };
         let was_open = self.get_session(session_id).await.is_some();
+        // What waits to start a turn goes first, so nothing starts one behind
+        // the close.
+        self.inputs.forget(session_id);
+        self.injects.forget(session_id);
+        // A turn in flight stops, and ends the way a cancel ends it: its open
+        // calls answered and its record saved, before the session lets go of
+        // its log. The close then holds the turn slot to its end.
+        let holds_slot = self.stop_turn_for_close(session_id).await;
         // The handlers run before the session's runtime goes. They are given
         // the time to finish: a hook that archives the session is not cut off.
         if let Some(runtime) = self.get_runtime(session_id).await {
@@ -62,15 +81,20 @@ impl Engine {
                 .await;
             runtime.hooks.settle().await;
         }
+        // A view of the session (a child's, watched from its parent) gets
+        // what was sent to it before it learns the session is gone: the end
+        // of observation closes its channel before the runtime, and with it
+        // the lineage the view answers to, goes.
+        if let Some(bus) = self.get_bus(session_id).await {
+            bus.end_observation();
+        }
         self.sessions.remove_record(session_id).await;
         self.sessions.remove_runtime(session_id).await;
         self.reload_pending
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .remove(session_id);
-        self.injects.forget(session_id);
         self.attention.forget(session_id);
-        self.inputs.forget(session_id);
         // Drop the bus only after announcing the close, so any attached
         // clients see SessionClosed before their writers go silent.
         //
@@ -127,9 +151,58 @@ impl Engine {
         if was_open {
             self.announce_session_closed(session_id);
         }
+        if holds_slot {
+            self.active_turns.lock().await.remove(session_id);
+        }
         // SessionClosed is delivered via the bus broadcast above (which
         // reaches the requester too), so do not also return it here.
         Ok(vec![])
+    }
+
+    /// Cancel the turn that runs in `session_id`, as `CancelTurn` does, wait
+    /// for it to free its slot, and take the slot for the close: no queued
+    /// message, wake or command can start a turn the close would then tear
+    /// down. A turn a wake slipped in meanwhile is cancelled too. True when
+    /// the close holds the slot; false when a turn ignored the cancel past
+    /// [`TURN_STOP_WAIT`], and the close goes on without it.
+    async fn stop_turn_for_close(&self, session_id: &str) -> bool {
+        let taken = async {
+            loop {
+                {
+                    let mut turns = self.active_turns.lock().await;
+                    match turns.get(session_id) {
+                        None => {
+                            let sentinel = CancellationToken::new();
+                            sentinel.cancel();
+                            turns.insert(session_id.to_string(), sentinel);
+                            return;
+                        }
+                        Some(token) if !token.is_cancelled() => {
+                            if let Some(bus) = self.get_bus(session_id).await {
+                                bus.send(ServerEvent::TurnCancelled {
+                                    session_id: session_id.to_string(),
+                                });
+                            }
+                            token.cancel();
+                        }
+                        Some(_) => {}
+                    }
+                }
+                // The slot goes with an admitted operation, which wakes this.
+                tokio::select! {
+                    () = self.lifecycle.changed() => {}
+                    () = tokio::time::sleep(std::time::Duration::from_millis(50)) => {}
+                }
+            }
+        };
+        let held = tokio::time::timeout(TURN_STOP_WAIT, taken).await.is_ok();
+        if !held {
+            tracing::warn!(
+                session_id,
+                "closing a session whose turn did not stop in time"
+            );
+        }
+        held
     }
 
     /// The sessions a client may resume that `filter` keeps, newest first.

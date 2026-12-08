@@ -36,6 +36,7 @@ mod handlers;
 pub mod handoff;
 mod lanes;
 mod outbox;
+mod pid_watch;
 mod replies;
 pub mod runtime_lease;
 mod server;

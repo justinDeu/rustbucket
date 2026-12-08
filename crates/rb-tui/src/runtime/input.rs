@@ -110,6 +110,9 @@ impl TuiRuntime {
             }
             match key.code {
                 KeyCode::Esc => self.leave_child_observation().await?,
+                KeyCode::Enter | KeyCode::Char(_) if self.observed_child_finished() => {
+                    self.tell_child_finished();
+                }
                 KeyCode::Enter => {
                     self.notice("Read-only observation: Esc returns to the parent.");
                 }

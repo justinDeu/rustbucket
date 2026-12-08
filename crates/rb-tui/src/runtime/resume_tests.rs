@@ -1,7 +1,7 @@
 //! `--resume` with no id: one saved session is the one to resume, several
 //! are a choice for the session picker.
 
-use super::tests::make_runtime_with_client;
+use super::tests::{make_runtime_with_client, next_request};
 use super::*;
 use rb_ipc::SessionSummary;
 use rb_schema::session::SessionTitle;
@@ -90,7 +90,7 @@ fn session_daemon(mut daemon: rb_client::link::MemoryDaemon) -> Opens {
     let opens = Opens::default();
     let record = opens.clone();
     tokio::spawn(async move {
-        while let Some((id, request)) = daemon.next_request().await {
+        while let Some((id, request)) = next_request(&mut daemon).await {
             match request {
                 ClientRequest::ListSessions { .. } => {
                     let sessions = (0..2)

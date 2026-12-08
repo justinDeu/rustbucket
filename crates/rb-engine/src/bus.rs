@@ -55,6 +55,11 @@ pub fn small_frame_cost(size: usize) -> usize {
 /// socket. Unique among the buses of one daemon.
 static NEXT_SID: AtomicU32 = AtomicU32::new(1);
 
+/// The id the next client, hold or observer of any bus gets. Unique across
+/// buses, so an id a connection kept for a bus that is gone never names a
+/// client of the bus that replaced it.
+static NEXT_CLIENT_ID: AtomicU64 = AtomicU64::new(0);
+
 /// Registration token returned by `attach`. The caller stores the
 /// `client_id` so it can detach exactly itself, and `is_input_owner`
 /// so the daemon can reject `SendMessage` from non-owners up front.
@@ -77,6 +82,9 @@ pub struct AttachClient {
     /// The `instance` of the client's `Hello`. It survives the client's
     /// reconnects, which a client id does not.
     pub instance: Option<String>,
+    /// The id of the client's process, from its socket, when the daemon
+    /// knows it. Two connections of one process are one client to a session.
+    pub pid: Option<i32>,
 }
 
 impl From<ClientKind> for AttachClient {
@@ -84,6 +92,7 @@ impl From<ClientKind> for AttachClient {
         Self {
             kind,
             instance: None,
+            pid: None,
         }
     }
 }
@@ -346,6 +355,12 @@ impl Writer {
         true
     }
 
+    /// Whether the bound refused a message: the client stopped reading,
+    /// and its connection is being cut.
+    pub fn overflowed(&self) -> bool {
+        self.state.cut.load(Ordering::Relaxed)
+    }
+
     /// Cancellation shared with the socket reader and writer on overflow.
     pub fn cancellation(&self) -> tokio_util::sync::CancellationToken {
         self.state.cancel.clone()
@@ -447,6 +462,19 @@ struct Stream {
     projection: Vec<ServerEvent>,
     observers: Vec<(u64, Writer)>,
     observation_closed: bool,
+    /// What holds the session open: every client attached and not yet
+    /// detached, and every hold a connection took (`hold`). A writer pruned
+    /// because its connection died still holds until the connection's
+    /// teardown detaches it, so the session ends once, when the last one
+    /// lets go.
+    holders: std::collections::HashSet<u64>,
+    /// The process of each attached client, when known.
+    holder_pids: std::collections::HashMap<u64, i32>,
+    /// The holds among them kept for a client that lost its link and is
+    /// coming back (`hold_for_return`), with its process when known. Only an
+    /// attach of that process takes one over
+    /// ([`SessionBus::take_return_holds`]).
+    return_holds: std::collections::HashMap<u64, Option<i32>>,
 }
 
 pub struct SessionBus {
@@ -460,7 +488,6 @@ pub struct SessionBus {
     child: bool,
     stream: Mutex<Stream>,
     input_owner: Mutex<InputOwner>,
-    next_client_id: AtomicU64,
 }
 
 impl SessionBus {
@@ -481,7 +508,6 @@ impl SessionBus {
             child: false,
             stream: Mutex::new(Stream::default()),
             input_owner: Mutex::new(InputOwner::default()),
-            next_client_id: AtomicU64::new(0),
         }
     }
 
@@ -546,8 +572,12 @@ impl SessionBus {
         client: impl Into<AttachClient>,
     ) -> (AttachHandle, bool) {
         let sender = sender.into();
-        let AttachClient { kind, instance } = client.into();
-        let client_id = self.next_client_id.fetch_add(1, Ordering::Relaxed);
+        let AttachClient {
+            kind,
+            instance,
+            pid,
+        } = client.into();
+        let client_id = NEXT_CLIENT_ID.fetch_add(1, Ordering::Relaxed);
         let replayed = {
             let mut stream = self.stream();
             let replay = from_seq.and_then(|from| self.kept_after(&stream, from));
@@ -564,6 +594,10 @@ impl SessionBus {
             stream
                 .writers
                 .push((client_id, sender, kind.is_interactive()));
+            stream.holders.insert(client_id);
+            if let Some(pid) = pid {
+                stream.holder_pids.insert(client_id, pid);
+            }
             replayed
         };
         let is_input_owner = {
@@ -646,15 +680,95 @@ impl SessionBus {
         )
     }
 
-    /// Drop a writer. If the writer was the input owner, ownership is
-    /// released so the next attacher can claim it.
-    pub fn detach(&self, client_id: u64) {
-        self.stream().writers.retain(|(id, _, _)| *id != client_id);
+    /// Drop a writer, or a hold. If the writer was the input owner,
+    /// ownership is released so the next attacher can claim it. True when
+    /// this took the last holder away: nothing holds the session now, and it
+    /// had something holding it until this call.
+    pub fn detach(&self, client_id: u64) -> bool {
+        let last = {
+            let mut stream = self.stream();
+            stream.writers.retain(|(id, _, _)| *id != client_id);
+            stream.return_holds.remove(&client_id);
+            stream.holder_pids.remove(&client_id);
+            stream.holders.remove(&client_id) && stream.holders.is_empty()
+        };
         let mut owner = self.input_owner.lock().unwrap_or_else(|e| e.into_inner());
         if owner.client == Some(client_id) {
             owner.client = None;
             owner.instance = None;
         }
+        last
+    }
+
+    /// Hold the session open without a writer: a connection that asked to
+    /// close it when it ends holds it until then. [`SessionBus::detach`]
+    /// with the id lets go.
+    pub fn hold(&self) -> u64 {
+        let id = NEXT_CLIENT_ID.fetch_add(1, Ordering::Relaxed);
+        self.stream().holders.insert(id);
+        id
+    }
+
+    /// Hold the session open for a client of process `pid` that lost its
+    /// link and is coming back. An attach of the same process takes it over
+    /// ([`SessionBus::take_return_holds`]), and [`SessionBus::detach`] with
+    /// the id lets go of it before then.
+    pub fn hold_for_return(&self, pid: Option<i32>) -> u64 {
+        let id = NEXT_CLIENT_ID.fetch_add(1, Ordering::Relaxed);
+        let mut stream = self.stream();
+        stream.holders.insert(id);
+        stream.return_holds.insert(id, pid);
+        id
+    }
+
+    /// The client of process `pid` came back: the holds kept for it go, and
+    /// its attachment holds the session in their place. Holds kept for other
+    /// processes, or for none known, stay.
+    pub fn take_return_holds(&self, pid: i32) {
+        let mut stream = self.stream();
+        let Stream {
+            holders,
+            return_holds,
+            ..
+        } = &mut *stream;
+        return_holds.retain(|hold, owner| {
+            let back = *owner == Some(pid);
+            if back {
+                holders.remove(hold);
+            }
+            !back
+        });
+    }
+
+    /// How many clients and holds keep the session open.
+    pub fn holder_count(&self) -> u32 {
+        u32::try_from(self.stream().holders.len()).unwrap_or(u32::MAX)
+    }
+
+    /// How many hold it besides the clients that are coming back: the
+    /// clients another one must not take the session from.
+    pub fn client_count(&self) -> u32 {
+        let stream = self.stream();
+        u32::try_from(stream.holders.len() - stream.return_holds.len()).unwrap_or(u32::MAX)
+    }
+
+    /// [`SessionBus::client_count`] without the clients of process `pid`:
+    /// the other programs that hold the session.
+    pub fn clients_besides(&self, pid: Option<i32>) -> u32 {
+        let stream = self.stream();
+        let count = stream
+            .holders
+            .iter()
+            .filter(|id| !stream.return_holds.contains_key(id))
+            .filter(|id| pid.is_none() || stream.holder_pids.get(id).copied() != pid)
+            .count();
+        u32::try_from(count).unwrap_or(u32::MAX)
+    }
+
+    /// Whether this is a child agent's bus. A child lives and dies with its
+    /// parent, never with the clients on its own bus.
+    pub fn is_child(&self) -> bool {
+        self.child
     }
 
     /// Keep the input for the client whose `Hello` said `instance`, until
@@ -693,6 +807,14 @@ impl SessionBus {
             .lock()
             .map(|o| o.client == Some(client_id))
             .unwrap_or(false)
+    }
+
+    /// The client that owns the input, if one does.
+    pub fn input_owner(&self) -> Option<u64> {
+        self.input_owner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .client
     }
 
     /// Some client owns the input.
@@ -920,7 +1042,7 @@ impl SessionBus {
     /// input owner, interactive client or ordinary writer registration.
     pub fn observe(&self, writer: impl Into<Writer>) -> u64 {
         let writer = writer.into();
-        let id = self.next_client_id.fetch_add(1, Ordering::Relaxed);
+        let id = NEXT_CLIENT_ID.fetch_add(1, Ordering::Relaxed);
         let mut stream = self.stream();
         if writer.send(Arc::new(ServerMessage::Reply {
             id: 0,
@@ -1191,6 +1313,83 @@ mod tests {
         assert!(new_attacher.is_input_owner);
     }
 
+    /// The session ends on the detach that takes its last holder away, and
+    /// only on that one: a client whose writer died holds until it detaches,
+    /// a hold counts like a client, and a second detach of one id is no edge.
+    #[test]
+    fn only_the_last_holder_leaving_is_the_edge() {
+        let bus = SessionBus::new("s1");
+        let (tx1, rx1) = mpsc::unbounded_channel();
+        let (tx2, _rx2) = mpsc::unbounded_channel();
+        let first = bus.attach(tx1);
+        let second = bus.attach(tx2);
+        let hold = bus.hold();
+        assert_eq!(bus.holder_count(), 3);
+
+        drop(rx1);
+        bus.send(info(1));
+        assert_eq!(bus.writer_count(), 1, "the dead writer is pruned");
+        assert_eq!(bus.holder_count(), 3, "and still holds until it detaches");
+
+        assert!(!bus.detach(first.client_id));
+        assert!(!bus.detach(hold));
+        assert!(bus.detach(second.client_id), "the last one out");
+        assert!(!bus.detach(second.client_id), "an edge comes once");
+        assert_eq!(bus.holder_count(), 0);
+    }
+
+    /// A hold kept for a client coming back counts until the next client
+    /// attaches, which takes it over, and never as a client of its own.
+    #[test]
+    fn only_the_process_coming_back_takes_its_hold_over() {
+        let bus = SessionBus::new("s1");
+        let hold = bus.hold_for_return(Some(7));
+        assert_eq!((bus.holder_count(), bus.client_count()), (1, 0));
+        // Another program attaches alongside, and leaves the hold.
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let viewer = bus.attach_as(
+            tx,
+            AttachClient {
+                pid: Some(9),
+                ..AttachClient::default()
+            },
+        );
+        bus.take_return_holds(9);
+        assert_eq!(bus.clients_besides(Some(7)), 1);
+        assert!(!bus.detach(viewer.client_id), "the hold still holds it");
+        // An attach of that process that is refused on the way (the
+        // daemon never records it, so never claims) takes nothing over.
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let refused = bus.attach_as(
+            tx,
+            AttachClient {
+                pid: Some(7),
+                ..AttachClient::default()
+            },
+        );
+        assert!(!bus.detach(refused.client_id), "the hold still holds it");
+        // The process it was kept for comes back.
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let back = bus.attach_as(
+            tx,
+            AttachClient {
+                pid: Some(7),
+                ..AttachClient::default()
+            },
+        );
+        assert_eq!(bus.clients_besides(Some(7)), 0, "its own client");
+        bus.take_return_holds(7);
+        assert_eq!((bus.holder_count(), bus.client_count()), (1, 1));
+        assert!(!bus.detach(hold), "taken over already");
+        assert!(bus.detach(back.client_id));
+    }
+
+    #[test]
+    fn a_child_bus_says_so() {
+        assert!(SessionBus::for_child("c", None).is_child());
+        assert!(!SessionBus::new("s").is_child());
+    }
+
     fn attach_instance(bus: &SessionBus, instance: Option<&str>) -> AttachHandle {
         // Ownership does not depend on the writer staying open.
         let (tx, _rx) = mpsc::unbounded_channel();
@@ -1199,6 +1398,7 @@ mod tests {
             AttachClient {
                 kind: ClientKind::Tui,
                 instance: instance.map(str::to_string),
+                pid: None,
             },
         )
     }

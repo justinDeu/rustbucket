@@ -254,8 +254,10 @@ fn busy_of(activity: SessionActivity) -> (bool, bool) {
     (activity.live, activity.busy)
 }
 
-/// A run must not reopen or close a session that has work going, and a TUI
-/// that quit leaves exactly such a session live with nobody holding it.
+/// A run must not reopen or close a session that has work going, and a
+/// handoff can leave exactly such a session live with nobody holding it
+/// until its client comes back. The status counts the work, which ending
+/// the session stops.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_session_reports_the_work_closing_it_would_lose() {
     use crate::teams::RuntimeTeam;
@@ -295,4 +297,14 @@ async fn a_session_reports_the_work_closing_it_would_lose() {
         })
         .expect("create a team");
     assert_eq!(busy_of(s.app.session_status(&s.id).await), (true, true));
+    let status = s.app.session_status(&s.id).await;
+    assert!(!status.turn);
+    assert_eq!(status.clients, 0);
+    assert_eq!(
+        status.work,
+        rb_ipc::SessionWork {
+            teams: 1,
+            ..Default::default()
+        }
+    );
 }

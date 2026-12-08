@@ -15,8 +15,8 @@ crates/rb-daemon/src/connection_tests.rs instant-now 11
 crates/rb-daemon/src/connection_tests.rs tokio-sleep 4
 crates/rb-daemon/src/control/server/tests.rs tokio-sleep 1
 crates/rb-daemon/src/handoff/tests.rs thread-sleep 1
-crates/rb-daemon/src/job_connection_tests.rs instant-now 4
-crates/rb-daemon/src/job_connection_tests.rs tokio-sleep 4
+crates/rb-daemon/src/job_connection_tests.rs instant-now 3
+crates/rb-daemon/src/job_connection_tests.rs tokio-sleep 1
 crates/rb-daemon/src/server.rs tokio-sleep 1
 crates/rb-engine-testing/src/lib.rs tokio-sleep 1
 crates/rb-engine/src/bus.rs ignore 1

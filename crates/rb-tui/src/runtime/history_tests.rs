@@ -4,8 +4,8 @@
 
 use super::image_tests::image_ref;
 use super::tests::{
-    TEST_BUILD, make_runtime, make_runtime_logging, make_runtime_with_client, nothing_sent,
-    sent as logged, submitted,
+    TEST_BUILD, make_runtime, make_runtime_logging, make_runtime_with_client, next_request,
+    nothing_sent, sent as logged, submitted,
 };
 use super::*;
 use rb_client::link::memory_link;
@@ -259,7 +259,7 @@ async fn when_the_fork_is_made_the_client_opens_it() {
     runtime.surface.input.text = "stale".into();
 
     let daemon_side = tokio::spawn(async move {
-        let (id, request) = daemon.next_request().await.expect("a request");
+        let (id, request) = next_request(&mut daemon).await.expect("a request");
         let ClientRequest::OpenSession { resume, .. } = request else {
             panic!("expected OpenSession, got {request:?}");
         };
@@ -286,7 +286,7 @@ async fn when_the_fork_is_made_the_client_opens_it() {
             }],
         );
         // The old session is left behind, which the client asks for.
-        while let Some(_next) = daemon.next_request().await {}
+        while let Some(_next) = next_request(&mut daemon).await {}
     });
 
     runtime
@@ -314,7 +314,7 @@ async fn a_session_opened_later_loads_the_clients_plugin_directories() {
     runtime.surface.turns.awaiting_fork = true;
 
     let daemon_side = tokio::spawn(async move {
-        let (id, request) = daemon.next_request().await.expect("a request");
+        let (id, request) = next_request(&mut daemon).await.expect("a request");
         let ClientRequest::OpenSession {
             plugin_dirs,
             trust_workspace,
@@ -346,7 +346,7 @@ async fn a_session_opened_later_loads_the_clients_plugin_directories() {
                 project: None,
             }],
         );
-        while let Some(_next) = daemon.next_request().await {}
+        while let Some(_next) = next_request(&mut daemon).await {}
     });
 
     runtime
@@ -459,7 +459,7 @@ async fn a_forked_prompt_comes_back_with_its_pictures() {
     runtime.surface.turns.restore_images = vec![image_ref("Image #1")];
 
     let daemon_side = tokio::spawn(async move {
-        let (id, _request) = daemon.next_request().await.expect("a request");
+        let (id, _request) = next_request(&mut daemon).await.expect("a request");
         daemon.reply(
             id,
             vec![ServerEvent::SessionOpened {
@@ -481,7 +481,7 @@ async fn a_forked_prompt_comes_back_with_its_pictures() {
                 project: None,
             }],
         );
-        while let Some(_next) = daemon.next_request().await {}
+        while let Some(_next) = next_request(&mut daemon).await {}
     });
 
     runtime

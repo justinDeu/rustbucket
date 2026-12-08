@@ -591,6 +591,7 @@ mod tests {
                 child_session_id: child.into(),
                 snapshot: initial,
                 ended,
+                earlier: 0,
                 events: vec![ServerEvent::AssistantTextDelta {
                     text: "child delta".into(),
                 }],

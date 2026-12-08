@@ -403,14 +403,22 @@ impl Handler {
     }
 
     pub(crate) async fn close_session_on_disconnect(&self, reply: ReplyTo, session_id: String) {
-        if self.app.get_bus(&session_id).await.is_none() {
-            return reply.error(format!("no live session: {session_id}"));
+        let mut attachments = self.attachments.lock().await;
+        if attachments.owned_sessions.contains_key(&session_id) {
+            return reply.send(Vec::new());
         }
-        self.attachments
-            .lock()
-            .await
-            .owned_sessions
-            .insert(session_id);
+        // The connection holds the session from now on, attached or not:
+        // a client that detaches from it (`mcp serve`) keeps it open, and
+        // one that attaches and leaves meanwhile does not end it.
+        let Some(hold) = self.app.hold_session(&session_id).await else {
+            return reply.error(format!("no live session: {session_id}"));
+        };
+        if attachments.closed {
+            drop(attachments);
+            release(&self.app, &session_id, hold).await;
+            return reply.send(Vec::new());
+        }
+        attachments.owned_sessions.insert(session_id, hold);
         reply.send(Vec::new());
     }
 

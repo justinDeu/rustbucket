@@ -1141,55 +1141,68 @@ async fn a_run_leaves_a_session_another_client_holds_alone() {
     );
 }
 
-/// A TUI that quits mid-turn leaves its session live in the daemon with the
-/// turn still running and nobody holding the input. A run that resumed it
-/// would rebuild the session under the turn and then close it. The run says
-/// the session is busy and leaves it running.
+/// A session lives while a client holds it. A TUI that quits while a tool
+/// of its turn runs takes the session with it: the turn is cancelled, the
+/// call answered, the session saved and closed, and a run resumes it from
+/// disk.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_run_leaves_a_session_with_a_turn_in_flight_alone() {
-    let env = Env::new(Script::new().text("one").reply(Reply::Hang).text("done")).await;
+async fn a_tui_that_quits_mid_turn_ends_its_session_and_a_run_resumes_it() {
+    let env = Env::new(
+        Script::new()
+            .text("one")
+            .tool(
+                "call_1",
+                "shell",
+                json!({"command": "touch started.marker; sleep 30"}),
+            )
+            .text("done"),
+    )
+    .await;
     let first = env.rb(&["run", "--output-format", "json", "first"]).await;
     let id = first.json()["session_id"].as_str().unwrap().to_string();
-    let (mut tui, _) = Holder::open(&env, Some(&id)).await;
+    let (mut tui, _) = Holder::open_with(&env, Some(&id), json!({"dangerous": true})).await;
     tui.send(json!({"SendMessage": {
         "session_id": id, "content": "think", "mentions": []
     }}))
     .await;
-    env.server.wait_for_requests(2).await;
+    rb_engine_testing::wait_for_file(&env.work_dir.join("started.marker")).await;
     drop(tui);
     let mut probe = Holder::connect(&env).await;
     // The daemon notices the disconnect on its own time.
     for _ in 0..100 {
-        if probe.status(&id).await == (true, false) {
+        if probe.status(&id).await == (false, false) {
             break;
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    assert_eq!(
-        probe.status(&id).await,
-        (true, false),
-        "live, nobody holds it"
+    assert_eq!(probe.status(&id).await, (false, false), "it ended");
+
+    // What the close saved, before anything resumes it: the running call
+    // has its answer.
+    let saved = env.store().peek(&id).await.expect("saved");
+    assert!(open_tool_uses(&saved).is_empty(), "every call answered");
+    assert!(
+        saved
+            .messages
+            .iter()
+            .any(|m| m.content.iter().any(|b| matches!(
+                b,
+                ContentBlock::ToolResult { tool_use_id, .. } if tool_use_id == "call_1"
+            ))),
+        "the cancelled call's result is saved"
     );
-    assert!(probe.busy(&id).await);
 
-    for args in [
-        vec!["run", "--resume", &id, "--dangerous", "hi"],
-        vec!["run", "--continue", "hi"],
-    ] {
-        let out = env.rb(&args).await;
-        assert_eq!(out.code, RUN_ERROR, "{args:?}: {}", out.stderr);
-        assert!(out.stderr.contains("busy"), "{}", out.stderr);
-    }
-
-    assert_eq!(env.server.request_count(), 2, "no run reached the model");
-    assert_eq!(probe.status(&id).await, (true, false), "still live");
-    assert!(probe.busy(&id).await, "the turn still runs");
+    let out = env
+        .rb(&["run", "--resume", &id, "--output-format", "json", "hi"])
+        .await;
+    assert_eq!(out.code, OK, "stderr: {}", out.stderr);
+    assert_eq!(out.json()["session_id"], id.as_str());
 }
 
-/// A session a TUI left open and idle is what `--continue` is for. The run
-/// may take it, and it leaves nothing behind.
+/// A session its TUI left is closed and saved: `--continue` resumes it from
+/// disk, and the run leaves nothing behind.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_run_continues_an_idle_session_a_client_left_live() {
+async fn a_run_continues_a_session_its_client_left() {
     let env = Env::new(Script::new().text("one").text("two")).await;
     let first = env.rb(&["run", "--output-format", "json", "first"]).await;
     let id = first.json()["session_id"].as_str().unwrap().to_string();
@@ -1197,13 +1210,12 @@ async fn a_run_continues_an_idle_session_a_client_left_live() {
     drop(tui);
     let mut probe = Holder::connect(&env).await;
     for _ in 0..100 {
-        if probe.status(&id).await == (true, false) {
+        if probe.status(&id).await == (false, false) {
             break;
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    assert_eq!(probe.status(&id).await, (true, false));
-    assert!(!probe.busy(&id).await);
+    assert_eq!(probe.status(&id).await, (false, false));
 
     let out = env
         .rb(&["run", "--continue", "--output-format", "json", "again"])
@@ -1223,7 +1235,13 @@ async fn a_read_only_client_cannot_change_a_held_sessions_settings() {
     let first = env.rb(&["run", "--output-format", "json", "first"]).await;
     let id = first.json()["session_id"].as_str().unwrap().to_string();
     let (mut owner, _) = Holder::open(&env, Some(&id)).await;
-    let (mut other, _) = Holder::open(&env, Some(&id)).await;
+    // A second client watches the session: resuming one another client
+    // holds is refused.
+    let mut other = Holder::connect(&env).await;
+    other
+        .send(json!({ "AttachSession": { "session_id": id } }))
+        .await;
+    other.until("AttachAccepted").await;
 
     other
         .send(json!({"SetRunOptions": {"session_id": id, "deny_asks": true}}))

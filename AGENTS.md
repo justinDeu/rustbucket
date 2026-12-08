@@ -169,6 +169,25 @@ guide shows is `tests/fixtures/starter/`, and two tests load it.
     (`read(|s| s.reasoning_effort)`). The guard never leaves it.
   - `jobs::Monitors` owns the live monitors. Only `jobs/` touches the map.
 
+  A session lives while a client holds it. Its bus counts the holders: every
+  attached writer and every hold a `CloseSessionOnDisconnect` connection
+  keeps. `Engine::release_client` ends a top-level session on the detach
+  that takes the last holder away, connection drop or `DetachSession`; a
+  child's bus never does. A daemon that shuts down (a handoff) ends none. A
+  client the daemon cut off for not reading, or one that sent `Returning`
+  before it execs itself, leaves a return hold (`hold_for_return`, keyed by
+  the socket peer's pid). Only a recorded attach of the same process takes
+  it over (`claim_return`); a pidfd releases it when the process exits.
+  Clients of the requester's own process do not count as another client for
+  a resume (`clients_besides`). A second `close_session` of a session that
+  is closing waits for the first. A last holder that leaves while a swap fences admission
+  ends the session once admission reopens (`Release::Fenced`). The daemon
+  after a handoff ends the live sessions no client claimed in
+  `RECLAIM_WINDOW` (`close_unclaimed_after`). `close_session` marks the
+  session closing (an open, attach or status waits for it), forgets its
+  queued input and wakes, cancels its turn and holds the turn slot to the
+  end.
+
   An operation that needs more than one subsystem, the store or the hooks
   stays an `Engine` method that calls them: `provider_ops.rs`, and
   `session_ops/` for sessions, where `open.rs` is the whole open and resume
@@ -312,10 +331,12 @@ guide shows is `tests/fixtures/starter/`, and two tests load it.
   limits on running jobs and log size. A command still running at its timeout
   is killed, jobs or not: the timeout is what bounds a hung command. A job
   runs until its whole group is gone
-  and dies with its session, with the daemon and when no client is connected
-  to the daemon at all (after a 15 s grace). SIGTERM, then SIGKILL. Which
-  session a client watches does not matter. The last case leaves the session
-  open, so the job's notice waits for its next turn without waking it.
+  and dies with its session (which ends when its last client leaves it),
+  with the daemon, and when no client is connected to the daemon at all
+  (after a 15 s grace). SIGTERM, then SIGKILL. The last case can leave a
+  session open (one a swap carried over, or one held for a client that is
+  coming back), so the job's notice waits for its next turn without waking
+  it.
   Its end queues a `JobNotice` on the monitor wake queue. The running turn
   takes it with its next provider request, an idle session is woken with it, and
   `JobManager::claim_notice` lets exactly one of them deliver it. A tool result

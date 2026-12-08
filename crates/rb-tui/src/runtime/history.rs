@@ -65,20 +65,16 @@ impl TuiRuntime {
         }
         let prompt = self.surface.turns.restore_prompt.take();
         let images = std::mem::take(&mut self.surface.turns.restore_images);
-        // The prompt stays with the user when the copy does not open.
-        self.switch_session(session_id, false).await?;
-        if let Some(prompt) = prompt {
-            let prompt = self.restore_message(&prompt, &images);
-            // Messages that came back from the old session's queue stay
-            // below the prompt of the turn.
-            let kept = std::mem::take(&mut self.surface.input.text);
-            self.surface.input.text = if kept.is_empty() {
-                prompt
-            } else {
-                format!("{prompt}\n{kept}")
-            };
-            self.surface.input.cursor = self.surface.input.text.len();
+        // The copy is saved either way: a switch held back leaves it for
+        // `/resume`.
+        let then = super::pickers::LeaveThen::Fork {
+            session_id: session_id.clone(),
+            prompt: prompt.clone(),
+            images: images.clone(),
+        };
+        if !self.may_leave(then, false).await? {
+            return Ok(());
         }
-        Ok(())
+        self.open_fork(session_id, prompt, images).await
     }
 }

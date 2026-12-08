@@ -1065,6 +1065,29 @@ impl UiLuaHost {
             .map_err(|e| anyhow!("command '{}' output: {e}", callback_id))
     }
 
+    /// Call `function` of the module `module` with a `ctx` table, as a
+    /// command: what it returns is a command result. The runtime asks the
+    /// UI's Lua this way where a module of the runtime does the asking (a
+    /// file of the same module path in the config dir replaces it).
+    pub fn call_module(
+        &self,
+        module: &str,
+        function: &str,
+        ctx: serde_json::Value,
+    ) -> Result<CommandResult> {
+        let deadline =
+            Instant::now() + std::time::Duration::from_millis(self.budget.command_callback_ms);
+        let require: mlua::Function = self.lua.globals().get("require")?;
+        let ctx_val = build_command_ctx(&self.lua, ctx)?;
+        let raw: Value = with_deadline(&self.lua, deadline, || {
+            let table: mlua::Table = require.call(module)?;
+            let func: mlua::Function = table.get(function)?;
+            func.call::<Value>(ctx_val)
+        })
+        .map_err(|e| anyhow!("{module}.{function}: {e}"))?;
+        command_result_from_lua_value(raw).map_err(|e| anyhow!("{module}.{function} output: {e}"))
+    }
+
     /// Call a Lua callback that takes a `ctx` table and returns a string. Used
     /// to resolve function-shaped dictation prompts `(ctx) -> string` at
     /// recording time, on the runtime thread, before the pipeline is spawned

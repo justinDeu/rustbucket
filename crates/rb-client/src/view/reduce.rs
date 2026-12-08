@@ -337,6 +337,7 @@ pub fn reduce(snapshot: &mut SessionView, event: ServerEvent) -> anyhow::Result<
             snapshot: initial,
             events,
             ended,
+            earlier,
         } => {
             let Some(observation) = &mut snapshot.observation else {
                 return Ok(());
@@ -354,6 +355,9 @@ pub fn reduce(snapshot: &mut SessionView, event: ServerEvent) -> anyhow::Result<
                     return Ok(());
                 }
                 observation.initialized = true;
+                // A finished child's saved transcript: what comes before
+                // the messages sent, which `LoadTranscript` pages in.
+                observation.view.transcript.earlier = earlier;
             } else if !observation.initialized && !ended {
                 return Ok(());
             }
@@ -1100,6 +1104,17 @@ pub fn reduce(snapshot: &mut SessionView, event: ServerEvent) -> anyhow::Result<
         // Older messages go in front of what the client holds, when they end
         // where it begins. A page that answers a request made before a
         // rewind or a reattach replaced the transcript is stale and dropped.
+        // A page of the child on show goes to its view.
+        ServerEvent::TranscriptPage { ref session_id, .. }
+            if snapshot
+                .observation
+                .as_ref()
+                .is_some_and(|o| o.child_session_id == *session_id) =>
+        {
+            if let Some(observation) = &mut snapshot.observation {
+                reduce(&mut observation.view, event)?;
+            }
+        }
         ServerEvent::TranscriptPage {
             session_id,
             before,
