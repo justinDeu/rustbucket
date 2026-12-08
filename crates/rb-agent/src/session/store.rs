@@ -1245,6 +1245,19 @@ impl SessionStore {
         Ok(entries)
     }
 
+    /// The index's entry for `session_id` as it stands in memory: no scan of
+    /// the sessions directory, no file read. `None` when this process has not
+    /// listed or saved the session.
+    pub fn cached_entry(&self, session_id: &str) -> Option<IndexEntry> {
+        self.shared
+            .index
+            .lock()
+            .unwrap()
+            .entries
+            .get(session_id)
+            .cloned()
+    }
+
     /// Every session, newest first, from the index. Entries whose file
     /// changed since they were built are rebuilt, and the index file is
     /// rewritten when anything changed.

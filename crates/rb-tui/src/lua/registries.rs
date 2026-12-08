@@ -433,6 +433,9 @@ pub struct UiRegistries {
     /// The session's child runs, for `rb.ui.agent.list`. The runtime
     /// refreshes it before it calls Lua.
     pub agents: Arc<Mutex<Vec<serde_json::Value>>>,
+    /// The session tree and its clients, for `rb.ui.session.tree`. The
+    /// runtime refreshes it before it calls Lua.
+    pub live: Arc<Mutex<crate::lua::LiveTree>>,
     /// The approval card as `rb.ui.approval.view` returns it. The runtime
     /// refreshes it before it calls Lua, from the same functions the native
     /// card draws with.

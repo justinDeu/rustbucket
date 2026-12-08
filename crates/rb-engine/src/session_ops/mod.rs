@@ -67,7 +67,7 @@ impl Engine {
 
     /// A turn runs in the session: one that holds its slot, or one paused
     /// on an approval the user has not answered, which leaving would void.
-    async fn turn_in_progress(&self, session_id: &str) -> bool {
+    pub(crate) async fn turn_in_progress(&self, session_id: &str) -> bool {
         if self.active_turns.lock().await.contains_key(session_id) {
             return true;
         }
@@ -80,7 +80,7 @@ impl Engine {
 
     /// What runs for a live session besides its turn, counted: what ending
     /// the session stops.
-    async fn session_work(&self, session_id: &str) -> rb_ipc::SessionWork {
+    pub(crate) async fn session_work(&self, session_id: &str) -> rb_ipc::SessionWork {
         let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
         rb_ipc::SessionWork {
             agents: count(self.spawns.running_background(session_id).len()),

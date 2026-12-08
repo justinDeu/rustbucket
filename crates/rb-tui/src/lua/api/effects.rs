@@ -73,6 +73,12 @@ pub enum UiEffect {
     /// `rb.ui.session.resume`: open the saved session and switch to it,
     /// when the loop can wait.
     ResumeSession(String),
+    /// `rb.ui.session.attach`: switch to another live tree, guarded as a
+    /// resume is, when the loop can wait.
+    AttachSession(String),
+    /// `rb.ui.session.focus`: the view of a child of the session (`Some`),
+    /// or back to the session itself (`None`), when the loop can wait.
+    FocusChild(Option<String>),
     /// `rb.ui.question.answer` and `rb.ui.question.decline`: sent when the
     /// loop can wait.
     AnswerQuestion {
@@ -934,6 +940,7 @@ fn register_session(lua: &Lua, ui: &Table, registries: &UiRegistries) -> mlua::R
             Ok(())
         },
     )?;
+    super::live::register(lua, &session, registries)?;
     ui.set("session", session)
 }
 

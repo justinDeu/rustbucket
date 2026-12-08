@@ -10,6 +10,7 @@ fn tui(instance: &str) -> AttachClient {
         kind: ClientKind::Tui,
         instance: Some(instance.to_string()),
         pid: None,
+        name: String::new(),
     }
 }
 

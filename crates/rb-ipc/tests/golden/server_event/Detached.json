@@ -1,0 +1,10 @@
+{
+  "Detached": {
+    "session_id": "sess-1",
+    "by": {
+      "kind": "client",
+      "name": "rustbucket-cli",
+      "pid": 4400
+    }
+  }
+}

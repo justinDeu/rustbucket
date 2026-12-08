@@ -1,0 +1,7 @@
+{
+  "ClientFocused": {
+    "session_id": "sess-1",
+    "client_id": 7,
+    "focus": "child-1"
+  }
+}

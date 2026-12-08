@@ -101,8 +101,10 @@ async fn development_ipc_survives_disconnect_dedups_and_cancels() {
     })).unwrap();
     let mut client = Client::connect(&s.app);
     client.attach(&s.id).await;
-    // A second client holds the session while the first one reconnects.
-    let mut keeper = Client::connect(&s.app);
+    // A second client holds the session while the first one reconnects. A
+    // headless one: the input of the first, when it leaves, goes to an
+    // interactive client, and this one is to take it back.
+    let mut keeper = Client::connect_as(&s.app, rb_ipc::ClientKind::Headless);
     keeper.attach(&s.id).await;
     client
         .send(ClientRequest::DevelopmentSubmit {
@@ -4124,7 +4126,9 @@ async fn child_observation_socket_authorization_handoff_completion_and_cleanup()
     let s = team_session(&gate).await;
     let mut owner = Client::connect(&s.app);
     owner.attach(&s.id).await;
-    let mut reader = Client::connect(&s.app);
+    // A headless reader: it holds the session, and the input of the owner,
+    // when it leaves, goes to an interactive client, not to this one.
+    let mut reader = Client::connect_as(&s.app, rb_ipc::ClientKind::Headless);
     reader.attach(&s.id).await;
     let mut unrelated = Client::connect(&s.app);
     let app = s.app.clone();
@@ -4951,14 +4955,28 @@ async fn child_steering_watcher_owner_transfer(revoke_while_connected: bool) {
     }
     drop(owner.writer);
     owner.server.await.unwrap();
-    observer.send(steer("observer")).await;
-    observer
-        .until("observer not promoted", PROMPT, |e| {
-            matches!(e, ServerEvent::Error { .. }).then_some(())
-        })
-        .await;
-    let mut successor = Client::connect(&s.app);
-    successor.attach(&s.id).await;
+    let (mut successor, observer) = if revoke_while_connected {
+        // The input was vacated, not handed over: the observer stays
+        // read-only until a client claims it.
+        observer.send(steer("observer")).await;
+        observer
+            .until("observer not promoted", PROMPT, |e| {
+                matches!(e, ServerEvent::Error { .. }).then_some(())
+            })
+            .await;
+        let mut successor = Client::connect(&s.app);
+        successor.attach(&s.id).await;
+        (successor, Some(observer))
+    } else {
+        // The owner left: the input goes to the client attached next, which
+        // gets the owner's place and none of its pending steering.
+        observer
+            .until("the input handed over", PROMPT, |e| {
+                matches!(e, ServerEvent::InputOwnerChanged { .. }).then_some(())
+            })
+            .await;
+        (observer, None)
+    };
     // The new owner may query the pending action, but does not inherit its authority.
     successor.send(steer("revoked")).await;
     successor
@@ -5018,9 +5036,11 @@ async fn child_steering_watcher_owner_transfer(revoke_while_connected: bool) {
         })
         .await;
     assert!(!s.app.active_turns().lock().await.contains_key(&s.id));
-    drop(observer.writer);
+    if let Some(observer) = observer {
+        drop(observer.writer);
+        observer.server.await.unwrap();
+    }
     drop(successor.writer);
-    observer.server.await.unwrap();
     successor.server.await.unwrap();
 }
 
@@ -5170,5 +5190,7 @@ async fn reload_requests_start_no_process() {
     );
 }
 
+#[path = "live_tests.rs"]
+mod live_tests;
 #[path = "session_lifetime_tests.rs"]
 mod session_lifetime_tests;

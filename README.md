@@ -61,7 +61,8 @@ ends its session. The daemon keeps running.
   monitors, jobs and MCP servers stop, and it is saved. `--resume` opens it
   again.
 - Several clients can use one daemon. `rustbucket attach ID` opens a second
-  view of a live session.
+  view of a live session. `rustbucket ps` lists the live sessions with their
+  agents and clients, and `rustbucket detach` detaches a client.
 - `rustbucket run "prompt"` is a client with no UI, for scripts and CI.
 - `rustbucket serve status`, `rustbucket serve reload` and `rustbucket serve kill`
   manage the daemon.

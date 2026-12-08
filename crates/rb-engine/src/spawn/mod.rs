@@ -1098,10 +1098,8 @@ impl Engine {
                 focus: Some(focus.clone()),
                 surface: plan.surface,
             });
-            bus.send(ServerEvent::RunList {
-                runs: self.spawns.roster_of(&parent_id),
-            });
         }
+        self.push_roster(&parent_id).await;
 
         // The schema the child's result must follow, kept for judging what
         // an external backend hands back, and the isolated workspace its
@@ -1243,6 +1241,31 @@ impl Engine {
     }
 }
 
+impl Engine {
+    /// Send the roster of `session_id`, a session that has children, to its
+    /// clients. A child agent's session also sends its top-level session the
+    /// whole roster below that one, so a client of the top-level session
+    /// hears of a grandchild: the tree it keeps holds every depth.
+    pub(crate) async fn push_roster(&self, session_id: &str) {
+        if let Some(bus) = self.get_bus(session_id).await {
+            bus.send(ServerEvent::RunList {
+                runs: self.spawns.roster_of(session_id),
+            });
+        }
+        let root = self
+            .get_runtime(session_id)
+            .await
+            .and_then(|runtime| runtime.ancestor_ids.last().cloned());
+        if let Some(root) = root
+            && let Some(bus) = self.get_bus(&root).await
+        {
+            bus.send(ServerEvent::RunList {
+                runs: self.spawns.roster_of(&root),
+            });
+        }
+    }
+}
+
 /// Tell the parent's clients a child ended.
 async fn announce_finished(
     engine: &Engine,
@@ -1261,10 +1284,8 @@ async fn announce_finished(
             is_error: status != AgentNoticeStatus::Completed,
             status: Some(status),
         });
-        bus.send(ServerEvent::RunList {
-            runs: engine.spawns.roster_of(parent_id),
-        });
     }
+    engine.push_roster(parent_id).await;
 }
 
 /// What a resume of a finished child asks for.

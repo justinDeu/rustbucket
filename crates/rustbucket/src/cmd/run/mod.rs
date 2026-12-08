@@ -273,6 +273,9 @@ struct Run {
     /// The run may close the session: it made it, or it holds its input. A
     /// session another client holds is only detached from.
     owned: bool,
+    /// Another client detached the run from its session: it holds none now,
+    /// and nothing of it is left to let go of.
+    detached: bool,
     provider: Option<String>,
     model: Option<String>,
     /// The `seq` of the last event of the session's stream the run saw.
@@ -329,6 +332,7 @@ impl Run {
             cause: None,
             session_id: None,
             owned: false,
+            detached: false,
             provider: None,
             model: None,
             last_seq: None,
@@ -412,6 +416,9 @@ impl Run {
                             }
                             ServerEvent::HistoryRefused { message, .. } => {
                                 return Err(Stop::failed(message));
+                            }
+                            ServerEvent::Detached { session_id, by } => {
+                                return Err(Stop::failed(detached_message(&session_id, &by)));
                             }
                             _ => {}
                         }
@@ -833,6 +840,16 @@ impl Run {
                             }
                         }
                     }
+                    // Another client detached this run from its session: the
+                    // run is over, and says so.
+                    Incoming::Server(ServerEvent::Detached { session_id, by }) => {
+                        self.detached = true;
+                        self.synthesize_result(Missing::Detached(detached_message(
+                            &session_id,
+                            &by,
+                        )));
+                        break;
+                    }
                     Incoming::Server(ServerEvent::CommandReply { text, .. }) => {
                         self.said.push(text);
                     }
@@ -1235,6 +1252,7 @@ impl Run {
             Missing::Refused(message) => TurnResult::failed(FailureKind::Internal, message),
             Missing::NoTurn(said) => TurnResult::succeeded(said),
             Missing::Usage(message) => TurnResult::failed(FailureKind::ConfigError, message),
+            Missing::Detached(message) => TurnResult::failed(FailureKind::Internal, message),
             Missing::Closed => TurnResult::failed(
                 FailureKind::Internal,
                 "the daemon closed the connection".to_string(),
@@ -1267,6 +1285,11 @@ impl Run {
     /// daemon keeps nothing for it. One another client holds is detached
     /// from and left as it is.
     async fn release(&mut self) {
+        // Detached: the session is another client's to keep or close. A
+        // session the run made for itself closes when its connection ends.
+        if self.detached {
+            return;
+        }
         let Some(session_id) = self.session_id.clone() else {
             return;
         };
@@ -1393,12 +1416,23 @@ impl Run {
     }
 }
 
+/// What a run that another client detached says: it is over, and who ended
+/// it.
+fn detached_message(session_id: &str, by: &rb_ipc::ClientRef) -> String {
+    format!(
+        "detached from session {session_id} by {}: the run is over",
+        by.describe()
+    )
+}
+
 /// What the daemon did not send.
 enum Missing {
     /// The daemon refused the request that would have started the turn.
     Refused(String),
     /// The connection broke.
     Closed,
+    /// Another client detached the run from its session.
+    Detached(String),
     /// The turn is over and no result came.
     NoResult,
     /// A command ended and started no turn. What it said is the result.

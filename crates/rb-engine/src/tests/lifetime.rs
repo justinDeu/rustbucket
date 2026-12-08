@@ -27,7 +27,12 @@ async fn only_the_last_holder_leaving_a_top_level_session_ends_it() {
         .attach_as(&s.id, first, ClientKind::Tui)
         .await
         .unwrap();
-    let hold = s.app.hold_session(&s.id).await.expect("live");
+    let (holder, _holder_inbox) = writer();
+    let hold = s
+        .app
+        .hold_session(&s.id, ClientKind::Client, holder)
+        .await
+        .expect("live");
     assert_eq!(
         s.app.release_client(&s.id, first.client_id).await,
         Release::Kept
@@ -246,6 +251,7 @@ fn of_process(pid: i32) -> crate::bus::AttachClient {
         kind: ClientKind::Tui,
         instance: None,
         pid: Some(pid),
+        name: String::new(),
     }
 }
 

@@ -139,6 +139,7 @@ impl Attachments {
             kind: self.client_kind,
             instance: self.instance.clone(),
             pid: self.peer,
+            name: self.client.clone(),
         }
     }
 }
@@ -646,9 +647,14 @@ pub(crate) async fn handle_connection(
     // The sessions the client made for itself go with it, with the calls
     // and jobs still running in them. One it closed already is not open.
     for (session_id, hold) in owned {
+        // A hold another client released (`DetachClient`) is no longer this
+        // connection's: the session is left to whoever holds it.
+        let held = app.holds_session(&session_id, hold).await;
         app.detach_writer(&session_id, hold).await;
-        tracing::info!(session_id, "closing the session of a connection that ended");
-        close_owned(&app, session_id).await;
+        if held {
+            tracing::info!(session_id, "closing the session of a connection that ended");
+            close_owned(&app, session_id).await;
+        }
     }
 
     // Closing conn_tx ends the drain task once its queue is empty. A writer

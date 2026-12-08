@@ -395,10 +395,14 @@ impl Engine {
         self.sessions.set_selfdev(&session_id, selfdev.clone());
         // A resume reuses the id of a session that may have closed.
         self.reopen_session_jobs(&session_id);
+        let mut made = false;
         let bus = self
             .sessions
             .bus_or_insert_with(&session_id, || {
-                Arc::new(SessionBus::with_epoch(&session_id, event_epoch))
+                made = true;
+                let bus = SessionBus::with_epoch(&session_id, event_epoch);
+                bus.set_listener(self.roster_listener());
+                Arc::new(bus)
             })
             .await;
         self.questions.route(&session_id, bus);
@@ -530,6 +534,12 @@ impl Engine {
         {
             self.announce_mode_change(&runtime, &session_id, from, to)
                 .await;
+        }
+        // Live once it can be listed: the runtime is in. A client that lists
+        // the sessions on this event finds it, and a failed open earlier
+        // announced nothing.
+        if made {
+            self.announce_session_live(&session_id).await;
         }
         self.announce_session_opened(&session_id, &cwd, origin);
 

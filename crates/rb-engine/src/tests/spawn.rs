@@ -854,6 +854,168 @@ async fn the_roster_lists_descendants_by_depth() {
     );
 }
 
+/// The live list nests the roster under its top-level session, names the
+/// clients attached to it and what each views, and the address of a child
+/// that finished still leads to the session's tree.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_live_list_nests_the_children_and_names_the_clients() {
+    let (provider, _) = per_agent(|who, n, _| match (who, n) {
+        ("lead", 0) => tool_calls(&[(
+            "call-outer",
+            "spawn",
+            json!({ "agent": "outer", "task": "go deeper" }),
+        )]),
+        ("outer", 0) => tool_calls(&[(
+            "call-inner",
+            "spawn",
+            json!({ "agent": "inner", "task": "answer" }),
+        )]),
+        ("inner", _) => text("deep"),
+        ("outer", _) => text("outer done"),
+        _ => text("done"),
+    });
+    let s = test_session(fake_config(), provider, "regular", "").await;
+    define(&s, spawner("outer", &[], &["inner"])).await;
+    define(&s, agent("inner", &[], SpawnAllowList::None, 0)).await;
+    s.send("go", CancellationToken::new()).await;
+    let roster = s.app.spawns.roster_of(&s.id);
+    let (outer, inner) = (roster[0].run_id.clone(), roster[1].run_id.clone());
+
+    let client = |name: &str| crate::bus::AttachClient {
+        kind: rb_ipc::ClientKind::Tui,
+        name: name.to_string(),
+        pid: Some(4242),
+        instance: None,
+    };
+    let (tx, _rx_first) = tokio::sync::mpsc::unbounded_channel();
+    let first = s.app.attach_as(&s.id, tx, client("first")).await.unwrap();
+    let (tx, _rx_second) = tokio::sync::mpsc::unbounded_channel();
+    let second = s.app.attach_as(&s.id, tx, client("second")).await.unwrap();
+    s.app
+        .get_bus(&s.id)
+        .await
+        .unwrap()
+        .set_focus(second.client_id, Some(outer.clone()));
+
+    let live = s.app.live_sessions(None).await;
+    assert_eq!(live.len(), 1, "{live:?}");
+    let session = &live[0];
+    assert_eq!(session.id, s.id);
+    assert_eq!(session.mode, "regular");
+    assert!(!session.turn);
+    assert!(session.work.is_idle());
+    let clients: Vec<_> = session
+        .clients
+        .iter()
+        .map(|c| (c.id, c.name.as_str(), c.owns_input, c.focus.as_deref()))
+        .collect();
+    assert_eq!(
+        clients,
+        [
+            (first.client_id, "first", true, None),
+            (second.client_id, "second", false, Some(outer.as_str())),
+        ]
+    );
+    assert_eq!(session.clients[0].pid, Some(4242));
+    assert!(session.clients.iter().all(|c| !c.return_hold));
+
+    assert_eq!(session.children.len(), 1, "{:?}", session.children);
+    let child = &session.children[0];
+    assert_eq!(
+        (child.id.as_str(), child.depth, child.agent.as_str()),
+        (outer.as_str(), 0, "outer")
+    );
+    assert_eq!(child.status, rb_ipc::AgentRunStatus::Succeeded);
+    assert!(!child.alias.is_empty());
+    assert_eq!(child.children.len(), 1);
+    let grandchild = &child.children[0];
+    assert_eq!(
+        (grandchild.id.as_str(), grandchild.depth),
+        (inner.as_str(), 1)
+    );
+    // An address in the tree reads as the daemon and the clients share it.
+    assert_eq!(
+        rb_ipc::resolve_child(
+            &session.children,
+            &format!("@{}/{}", child.alias, grandchild.alias)
+        )
+        .unwrap()
+        .id,
+        inner
+    );
+
+    // The directory narrows the list.
+    let here = s.work.to_string_lossy().into_owned();
+    assert_eq!(s.app.live_sessions(Some(&here)).await.len(), 1);
+    assert!(
+        s.app
+            .live_sessions(Some("/nowhere/at/all"))
+            .await
+            .is_empty()
+    );
+
+    // A child, running or finished, belongs to its session's tree.
+    assert_eq!(
+        s.app.resolve_session(&inner).await.unwrap(),
+        (s.id.clone(), Some(inner.clone()))
+    );
+    assert_eq!(
+        s.app.resolve_session(&s.id).await.unwrap(),
+        (s.id.clone(), None)
+    );
+    assert!(s.app.resolve_session("no-such-session").await.is_err());
+}
+
+/// A grandchild is told to the clients of the top-level session while it
+/// runs: the roster they get holds every depth, so the tree they keep names
+/// it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_grandchild_reaches_the_roster_of_the_top_level_session() {
+    let (provider, _) = per_agent(|who, n, _| match (who, n) {
+        ("lead", 0) => tool_calls(&[(
+            "call-outer",
+            "spawn",
+            json!({ "agent": "outer", "task": "go deeper" }),
+        )]),
+        ("outer", 0) => tool_calls(&[(
+            "call-inner",
+            "spawn",
+            json!({ "agent": "inner", "task": "answer" }),
+        )]),
+        ("inner", _) => text("deep"),
+        ("outer", _) => text("outer done"),
+        _ => text("done"),
+    });
+    let s = test_session(fake_config(), provider, "regular", "").await;
+    define(&s, spawner("outer", &[], &["inner"])).await;
+    define(&s, agent("inner", &[], SpawnAllowList::None, 0)).await;
+    let (tx, mut inbox) = tokio::sync::mpsc::unbounded_channel();
+    s.app
+        .attach_as(&s.id, tx, rb_ipc::ClientKind::Tui)
+        .await
+        .unwrap();
+
+    s.send("go", CancellationToken::new()).await;
+
+    let mut rosters = Vec::new();
+    while let Ok(message) = inbox.try_recv() {
+        for event in message.to_server_events() {
+            if let ServerEvent::RunList { runs } = event {
+                rosters.push(runs);
+            }
+        }
+    }
+    let roster = s.app.spawns.roster_of(&s.id);
+    let inner = roster[1].run_id.clone();
+    let tree = rosters
+        .iter()
+        .map(|runs| rb_ipc::LiveChild::tree(&s.id, runs))
+        .find(|tree| rb_ipc::resolve_child(tree, &inner).is_ok())
+        .expect("a roster the top-level session heard names the grandchild");
+    assert_eq!(tree[0].children[0].id, inner);
+    assert_eq!(tree[0].children[0].depth, 1);
+}
+
 /// D5: a narrowed agent spawned a child with more tools than it had.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_child_is_offered_no_tool_its_parent_lacks() {

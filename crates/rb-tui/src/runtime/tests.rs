@@ -9492,7 +9492,7 @@ async fn new_runs_at_once_during_a_turn() {
 }
 
 /// The model a session runs on, as the client learns it from the daemon.
-fn knows_a_model(runtime: &mut TuiRuntime) {
+pub(super) fn knows_a_model(runtime: &mut TuiRuntime) {
     runtime.snapshot.provider.current = Some("anthropic".into());
     runtime.snapshot.model.current = Some("claude-sonnet-4-5".into());
 }
@@ -9503,7 +9503,7 @@ fn queue(runtime: &mut TuiRuntime, texts: &[&str]) {
     }
 }
 
-fn last_notice(runtime: &TuiRuntime) -> String {
+pub(super) fn last_notice(runtime: &TuiRuntime) -> String {
     runtime
         .snapshot
         .transcript

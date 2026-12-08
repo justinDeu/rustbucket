@@ -37,6 +37,11 @@ pub(crate) enum LeaveThen {
     },
     /// The fresh session a plan was approved for, and its first message.
     Plan { session_id: String, prompt: String },
+    /// Another live session tree, and the child to open in it.
+    Attach {
+        session_id: String,
+        focus: Option<String>,
+    },
 }
 
 /// What the daemon says leaving the session on show would end. Nothing when
@@ -183,7 +188,156 @@ impl TuiRuntime {
                 }
                 Ok(())
             }
+            LeaveThen::Attach { session_id, focus } => {
+                self.attach_now(session_id, focus).await?;
+                Ok(())
+            }
         }
+    }
+
+    /// Open the view of the child `child` of the session on show, or take
+    /// the view back to the session (`None`). A view inside this client's
+    /// attachment: it leaves nothing, so nothing guards it.
+    pub(crate) async fn focus_child(&mut self, child: Option<String>) -> Result<()> {
+        self.leave_child_observation().await?;
+        if let Some(child) = child
+            && self.snapshot.session_id.is_some()
+        {
+            if self.snapshot.runs.by_id.contains_key(&child) {
+                self.begin_child_observation(child).await?;
+            } else {
+                self.notice("That agent is not in this session's tree.");
+            }
+        }
+        Ok(())
+    }
+
+    /// Attach this client to the live tree `target` names: a top-level
+    /// session, or a child agent, which opens its parent's tree with the
+    /// child's view. Leaving the session on show is guarded as a resume is.
+    /// A child of the tree already on show is a view, not a switch.
+    pub(crate) async fn attach_session(&mut self, target: String) -> Result<()> {
+        let current = self.snapshot.session_id.clone();
+        if current.as_deref() == Some(target.as_str()) {
+            return self.focus_child(None).await;
+        }
+        if self.snapshot.runs.by_id.contains_key(&target) {
+            return self.focus_child(Some(target)).await;
+        }
+        let reply = self
+            .client
+            .request(ClientRequest::ResolveSession {
+                session_id: target.clone(),
+            })
+            .await?;
+        let mut resolved = None;
+        for event in reply {
+            match event {
+                ServerEvent::SessionResolved { root, child, .. } => resolved = Some((root, child)),
+                ServerEvent::Error { message, .. } => {
+                    self.notice(format!("Cannot attach to {target}: {message}"));
+                    return Ok(());
+                }
+                _ => {}
+            }
+        }
+        let Some((root, focus)) = resolved else {
+            self.notice(format!(
+                "Cannot attach to {target}: the daemon did not say."
+            ));
+            return Ok(());
+        };
+        if current.as_deref() == Some(root.as_str()) {
+            return self.focus_child(focus).await;
+        }
+        if !self
+            .may_leave(
+                LeaveThen::Attach {
+                    session_id: root.clone(),
+                    focus: focus.clone(),
+                },
+                false,
+            )
+            .await?
+        {
+            return Ok(());
+        }
+        self.attach_now(root, focus).await?;
+        Ok(())
+    }
+
+    /// Attach to the live session `session_id`, leave the one on show, and
+    /// open the view of `focus` in the new one. A refusal stays a notice and
+    /// the view keeps its session. Whether it attached.
+    pub(crate) async fn attach_now(
+        &mut self,
+        session_id: String,
+        focus: Option<String>,
+    ) -> Result<bool> {
+        let previous = self.snapshot.session_id.clone();
+        self.mode_list_requested = None;
+        let mut pending = self
+            .client
+            .request_later(ClientRequest::AttachSession {
+                session_id: session_id.clone(),
+            })
+            .await?;
+        // Whatever else the daemon says meanwhile (the session on show goes
+        // on, and may tell this client it was detached) is handled as it is
+        // at any time. Only the answer to this request ends the wait.
+        let reply = loop {
+            tokio::select! {
+                reply = &mut pending => {
+                    break reply.map_err(|_| anyhow!("daemon disconnected during attach"))?;
+                }
+                event = self.client.next_event() => match event {
+                    Some(event) => Box::pin(self.handle_server_event(event)).await?,
+                    None => return Err(anyhow!("daemon disconnected during attach")),
+                },
+            }
+        };
+        let mut accepted = None;
+        let mut rest = Vec::new();
+        for event in reply {
+            match event {
+                ServerEvent::AttachAccepted { .. } if accepted.is_none() => accepted = Some(event),
+                ServerEvent::AttachRejected { reason, .. }
+                | ServerEvent::Error {
+                    message: reason, ..
+                } => {
+                    self.notice(format!("Cannot attach to {session_id}: {reason}"));
+                    return Ok(false);
+                }
+                other => rest.push(other),
+            }
+        }
+        let Some(accepted) = accepted else {
+            self.notice(format!(
+                "Cannot attach to {session_id}: the daemon did not accept it."
+            ));
+            return Ok(false);
+        };
+        let _ = reduce_server_event(&mut self.snapshot, &mut self.diagnostics, accepted);
+        // A detach of the session just left, heard while the attach waited,
+        // is no reason to leave the one now on show.
+        if self
+            .status
+            .detached
+            .as_ref()
+            .is_some_and(|(from, _)| Some(from) == previous.as_ref())
+        {
+            self.status.detached = None;
+        }
+        self.complete_switch(previous, true).await?;
+        // The rest of the answer is the new session's, and starts from the
+        // view the accepted attach made.
+        for event in rest {
+            Box::pin(self.handle_server_event(event)).await?;
+        }
+        if let Some(child) = focus {
+            self.begin_child_observation(child).await?;
+        }
+        Ok(true)
     }
 
     /// Stop watching `previous` after the client moved to another session.

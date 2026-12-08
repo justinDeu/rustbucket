@@ -79,6 +79,7 @@ pub mod health;
 mod images;
 pub mod inject;
 mod jobs;
+mod live;
 mod mcp;
 pub(crate) mod modes;
 mod plugin_calls;

@@ -27,14 +27,17 @@ pub enum Release {
 const MAX_LINEAGE: usize = 32;
 
 impl Engine {
-    /// Put a client on the session's bus with `attach`, and mark its handle
-    /// with the plugin payloads the session had kept by then.
+    /// Put a client on `bus`, the session's, with `attach`, and mark its
+    /// handle with the plugin payloads the session had kept by then. The
+    /// session's other clients are told of it.
     fn attach_marked(
         &self,
         session_id: &str,
+        bus: &SessionBus,
         attach: impl FnOnce() -> AttachHandle,
     ) -> AttachHandle {
         let (handle, mark) = self.plugin_payloads.attach(session_id, attach);
+        bus.announce_attached(handle.client_id);
         AttachHandle {
             payload_mark: mark,
             ..handle
@@ -78,7 +81,7 @@ impl Engine {
         // consistent snapshot — anything that arrives after attach is
         // delivered live through the bus.
         let transcript = TranscriptTail::of(&session.lock().await.messages);
-        let handle = self.attach_marked(session_id, || bus.attach_as(sender, client));
+        let handle = self.attach_marked(session_id, &bus, || bus.attach_as(sender, client));
         Ok((handle, transcript))
     }
 
@@ -98,7 +101,7 @@ impl Engine {
             .await
             .ok_or_else(|| anyhow!("no live session: {session_id}"))?;
         let sender = sender.into();
-        Ok(self.attach_marked(session_id, || bus.attach_as(sender, client)))
+        Ok(self.attach_marked(session_id, &bus, || bus.attach_as(sender, client)))
     }
 
     /// Attach a writer that saw the session's stream up to `from_seq`. When
@@ -136,6 +139,7 @@ impl Engine {
                 bus.attach_after_as(sender.clone(), Some(from), client.clone())
             });
             if replayed {
+                bus.announce_attached(handle.client_id);
                 return Ok(Subscription {
                     handle: AttachHandle {
                         payload_mark: mark,
@@ -268,11 +272,31 @@ impl Engine {
         }
     }
 
-    /// Hold the session open for a connection with no writer on its bus:
-    /// one that asked to close the session when it ends. `None` when the
-    /// session is not live. [`Engine::release_client`] with the id lets go.
-    pub async fn hold_session(&self, session_id: &str) -> Option<u64> {
-        Some(self.get_bus(session_id).await?.hold())
+    /// Hold the session open for a connection that asked to close it when it
+    /// ends, attached or not. The connection is listed as the client
+    /// `client`, and told through `writer` if another client detaches it.
+    /// `None` when the session is not live. [`Engine::release_client`] with
+    /// the id lets go.
+    pub async fn hold_session(
+        &self,
+        session_id: &str,
+        client: impl Into<AttachClient>,
+        writer: impl Into<crate::bus::Writer>,
+    ) -> Option<u64> {
+        Some(
+            self.get_bus(session_id)
+                .await?
+                .hold_for_owner(client, writer.into()),
+        )
+    }
+
+    /// Whether `client_id` still holds the session: a hold another client
+    /// released does not, and its connection no longer closes the session.
+    pub async fn holds_session(&self, session_id: &str, client_id: u64) -> bool {
+        match self.get_bus(session_id).await {
+            Some(bus) => bus.has_client(client_id),
+            None => false,
+        }
     }
 
     /// A client let go of the session: off its bus, and a top-level session
@@ -284,7 +308,7 @@ impl Engine {
         let Some(bus) = self.get_bus(session_id).await else {
             return Release::Kept;
         };
-        if !bus.detach(client_id) {
+        if !bus.leave(client_id) {
             return Release::Kept;
         }
         self.end_unheld(session_id, &bus).await
@@ -296,7 +320,10 @@ impl Engine {
     /// process `pid` takes over ([`Engine::claim_return`]). Its input is kept for its instance a while. Returns the
     /// hold, for the caller to let go of with [`Engine::release_client`]
     /// once the client's process is gone. `None` when no hold is needed: a
-    /// child, a session another client holds, or one that is not live.
+    /// child, a session another client holds, or one that is not live. When
+    /// no hold is taken on a top-level session, the client leaves as any
+    /// client does and its input goes to the oldest interactive client left;
+    /// with its pid unknown that may be another program's client.
     pub async fn hold_for_return(
         &self,
         session_id: &str,
@@ -305,6 +332,10 @@ impl Engine {
         pid: Option<i32>,
     ) -> Option<u64> {
         let bus = self.get_bus(session_id).await?;
+        // A client another one detached has nothing to wait for.
+        if !bus.has_client(client_id) {
+            return None;
+        }
         let owned = bus.is_input_owner(client_id);
         // No hold is needed for a child, nor when the process coming back is
         // attached already (on a new connection) and holds it alone. Another
@@ -316,11 +347,18 @@ impl Engine {
             Some(pid) => others_hold && bus.clients_besides(Some(pid)) == 0,
             None => others_hold,
         };
-        if bus.is_child() || skip {
+        if bus.is_child() {
             bus.detach(client_id);
             return None;
         }
-        let hold = bus.hold_for_return(pid);
+        if skip {
+            // The same process holds the session on another connection: the
+            // input this client owned goes to it, or it would wait for a
+            // client that is already here.
+            bus.leave(client_id);
+            return None;
+        }
+        let hold = bus.hold_for_return(pid, Some(client_id));
         bus.detach(client_id);
         if owned && let Some(instance) = instance {
             bus.reserve_owner(instance, Instant::now() + crate::RECLAIM_WINDOW);

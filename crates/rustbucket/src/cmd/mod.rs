@@ -3,6 +3,7 @@
 
 pub mod grants;
 pub mod health;
+pub mod live;
 pub mod mcp;
 pub mod plugin_test;
 pub mod prompt;

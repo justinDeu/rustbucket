@@ -18,6 +18,13 @@ pub(super) struct StatusState {
     /// gave up.
     pub(super) attaching: Option<String>,
     pub(super) attach_failed: bool,
+    /// The child to open once an attach to its session's tree is accepted:
+    /// `rustbucket attach` was given the id of a child agent.
+    pub(super) attach_focus: Option<String>,
+    /// Who detached this client from its session, once another client did:
+    /// the loop ends and the message is printed after the terminal is back.
+    /// The session it was detached from, and the line to print.
+    pub(super) detached: Option<(String, String)>,
     pub(super) reconnect: Option<ReconnectHandle>,
     /// This client asked the daemon to shut down, so the next drop is
     /// expected and the old daemon needs a moment to exit.
@@ -41,6 +48,8 @@ impl StatusState {
         Self {
             attaching: None,
             attach_failed: false,
+            attach_focus: None,
+            detached: None,
             reconnect: None,
             restart_requested: false,
             turn_interrupted: false,

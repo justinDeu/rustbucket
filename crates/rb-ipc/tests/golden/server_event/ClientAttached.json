@@ -1,0 +1,15 @@
+{
+  "ClientAttached": {
+    "session_id": "sess-1",
+    "client": {
+      "id": 7,
+      "kind": "tui",
+      "name": "rustbucket-tui",
+      "pid": 4242,
+      "instance": "inst-1",
+      "attached_at": 1700000000,
+      "owns_input": true,
+      "focus": "child-1"
+    }
+  }
+}

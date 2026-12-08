@@ -947,11 +947,13 @@ pub enum DaemonEvent {
     SessionDeleted,
     ApprovalPending,
     TurnFinished,
+    ClientAttached,
+    ClientDetached,
     PluginUnload,
 }
 
 impl DaemonEvent {
-    pub const ALL: [DaemonEvent; 8] = [
+    pub const ALL: [DaemonEvent; 10] = [
         Self::DaemonStart,
         Self::DaemonStop,
         Self::SessionOpened,
@@ -959,6 +961,8 @@ impl DaemonEvent {
         Self::SessionDeleted,
         Self::ApprovalPending,
         Self::TurnFinished,
+        Self::ClientAttached,
+        Self::ClientDetached,
         Self::PluginUnload,
     ];
 
@@ -972,6 +976,8 @@ impl DaemonEvent {
             Self::SessionDeleted => "session.deleted",
             Self::ApprovalPending => "approval.pending",
             Self::TurnFinished => "turn.finished",
+            Self::ClientAttached => "client.attached",
+            Self::ClientDetached => "client.detached",
             Self::PluginUnload => "plugin.unload",
         }
     }
@@ -1051,6 +1057,36 @@ pub struct TurnFinishedCtx {
     pub duration_ms: u64,
     pub origin: TurnOrigin,
     pub clients: u32,
+}
+
+/// A client of a live session, as `client.attached` and `client.detached`
+/// carry it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClientRecord {
+    /// The daemon's id for the attachment.
+    pub id: u64,
+    /// `tui`, `headless` or `client`.
+    pub kind: String,
+    /// The name the client gave in its `Hello`.
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pid: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instance: Option<String>,
+    /// Unix seconds when it attached.
+    pub attached_at: u64,
+    pub owns_input: bool,
+    /// The child session it views, if it views one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub focus: Option<String>,
+}
+
+/// A client attached to a live top-level session (`client.attached`), or
+/// left it (`client.detached`). The record is the client as it was.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClientCtx {
+    pub session_id: String,
+    pub client: ClientRecord,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -437,6 +437,7 @@ pub fn reduce(snapshot: &mut SessionView, event: ServerEvent) -> anyhow::Result<
             snapshot.model.reasoning_effort = reasoning_effort.map(|e| e.to_string());
             snapshot.model.context_window = context_window;
             snapshot.runs = RunSnapshot::default();
+            snapshot.live = Default::default();
             snapshot.jobs = JobsSnapshot::default();
             snapshot.mcp = McpSnapshot::default();
             snapshot.queue = Vec::new();
@@ -1348,6 +1349,7 @@ pub fn reduce(snapshot: &mut SessionView, event: ServerEvent) -> anyhow::Result<
             snapshot.transcript.messages = transcript;
             snapshot.transcript.earlier = earlier;
             snapshot.runs = RunSnapshot::default();
+            snapshot.live = Default::default();
             snapshot.jobs = JobsSnapshot::default();
             snapshot.questions.clear();
             snapshot.daemon.connected = true;
@@ -1410,6 +1412,7 @@ pub fn reduce(snapshot: &mut SessionView, event: ServerEvent) -> anyhow::Result<
                 snapshot.transcript.messages = transcript;
                 snapshot.transcript.earlier = earlier;
                 snapshot.jobs = JobsSnapshot::default();
+                snapshot.live = Default::default();
                 // The daemon sends the payloads it holds right after this.
                 snapshot.plugins.clear();
             }
@@ -1506,6 +1509,9 @@ pub fn reduce(snapshot: &mut SessionView, event: ServerEvent) -> anyhow::Result<
         }
 
         ServerEvent::RunList { runs } => {
+            if let Some(session_id) = &snapshot.session_id {
+                snapshot.live.children = rb_ipc::LiveChild::tree(session_id, &runs);
+            }
             snapshot.runs.by_id.clear();
             snapshot.runs.active_count = runs
                 .iter()
@@ -1539,6 +1545,57 @@ pub fn reduce(snapshot: &mut SessionView, event: ServerEvent) -> anyhow::Result<
                 );
             }
             snapshot.daemon.status = format!("{} active runs", snapshot.runs.active_count);
+        }
+
+        // The clients of the session on show. An event of another session
+        // is not this view's.
+        ServerEvent::ClientList {
+            session_id,
+            clients,
+            you,
+        } => {
+            if snapshot.session_id.as_deref() == Some(session_id.as_str()) {
+                snapshot.live.clients = clients;
+                snapshot.live.you = you.or(snapshot.live.you);
+            }
+        }
+        ServerEvent::ClientAttached { session_id, client } => {
+            if snapshot.session_id.as_deref() == Some(session_id.as_str()) {
+                match snapshot.live.clients.iter_mut().find(|c| c.id == client.id) {
+                    Some(known) => *known = client,
+                    None => snapshot.live.clients.push(client),
+                }
+            }
+        }
+        ServerEvent::ClientDetached {
+            session_id,
+            client_id,
+        } => {
+            if snapshot.session_id.as_deref() == Some(session_id.as_str()) {
+                snapshot.live.clients.retain(|c| c.id != client_id);
+            }
+        }
+        ServerEvent::ClientFocused {
+            session_id,
+            client_id,
+            focus,
+        } => {
+            if snapshot.session_id.as_deref() == Some(session_id.as_str())
+                && let Some(client) = snapshot.live.clients.iter_mut().find(|c| c.id == client_id)
+            {
+                client.focus = focus;
+            }
+        }
+
+        ServerEvent::InputOwnerChanged {
+            session_id,
+            client_id,
+        } => {
+            if snapshot.session_id.as_deref() == Some(session_id.as_str()) {
+                for client in &mut snapshot.live.clients {
+                    client.owns_input = client.id == client_id;
+                }
+            }
         }
 
         ServerEvent::TeamList { teams } => {
@@ -1905,6 +1962,15 @@ pub fn reduce(snapshot: &mut SessionView, event: ServerEvent) -> anyhow::Result<
         // The view keeps it in its own state; nothing here is the
         // transcript's business.
         ServerEvent::ChildChangesListed { .. } => {}
+
+        // What a script or a command asked for, or heard of, and the view
+        // keeps nothing of: `rb.ui.on("server.event")` and the client's own
+        // loop read them.
+        ServerEvent::LiveSessions { .. }
+        | ServerEvent::SessionResolved { .. }
+        | ServerEvent::Detached { .. }
+        | ServerEvent::SessionLive { .. }
+        | ServerEvent::SessionEnded { .. } => {}
     }
 
     Ok(())
@@ -4453,5 +4519,203 @@ mod tests {
         .unwrap();
         assert_eq!(view.cost.turns.len(), 0);
         assert_eq!(view.cost.session_cost, None);
+    }
+}
+
+#[cfg(test)]
+mod live_tests {
+    use super::*;
+    use rb_ipc::{AgentRunStatus, ClientInfo, ClientKind};
+
+    fn client(id: u64, focus: Option<&str>) -> ClientInfo {
+        ClientInfo {
+            id,
+            kind: ClientKind::Tui,
+            name: format!("c{id}"),
+            pid: None,
+            instance: None,
+            attached_at: 1,
+            owns_input: id == 1,
+            focus: focus.map(str::to_string),
+            return_hold: false,
+            owner_hold: false,
+        }
+    }
+
+    fn run(id: &str, parent: &str, alias: &str) -> rb_ipc::RunInfo {
+        serde_json::from_value(serde_json::json!({
+            "run_id": id,
+            "parent_session_id": parent,
+            "agent": "explore",
+            "status": AgentRunStatus::Running,
+            "message": null,
+            "alias": alias,
+        }))
+        .unwrap()
+    }
+
+    fn view() -> SessionView {
+        SessionView {
+            session_id: Some("s1".into()),
+            ..Default::default()
+        }
+    }
+
+    /// The view's copy of the tree and the clients is made of the daemon's
+    /// events alone: the list an attach answers with, then each change.
+    #[test]
+    fn the_clients_and_the_tree_stay_current_from_events() {
+        let mut view = view();
+        reduce(
+            &mut view,
+            ServerEvent::ClientList {
+                session_id: "s1".into(),
+                clients: vec![client(1, None)],
+                you: Some(1),
+            },
+        )
+        .unwrap();
+        assert_eq!(view.live.you, Some(1));
+        reduce(
+            &mut view,
+            ServerEvent::ClientAttached {
+                session_id: "s1".into(),
+                client: client(2, None),
+            },
+        )
+        .unwrap();
+        reduce(
+            &mut view,
+            ServerEvent::ClientFocused {
+                session_id: "s1".into(),
+                client_id: 2,
+                focus: Some("c-1".into()),
+            },
+        )
+        .unwrap();
+        let rows: Vec<_> = view
+            .live
+            .clients
+            .iter()
+            .map(|c| (c.id, c.focus.clone()))
+            .collect();
+        assert_eq!(rows, [(1, None), (2, Some("c-1".to_string()))]);
+        // A client told twice is listed once.
+        reduce(
+            &mut view,
+            ServerEvent::ClientAttached {
+                session_id: "s1".into(),
+                client: client(2, Some("c-1")),
+            },
+        )
+        .unwrap();
+        assert_eq!(view.live.clients.len(), 2);
+        reduce(
+            &mut view,
+            ServerEvent::ClientDetached {
+                session_id: "s1".into(),
+                client_id: 2,
+            },
+        )
+        .unwrap();
+        assert_eq!(view.live.clients.len(), 1);
+
+        // The roster nests into the tree.
+        reduce(
+            &mut view,
+            ServerEvent::RunList {
+                runs: vec![
+                    run("c-1", "s1", "scout"),
+                    run("g-1", "c-1", "digger"),
+                    run("c-2", "s1", "writer"),
+                ],
+            },
+        )
+        .unwrap();
+        let shape: Vec<_> = view
+            .live
+            .children
+            .iter()
+            .map(|c| (c.alias.as_str(), c.children.len()))
+            .collect();
+        assert_eq!(shape, [("scout", 1), ("writer", 0)]);
+        assert_eq!(view.live.children[0].children[0].alias, "digger");
+    }
+
+    /// The input moves to another client when its owner leaves.
+    #[test]
+    fn the_input_owner_follows_the_event() {
+        let mut view = view();
+        reduce(
+            &mut view,
+            ServerEvent::ClientList {
+                session_id: "s1".into(),
+                clients: vec![client(1, None), client(2, None)],
+                you: Some(2),
+            },
+        )
+        .unwrap();
+        reduce(
+            &mut view,
+            ServerEvent::InputOwnerChanged {
+                session_id: "s1".into(),
+                client_id: 2,
+            },
+        )
+        .unwrap();
+        let owners: Vec<_> = view.live.clients.iter().map(|c| c.owns_input).collect();
+        assert_eq!(owners, [false, true]);
+    }
+
+    /// Events of another session are not this view's, and a switch of
+    /// session starts the lists again.
+    #[test]
+    fn another_sessions_clients_are_not_this_views() {
+        let mut view = view();
+        reduce(
+            &mut view,
+            ServerEvent::ClientList {
+                session_id: "s1".into(),
+                clients: vec![client(1, None)],
+                you: Some(1),
+            },
+        )
+        .unwrap();
+        reduce(
+            &mut view,
+            ServerEvent::ClientAttached {
+                session_id: "s9".into(),
+                client: client(5, None),
+            },
+        )
+        .unwrap();
+        reduce(
+            &mut view,
+            ServerEvent::ClientDetached {
+                session_id: "s9".into(),
+                client_id: 1,
+            },
+        )
+        .unwrap();
+        assert_eq!(view.live.clients.len(), 1);
+
+        reduce(
+            &mut view,
+            ServerEvent::AttachAccepted {
+                earlier: 0,
+                permission_mode: None,
+                mode_stamp: None,
+                session_id: "s2".into(),
+                transcript: vec![],
+                is_input_owner: false,
+                provider: None,
+                model: None,
+                reasoning_effort: None,
+                plugins: None,
+                project: None,
+            },
+        )
+        .unwrap();
+        assert!(view.live.clients.is_empty() && view.live.you.is_none());
     }
 }

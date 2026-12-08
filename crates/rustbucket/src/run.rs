@@ -151,6 +151,12 @@ async fn run(cli: cli::Cli) -> Result<()> {
     if let Some(cli::Command::Send(args)) = &cli.command {
         return cmd::send::run(&config, args).await;
     }
+    if let Some(cli::Command::Ps(args)) = &cli.command {
+        return cmd::live::ps(&config, args).await;
+    }
+    if let Some(cli::Command::Detach(args)) = &cli.command {
+        return cmd::live::detach(&config, args).await;
+    }
 
     let _ = logging::init(&config.paths.logs_dir);
 
@@ -292,6 +298,8 @@ async fn run(cli: cli::Cli) -> Result<()> {
         | Some(cli::Command::UiInspect { .. })
         | Some(cli::Command::Sessions { .. })
         | Some(cli::Command::Send(_))
+        | Some(cli::Command::Ps(_))
+        | Some(cli::Command::Detach(_))
         | Some(cli::Command::Plugin { .. })
         | Some(cli::Command::Trust(_))
         | Some(cli::Command::Types(_)) => {

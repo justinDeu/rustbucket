@@ -1166,11 +1166,7 @@ impl Engine {
     /// the answer without polling.
     async fn note_changes_applied(&self, parent: &str, child: &str, discard: bool) {
         self.spawns.mark_changes_applied(child, discard);
-        if let Some(bus) = self.get_bus(parent).await {
-            bus.send(ServerEvent::RunList {
-                runs: self.spawns.roster_of(parent),
-            });
-        }
+        self.push_roster(parent).await;
     }
 
     /// The files an isolated child's copy holds against the base it

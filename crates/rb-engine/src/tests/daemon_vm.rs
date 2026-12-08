@@ -451,6 +451,113 @@ end)"#,
     assert_eq!(seen, want);
 }
 
+/// A service half's handler hears a client attach and detach, with the
+/// client's record: who it is, whether it owns the input, what it views. A
+/// headless run is a client of the session here too.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_service_handler_hears_clients_attach_and_detach() {
+    let dir = TestDir::new();
+    let files = probe(
+        r#"rb.on("client.attached", function(ctx)
+  note(string.format("+ %s %s kind=%s pid=%d input=%s", ctx.session_id:sub(1, 4), ctx.client.name, ctx.client.kind, ctx.client.pid, tostring(ctx.client.owns_input)))
+end)
+rb.on("client.detached", function(ctx)
+  note(string.format("- %s %s id=%s focus=%s", ctx.session_id:sub(1, 4), ctx.client.name, type(ctx.client.id), tostring(ctx.client.focus)))
+end)"#,
+    );
+    let config = config_in(
+        &dir,
+        "rb.providers.register(\"anthropic\")\n",
+        &as_refs(&files),
+    );
+    let engine = engine_over(config).await;
+    let cwd = TestDir::new();
+    let id = open(&engine, &cwd, SessionOrigin::Tui).await;
+    let attach = |name: &str, kind: ClientKind, pid: i32| crate::bus::AttachClient {
+        kind,
+        instance: None,
+        pid: Some(pid),
+        name: name.to_string(),
+    };
+
+    let (tx, _rx1) = tokio::sync::mpsc::unbounded_channel();
+    let tui = engine
+        .attach_as(&id, tx, attach("tui", ClientKind::Tui, 41))
+        .await
+        .unwrap();
+    let (tx, _rx2) = tokio::sync::mpsc::unbounded_channel();
+    let run = engine
+        .attach_as(&id, tx, attach("run", ClientKind::Headless, 42))
+        .await
+        .unwrap();
+    engine
+        .get_bus(&id)
+        .await
+        .unwrap()
+        .set_focus(run.client_id, Some("child-1".into()));
+    engine.release_client(&id, run.client_id).await;
+    engine.release_client(&id, tui.client_id).await;
+    engine.settle_daemon_events().await;
+
+    let short = &id[..4];
+    assert_eq!(
+        notes(engine.daemon_vm().host(), "probe", "log"),
+        [
+            format!("+ {short} tui kind=tui pid=41 input=true"),
+            format!("+ {short} run kind=headless pid=42 input=false"),
+            format!("- {short} run id=number focus=child-1"),
+            format!("- {short} tui id=number focus=nil"),
+        ]
+    );
+}
+
+/// Every client of every session hears that another session became live and
+/// that it ended, with no request: a list of live sessions stays current.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn clients_hear_of_sessions_going_live_and_ending() {
+    let dir = TestDir::new();
+    let config = config_in(&dir, "rb.providers.register(\"anthropic\")\n", &[]);
+    let engine = engine_over(config).await;
+    let cwd = TestDir::new();
+    let watched = open(&engine, &cwd, SessionOrigin::Tui).await;
+    let (tx, mut inbox) = tokio::sync::mpsc::unbounded_channel();
+    engine
+        .attach_as(&watched, tx, ClientKind::Tui)
+        .await
+        .unwrap();
+    let heard = |inbox: &mut tokio::sync::mpsc::UnboundedReceiver<Arc<rb_ipc::ServerMessage>>| {
+        let mut ids = Vec::new();
+        while let Ok(message) = inbox.try_recv() {
+            for event in message.to_server_events() {
+                match event {
+                    ServerEvent::SessionLive { session_id } => ids.push(("live", session_id)),
+                    ServerEvent::SessionEnded { session_id } => ids.push(("ended", session_id)),
+                    _ => {}
+                }
+            }
+        }
+        ids
+    };
+    assert!(heard(&mut inbox).is_empty(), "its own opening is no news");
+
+    let other = open(&engine, &cwd, SessionOrigin::Headless).await;
+    assert_eq!(heard(&mut inbox), [("live", other.clone())]);
+    // Opening it again keeps its bus and says nothing.
+    engine
+        .open_session_with(
+            Some(other.clone()),
+            "anthropic".to_string(),
+            "claude-sonnet-4-5".to_string(),
+            cwd.to_string_lossy().into_owned(),
+            OpenOptions::default(),
+        )
+        .await
+        .ok();
+    assert!(heard(&mut inbox).is_empty());
+    engine.close_session(&other).await.unwrap();
+    assert_eq!(heard(&mut inbox), [("ended", other)]);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_closed_writer_stops_counting_before_the_next_event() {
     let dir = TestDir::new();

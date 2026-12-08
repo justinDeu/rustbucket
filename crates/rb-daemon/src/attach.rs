@@ -21,17 +21,36 @@ pub(crate) fn child_observation_relay_test_gate()
     CHILD_OBSERVATION_RELAY_TEST_GATE.get_or_init(Default::default)
 }
 
+/// A client's view of a child agent, from inside its attachment to the
+/// parent: while it stands, the child is the client's focus.
 pub(crate) struct ChildWatch {
     parent: String,
+    /// The parent's bus, and this connection's client on it.
+    parent_bus: Arc<rb_engine::bus::SessionBus>,
+    owner: u64,
+    child: String,
+    /// The watch of a running child. None for a finished child's view, and
+    /// once the child ended: the view stays until the client leaves it.
+    live: Option<LiveWatch>,
+    cancel: CancellationToken,
+}
+
+/// The observer a running child's bus holds for a view.
+struct LiveWatch {
     bus: Arc<rb_engine::bus::SessionBus>,
     id: u64,
-    cancel: CancellationToken,
+}
+
+impl Drop for LiveWatch {
+    fn drop(&mut self) {
+        self.bus.unobserve(self.id);
+    }
 }
 
 impl Drop for ChildWatch {
     fn drop(&mut self) {
         self.cancel.cancel();
-        self.bus.unobserve(self.id);
+        self.parent_bus.clear_focus_of(self.owner, &self.child);
     }
 }
 
@@ -43,11 +62,23 @@ pub(crate) async fn handle_watch_child(
     parent_session_id: String,
     child_session_id: String,
 ) {
+    let asked = child_session_id;
     let rejection = |reason: String| ServerEvent::ChildObservationRejected {
         observer_id: observer_id.clone(),
         parent_session_id: parent_session_id.clone(),
-        child_session_id: child_session_id.clone(),
+        child_session_id: asked.clone(),
         reason,
+    };
+    // `@alias` and `@a/b` name a child of the session's tree.
+    let child_session_id = if asked.starts_with('@') {
+        let tree =
+            rb_ipc::LiveChild::tree(&parent_session_id, &app.list_runs(&parent_session_id).await);
+        match rb_ipc::resolve_child(&tree, &asked) {
+            Ok(child) => child.id.clone(),
+            Err(error) => return reply.event(rejection(error.to_string())),
+        }
+    } else {
+        asked.clone()
     };
     let mut state = attachments.lock().await;
     if state.closed || state.observations.contains_key(&observer_id) {
@@ -56,6 +87,9 @@ pub(crate) async fn handle_watch_child(
         ));
     }
     let Some(owner) = state.by_session.get(&parent_session_id).copied() else {
+        return reply.event(rejection("attach to parent first".into()));
+    };
+    let Some(parent_bus) = app.get_bus(&parent_session_id).await else {
         return reply.event(rejection("attach to parent first".into()));
     };
     let (tx, mut rx) = rb_engine::bus::Writer::channel(CHILD_OBSERVATION_RELAY_LIMIT);
@@ -75,6 +109,25 @@ pub(crate) async fn handle_watch_child(
             {
                 Ok((events, earlier)) => {
                     let conn = reply.conn().clone();
+                    // The view has no watch to keep, but it is where the
+                    // client looks until it leaves it.
+                    {
+                        let mut state = attachments.lock().await;
+                        if !state.closed && !state.observations.contains_key(&observer_id) {
+                            state.observations.insert(
+                                observer_id.clone(),
+                                ChildWatch {
+                                    parent: parent_session_id.clone(),
+                                    parent_bus: parent_bus.clone(),
+                                    owner,
+                                    child: child_session_id.clone(),
+                                    live: None,
+                                    cancel: CancellationToken::new(),
+                                },
+                            );
+                            parent_bus.set_focus(owner, Some(child_session_id.clone()));
+                        }
+                    }
                     reply.send(Vec::new());
                     push(
                         &conn,
@@ -99,11 +152,14 @@ pub(crate) async fn handle_watch_child(
         observer_id.clone(),
         ChildWatch {
             parent: parent_session_id.clone(),
-            bus,
-            id,
+            parent_bus: parent_bus.clone(),
+            owner,
+            child: child_session_id.clone(),
+            live: Some(LiveWatch { bus, id }),
             cancel: cancel.clone(),
         },
     );
+    parent_bus.set_focus(owner, Some(child_session_id.clone()));
     drop(state);
     let conn = reply.conn().clone();
     // The empty reply acknowledges admission; the first scoped push is always
@@ -176,7 +232,11 @@ pub(crate) async fn handle_watch_child(
         }
         let mut state = attachments.lock().await;
         if !cancel.is_cancelled() {
-            state.observations.remove(&observer_id);
+            // The child ended: its view stays, with the client's focus on
+            // it, until the client leaves it.
+            if let Some(watch) = state.observations.get_mut(&observer_id) {
+                watch.live = None;
+            }
             push(
                 &conn,
                 ServerEvent::ChildObservation {
@@ -260,12 +320,7 @@ pub(crate) async fn handle_attach(
         session_id: session_id.clone(),
         reason,
     };
-    if attachments
-        .lock()
-        .await
-        .by_session
-        .contains_key(&session_id)
-    {
+    if attached_here(app, attachments, &session_id).await {
         reply.event(rejection("already attached on this connection".to_string()));
         return;
     }
@@ -310,7 +365,7 @@ pub(crate) async fn handle_attach(
         let mut attachments = attachments.lock().await;
         if attachments.closed {
             Some("connection closed")
-        } else if attachments.by_session.contains_key(&session_id) {
+        } else if attached_here_in(app, &attachments, &session_id).await {
             Some("already attached on this connection")
         } else {
             attachments
@@ -414,10 +469,49 @@ pub(crate) async fn handle_attach(
         events.push(ServerEvent::Update { event });
     }
     reply.send(events);
+    push_client_list(app, &conn, &session_id, handle.client_id).await;
     // What the session's plugins sent their UI halves before this client
     // came, so a TUI that starts later shows it at once. After the reply:
     // the client takes the attach as the start of a session's state.
     app.send_plugin_payloads(&session_id, &handle, |event| push(&conn, event));
+}
+
+/// Whether this connection is attached to `session_id` now. Another client
+/// may have detached it (`DetachClient`), which leaves its record here until
+/// the connection next lets go: that record is no attachment.
+async fn attached_here(
+    app: &SharedApp,
+    attachments: &Arc<Mutex<Attachments>>,
+    session_id: &str,
+) -> bool {
+    let state = attachments.lock().await;
+    attached_here_in(app, &state, session_id).await
+}
+
+async fn attached_here_in(app: &SharedApp, state: &Attachments, session_id: &str) -> bool {
+    let Some(client_id) = state.by_session.get(session_id).copied() else {
+        return false;
+    };
+    app.get_bus(session_id)
+        .await
+        .is_some_and(|bus| bus.has_client(client_id))
+}
+
+/// Tell a client that attached the clients of the session. The list is
+/// taken, and queued, with the roster held still, so a client that joins or
+/// leaves meanwhile is in the list or told after it, never lost between.
+pub(crate) async fn push_client_list(app: &SharedApp, conn: &ConnTx, session_id: &str, you: u64) {
+    app.with_client_roster(session_id, |clients| {
+        push(
+            conn,
+            ServerEvent::ClientList {
+                session_id: session_id.to_string(),
+                clients,
+                you: Some(you),
+            },
+        );
+    })
+    .await;
 }
 
 pub(crate) async fn handle_detach(

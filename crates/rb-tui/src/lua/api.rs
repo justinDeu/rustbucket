@@ -11,6 +11,7 @@ mod effects;
 mod events;
 mod field;
 mod focus;
+mod live;
 mod overlay;
 mod question;
 mod spec;
@@ -27,6 +28,7 @@ pub use effects::{
     UiEffect, UrlOpener,
 };
 pub use events::{EventHandlers, HandlerError, UI_EVENTS, variant_name};
+pub use live::LiveTree;
 pub use overlay::{
     MAX_OVERLAYS, PickerAlign, PickerColumn, PickerItem, PickerItems, PickerPlacement,
     PickerPresentation, PickerRender, PickerSpec, RowCache,

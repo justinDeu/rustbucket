@@ -111,6 +111,9 @@ impl Engine {
                 session_id: session_id.to_string(),
             });
             bus.end_observation();
+            if !bus.is_child() {
+                self.announce_session_ended(session_id).await;
+            }
         }
         self.forget_plugin_payloads(session_id);
         self.void_pending_approvals(session_id).await;

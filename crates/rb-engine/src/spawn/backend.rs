@@ -982,10 +982,8 @@ impl Engine {
                     while let Some(event) = rx.recv().await {
                         let changed = engine.spawns.observe(&child_id, &event);
                         bus.send(event);
-                        if changed && let Some(parent_bus) = engine.get_bus(&parent_id).await {
-                            parent_bus.send(ServerEvent::RunList {
-                                runs: engine.spawns.roster_of(&parent_id),
-                            });
+                        if changed {
+                            engine.push_roster(&parent_id).await;
                         }
                     }
                 })

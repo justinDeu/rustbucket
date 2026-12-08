@@ -66,8 +66,8 @@ pub use ac_surface::{
 pub(crate) use api::build_decision;
 pub use api::{
     Answer, AnswerSpec, BUILT_IN_SOURCES, ClipboardCopy, CompletionSources, DEFAULT_TOAST_MS,
-    EffectQueue, EventHandlers, HandlerError, InputMirror, IpcClaim, MAX_OVERLAYS, MentionSources,
-    Outgoing, PickerAlign, PickerColumn, PickerItem, PickerItems, PickerPlacement,
+    EffectQueue, EventHandlers, HandlerError, InputMirror, IpcClaim, LiveTree, MAX_OVERLAYS,
+    MentionSources, Outgoing, PickerAlign, PickerColumn, PickerItem, PickerItems, PickerPlacement,
     PickerPresentation, PickerRender, PickerSpec, RowCache, SubmitHooks, SubmitOutcome, Toast,
     ToastLevel, UI_EVENTS, UiEffect, UrlOpener, variant_name,
 };

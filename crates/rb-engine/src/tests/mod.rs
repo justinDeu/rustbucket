@@ -61,6 +61,7 @@ mod hooks;
 mod images;
 mod jobs;
 mod lifetime;
+mod live;
 mod locking;
 mod lua_host_api;
 mod lua_session;

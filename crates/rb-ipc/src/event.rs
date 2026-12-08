@@ -1,6 +1,7 @@
 //! What the daemon sends a client.
 
 use crate::input::{Admission, Delivery, QueuedInput};
+use crate::live::{ClientInfo, ClientRef, LiveSession};
 use crate::provider::{ModelListSource, ProviderInfo};
 use crate::request::ImagePayload;
 use crate::team::{RuntimeTeamInfo, RuntimeTeamMemberInfo, TeamMessageView};
@@ -649,6 +650,68 @@ pub enum ServerEvent {
         work: SessionWork,
     },
     DetachAcknowledged {
+        session_id: String,
+    },
+    /// Answer to `ListLive`.
+    LiveSessions {
+        sessions: Vec<LiveSession>,
+    },
+    /// Answer to `ListClients`, and part of every attach: the clients of the
+    /// session now. `you` is the id of the client the event goes to, when it
+    /// is attached to the session.
+    ClientList {
+        session_id: String,
+        clients: Vec<ClientInfo>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        you: Option<u64>,
+    },
+    /// Answer to `ResolveSession`. `session_id` is the id asked about,
+    /// `root` the top-level session it belongs to, and `child` the child
+    /// agent it names (the id asked about) when it is not the root itself.
+    SessionResolved {
+        session_id: String,
+        root: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        child: Option<String>,
+    },
+    /// To the session's clients: a client attached. Not sent to the client
+    /// itself, which starts from `ClientList`.
+    ClientAttached {
+        session_id: String,
+        client: ClientInfo,
+    },
+    /// To the session's clients: a client detached, or a hold kept for one
+    /// ended.
+    ClientDetached {
+        session_id: String,
+        client_id: u64,
+    },
+    /// To the session's clients: a client moved its focus to a child agent,
+    /// or back to the session (`None`).
+    ClientFocused {
+        session_id: String,
+        client_id: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        focus: Option<String>,
+    },
+    /// To the session's clients: the input moved to another client, because
+    /// the one that owned it left.
+    InputOwnerChanged {
+        session_id: String,
+        client_id: u64,
+    },
+    /// To the client that was detached by another one (`DetachClient`),
+    /// before it is detached.
+    Detached {
+        session_id: String,
+        by: ClientRef,
+    },
+    /// To every attached client: a top-level session became live.
+    SessionLive {
+        session_id: String,
+    },
+    /// To every attached client: a top-level session ended.
+    SessionEnded {
         session_id: String,
     },
 

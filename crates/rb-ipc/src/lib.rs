@@ -16,6 +16,7 @@ pub mod development;
 pub use development::*;
 mod event;
 mod input;
+pub mod live;
 mod provider;
 mod request;
 pub mod stream;
@@ -29,6 +30,7 @@ pub use event::{
     CodeRestore, ErrorCode, ModeStamp, ServerEvent, SessionWork, SkippedPath, TURN_IN_PROGRESS,
 };
 pub use input::{Admission, ChildSteerStatus, Delivery, QueuedInput};
+pub use live::{ClientInfo, ClientRef, LiveChild, LiveSession, NoSuchChild, resolve_child};
 pub use provider::{
     KeyCheck, ModelListSource, ProviderAuthStatus, ProviderInfo, RegisterAuthChoice,
 };

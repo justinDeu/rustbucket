@@ -183,7 +183,7 @@ pub fn render_json(entries: &[IndexEntry]) -> Result<String> {
     Ok(serde_json::to_string_pretty(&rows)? + "\n")
 }
 
-fn age(now: u64, then: u64) -> String {
+pub(crate) fn age(now: u64, then: u64) -> String {
     match now.saturating_sub(then) {
         s if s < 60 => "just now".to_string(),
         s if s < 3600 => format!("{}m ago", s / 60),
@@ -192,7 +192,7 @@ fn age(now: u64, then: u64) -> String {
     }
 }
 
-fn home_relative(path: &str, home: Option<&str>) -> String {
+pub(crate) fn home_relative(path: &str, home: Option<&str>) -> String {
     match home {
         Some(home) if !home.is_empty() => match path.strip_prefix(home) {
             Some("") => "~".to_string(),
@@ -205,7 +205,7 @@ fn home_relative(path: &str, home: Option<&str>) -> String {
 
 /// Cut `text` to `max` characters from the left, since the end of a path is
 /// the part that tells projects apart.
-fn keep_tail(text: &str, max: usize) -> String {
+pub(crate) fn keep_tail(text: &str, max: usize) -> String {
     let len = text.chars().count();
     if len <= max {
         return text.to_string();

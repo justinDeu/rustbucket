@@ -81,8 +81,9 @@ async fn an_unanswered_question_waits_for_another_client() {
         "{asked}"
     );
     // A second client holds the session while the first one, which owns its
-    // input, leaves without answering.
-    let mut second = Holder::connect(&env).await;
+    // input, leaves without answering. A headless one: an interactive one
+    // would be handed the input, and the question with it.
+    let mut second = Holder::connect_as(&env, Some("headless")).await;
     second
         .send(json!({ "AttachSession": { "session_id": id } }))
         .await;

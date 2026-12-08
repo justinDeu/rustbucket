@@ -188,6 +188,32 @@ guide shows is `tests/fixtures/starter/`, and two tests load it.
   queued input and wakes, cancels its turn and holds the turn slot to the
   end.
 
+  The bus also keeps each client's record (`ClientInfo`: id, kind, name, pid,
+  attach time, input ownership, focus, whether it is a return hold). A client
+  counts once `announce_attached` told the others (`ClientAttached`), and the
+  bus tells them when it leaves (`ClientDetached`) or moves its focus
+  (`ClientFocused`, set by the daemon when a `WatchChild` view opens or ends,
+  live or finished). A listener the engine sets on each top-level bus turns
+  attach and detach into the daemon VM's `client.attached` and
+  `client.detached`. `SessionLive` and `SessionEnded` go to every top-level
+  bus, as the swap and update notices do. `Engine::live_sessions` builds the
+  `ListLive` answer, with the run roster nested by `LiveChild::tree`, and
+  `rb_ipc::resolve_child` is the one place an `@alias` or `@a/b` address is
+  read. `DetachClient` sends the client `Detached` (`tell_detached`), then
+  lets go of it as `DetachSession` does. A connection keeps the id of an
+  attachment another client detached until it next lets go, so an attach
+  checks the bus (`has_client`) before it calls that a duplicate.
+  The list an attach answers with is taken and queued under the bus's lock
+  (`with_roster`), and every roster change is told under that lock, so a
+  client's copy never goes back in time. A child's roster change also sends
+  its top-level session the whole roster below it (`push_roster`), so the
+  tree holds every depth. A connection's `CloseSessionOnDisconnect` hold is a
+  client too (`owner_hold`, `hold_for_owner`), and `DetachClient` lets go of
+  it. `SessionBus::leave` is a detach that hands the input to the longest
+  attached interactive client when its owner leaves, unless the input is
+  reserved for one coming back. `detach` never does: a connection that
+  reattaches its own session must claim the input again.
+
   An operation that needs more than one subsystem, the store or the hooks
   stays an `Engine` method that calls them: `provider_ops.rs`, and
   `session_ops/` for sessions, where `open.rs` is the whole open and resume

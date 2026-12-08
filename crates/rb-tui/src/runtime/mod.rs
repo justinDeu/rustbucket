@@ -380,6 +380,8 @@ mod inspect_tests;
 #[cfg(test)]
 mod keymap_action_tests;
 #[cfg(test)]
+mod live_tests;
+#[cfg(test)]
 mod lua_ui_tests;
 #[cfg(test)]
 mod node_tests;

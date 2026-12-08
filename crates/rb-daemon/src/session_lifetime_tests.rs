@@ -5,7 +5,7 @@ use super::*;
 
 /// A session over a provider that never answers, so a turn started in it
 /// runs until something stops it.
-async fn stalled_session() -> (TestSession, Arc<tokio::sync::Notify>) {
+pub(super) async fn stalled_session() -> (TestSession, Arc<tokio::sync::Notify>) {
     let gate = Arc::new(tokio::sync::Notify::new());
     let s = team_session(&gate).await;
     (s, gate)
@@ -13,10 +13,10 @@ async fn stalled_session() -> (TestSession, Arc<tokio::sync::Notify>) {
 
 /// A process other than this test's that runs for the test's whole life,
 /// for a client that stands for another program.
-const OTHER_PROCESS: i32 = 1;
+pub(super) const OTHER_PROCESS: i32 = 1;
 
 /// A client that stands for process `pid`.
-fn connect_as_process(app: &SharedApp, pid: i32) -> Client {
+pub(super) fn connect_as_process(app: &SharedApp, pid: i32) -> Client {
     Client::connect_with_limits(
         app,
         rb_ipc::ClientKind::Tui,
@@ -28,14 +28,14 @@ fn connect_as_process(app: &SharedApp, pid: i32) -> Client {
 }
 
 /// Wait until the connection task of `client` ended, teardown included.
-async fn gone(client: Client) {
+pub(super) async fn gone(client: Client) {
     tokio::time::timeout(TEARDOWN, client.server)
         .await
         .expect("the connection winds down")
         .expect("connection task");
 }
 
-async fn detach(client: &mut Client, session_id: &str) {
+pub(super) async fn detach(client: &mut Client, session_id: &str) {
     client
         .send(ClientRequest::DetachSession {
             session_id: session_id.to_string(),
@@ -328,7 +328,7 @@ async fn attaching_to_a_session_that_is_not_live_points_to_resume() {
 
 /// Spawn a child of `s` that runs until `gate` opens, and wait until it is
 /// live. Returns the child's id and the spawn's task.
-async fn live_child(
+pub(super) async fn live_child(
     s: &TestSession,
     owner: &mut Client,
 ) -> (

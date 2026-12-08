@@ -155,6 +155,30 @@ fn open_session_request(
 
 /// Send `request`, an `OpenSession`. The reply is read by
 /// [`TuiRuntime::await_session_opened`].
+/// The top-level session `target` belongs to, and the child agent it names,
+/// if it names one. An id the daemon cannot place is attached as it is, and
+/// the attach says why it is refused.
+pub(super) async fn resolve_attach_target(
+    client: &dyn DaemonLink,
+    target: String,
+) -> (String, Option<String>) {
+    let Ok(reply) = client
+        .request(ClientRequest::ResolveSession {
+            session_id: target.clone(),
+        })
+        .await
+    else {
+        return (target, None);
+    };
+    reply
+        .into_iter()
+        .find_map(|event| match event {
+            ServerEvent::SessionResolved { root, child, .. } => Some((root, child)),
+            _ => None,
+        })
+        .unwrap_or((target, None))
+}
+
 async fn send_open_session(client: &dyn DaemonLink, request: ClientRequest) -> Result<()> {
     client.send(request).await?;
     tracing::info!("session open request sent");
@@ -383,6 +407,7 @@ impl TuiRuntime {
         let result = rt.run_loop(terminal).await;
 
         terminal::restore();
+        rt.report_detached();
 
         if let Err(ref e) = result {
             tracing::error!(error = %e, "tui runtime exited with error");
@@ -538,6 +563,10 @@ impl TuiRuntime {
                 .queue_startup_notice(lua_ui::HostNotice::load_problem(problem));
         }
 
+        // A child agent's id names its session's tree, and the child's view
+        // in it.
+        let (session_id, focus) = resolve_attach_target(rt.client.as_ref(), session_id).await;
+        rt.status.attach_focus = focus;
         rt.initialize_attach(session_id, from_seq).await?;
 
         // The session's plugins may differ from the ones every client gets.
@@ -555,12 +584,22 @@ impl TuiRuntime {
         let result = rt.run_loop(terminal).await;
 
         terminal::restore();
+        rt.report_detached();
 
         if let Err(ref e) = result {
             tracing::error!(error = %e, "attach tui exited with error");
             eprintln!("\nerror: {e}");
         }
         result
+    }
+
+    /// Say, on stderr, that another client detached this one. Not
+    /// `eprintln!`: a closed stderr is no reason to panic on the way out.
+    fn report_detached(&self) {
+        if let Some((_, message)) = &self.status.detached {
+            use std::io::Write;
+            let _ = writeln!(std::io::stderr(), "{message}");
+        }
     }
 
     /// Scope incoming replay immediately, without claiming metadata or ownership.

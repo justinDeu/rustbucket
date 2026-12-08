@@ -1168,3 +1168,48 @@ end)
         assert!(open_tool_uses(&record).is_empty(), "no orphan tool_use");
     }
 }
+
+/// Another client detaches the run from its session while it waits for its
+/// next message: the run is over, and its result says who did it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_run_another_client_detaches_ends_with_an_error_naming_who() {
+    let env = Env::new(Script::new().text("one")).await;
+    let mut host = Host::start(&env, &["--output-format", "stream-json", "first"]);
+    let first = host.until_type("result").await;
+    assert_eq!(first["result"], "one");
+
+    let listed = env.rb(&["ps", "--json"]).await;
+    assert_eq!(listed.code, OK, "stderr: {}", listed.stderr);
+    let sessions = listed.json();
+    let session = &sessions[0];
+    let run = session["clients"]
+        .as_array()
+        .and_then(|clients| clients.iter().find(|c| c["kind"] == "headless"))
+        .expect("the run is a client of its session");
+    let out = env
+        .rb(&[
+            "detach",
+            session["id"].as_str().unwrap(),
+            "--client",
+            &run["id"].as_u64().unwrap().to_string(),
+        ])
+        .await;
+    assert_eq!(out.code, OK, "stderr: {}", out.stderr);
+
+    let result = host
+        .until("the run's end", |line| {
+            line["type"] == "result" && line["subtype"] == "error"
+        })
+        .await;
+    let message = result["error"].as_str().unwrap_or_default();
+    assert!(
+        message.contains("detached from session") && message.contains("rustbucket-cli"),
+        "{result}"
+    );
+    let (code, _stderr, _) = host.finish().await;
+    assert_eq!(code, RUN_ERROR);
+    // The daemon the run started closes the session the run made once its
+    // connection is gone. Stopping the daemon waits for that to be written.
+    let out = env.rb(&["serve", "kill", "--force"]).await;
+    assert_eq!(out.code, OK, "stderr: {}", out.stderr);
+}

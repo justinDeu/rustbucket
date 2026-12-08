@@ -395,6 +395,33 @@ pub enum ClientRequest {
     DetachSession {
         session_id: String,
     },
+    /// List the live top-level sessions, each with its child agents and its
+    /// clients. `directory` keeps the ones that run in that working
+    /// directory. Replies `LiveSessions`.
+    ListLive {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        directory: Option<String>,
+    },
+    /// List the clients attached to a live top-level session, and the holds
+    /// kept for clients coming back. Replies `ClientList`.
+    ListClients {
+        session_id: String,
+    },
+    /// Detach another client from a session, or let go of a hold kept for a
+    /// client coming back. The client hears `Detached` and is detached as
+    /// `DetachSession` would detach it: a session something else holds
+    /// stays. Any client may detach any other of the same daemon. Naming the
+    /// connection's own client is refused: that is `DetachSession`. Replies
+    /// `ClientDetached`. Refused for a process the daemon started.
+    DetachClient {
+        session_id: String,
+        client_id: u64,
+    },
+    /// The top-level session `session_id` belongs to, and the child agent
+    /// it names, if it names one. Replies `SessionResolved`.
+    ResolveSession {
+        session_id: String,
+    },
     /// Ask whether a client holds the input of a session. `rustbucket run`
     /// asks before it resumes a saved session, because opening a session
     /// another client has open rebuilds its runtime under that client. The

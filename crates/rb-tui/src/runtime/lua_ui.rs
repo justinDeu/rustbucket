@@ -545,6 +545,10 @@ pub(super) struct LuaUi {
     ipc_requests: std::collections::VecDeque<(rb_ipc::ClientRequest, Option<crate::lua::IpcClaim>)>,
     /// `rb.ui.session.resume` calls waiting for the loop, oldest first.
     session_resumes: std::collections::VecDeque<String>,
+    /// `rb.ui.session.attach` calls waiting for the loop, oldest first.
+    session_attaches: std::collections::VecDeque<String>,
+    /// `rb.ui.session.focus` calls waiting for the loop, oldest first.
+    focus_changes: std::collections::VecDeque<Option<String>>,
     /// The `claim_error` functions of requests that are out, oldest first.
     error_claims: std::collections::VecDeque<crate::lua::IpcClaim>,
     /// `rb.ui.agent.resume` calls waiting for the loop, oldest first.
@@ -701,6 +705,8 @@ impl LuaUi {
             steers: Default::default(),
             ipc_requests: Default::default(),
             session_resumes: Default::default(),
+            session_attaches: Default::default(),
+            focus_changes: Default::default(),
             error_claims: Default::default(),
             resumes: Default::default(),
             applies: Default::default(),
@@ -776,6 +782,8 @@ impl LuaUi {
         self.steers.clear();
         self.ipc_requests.clear();
         self.session_resumes.clear();
+        self.session_attaches.clear();
+        self.focus_changes.clear();
         self.error_claims.clear();
         self.resumes.clear();
         self.applies.clear();
@@ -1002,6 +1010,8 @@ impl TuiRuntime {
                     self.lua_ui.ipc_requests.push_back((request, claim));
                 }
                 UiEffect::ResumeSession(id) => self.lua_ui.session_resumes.push_back(id),
+                UiEffect::AttachSession(id) => self.lua_ui.session_attaches.push_back(id),
+                UiEffect::FocusChild(child) => self.lua_ui.focus_changes.push_back(child),
                 UiEffect::Resume { child_id, message } => {
                     self.lua_ui.resumes.push_back((child_id, message));
                 }
@@ -1217,6 +1227,27 @@ impl TuiRuntime {
                 *agents = agent_rows(rows);
             }
         }
+        if let Ok(mut live) = self.lua.registries.live.lock() {
+            let focus = self
+                .snapshot
+                .observation
+                .as_ref()
+                .map(|o| o.child_session_id.as_str());
+            let same = live.session_id == self.snapshot.session_id
+                && live.focus.as_deref() == focus
+                && live.you == self.snapshot.live.you
+                && live.clients == self.snapshot.live.clients
+                && live.children == self.snapshot.live.children;
+            if !same {
+                *live = crate::lua::LiveTree {
+                    session_id: self.snapshot.session_id.clone(),
+                    focus: focus.map(str::to_string),
+                    you: self.snapshot.live.you,
+                    clients: self.snapshot.live.clients.clone(),
+                    children: self.snapshot.live.children.clone(),
+                };
+            }
+        }
         if let Ok(mut questions) = self.lua.registries.questions.lock() {
             // The vm is fixed by its question, so matching ids and defaults
             // say the table is whole without building it again.
@@ -1315,6 +1346,18 @@ impl TuiRuntime {
             }
             changed = true;
         }
+        while let Some(session_id) = self.lua_ui.session_attaches.pop_front() {
+            if let Err(e) = self.attach_session(session_id).await {
+                self.report_callback_error("host", "rb.ui.session.attach", &e.to_string());
+            }
+            changed = true;
+        }
+        while let Some(child) = self.lua_ui.focus_changes.pop_front() {
+            if let Err(e) = self.focus_child(child).await {
+                self.report_callback_error("host", "rb.ui.session.focus", &e.to_string());
+            }
+            changed = true;
+        }
         while let Some((child_id, paths, discard)) = self.lua_ui.applies.pop_front() {
             if self.send_child_apply(&child_id, paths, discard).await? {
                 changed = true;
@@ -1371,6 +1414,11 @@ impl TuiRuntime {
             changed = true;
         }
         self.load_earlier().await;
+        // Another client detached this one: the loop ends, and the reason is
+        // printed once the terminal is back.
+        if self.status.detached.is_some() {
+            control = LoopControl::Exit;
+        }
         Ok(Pumped { changed, control })
     }
 

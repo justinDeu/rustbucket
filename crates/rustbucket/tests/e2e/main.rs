@@ -21,6 +21,7 @@ mod image_input;
 mod inject_seam;
 mod jobs;
 mod leaks;
+mod live;
 mod lua_host_api;
 mod lua_session;
 mod lua_tools;

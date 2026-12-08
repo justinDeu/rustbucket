@@ -67,6 +67,10 @@ pub struct SessionView {
     #[serde(default, skip_serializing)]
     pub provider_usage_epoch: u64,
     pub runs: RunSnapshot,
+    /// The session's tree and the clients attached to it, kept from the
+    /// daemon's events with no request of its own.
+    #[serde(default)]
+    pub live: LiveSnapshot,
     /// Background shell jobs of the session, for the status line and the
     /// jobs view.
     #[serde(default)]
@@ -406,6 +410,26 @@ pub struct UsageSnapshot {
     pub session_output_tokens: u32,
     pub session_cache_read_tokens: u32,
     pub session_cache_creation_tokens: u32,
+}
+
+/// The session's clients and child agents, as the daemon last said. The
+/// clients come from `ClientList` (every attach is answered with one) and
+/// are kept by `ClientAttached`, `ClientDetached` and `ClientFocused`. The
+/// children are the nested form of the run roster, rebuilt with each
+/// `RunList`.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct LiveSnapshot {
+    /// The id this client has among `clients`, once the daemon said it.
+    pub you: Option<u64>,
+    pub clients: Vec<rb_ipc::ClientInfo>,
+    pub children: Vec<rb_ipc::LiveChild>,
+}
+
+impl LiveSnapshot {
+    /// The client record `id`.
+    pub fn client(&self, id: u64) -> Option<&rb_ipc::ClientInfo> {
+        self.clients.iter().find(|client| client.id == id)
+    }
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]

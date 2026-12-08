@@ -402,6 +402,79 @@ impl Handler {
         reply.send(Vec::new());
     }
 
+    /// `ListClients`: the clients of a live session, with the id this
+    /// connection has among them.
+    pub(crate) fn list_clients(self, reply: ReplyTo, admission: Admission, session_id: String) {
+        spawn_admitted(admission, async move {
+            let you = self
+                .attachments
+                .lock()
+                .await
+                .by_session
+                .get(&session_id)
+                .copied();
+            // Taken and queued with the roster held still.
+            let mut waiting = Some(reply);
+            self.app
+                .with_client_roster(&session_id, |clients| {
+                    if let Some(reply) = waiting.take() {
+                        reply.event(ServerEvent::ClientList {
+                            session_id: session_id.clone(),
+                            clients,
+                            you,
+                        });
+                    }
+                })
+                .await;
+            if let Some(reply) = waiting {
+                reply.error(format!("no live session: {session_id}"));
+            }
+        });
+    }
+
+    /// `DetachClient`: detach another client, or let go of a hold kept for
+    /// one. The client hears who did it, then is detached as `DetachSession`
+    /// detaches it, so a session something else holds stays.
+    pub(crate) async fn detach_client(
+        self,
+        reply: ReplyTo,
+        admission: Admission,
+        session_id: String,
+        client_id: u64,
+    ) {
+        let (own, by) = {
+            let attachments = self.attachments.lock().await;
+            (
+                attachments.by_session.get(&session_id).copied(),
+                rb_ipc::ClientRef {
+                    kind: attachments.client_kind,
+                    name: attachments.client.clone(),
+                    pid: attachments.peer,
+                },
+            )
+        };
+        if own == Some(client_id) {
+            return reply.error(format!(
+                "client {client_id} is this connection's own attachment to {session_id}: \
+                 detach with DetachSession, or quit"
+            ));
+        }
+        spawn_admitted(admission, async move {
+            match self.app.tell_detached(&session_id, client_id, by).await {
+                Ok(_) => {
+                    // A session this was the last holder of ends with it,
+                    // unless the client that asked holds it too.
+                    release(&self.app, &session_id, client_id).await;
+                    reply.event(ServerEvent::ClientDetached {
+                        session_id,
+                        client_id,
+                    });
+                }
+                Err(error) => reply.refused(error),
+            }
+        });
+    }
+
     pub(crate) async fn close_session_on_disconnect(&self, reply: ReplyTo, session_id: String) {
         let mut attachments = self.attachments.lock().await;
         if attachments.owned_sessions.contains_key(&session_id) {
@@ -410,7 +483,12 @@ impl Handler {
         // The connection holds the session from now on, attached or not:
         // a client that detaches from it (`mcp serve`) keeps it open, and
         // one that attaches and leaves meanwhile does not end it.
-        let Some(hold) = self.app.hold_session(&session_id).await else {
+        let client = attachments.attach_client();
+        let Some(hold) = self
+            .app
+            .hold_session(&session_id, client, reply.conn().clone())
+            .await
+        else {
             return reply.error(format!("no live session: {session_id}"));
         };
         if attachments.closed {

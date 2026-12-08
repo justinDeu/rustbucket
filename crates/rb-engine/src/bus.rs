@@ -15,9 +15,9 @@ use rb_ipc::stream::{
     Event, EventMapper, Mapped, SessionEvent, StreamHeader, TurnFacts, TurnResult, Wire,
     unix_ms_now,
 };
-use rb_ipc::{ClientKind, ServerEvent, ServerMessage};
+use rb_ipc::{ClientInfo, ClientKind, ServerEvent, ServerMessage};
 use rb_schema::status::StatusSnapshot;
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -85,6 +85,8 @@ pub struct AttachClient {
     /// The id of the client's process, from its socket, when the daemon
     /// knows it. Two connections of one process are one client to a session.
     pub pid: Option<i32>,
+    /// The name the client gave in `Hello`.
+    pub name: String,
 }
 
 impl From<ClientKind> for AttachClient {
@@ -93,8 +95,61 @@ impl From<ClientKind> for AttachClient {
             kind,
             instance: None,
             pid: None,
+            name: String::new(),
         }
     }
+}
+
+/// What a bus tells the engine when a client joins or leaves a session: the
+/// engine tells the daemon's scripts. Called with no bus lock held.
+pub trait RosterListener: Send + Sync {
+    /// A client attached (announced by [`SessionBus::announce_attached`]).
+    fn attached(&self, session_id: &str, client: &ClientInfo);
+    /// An announced client detached.
+    fn detached(&self, session_id: &str, client: &ClientInfo);
+}
+
+/// What the bus knows of an attached client, or of a hold kept for one.
+#[derive(Clone, Debug)]
+struct ClientEntry {
+    kind: ClientKind,
+    name: String,
+    pid: Option<i32>,
+    instance: Option<String>,
+    attached_at: u64,
+    focus: Option<String>,
+    /// The clients of the session were told of it. A writer the engine only
+    /// tried (a subscribe that found nothing to replay) never is, and so is
+    /// never told gone.
+    announced: bool,
+}
+
+impl ClientEntry {
+    fn info(&self, id: u64, owns_input: bool, hold: Hold) -> ClientInfo {
+        ClientInfo {
+            id,
+            kind: self.kind,
+            name: self.name.clone(),
+            pid: self.pid,
+            instance: self.instance.clone(),
+            attached_at: self.attached_at,
+            owns_input,
+            focus: self.focus.clone(),
+            return_hold: hold == Hold::Return,
+            owner_hold: hold == Hold::Owner,
+        }
+    }
+}
+
+/// What a roster entry without a writer of its own is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Hold {
+    /// An attached client.
+    No,
+    /// Kept for a client that went away and is coming back.
+    Return,
+    /// Kept for a connection that closes the session when it ends.
+    Owner,
 }
 
 /// Who owns a session's input, and who is promised it.
@@ -475,6 +530,11 @@ struct Stream {
     /// attach of that process takes one over
     /// ([`SessionBus::take_return_holds`]).
     return_holds: std::collections::HashMap<u64, Option<i32>>,
+    /// What is known of each attached client and each return hold.
+    clients: HashMap<u64, ClientEntry>,
+    /// The holds of connections that close the session when they end, with
+    /// the connection each is told through.
+    owner_holds: HashMap<u64, Writer>,
 }
 
 pub struct SessionBus {
@@ -488,6 +548,7 @@ pub struct SessionBus {
     child: bool,
     stream: Mutex<Stream>,
     input_owner: Mutex<InputOwner>,
+    listener: OnceLock<Arc<dyn RosterListener>>,
 }
 
 impl SessionBus {
@@ -508,7 +569,14 @@ impl SessionBus {
             child: false,
             stream: Mutex::new(Stream::default()),
             input_owner: Mutex::new(InputOwner::default()),
+            listener: OnceLock::new(),
         }
+    }
+
+    /// Tell `listener` when an announced client joins or leaves. Set once;
+    /// a second call changes nothing.
+    pub fn set_listener(&self, listener: Arc<dyn RosterListener>) {
+        let _ = self.listener.set(listener);
     }
 
     /// The bus of a child agent's session, which runs under the parent's
@@ -576,6 +644,7 @@ impl SessionBus {
             kind,
             instance,
             pid,
+            name,
         } = client.into();
         let client_id = NEXT_CLIENT_ID.fetch_add(1, Ordering::Relaxed);
         let replayed = {
@@ -598,6 +667,18 @@ impl SessionBus {
             if let Some(pid) = pid {
                 stream.holder_pids.insert(client_id, pid);
             }
+            stream.clients.insert(
+                client_id,
+                ClientEntry {
+                    kind,
+                    name,
+                    pid,
+                    instance: instance.clone(),
+                    attached_at: unix_ms_now() / 1000,
+                    focus: None,
+                    announced: false,
+                },
+            );
             replayed
         };
         let is_input_owner = {
@@ -685,19 +766,326 @@ impl SessionBus {
     /// this took the last holder away: nothing holds the session now, and it
     /// had something holding it until this call.
     pub fn detach(&self, client_id: u64) -> bool {
-        let last = {
+        self.detach_inner(client_id, false)
+    }
+
+    /// [`SessionBus::detach`] for a client that leaves the session. When it
+    /// owned the input and another interactive client is attached, the input
+    /// goes to the one attached the longest, unless the bus holds a
+    /// reservation of the input for a client that is coming back. Otherwise
+    /// a call waiting on an answer would wait for ever. The session's
+    /// clients are told who owns the input now.
+    pub fn leave(&self, client_id: u64) -> bool {
+        self.detach_inner(client_id, true)
+    }
+
+    fn detach_inner(&self, client_id: u64, hand_over: bool) -> bool {
+        let (last, left) = {
             let mut stream = self.stream();
+            // Read before the ownership is let go of: the record says
+            // whether the client owned the input when it left.
+            let owned = self.input_owner() == Some(client_id);
             stream.writers.retain(|(id, _, _)| *id != client_id);
-            stream.return_holds.remove(&client_id);
+            let hold = if stream.return_holds.remove(&client_id).is_some() {
+                Hold::Return
+            } else if stream.owner_holds.remove(&client_id).is_some() {
+                Hold::Owner
+            } else {
+                Hold::No
+            };
             stream.holder_pids.remove(&client_id);
-            stream.holders.remove(&client_id) && stream.holders.is_empty()
+            let last = stream.holders.remove(&client_id) && stream.holders.is_empty();
+            let gone = stream.clients.remove(&client_id);
+            let instance = gone.as_ref().and_then(|entry| entry.instance.clone());
+            let left = gone
+                .filter(|entry| entry.announced)
+                .map(|entry| (entry.info(client_id, owned, hold), hold));
+            if let Some((info, _)) = &left {
+                Self::tell_clients(
+                    &mut stream,
+                    None,
+                    ServerEvent::ClientDetached {
+                        session_id: self.session_id.clone(),
+                        client_id: info.id,
+                    },
+                );
+            }
+            if owned {
+                {
+                    let mut owner = self.input_owner.lock().unwrap_or_else(|e| e.into_inner());
+                    owner.client = None;
+                    owner.instance = None;
+                }
+                if hand_over {
+                    self.hand_input_over(&mut stream);
+                }
+            } else if hand_over && hold == Hold::Return {
+                // A hold kept for a client that is coming back ends because
+                // its process is gone: the input kept for its instance is
+                // kept for no one, and goes to a client that is here.
+                {
+                    let mut owner = self.input_owner.lock().unwrap_or_else(|e| e.into_inner());
+                    if owner
+                        .reservation
+                        .as_ref()
+                        .is_some_and(|(reserved, _)| Some(reserved) == instance.as_ref())
+                    {
+                        owner.reservation = None;
+                    }
+                }
+                self.hand_input_over(&mut stream);
+            }
+            (last, left)
         };
-        let mut owner = self.input_owner.lock().unwrap_or_else(|e| e.into_inner());
-        if owner.client == Some(client_id) {
-            owner.client = None;
-            owner.instance = None;
+        // A hold stands in for a client that is gone already: its end is
+        // no client leaving.
+        if let Some((info, Hold::No)) = left
+            && let Some(listener) = self.listener.get()
+        {
+            listener.detached(&self.session_id, &info);
         }
         last
+    }
+
+    /// Give the input, which nobody owns, to the interactive client attached
+    /// the longest, and tell the session's clients. Nothing when the input is
+    /// promised to a client that is coming back, or no interactive client is
+    /// attached.
+    fn hand_input_over(&self, stream: &mut Stream) {
+        let mut owner = self.input_owner.lock().unwrap_or_else(|e| e.into_inner());
+        if owner.client.is_some() {
+            return;
+        }
+        let now = Instant::now();
+        if owner
+            .reservation
+            .as_ref()
+            .is_some_and(|(_, until)| *until > now)
+        {
+            return;
+        }
+        let Some(next) = stream
+            .writers
+            .iter()
+            .filter(|(id, writer, interactive)| {
+                *interactive
+                    && !writer.is_closed()
+                    && stream.clients.get(id).is_some_and(|entry| entry.announced)
+            })
+            .map(|(id, _, _)| *id)
+            .min()
+        else {
+            return;
+        };
+        owner.client = Some(next);
+        owner.instance = stream.clients.get(&next).and_then(|e| e.instance.clone());
+        owner.reservation = None;
+        drop(owner);
+        Self::tell_clients(
+            stream,
+            None,
+            ServerEvent::InputOwnerChanged {
+                session_id: self.session_id.clone(),
+                client_id: next,
+            },
+        );
+        let notice = Frame::new(ServerMessage::Push {
+            event: ServerEvent::Info {
+                message: "You now own this session's input: the client that did has left."
+                    .to_string(),
+            },
+        });
+        if let Some((_, writer, _)) = stream.writers.iter().find(|(id, _, _)| *id == next) {
+            writer.send_frame(&notice);
+        }
+    }
+
+    /// Tell the clients of the session that `client_id` attached, and the
+    /// listener. Not the client itself: it starts from the list the attach
+    /// answers with. A writer that is not announced is not a client yet.
+    pub fn announce_attached(&self, client_id: u64) {
+        let info = {
+            let mut stream = self.stream();
+            let owned = self.input_owner() == Some(client_id);
+            let Some(entry) = stream.clients.get_mut(&client_id) else {
+                return;
+            };
+            if entry.announced {
+                return;
+            }
+            entry.announced = true;
+            let info = entry.info(client_id, owned, Hold::No);
+            Self::tell_clients(
+                &mut stream,
+                Some(client_id),
+                ServerEvent::ClientAttached {
+                    session_id: self.session_id.clone(),
+                    client: info.clone(),
+                },
+            );
+            info
+        };
+        if let Some(listener) = self.listener.get() {
+            listener.attached(&self.session_id, &info);
+        }
+    }
+
+    /// Send `event` as a push to every writer but `except`.
+    fn tell_clients(stream: &mut Stream, except: Option<u64>, event: ServerEvent) {
+        let frame = Frame::new(ServerMessage::Push { event });
+        stream
+            .writers
+            .retain(|(id, writer, _)| Some(*id) == except || writer.send_frame(&frame));
+    }
+
+    /// Send `event` as a push to client `client_id` alone. False when it is
+    /// no writer of the bus.
+    pub fn send_to(&self, client_id: u64, event: ServerEvent) -> bool {
+        let stream = self.stream();
+        let frame = Frame::new(ServerMessage::Push { event });
+        stream
+            .writers
+            .iter()
+            .find(|(id, _, _)| *id == client_id)
+            .map(|(_, writer, _)| writer)
+            .or_else(|| stream.owner_holds.get(&client_id))
+            .is_some_and(|writer| writer.send_frame(&frame))
+    }
+
+    /// Hold the session open for a connection that asked to close it when it
+    /// ends, as [`SessionBus::hold`] does, and list the connection as a
+    /// client (`client`, whose connection is `writer`). It can be told it
+    /// was detached through [`SessionBus::send_to`], and a detach of the
+    /// hold lets go of it.
+    pub fn hold_for_owner(&self, client: impl Into<AttachClient>, writer: Writer) -> u64 {
+        let AttachClient {
+            kind,
+            instance,
+            pid,
+            name,
+        } = client.into();
+        let id = NEXT_CLIENT_ID.fetch_add(1, Ordering::Relaxed);
+        let mut stream = self.stream();
+        stream.holders.insert(id);
+        stream.owner_holds.insert(id, writer);
+        let entry = ClientEntry {
+            kind,
+            name,
+            pid,
+            instance,
+            attached_at: unix_ms_now() / 1000,
+            focus: None,
+            announced: true,
+        };
+        let info = entry.info(id, false, Hold::Owner);
+        stream.clients.insert(id, entry);
+        Self::tell_clients(
+            &mut stream,
+            None,
+            ServerEvent::ClientAttached {
+                session_id: self.session_id.clone(),
+                client: info,
+            },
+        );
+        id
+    }
+
+    /// Whether `client_id` holds the session: an attached client or a hold.
+    pub fn has_client(&self, client_id: u64) -> bool {
+        self.stream().holders.contains(&client_id)
+    }
+
+    /// The announced clients of the session, and the holds kept for clients
+    /// coming back, in the order they joined.
+    pub fn client_infos(&self) -> Vec<ClientInfo> {
+        let stream = self.stream();
+        self.roster(&stream)
+    }
+
+    fn hold_of(stream: &Stream, id: u64) -> Hold {
+        if stream.return_holds.contains_key(&id) {
+            Hold::Return
+        } else if stream.owner_holds.contains_key(&id) {
+            Hold::Owner
+        } else {
+            Hold::No
+        }
+    }
+
+    fn roster(&self, stream: &Stream) -> Vec<ClientInfo> {
+        let owner = self.input_owner();
+        let mut infos: Vec<ClientInfo> = stream
+            .clients
+            .iter()
+            .filter(|(_, entry)| entry.announced)
+            .map(|(id, entry)| entry.info(*id, owner == Some(*id), Self::hold_of(stream, *id)))
+            .collect();
+        infos.sort_by_key(|info| info.id);
+        infos
+    }
+
+    /// Run `f` on the roster of clients with the bus's lock held. A change
+    /// to the roster is told to the clients under the same lock, so what `f`
+    /// queues for a client (the list an attach answers with) comes after
+    /// every change it holds and before every change it does not: the
+    /// client's copy never goes back in time. `f` must not call the bus.
+    pub fn with_roster<R>(&self, f: impl FnOnce(Vec<ClientInfo>) -> R) -> R {
+        let stream = self.stream();
+        f(self.roster(&stream))
+    }
+
+    /// The record of one announced client or hold.
+    pub fn client_info(&self, client_id: u64) -> Option<ClientInfo> {
+        let stream = self.stream();
+        let owner = self.input_owner();
+        stream
+            .clients
+            .get(&client_id)
+            .filter(|entry| entry.announced)
+            .map(|entry| {
+                entry.info(
+                    client_id,
+                    owner == Some(client_id),
+                    Self::hold_of(&stream, client_id),
+                )
+            })
+    }
+
+    /// Say which child session `client_id` views, or none for the session
+    /// itself. The session's clients hear a change.
+    pub fn set_focus(&self, client_id: u64, focus: Option<String>) {
+        self.change_focus(client_id, |_| true, focus);
+    }
+
+    /// Take `client_id` back to the session, when it still views `child`: a
+    /// view that ended after another one opened leaves the new one alone.
+    pub fn clear_focus_of(&self, client_id: u64, child: &str) {
+        self.change_focus(client_id, |now| now == Some(child), None);
+    }
+
+    fn change_focus(
+        &self,
+        client_id: u64,
+        when: impl FnOnce(Option<&str>) -> bool,
+        focus: Option<String>,
+    ) {
+        let mut stream = self.stream();
+        let Some(entry) = stream.clients.get_mut(&client_id) else {
+            return;
+        };
+        if !entry.announced || entry.focus == focus || !when(entry.focus.as_deref()) {
+            return;
+        }
+        entry.focus.clone_from(&focus);
+        Self::tell_clients(
+            &mut stream,
+            None,
+            ServerEvent::ClientFocused {
+                session_id: self.session_id.clone(),
+                client_id,
+                focus,
+            },
+        );
     }
 
     /// Hold the session open without a writer: a connection that asked to
@@ -713,11 +1101,35 @@ impl SessionBus {
     /// link and is coming back. An attach of the same process takes it over
     /// ([`SessionBus::take_return_holds`]), and [`SessionBus::detach`] with
     /// the id lets go of it before then.
-    pub fn hold_for_return(&self, pid: Option<i32>) -> u64 {
+    ///
+    /// `of` is the client that left: the hold is listed as it was, so a
+    /// client that lists the session's clients still sees who it waits for.
+    pub fn hold_for_return(&self, pid: Option<i32>, of: Option<u64>) -> u64 {
         let id = NEXT_CLIENT_ID.fetch_add(1, Ordering::Relaxed);
         let mut stream = self.stream();
         stream.holders.insert(id);
         stream.return_holds.insert(id, pid);
+        let kept = of
+            .and_then(|of| stream.clients.get(&of))
+            .filter(|entry| entry.announced)
+            .cloned();
+        if let Some(entry) = kept {
+            let entry = ClientEntry {
+                pid: pid.or(entry.pid),
+                focus: None,
+                ..entry
+            };
+            let info = entry.info(id, false, Hold::Return);
+            stream.clients.insert(id, entry);
+            Self::tell_clients(
+                &mut stream,
+                None,
+                ServerEvent::ClientAttached {
+                    session_id: self.session_id.clone(),
+                    client: info,
+                },
+            );
+        }
         id
     }
 
@@ -726,18 +1138,30 @@ impl SessionBus {
     /// processes, or for none known, stay.
     pub fn take_return_holds(&self, pid: i32) {
         let mut stream = self.stream();
-        let Stream {
-            holders,
-            return_holds,
-            ..
-        } = &mut *stream;
-        return_holds.retain(|hold, owner| {
-            let back = *owner == Some(pid);
-            if back {
-                holders.remove(hold);
+        let taken: Vec<u64> = stream
+            .return_holds
+            .iter()
+            .filter(|(_, owner)| **owner == Some(pid))
+            .map(|(hold, _)| *hold)
+            .collect();
+        for hold in taken {
+            stream.return_holds.remove(&hold);
+            stream.holders.remove(&hold);
+            if stream
+                .clients
+                .remove(&hold)
+                .is_some_and(|entry| entry.announced)
+            {
+                Self::tell_clients(
+                    &mut stream,
+                    None,
+                    ServerEvent::ClientDetached {
+                        session_id: self.session_id.clone(),
+                        client_id: hold,
+                    },
+                );
             }
-            !back
-        });
+        }
     }
 
     /// How many clients and holds keep the session open.
@@ -1343,7 +1767,7 @@ mod tests {
     #[test]
     fn only_the_process_coming_back_takes_its_hold_over() {
         let bus = SessionBus::new("s1");
-        let hold = bus.hold_for_return(Some(7));
+        let hold = bus.hold_for_return(Some(7), None);
         assert_eq!((bus.holder_count(), bus.client_count()), (1, 0));
         // Another program attaches alongside, and leaves the hold.
         let (tx, _rx) = mpsc::unbounded_channel();
@@ -1399,6 +1823,7 @@ mod tests {
                 kind: ClientKind::Tui,
                 instance: instance.map(str::to_string),
                 pid: None,
+                name: String::new(),
             },
         )
     }

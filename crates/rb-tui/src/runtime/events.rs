@@ -39,6 +39,11 @@ impl TuiRuntime {
                 ServerEvent::Subscribed { session_id, .. } if session_id == target => {
                     self.status.attaching = None;
                     self.snapshot.daemon.status.clear();
+                    // The attach was given a child's id: its view opens in
+                    // the tree it came to.
+                    if let Some(child) = self.status.attach_focus.take() {
+                        self.begin_child_observation(child).await?;
+                    }
                 }
                 _ => {}
             }
@@ -161,6 +166,19 @@ impl TuiRuntime {
             // The connection drops next, on purpose: reconnect after a
             // moment, keeping the screen.
             ServerEvent::Restarting { .. } => self.status.expect_restart(),
+            // Another client detached this one: the loop ends, and the
+            // reason is printed once the terminal is back.
+            ServerEvent::Detached { session_id, by }
+                if self.snapshot.session_id.as_ref() == Some(session_id) =>
+            {
+                self.status.detached = Some((
+                    session_id.clone(),
+                    format!(
+                        "rustbucket: detached from session {session_id} by {}",
+                        by.describe()
+                    ),
+                ));
+            }
             _ => {}
         }
         // Handlers of `server.event` hear all of them, and the turn learns

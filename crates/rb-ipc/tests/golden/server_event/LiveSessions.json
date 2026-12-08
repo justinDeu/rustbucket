@@ -1,0 +1,59 @@
+{
+  "LiveSessions": {
+    "sessions": [
+      {
+        "id": "sess-1",
+        "title": "Fix the parser",
+        "working_dir": "/work/a",
+        "mode": "regular",
+        "turn": true,
+        "work": {
+          "agents": 1,
+          "monitors": 0,
+          "jobs": 0,
+          "teams": 0
+        },
+        "clients": [
+          {
+            "id": 7,
+            "kind": "tui",
+            "name": "rustbucket-tui",
+            "pid": 4242,
+            "instance": "inst-1",
+            "attached_at": 1700000000,
+            "owns_input": true,
+            "focus": "child-1"
+          },
+          {
+            "id": 9,
+            "kind": "tui",
+            "name": "rustbucket-tui",
+            "pid": 4300,
+            "attached_at": 1700000100,
+            "owns_input": false,
+            "return_hold": true
+          }
+        ],
+        "children": [
+          {
+            "id": "child-1",
+            "alias": "scout",
+            "agent": "explore",
+            "status": "running",
+            "depth": 0,
+            "children": [
+              {
+                "id": "child-2",
+                "alias": "digger",
+                "agent": "explore",
+                "status": "succeeded",
+                "depth": 1,
+                "children": []
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

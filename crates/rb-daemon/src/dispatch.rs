@@ -38,6 +38,12 @@ fn passes_handoff_fence(request: &ClientRequest) -> bool {
             | ClientRequest::ListTurns { .. }
             | ClientRequest::ListJobs { .. }
             | ClientRequest::ListRuns { .. }
+            // The clients of a session are looked at and let go of while a
+            // swap drains, as a session's own attach and detach are.
+            | ClientRequest::ListLive { .. }
+            | ClientRequest::ListClients { .. }
+            | ClientRequest::ResolveSession { .. }
+            | ClientRequest::DetachClient { .. }
     )
 }
 
@@ -129,6 +135,10 @@ fn refused_from_daemon_process(request: &ClientRequest) -> Option<&'static str> 
         ClientRequest::CancelSwap { .. } => {
             Some("a process the daemon started cannot cancel a daemon swap")
         }
+        ClientRequest::DetachClient { .. } => Some(
+            "detaching a client is the owner's, from a terminal or the TUI: this request comes \
+             from a process the daemon started",
+        ),
         _ => None,
     }
 }
@@ -658,6 +668,36 @@ impl<'a> Dispatcher<'a> {
                         .await,
                 );
             }
+            ClientRequest::ListLive { directory } => {
+                let app = h.app.clone();
+                spawn_admitted(admission, async move {
+                    let sessions = app.live_sessions(directory.as_deref()).await;
+                    reply.event(ServerEvent::LiveSessions { sessions });
+                });
+            }
+            ClientRequest::ListClients { session_id } => {
+                self.owned().list_clients(reply, admission, session_id);
+            }
+            ClientRequest::ResolveSession { session_id } => {
+                let app = h.app.clone();
+                spawn_admitted(admission, async move {
+                    reply.result(app.resolve_session(&session_id).await.map(|(root, child)| {
+                        vec![ServerEvent::SessionResolved {
+                            session_id,
+                            root,
+                            child,
+                        }]
+                    }));
+                });
+            }
+            ClientRequest::DetachClient {
+                session_id,
+                client_id,
+            } => {
+                self.owned()
+                    .detach_client(reply, admission, session_id, client_id)
+                    .await;
+            }
             ClientRequest::GetSessionStatus { session_id } => {
                 // Off the loop: the status of a session that is closing
                 // waits for the close.
@@ -1092,6 +1132,7 @@ impl<'a> Dispatcher<'a> {
                     runs: app.list_runs(&session_id).await,
                 },
             );
+            push_client_list(app, &conn, &session_id, handle.client_id).await;
             app.send_plugin_payloads(&session_id, &handle, |event| push(&conn, event));
             // How the last daemon swap ended for the session, for a client
             // that opens it again after the swap.

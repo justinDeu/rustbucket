@@ -100,6 +100,13 @@ pub enum Command {
         #[command(subcommand)]
         action: SessionsAction,
     },
+    /// List the sessions that are live in the daemon: each with the agents
+    /// it started and the clients attached to it. Starts no daemon.
+    Ps(PsArgs),
+    /// Detach a client from a live session, by the id `rustbucket ps`
+    /// shows. The client is told who detached it. A session nothing else
+    /// holds ends with its last client.
+    Detach(DetachArgs),
     /// Run one prompt to completion without a terminal UI, then exit.
     /// A tool call that would ask for approval is denied unless --on-ask says
     /// otherwise.
@@ -326,6 +333,26 @@ pub struct SendArgs {
     /// `client:<NAME>`.
     #[arg(long = "as", value_name = "NAME", default_value = "send")]
     pub client: String,
+}
+
+#[derive(Clone, Debug, Args)]
+pub struct PsArgs {
+    /// Print JSON instead of a table.
+    #[arg(long)]
+    pub json: bool,
+    /// Only sessions that run in this directory.
+    #[arg(long, value_name = "DIR")]
+    pub dir: Option<PathBuf>,
+}
+
+#[derive(Clone, Debug, Args)]
+pub struct DetachArgs {
+    /// The session: its id, or the start of it.
+    pub session: String,
+    /// The client's id, as `rustbucket ps` lists it. A hold kept for a
+    /// client that went away is let go the same way.
+    #[arg(long, value_name = "ID")]
+    pub client: u64,
 }
 
 fn parse_convert_to(text: &str) -> Result<rb_tools::web_fetch::ConvertTo, String> {
