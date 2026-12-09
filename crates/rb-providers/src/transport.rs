@@ -1,6 +1,7 @@
 //! HTTP plumbing shared by the streaming drivers.
 
 use crate::error::ProviderError;
+use crate::tls::ClientTls;
 use std::time::Duration;
 
 /// Longest wait for the TCP and TLS handshake of one attempt.
@@ -123,13 +124,14 @@ impl TransportLimits {
 /// belong to [`super::retry::RetryingProvider`], which also covers failures
 /// that arrive after a `200` and honors `retry-after`. A second retry layer
 /// underneath would multiply the attempts.
-pub fn streaming_client() -> reqwest::Client {
-    reqwest::Client::builder()
+pub fn streaming_client(tls: &ClientTls) -> reqwest::Client {
+    tls.apply(reqwest::Client::builder())
         .connect_timeout(CONNECT_TIMEOUT)
         .tcp_keepalive(TCP_KEEPALIVE)
         .build()
         // Fails only when the TLS backend cannot start, where
-        // `reqwest::Client::new()` panics as well.
+        // `reqwest::Client::new()` panics as well. `ClientTls::load` built
+        // a client with the same certificate already.
         .expect("failed to build the HTTP client")
 }
 
@@ -244,7 +246,7 @@ mod tests {
         };
         let error = send_request(
             "Test",
-            streaming_client().post(format!("http://{addr}/")),
+            streaming_client(&ClientTls::default()).post(format!("http://{addr}/")),
             options,
         )
         .await
@@ -262,7 +264,7 @@ mod tests {
         };
         let error = send_request(
             "Test",
-            streaming_client().post(format!("http://{addr}/")),
+            streaming_client(&ClientTls::default()).post(format!("http://{addr}/")),
             StreamOptions::default(),
         )
         .await

@@ -325,6 +325,28 @@ impl RegistryFilter {
     }
 }
 
+/// Client TLS of a provider entry, as file paths: absolute or `~/...`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+pub struct ProviderTls {
+    /// PEM certificate presented to an endpoint that requires mutual TLS,
+    /// with its chain after it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_cert: Option<String>,
+    /// Unencrypted PKCS#8 PEM key of `client_cert` (`BEGIN PRIVATE KEY`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_key: Option<String>,
+    /// PEM CA certificates trusted beside the system's, for an endpoint
+    /// whose certificate a private CA signed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ca_cert: Option<String>,
+}
+
+impl ProviderTls {
+    pub fn is_empty(&self) -> bool {
+        self == &Self::default()
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct ProviderConfig {
     pub name: String,
@@ -380,6 +402,9 @@ pub struct ProviderConfig {
     /// a model states and over the global ones.
     #[serde(default, skip_serializing_if = "crate::TransportLimits::is_empty")]
     pub transport: crate::TransportLimits,
+    /// Client certificate and extra CA, for an endpoint behind mutual TLS.
+    #[serde(default, skip_serializing_if = "ProviderTls::is_empty")]
+    pub tls: ProviderTls,
 }
 
 impl ProviderConfig {

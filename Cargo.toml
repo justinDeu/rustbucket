@@ -51,7 +51,7 @@ markup5ever_rcdom = "0.38"
 mlua = { version = "0.12", features = ["lua54", "vendored", "serialize", "send"] }
 rand = "0.8.5"
 ratatui = "0.29.0"
-reqwest = { version = "0.12.24", features = ["json", "rustls-tls", "stream", "multipart"] }
+reqwest = { version = "0.12.24", features = ["json", "native-tls", "rustls-tls", "stream", "multipart"] }
 reqwest-middleware = { version = "0.4", features = ["json"] }
 reqwest-retry = "0.7"
 serde = { version = "1.0.228", features = ["derive"] }

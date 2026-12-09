@@ -84,7 +84,7 @@ impl AnthropicProvider {
             endpoint,
             default_model,
             client: http.streaming_client(),
-            http: *http,
+            http: http.clone(),
             headers,
             format: FormatGate::default(),
         }

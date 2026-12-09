@@ -12,6 +12,7 @@ use crate::credential::{Availability, CredentialSource};
 use crate::error::{ProviderError, ProviderErrorKind};
 use crate::openai::OpenAiProvider;
 use crate::openai_compat::OpenAiCompatProvider;
+use crate::tls::ClientTls;
 use crate::{Provider, RetryPolicy, StreamOptions, build_retrying_client};
 use rb_schema::registry::{Grant, Layer, Layered, Origin, RegistryError, Replace};
 use reqwest_middleware::ClientWithMiddleware;
@@ -19,7 +20,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 /// How a driver talks HTTP.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct HttpOptions {
     /// Idle timeout of a model stream.
     pub stream: StreamOptions,
@@ -27,18 +28,21 @@ pub struct HttpOptions {
     /// disables retrying, for model requests and for the small requests
     /// (model lists, usage) alike.
     pub max_retries: u32,
+    /// The provider's client certificate and extra CA. [`ProviderKinds::build`]
+    /// sets it from the entry's `tls`.
+    pub tls: Arc<ClientTls>,
 }
 
 impl HttpOptions {
     /// The client for model streams. It has no retry middleware:
     /// [`RetryingProvider`] retries those.
     pub fn streaming_client(&self) -> reqwest::Client {
-        crate::transport::streaming_client()
+        crate::transport::streaming_client(&self.tls)
     }
 
     /// The client for small requests, with retries.
     pub fn retrying_client(&self) -> ClientWithMiddleware {
-        build_retrying_client(self.max_retries)
+        build_retrying_client(self.max_retries, &self.tls)
     }
 
     pub fn retry_policy(&self) -> RetryPolicy {
@@ -158,7 +162,11 @@ impl ProviderKinds {
                 ),
             ));
         };
-        factory.build(spec, creds, http)
+        let http = HttpOptions {
+            tls: Arc::new(ClientTls::load(&spec.name, &spec.tls)?),
+            ..http.clone()
+        };
+        factory.build(spec, creds, &http)
     }
 
     /// Whether `kind` verifies a key by listing models.
@@ -294,6 +302,7 @@ mod tests {
             billing: Default::default(),
             headers: Default::default(),
             auth_base_url: None,
+            tls: Default::default(),
             model_overrides: Default::default(),
             transport: Default::default(),
         }

@@ -235,6 +235,7 @@ impl ModelCatalog {
                 billing: Default::default(),
                 headers: Default::default(),
                 auth_base_url: None,
+                tls: Default::default(),
                 model_overrides: Default::default(),
                 transport: Default::default(),
             };
@@ -1454,6 +1455,7 @@ mod tests {
             billing: Default::default(),
             headers: Default::default(),
             auth_base_url: None,
+            tls: Default::default(),
             model_overrides: Default::default(),
             transport: Default::default(),
         }];
@@ -1478,6 +1480,7 @@ mod tests {
             billing: Default::default(),
             headers: Default::default(),
             auth_base_url: None,
+            tls: Default::default(),
             model_overrides: Default::default(),
             transport: Default::default(),
         }];
@@ -1568,6 +1571,7 @@ mod tests {
             billing: Default::default(),
             headers: Default::default(),
             auth_base_url: None,
+            tls: Default::default(),
             model_overrides: Default::default(),
             transport: Default::default(),
         }];
@@ -1623,6 +1627,7 @@ mod tests {
             billing: Default::default(),
             headers: Default::default(),
             auth_base_url: None,
+            tls: Default::default(),
             model_overrides: Default::default(),
             transport: Default::default(),
         }];
@@ -1674,6 +1679,7 @@ mod tests {
             billing: Default::default(),
             headers: Default::default(),
             auth_base_url: None,
+            tls: Default::default(),
             model_overrides: Default::default(),
             transport: Default::default(),
         }];
@@ -1767,6 +1773,7 @@ mod tests {
             billing: Default::default(),
             headers: Default::default(),
             auth_base_url: None,
+            tls: Default::default(),
             model_overrides: Default::default(),
             transport: Default::default(),
         }];

@@ -26,6 +26,7 @@ pub mod stored;
 pub mod structured;
 #[doc(hidden)]
 pub mod testing;
+pub mod tls;
 pub mod transport;
 
 use self::config::ProviderConfig;
@@ -61,14 +62,20 @@ pub use transport::{StreamOptions, TransportLimits};
 /// Model requests do not use this client. They stream, so they go through
 /// [`transport::streaming_client`] and are retried by [`RetryingProvider`],
 /// which honors `retry-after` and also covers failures after a `200`.
-pub fn build_retrying_client(max_retries: u32) -> ClientWithMiddleware {
+pub fn build_retrying_client(max_retries: u32, tls: &tls::ClientTls) -> ClientWithMiddleware {
     let retry_max = if max_retries == 0 { 0 } else { max_retries };
     let policy = ExponentialBackoff::builder().build_with_max_retries(retry_max);
     tracing::info!(
         max_retries = retry_max,
         "building HTTP client with retry middleware (429 + 5xx + transient)"
     );
-    ClientBuilder::new(reqwest::Client::new())
+    // Fails only when the TLS backend cannot start; `ClientTls::load` built
+    // a client with the same certificate already.
+    let client = tls
+        .apply(reqwest::Client::builder())
+        .build()
+        .expect("failed to build the HTTP client");
+    ClientBuilder::new(client)
         .with(RetryTransientMiddleware::new_with_policy(policy))
         .build()
 }

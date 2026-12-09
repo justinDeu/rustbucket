@@ -6,7 +6,7 @@ use anyhow::{Result, anyhow};
 use mlua::{Lua, Table, Value};
 use rb_providers::config::{
     AuthMethod, DEFAULT_COMMAND_CACHE_SECS, KeyFunction, ProviderBilling, ProviderConfig,
-    ProviderKind, ProviderRegistry, ProviderSource, RegistryFilter, builtin_catalog,
+    ProviderKind, ProviderRegistry, ProviderSource, ProviderTls, RegistryFilter, builtin_catalog,
 };
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -119,6 +119,9 @@ pub fn register_rb_providers(
                 }
                 if let Some(url) = opts.get::<Option<String>>("auth_base_url").ok().flatten() {
                     cfg.auth_base_url = Some(url);
+                }
+                if let Some(tls) = tls_field(&opts).map_err(rt_err)? {
+                    cfg.tls = tls;
                 }
             }
             cfg.registered = true;
@@ -468,6 +471,7 @@ fn table_to_provider(
     let headers = string_map_field(spec, "headers")?.unwrap_or_default();
     let transport = transport_field(spec, &mut notes).unwrap_or_default();
     let auth_base_url: Option<String> = spec.get::<Option<String>>("auth_base_url").ok().flatten();
+    let tls = tls_field(spec)?.unwrap_or_default();
 
     let source = if registered {
         ProviderSource::Lua
@@ -490,6 +494,7 @@ fn table_to_provider(
         auth_base_url,
         model_overrides: Default::default(),
         transport,
+        tls,
     };
     if let Some(models) = models {
         providers_models::apply(keys.lua, &mut cfg, models);
@@ -510,6 +515,40 @@ fn transport_field(spec: &Table, notes: &mut Vec<String>) -> Option<rb_providers
 }
 
 /// Read an optional table of string pairs (`headers`) from a Lua spec.
+/// Read the optional `tls` table: `client_cert`, `client_key` and `ca_cert`,
+/// each a path. Another key is an error, so a typo never drops a certificate.
+fn tls_field(spec: &Table) -> Result<Option<ProviderTls>> {
+    let tls = match spec.get::<Value>("tls").map_err(mlua_err)? {
+        Value::Nil => return Ok(None),
+        Value::Table(tls) => tls,
+        other => return Err(anyhow!("`tls` must be a table, got {}", other.type_name())),
+    };
+    let mut out = ProviderTls::default();
+    for pair in tls.pairs::<String, Value>() {
+        let (key, value) = pair.map_err(mlua_err)?;
+        let slot = match key.as_str() {
+            "client_cert" => &mut out.client_cert,
+            "client_key" => &mut out.client_key,
+            "ca_cert" => &mut out.ca_cert,
+            other => {
+                return Err(anyhow!(
+                    "tls.{other}: unknown key (known: client_cert, client_key, ca_cert)"
+                ));
+            }
+        };
+        match value {
+            Value::String(path) => *slot = Some(path.to_str().map_err(mlua_err)?.to_string()),
+            other => {
+                return Err(anyhow!(
+                    "tls.{key} must be a path, got {}",
+                    other.type_name()
+                ));
+            }
+        }
+    }
+    Ok(Some(out))
+}
+
 fn string_map_field(
     spec: &Table,
     key: &str,
@@ -567,6 +606,13 @@ fn provider_to_table(lua: &Lua, cfg: &ProviderConfig) -> Result<Table> {
     }
     if let Some(url) = &cfg.auth_base_url {
         tbl.set("auth_base_url", url.clone())?;
+    }
+    if !cfg.tls.is_empty() {
+        let tls = lua.create_table()?;
+        tls.set("client_cert", cfg.tls.client_cert.clone())?;
+        tls.set("client_key", cfg.tls.client_key.clone())?;
+        tls.set("ca_cert", cfg.tls.ca_cert.clone())?;
+        tbl.set("tls", tls)?;
     }
     if !cfg.headers.is_empty() {
         let headers = lua.create_table()?;
@@ -1134,6 +1180,41 @@ mod tests {
             .expect_err("a kind with a space");
         assert!(
             error.to_string().contains("invalid provider kind"),
+            "{error}"
+        );
+    }
+    #[test]
+    fn a_provider_takes_a_client_certificate_and_a_ca() {
+        let (lua, registry) = vm_with_builtin_providers();
+        lua.load(
+            r#"rb.providers.register("anthropic", {
+                 base_url = "https://llm.corp.example",
+                 tls = { client_cert = "~/certs/me.pem", client_key = "~/certs/me.key",
+                         ca_cert = "/etc/corp/ca.pem" },
+               })
+               rb.providers.add{ name = "mine", kind = "openai-compat", default_model = "m",
+                 base_url = "https://gw.example/v1", tls = { client_cert = "/c.pem" } }
+               local tls = rb.providers.get("anthropic").tls
+               assert(tls.client_cert == "~/certs/me.pem" and tls.ca_cert == "/etc/corp/ca.pem")"#,
+        )
+        .exec()
+        .expect("declare");
+        let registry = registry.lock().unwrap();
+        let anthropic = &registry.get("anthropic").unwrap().tls;
+        assert_eq!(anthropic.client_key.as_deref(), Some("~/certs/me.key"));
+        assert_eq!(
+            registry.get("mine").unwrap().tls.client_cert.as_deref(),
+            Some("/c.pem")
+        );
+
+        // A typo is refused, so a certificate is never dropped quietly.
+        let (lua, _) = vm_with_builtin_providers();
+        let error = lua
+            .load(r#"rb.providers.register("anthropic", { tls = { client_crt = "/c.pem" } })"#)
+            .exec()
+            .expect_err("unknown tls key");
+        assert!(
+            error.to_string().contains("tls.client_crt: unknown key"),
             "{error}"
         );
     }

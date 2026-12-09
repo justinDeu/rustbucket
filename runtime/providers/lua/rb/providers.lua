@@ -25,6 +25,16 @@
 --     headers = { ["x-tenant"] = "acme" },
 --   })
 --
+-- An endpoint behind mutual TLS takes a `tls` table of PEM file paths
+-- (absolute or `~/...`): `client_cert` with `client_key` (unencrypted
+-- PKCS#8), and `ca_cert` for an endpoint a private CA signed:
+--
+--   rb.providers.register("anthropic", {
+--     base_url = "https://llm-proxy.corp.example",
+--     tls = { client_cert = "~/certs/me.pem", client_key = "~/certs/me.key",
+--             ca_cert = "~/certs/corp-ca.pem" },
+--   })
+--
 -- Providers fully declared by the user via `rb.providers.add`/`setup` count as
 -- registered (they expressed intent). Inspect/extend the catalog from your own
 -- `init.lua`:

@@ -227,6 +227,7 @@ impl Settings {
         rb_providers::HttpOptions {
             stream: self.stream_options(),
             max_retries: self.max_retries,
+            tls: Default::default(),
         }
     }
 

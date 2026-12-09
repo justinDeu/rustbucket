@@ -123,7 +123,7 @@ impl OpenAiCompatProvider {
             default_model,
             client: http.streaming_client(),
             list_client: http.retrying_client(),
-            http: *http,
+            http: http.clone(),
             headers,
             label,
             dialect,

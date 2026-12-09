@@ -371,7 +371,7 @@ fn json_error_message(value: &Value) -> Option<String> {
 /// Render an error with its causes. `reqwest` keeps the useful part
 /// ("connection reset by peer") in the source chain, not in the top-level
 /// message.
-fn error_chain(error: &dyn std::error::Error) -> String {
+pub(crate) fn error_chain(error: &dyn std::error::Error) -> String {
     let mut out = error.to_string();
     let mut source = error.source();
     while let Some(cause) = source {

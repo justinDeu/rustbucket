@@ -74,7 +74,7 @@ impl OpenAiProvider {
             creds,
             client: http.streaming_client(),
             small_client: http.retrying_client(),
-            http: *http,
+            http: http.clone(),
             headers,
             format: FormatGate::default(),
         }
