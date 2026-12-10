@@ -23,10 +23,10 @@ rb.ui.keymap.set("insert", "<C-j>", "input.insert_newline", {
 })
 
 -- Ctrl+C and Ctrl+Z are the ways out and a no-op, bound in every mode that has
--- keys. They run ahead of the file picker, the palette, search and code-block
+-- keys. They run ahead of the palette, search and code-block
 -- mode. A mode that keeps no binding to `quit`, `cancel_or_exit` or
 -- `input.clear_or_cancel` gets a load warning, and Ctrl+C still leaves there.
--- `input.clear_or_cancel` closes the file picker or palette, else clears the
+-- `input.clear_or_cancel` closes the palette, else clears the
 -- input, else cancels the turn or quits (twice within
 -- `rb.opt.ui.timing.cancel_double_press_ms`). `suspend` stops the process as a
 -- shell does; the default swallows Ctrl+Z.

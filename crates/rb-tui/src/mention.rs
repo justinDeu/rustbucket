@@ -1,18 +1,30 @@
-//! @-mention fuzzy file picker.
+//! `@` mentions: the files a message names.
 //!
-//! Typing `@` in insert mode opens a picker modal scoped to the session
-//! working directory. Files are listed, fuzzy-filtered by the query typed
-//! after `@`, and the selected path is inserted as `@relative/path`.
-//! On submit, `@path` mentions are expanded into inline file content
-//! the model receives.
+//! Typing `@` at the start of the input or after whitespace completes in the
+//! input's own autocomplete popup (`runtime/mention_complete.rs`), from the
+//! pieces here: the bounded walk of the working directory, the fuzzy
+//! matching over its files, and path completion that steps one directory at a
+//! time. On submit, `@path` mentions are read into the payloads the model
+//! receives.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 // ---------------------------------------------------------------------------
 // File scanning
 // ---------------------------------------------------------------------------
 
 const MAX_RESULTS: usize = 200;
+
+/// The most files the completion index holds. The walk stops there, so a
+/// tree of millions of files costs a bounded index; the files past the bound
+/// stay reachable by typing their directories.
+pub const INDEX_LIMIT: usize = 50_000;
+
+/// The most candidates one completion gives.
+pub const MAX_CANDIDATES: usize = 100;
+
+/// The most entries of one directory a path completion looks at.
+const MAX_DIR_ENTRIES: usize = 20_000;
 
 /// Maximum directory depth to descend during scanning. Bounds recursion
 /// so a pathological tree (or, together with not-following symlinks, a
@@ -52,12 +64,29 @@ pub enum MentionRead {
     ReadError(String),
 }
 
+/// Where a mentioned path points: `~/` is the home directory, an absolute
+/// path is itself, and any other is relative to `working_dir`.
+pub fn resolve_path(path: &str, working_dir: &Path) -> PathBuf {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    expand_home(path, home.as_deref()).unwrap_or_else(|| working_dir.join(path))
+}
+
+/// `~` and `~/rest` under `home`. `None` for any other path, and for a `~`
+/// with no home to name.
+pub fn expand_home(path: &str, home: Option<&Path>) -> Option<PathBuf> {
+    if path == "~" {
+        return home.map(Path::to_path_buf);
+    }
+    let rest = path.strip_prefix("~/")?;
+    home.map(|home| home.join(rest))
+}
+
 /// Read a mentioned file (relative to `working_dir`), truncating to the
 /// last complete line under `max_bytes`. Returns content + line count +
 /// whether it was truncated + the original byte size. Detects not-found
 /// and binary (`\0`) files.
 pub fn read_mention(path: &str, working_dir: &Path, max_bytes: u64) -> MentionRead {
-    let full_path = working_dir.join(path);
+    let full_path = resolve_path(path, working_dir);
     let meta = match std::fs::metadata(&full_path) {
         Ok(m) => m,
         Err(_) => return MentionRead::NotFound,
@@ -117,13 +146,25 @@ fn truncate_to_line_boundary(text: &str, max_bytes: u64) -> (String, bool) {
 }
 
 /// Scan a directory for files, respecting `.gitignore` and common
-/// exclusions. Returns relative paths sorted lexically.
+/// exclusions. Returns relative paths sorted lexically, at most
+/// [`MAX_RESULTS`].
 pub fn scan_files(root: &Path) -> Vec<String> {
+    let mut results = walk_files(root, usize::MAX);
+    results.truncate(MAX_RESULTS);
+    results
+}
+
+/// The completion index: the same walk as [`scan_files`], kept to
+/// [`INDEX_LIMIT`] files.
+pub fn index_files(root: &Path) -> Vec<String> {
+    walk_files(root, INDEX_LIMIT)
+}
+
+fn walk_files(root: &Path, limit: usize) -> Vec<String> {
     let ignore = load_gitignore(root);
     let mut results = Vec::new();
-    walk_dir(root, root, &ignore, &mut results, 0);
+    walk_dir(root, root, &ignore, &mut results, 0, limit);
     results.sort();
-    results.truncate(MAX_RESULTS);
     results
 }
 
@@ -133,11 +174,15 @@ fn walk_dir(
     ignore: &GitignoreFilter,
     out: &mut Vec<String>,
     depth: usize,
+    limit: usize,
 ) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
     for entry in entries.flatten() {
+        if out.len() >= limit {
+            return;
+        }
         let name = entry.file_name();
         let name_str = name.to_string_lossy();
 
@@ -178,7 +223,7 @@ fn walk_dir(
         if ftype.is_dir() {
             // Bound the descent so a runaway tree can't overflow the stack.
             if depth < MAX_SCAN_DEPTH {
-                walk_dir(root, &full_path, ignore, out, depth + 1);
+                walk_dir(root, &full_path, ignore, out, depth + 1, limit);
             }
         } else if ftype.is_file() {
             // Skip likely binary files by extension.
@@ -429,10 +474,10 @@ pub fn fuzzy_match_indices(query: &str, candidate: &str) -> Option<(i64, Vec<usi
 }
 
 // ---------------------------------------------------------------------------
-// Picker state
+// Completion
 // ---------------------------------------------------------------------------
 
-/// An entry a UI script adds to the picker (`rb.ui.mention.register`).
+/// An entry a UI script adds to the completion (`rb.ui.mention.register`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MentionEntry {
     /// What the list shows.
@@ -441,6 +486,189 @@ pub struct MentionEntry {
     pub insert: String,
     /// A dimmed note beside the label.
     pub detail: Option<String>,
+}
+
+/// The mention the cursor is in: where its `@` sits and what is typed after
+/// it. A mention starts at the start of the text or after whitespace, so
+/// `me@example.com` is none, and it ends at the first whitespace, so a space
+/// closes it.
+pub fn mention_at(text: &str, cursor: usize) -> Option<(usize, &str)> {
+    let mut cursor = cursor.min(text.len());
+    while !text.is_char_boundary(cursor) {
+        cursor -= 1;
+    }
+    let before = &text[..cursor];
+    let start = before
+        .char_indices()
+        .rev()
+        .find(|(_, c)| c.is_whitespace())
+        .map_or(0, |(at, c)| at + c.len_utf8());
+    let query = before[start..].strip_prefix('@')?;
+    Some((start, query))
+}
+
+/// Whether a mention's text names a path to step through, not a name to
+/// search for: it holds a `/` (`src/ru`, `./x`, `../x`, `/abs`, `~/x`), or
+/// is `~`.
+pub fn is_path_query(query: &str) -> bool {
+    query.contains('/') || query == "~"
+}
+
+/// One name a path completion offers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PathEntry {
+    /// The path as it replaces the query: the typed directory, the name, and
+    /// a `/` after a directory.
+    pub text: String,
+    pub dir: bool,
+}
+
+/// The files of `paths` the query matches, best first, at most `limit`. The
+/// match is the fuzzy one of every picker: the query's letters in order,
+/// scored for runs, word starts and a short path. A path with whitespace is
+/// out, since a mention ends at whitespace.
+pub fn fuzzy_paths(query: &str, paths: &[String], limit: usize) -> Vec<String> {
+    let wanted: Vec<char> = query.chars().flat_map(char::to_lowercase).collect();
+    let mut scored: Vec<(bool, i64, &str)> = paths
+        .iter()
+        .filter(|path| !path.contains(char::is_whitespace) && holds_in_order(&wanted, path))
+        .filter_map(|path| {
+            let score = fuzzy_match(query, path)?;
+            Some((path.eq_ignore_ascii_case(query), score, path.as_str()))
+        })
+        .collect();
+    scored.sort_unstable_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)).then(a.2.cmp(b.2)));
+    scored.truncate(limit);
+    scored
+        .into_iter()
+        .map(|(_, _, path)| path.to_string())
+        .collect()
+}
+
+/// Whether `text` holds the `wanted` letters in order, ignoring case. The
+/// cheap test that runs before the scoring, which allocates.
+fn holds_in_order(wanted: &[char], text: &str) -> bool {
+    let mut next = wanted.iter();
+    let mut want = next.next();
+    for c in text.chars().flat_map(char::to_lowercase) {
+        if want == Some(&c) {
+            want = next.next();
+        }
+        if want.is_none() {
+            return true;
+        }
+    }
+    want.is_none()
+}
+
+/// The entries of one directory the query steps into. The query's last `/`
+/// splits it: what comes before names the directory (`/abs/`, `~/`, `./`,
+/// `../`, or a path under `working_dir`) and what comes after filters its
+/// names. An empty query lists `working_dir` itself. Directories lead and
+/// carry a `/`, and a name that starts with `.` shows only for a leaf that
+/// starts with one, which lists no other. Inside `working_dir` the walk's ignore rules apply (the
+/// root `.gitignore`, `target`, `node_modules` and the rest) unless the
+/// directory is itself one of the ignored, or the name is typed whole.
+pub fn path_entries(
+    query: &str,
+    working_dir: Option<&Path>,
+    home: Option<&Path>,
+    limit: usize,
+) -> Vec<PathEntry> {
+    if query == "~" {
+        return vec![PathEntry {
+            text: "~/".into(),
+            dir: true,
+        }];
+    }
+    let (typed_dir, leaf) = match query.rfind('/') {
+        Some(at) => query.split_at(at + 1),
+        None => ("", query),
+    };
+    let base = if typed_dir.is_empty() {
+        working_dir.map(Path::to_path_buf)
+    } else if typed_dir.starts_with('/') {
+        Some(PathBuf::from(typed_dir))
+    } else if let Some(rest) = typed_dir.strip_prefix("~/") {
+        home.map(|home| home.join(rest))
+    } else {
+        working_dir.map(|dir| dir.join(typed_dir))
+    };
+    let Some(base) = base else {
+        return Vec::new();
+    };
+    let Ok(entries) = std::fs::read_dir(&base) else {
+        return Vec::new();
+    };
+    // The ignore rules judge a name by its path under the working directory.
+    let ignore = working_dir.and_then(|root| {
+        let mut parts: Vec<&str> = Vec::new();
+        for part in base.strip_prefix(root).ok()?.components() {
+            match part {
+                std::path::Component::Normal(name) => parts.push(name.to_str()?),
+                std::path::Component::CurDir => {}
+                _ => return None,
+            }
+        }
+        let rel = parts.join("/");
+        let filter = load_gitignore(root);
+        let held_out = parts.iter().any(|part| is_skip_dir(part)) || filter.is_ignored(&rel);
+        (rel.is_empty() || !held_out).then_some((filter, rel))
+    });
+    let show_hidden = leaf.starts_with('.');
+    let mut found: Vec<(bool, i64, bool, String)> = Vec::new();
+    for entry in entries.flatten().take(MAX_DIR_ENTRIES) {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        if name.contains(char::is_whitespace) || (name.starts_with('.') && !show_hidden) {
+            continue;
+        }
+        let typed_whole = name == leaf;
+        if !typed_whole && let Some((ignore, rel)) = &ignore {
+            let under = if rel.is_empty() {
+                name.to_string()
+            } else {
+                format!("{rel}/{name}")
+            };
+            if is_skip_dir(name) || ignore.is_ignored(&under) {
+                continue;
+            }
+        }
+        // A leaf that starts with `.` asks for the hidden names.
+        if show_hidden && !name.starts_with('.') {
+            continue;
+        }
+        let score = if leaf.is_empty() {
+            0
+        } else if let Some(score) = fuzzy_match(leaf, name) {
+            score
+        } else {
+            continue;
+        };
+        // A link to a directory steps like one.
+        let dir = match entry.file_type() {
+            Ok(kind) if kind.is_symlink() => {
+                std::fs::metadata(entry.path()).is_ok_and(|m| m.is_dir())
+            }
+            Ok(kind) => kind.is_dir(),
+            Err(_) => continue,
+        };
+        let text = format!("{typed_dir}{name}{}", if dir { "/" } else { "" });
+        found.push((typed_whole, score, dir, text));
+    }
+    // The name typed whole, then the best match, then directories before
+    // files, then the name.
+    found.sort_by(|a, b| {
+        b.0.cmp(&a.0)
+            .then(b.1.cmp(&a.1))
+            .then(b.2.cmp(&a.2))
+            .then_with(|| a.3.to_lowercase().cmp(&b.3.to_lowercase()))
+    });
+    found.truncate(limit);
+    found
+        .into_iter()
+        .map(|(_, _, dir, text)| PathEntry { text, dir })
+        .collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -453,8 +681,11 @@ pub fn extract_mentions(input: &str) -> Vec<String> {
     let mut mentions = Vec::new();
     for part in input.split_whitespace() {
         if let Some(path) = part.strip_prefix('@') {
-            // Strip surrounding punctuation that might wrap the mention.
-            let path = path.trim_matches(&[',', ';', ':', '!', '?', '.', '(', ')', '"', '\''][..]);
+            // Strip the punctuation that wraps a mention. Only the end loses a
+            // `.`: a path starts with one (`./x`, `../x`, `.env`).
+            let path = path
+                .trim_start_matches(&['(', '"', '\''][..])
+                .trim_end_matches(&[',', ';', ':', '!', '?', '.', '(', ')', '"', '\''][..]);
             if !path.is_empty() && !mentions.contains(&path.to_string()) {
                 mentions.push(path.to_string());
             }
@@ -517,6 +748,334 @@ mod tests {
         ] {
             assert_eq!(extract_mentions(input), want, "{input}");
         }
+    }
+
+    #[test]
+    fn extract_mentions_keeps_the_dots_a_path_starts_with() {
+        assert_eq!(
+            extract_mentions("see @./a.rs, @../b.rs and @.env. Also @~/c.rs and @/etc/d."),
+            ["./a.rs", "../b.rs", ".env", "~/c.rs", "/etc/d"]
+        );
+        assert!(extract_mentions("a lone @ and @.. and @").is_empty());
+    }
+
+    #[test]
+    fn mention_at_starts_at_the_start_or_after_whitespace() {
+        for (text, cursor, want) in [
+            ("@", 1, Some((0, ""))),
+            ("@sr", 3, Some((0, "sr"))),
+            ("look at @src/ma", 15, Some((8, "src/ma"))),
+            ("a\n@x", 4, Some((2, "x"))),
+            ("a\t@x", 4, Some((2, "x"))),
+            // The cursor decides what is typed of it.
+            ("look @src/main.rs now", 9, Some((5, "src"))),
+            // An `@` inside a word is no mention.
+            ("me@example.com", 14, None),
+            ("me@", 3, None),
+            ("foo@bar and @", 9, None),
+            ("(@src", 5, None),
+            // A space closes it.
+            ("@src ", 5, None),
+            ("", 0, None),
+            ("plain", 5, None),
+            // A cursor inside a multi-byte character reads up to its start.
+            ("\u{e9}@a", 2, None),
+        ] {
+            assert_eq!(mention_at(text, cursor), want, "{text:?} at {cursor}");
+        }
+    }
+
+    #[test]
+    fn a_query_with_a_slash_or_a_lone_tilde_is_a_path() {
+        for query in ["/", "/etc", "~/", "~", "./x", "../x", "src/ru"] {
+            assert!(is_path_query(query), "{query}");
+        }
+        for query in ["", "main", "~x", "a.b", ".."] {
+            assert!(!is_path_query(query), "{query}");
+        }
+    }
+
+    #[test]
+    fn fuzzy_paths_rank_the_name_typed_whole_then_the_best_match() {
+        let paths: Vec<String> = [
+            "docs/readme.md",
+            "src/main.rs",
+            "src/runtime/main_loop.rs",
+            "src/a file.rs",
+            "tests/main.rs",
+        ]
+        .map(String::from)
+        .into();
+        assert_eq!(
+            fuzzy_paths("main", &paths, 10),
+            ["src/main.rs", "tests/main.rs", "src/runtime/main_loop.rs"]
+        );
+        // The name typed whole leads the paths that hold its letters.
+        assert_eq!(
+            fuzzy_paths("SRC/MAIN.RS", &paths, 10),
+            ["src/main.rs", "src/runtime/main_loop.rs"]
+        );
+        // A path with a space cannot be a mention.
+        assert!(fuzzy_paths("file", &paths, 10).is_empty());
+        assert_eq!(fuzzy_paths("rs", &paths, 2).len(), 2);
+        assert!(fuzzy_paths("zzz", &paths, 10).is_empty());
+    }
+
+    #[test]
+    fn holds_in_order_ignores_case_and_wants_every_letter() {
+        let wanted: Vec<char> = "mrs".chars().collect();
+        assert!(holds_in_order(&wanted, "src/Main.RS"));
+        assert!(!holds_in_order(&wanted, "src/rm.s"));
+        assert!(holds_in_order(&[], "anything"));
+    }
+
+    fn tree() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for (path, body) in [
+            ("src/main.rs", "fn main() {}\n"),
+            ("src/runtime/loop.rs", ""),
+            ("src/runtime/draw.rs", ""),
+            ("docs/guide.md", ""),
+            ("docs/with space.md", ""),
+            ("README.md", ""),
+            ("logo.png", "png"),
+            (".env", "SECRET=1"),
+            (".hidden/inside.txt", ""),
+            ("target/debug/out.o", ""),
+            ("node_modules/pkg/index.js", ""),
+            ("secret.txt", ""),
+            ("build.log", ""),
+            (".gitignore", "secret.txt\n*.log\n"),
+        ] {
+            let full = root.join(path);
+            std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+            std::fs::write(full, body).unwrap();
+        }
+        dir
+    }
+
+    fn texts(entries: &[PathEntry]) -> Vec<&str> {
+        entries.iter().map(|entry| entry.text.as_str()).collect()
+    }
+
+    #[test]
+    fn the_index_follows_the_walks_rules_and_stops_at_its_limit() {
+        let dir = tree();
+        let all = walk_files(dir.path(), usize::MAX);
+        assert_eq!(
+            all,
+            [
+                ".gitignore",
+                "README.md",
+                "docs/guide.md",
+                "docs/with space.md",
+                "src/main.rs",
+                "src/runtime/draw.rs",
+                "src/runtime/loop.rs",
+            ],
+            "no hidden files but .gitignore, no ignored, no skipped directories, no pictures"
+        );
+        assert_eq!(walk_files(dir.path(), 3).len(), 3);
+        assert_eq!(index_files(dir.path()), all);
+        assert_eq!(scan_files(dir.path()), all);
+    }
+
+    #[test]
+    fn an_empty_query_lists_the_working_directory_directories_first() {
+        let dir = tree();
+        let entries = path_entries("", Some(dir.path()), None, 100);
+        // Hidden, ignored and skipped names stay out, and so does a name
+        // with a space (it cannot be a mention). A picture is a mention.
+        assert_eq!(texts(&entries), ["docs/", "src/", "logo.png", "README.md"]);
+        assert!(entries[0].dir && entries[1].dir && !entries[2].dir);
+        assert_eq!(path_entries("", None, None, 100), []);
+    }
+
+    #[test]
+    fn a_path_steps_one_directory_at_a_time() {
+        let dir = tree();
+        let root = Some(dir.path());
+        assert_eq!(
+            texts(&path_entries("src/", root, None, 100)),
+            ["runtime/", "main.rs"]
+                .map(|name| format!("src/{name}"))
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(
+            texts(&path_entries("src/runtime/", root, None, 100)),
+            ["src/runtime/draw.rs", "src/runtime/loop.rs"]
+        );
+        // The leaf is matched fuzzily against the names of that directory.
+        assert_eq!(
+            texts(&path_entries("src/ru", root, None, 100)),
+            ["src/runtime/"]
+        );
+        assert_eq!(
+            texts(&path_entries("src/zz", root, None, 100)),
+            Vec::<&str>::new()
+        );
+        assert_eq!(
+            texts(&path_entries("src/mr", root, None, 100)),
+            ["src/main.rs"]
+        );
+        // A directory that is not there, or a file, lists nothing.
+        assert!(path_entries("nope/", root, None, 100).is_empty());
+        assert!(path_entries("README.md/", root, None, 100).is_empty());
+        // `./` is the working directory, as typed.
+        assert_eq!(
+            texts(&path_entries("./", root, None, 100)),
+            ["./docs/", "./src/", "./logo.png", "./README.md"]
+        );
+        assert_eq!(
+            texts(&path_entries("./src/ma", root, None, 100)),
+            ["./src/main.rs"]
+        );
+    }
+
+    #[test]
+    fn a_path_may_leave_the_working_directory() {
+        let dir = tree();
+        let inside = dir.path().join("src/runtime");
+        let up = path_entries("../", Some(&inside), None, 100);
+        assert_eq!(texts(&up), ["../runtime/", "../main.rs"]);
+        let up_up = path_entries("../../doc", Some(&inside), None, 100);
+        assert_eq!(texts(&up_up), ["../../docs/"]);
+    }
+
+    #[test]
+    fn an_absolute_path_lists_that_directory() {
+        let dir = tree();
+        let query = format!("{}/", dir.path().display());
+        let entries = path_entries(&query, None, None, 100);
+        assert_eq!(
+            texts(&entries),
+            [
+                "docs/",
+                "node_modules/",
+                "src/",
+                "target/",
+                "build.log",
+                "logo.png",
+                "README.md",
+                "secret.txt"
+            ]
+            .map(|name| format!("{query}{name}"))
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+            "outside a working directory nothing is ignored but the hidden"
+        );
+        let hidden = path_entries(&format!("{query}."), None, None, 100);
+        assert_eq!(
+            texts(&hidden),
+            [".env", ".hidden/", ".gitignore"]
+                .map(|name| format!("{query}{name}"))
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+        );
+        assert!(path_entries("/no/such/dir/", None, None, 100).is_empty());
+    }
+
+    #[test]
+    fn a_home_path_lists_the_home_directory() {
+        let home = tree();
+        let entries = path_entries("~/sr", None, Some(home.path()), 100);
+        assert_eq!(
+            texts(&entries),
+            ["~/src/", "~/secret.txt"],
+            "the name that begins with the letters leads"
+        );
+        let entries = path_entries("~/src/", None, Some(home.path()), 100);
+        assert_eq!(texts(&entries), ["~/src/runtime/", "~/src/main.rs"]);
+        // With no home to name there is nothing to list.
+        assert!(path_entries("~/", None, None, 100).is_empty());
+        // `~` alone completes to its directory.
+        assert_eq!(texts(&path_entries("~", None, None, 100)), ["~/"]);
+    }
+
+    #[test]
+    fn the_ignore_rules_do_not_hide_what_is_typed_whole_or_walked_into() {
+        let dir = tree();
+        let root = Some(dir.path());
+        // A name typed whole shows, ignored or not.
+        assert_eq!(
+            texts(&path_entries("secret.txt", root, None, 100)),
+            ["secret.txt"]
+        );
+        assert!(path_entries("secret", root, None, 100).is_empty());
+        assert_eq!(
+            texts(&path_entries("./secret.txt", root, None, 100)),
+            ["./secret.txt"]
+        );
+        // A directory the walk skips is listed once it is walked into.
+        assert_eq!(
+            texts(&path_entries("target/", root, None, 100)),
+            ["target/debug/"]
+        );
+        assert_eq!(
+            texts(&path_entries("target/debug/", root, None, 100)),
+            ["target/debug/out.o"]
+        );
+        assert_eq!(
+            texts(&path_entries("./.", root, None, 100)),
+            ["./.env", "./.hidden/", "./.gitignore"]
+        );
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_link_to_a_directory_steps_like_one() {
+        let dir = tree();
+        std::os::unix::fs::symlink(dir.path().join("src"), dir.path().join("link")).unwrap();
+        let entries = path_entries("./li", Some(dir.path()), None, 100);
+        assert_eq!(
+            entries,
+            [PathEntry {
+                text: "./link/".into(),
+                dir: true
+            }]
+        );
+        assert_eq!(
+            texts(&path_entries("./link/", Some(dir.path()), None, 100)),
+            ["./link/runtime/", "./link/main.rs"]
+        );
+    }
+
+    #[test]
+    fn the_candidates_are_capped() {
+        let dir = tempfile::tempdir().unwrap();
+        for n in 0..30 {
+            std::fs::write(dir.path().join(format!("f{n:02}.txt")), "").unwrap();
+        }
+        assert_eq!(path_entries("", Some(dir.path()), None, 10).len(), 10);
+    }
+
+    #[test]
+    fn a_home_path_is_the_home_directory_and_any_other_is_the_working_directory() {
+        let home = Path::new("/home/me");
+        assert_eq!(
+            expand_home("~/a/b", Some(home)),
+            Some(PathBuf::from("/home/me/a/b"))
+        );
+        assert_eq!(
+            expand_home("~", Some(home)),
+            Some(PathBuf::from("/home/me"))
+        );
+        assert_eq!(expand_home("~/a", None), None);
+        assert_eq!(expand_home("~user/a", Some(home)), None);
+        assert_eq!(expand_home("a/~/b", Some(home)), None);
+        assert_eq!(
+            resolve_path("/abs/x", Path::new("/work")),
+            PathBuf::from("/abs/x")
+        );
+        assert_eq!(
+            resolve_path("./x", Path::new("/work")),
+            PathBuf::from("/work/./x")
+        );
     }
 
     #[test]

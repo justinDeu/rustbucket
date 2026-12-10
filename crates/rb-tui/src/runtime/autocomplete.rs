@@ -10,6 +10,9 @@ pub(crate) enum AcContext {
         arg_index: usize,
         query: String,
     },
+    /// Typing a mention: an `@` that starts the input or follows whitespace,
+    /// at byte `at`, and what is typed after it up to the cursor.
+    Mention { query: String, at: usize },
 }
 
 /// The argument the popup completes: the command as typed, the position of
@@ -25,7 +28,9 @@ pub(crate) struct ArgPosition<'a> {
 /// hint (command-name completion only) rendered between the two. `kind` is
 /// the row's kind — the icon and kind column it draws — and `source` says
 /// where it came from: the command registry's own source string, or the
-/// argument completion's source name.
+/// argument completion's source name. `insert` is what accepting a mention
+/// puts after its `@` when that is not the row's `value`: a script's entry
+/// shows a label and inserts its own text.
 #[derive(Clone)]
 pub(crate) struct AcItem {
     pub(crate) value: String,
@@ -33,6 +38,7 @@ pub(crate) struct AcItem {
     pub(crate) hint: Option<String>,
     pub(crate) kind: &'static str,
     pub(crate) source: String,
+    pub(crate) insert: Option<String>,
 }
 
 /// The popup's kind for a command of the registry's `source`: the icon and
@@ -170,11 +176,22 @@ impl TuiRuntime {
 
     /// What the inline autocomplete is currently completing, derived from the
     /// input text up to the cursor. `None` when the popup should not show
-    /// (input doesn't start with `/`, or the cursor is at byte 0). Queries keep
-    /// their original case; lowercase at the match site.
+    /// (input is neither a slash command nor a mention at the cursor, or the
+    /// cursor is at byte 0). Queries keep their original case; lowercase at
+    /// the match site.
     pub(crate) fn autocomplete_context(&self) -> Option<AcContext> {
         let text = &self.surface.input.text;
         let cursor = self.surface.input.cursor;
+        // A line that starts with `/` is a command's, and a message may
+        // mention anywhere.
+        if !text.starts_with('/')
+            && let Some((at, query)) = crate::mention::mention_at(text, cursor)
+        {
+            return Some(AcContext::Mention {
+                query: query.to_string(),
+                at,
+            });
+        }
         if !text.starts_with('/') || cursor < 1 {
             return None;
         }
@@ -387,7 +404,7 @@ impl TuiRuntime {
     /// The current popup entries: command names when typing the command, or
     /// argument values when past the first space. Ranked by fuzzy score.
     pub(crate) fn compute_autocomplete_items(&self) -> Vec<AcItem> {
-        use crate::file_picker::fuzzy_match;
+        use crate::mention::fuzzy_match;
         if self.surface.autocomplete_dismissed.as_deref() == Some(self.surface.input.text.as_str())
         {
             return Vec::new();
@@ -425,6 +442,7 @@ impl TuiRuntime {
                                 hint: c.arg_hint.clone(),
                                 kind: ac_kind(&c.source),
                                 source: c.source.clone(),
+                                insert: None,
                             },
                         ))
                     })
@@ -434,6 +452,7 @@ impl TuiRuntime {
                 items.dedup_by(|a, b| a.value == b.value);
                 items
             }
+            AcContext::Mention { query, at } => self.mention_items(&query, at),
             AcContext::Argument {
                 command,
                 arg_index,
@@ -468,6 +487,7 @@ impl TuiRuntime {
                                 hint: None,
                                 kind: "arg",
                                 source: source.clone(),
+                                insert: None,
                             },
                         ))
                     })
@@ -589,6 +609,51 @@ impl TuiRuntime {
         let after_cursor = self.surface.input.text[cursor..].to_string();
 
         match ctx {
+            AcContext::Mention { query, at } => {
+                let item = &items[selected];
+                let insert = item.insert.as_deref().unwrap_or(&value);
+                // Enter on a name typed in full sends the line, as Enter on a
+                // command typed in full runs it. A directory has a next name to
+                // step to, and Tab, or Enter after the arrow keys, completes.
+                if submit_on_complete
+                    && !self.autocomplete_moved()
+                    && item.kind != "dir"
+                    && query == insert.trim_end()
+                {
+                    self.surface.autocomplete_selected = 0;
+                    return self
+                        .dispatch_action(UiAction::Input(InputAction::Submit))
+                        .await;
+                }
+                let text = &self.surface.input.text;
+                // The mention is the whole word: what follows the cursor up to
+                // whitespace is replaced with it.
+                let end = cursor
+                    + text[cursor..]
+                        .find(char::is_whitespace)
+                        .unwrap_or(text.len() - cursor);
+                // A directory stays open for its next name. Anything else is
+                // done and gets the space that ends the mention, unless one
+                // is there.
+                let closes = !insert.ends_with('/') && !insert.ends_with(char::is_whitespace);
+                let spaced = closes && !text[end..].starts_with(char::is_whitespace);
+                let replacement = format!("{insert}{}", if spaced { " " } else { "" });
+                let mut text = text.clone();
+                text.replace_range(at + 1..end, &replacement);
+                // The cursor goes past the space that ends the mention, so
+                // typing goes on in the next word.
+                let gap = if closes {
+                    text[at + 1 + replacement.len()..]
+                        .chars()
+                        .next()
+                        .filter(|c| c.is_whitespace())
+                        .map_or(0, char::len_utf8)
+                } else {
+                    0
+                };
+                self.surface.input.cursor = at + 1 + replacement.len() + gap;
+                self.surface.input.text = text;
+            }
             AcContext::Command { ref query } => {
                 // Inspect the resolved command: whether it takes args at all
                 // (drives the trailing space), whether any arg is *required*

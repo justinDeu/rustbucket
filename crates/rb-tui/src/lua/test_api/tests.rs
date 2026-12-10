@@ -135,7 +135,6 @@ shipped_ui_specs! {
     (shipped_ui_spec_keys, "keys_ui_spec.lua"),
     (shipped_ui_spec_messages, "messages_ui_spec.lua"),
     (shipped_ui_spec_permissions, "permissions_ui_spec.lua"),
-    (shipped_ui_spec_picker_file, "picker_file_ui_spec.lua"),
     (shipped_ui_spec_picker_model, "picker_model_ui_spec.lua"),
     (shipped_ui_spec_picker_provider, "picker_provider_ui_spec.lua"),
     (shipped_ui_spec_picker_session, "picker_session_ui_spec.lua"),
@@ -504,15 +503,9 @@ async fn final_frame_inspection_and_checked_input() {
           assert.equal(again.action_id, f.action_id)
           u:press("<Esc>")
         end
-        u:press("<Space>")
-        u:press("@")
-        u:press("q")
-        -- The file picker is a kit.pick window too: its query line holds
-        -- the `@` and what was typed after it, not the input.
-        check_block_filter("@q")
         u:command("/sessions")
         u:press("q")
-        -- The session picker is a kit.pick window too.
+        -- The session picker is a kit.pick window.
         check_block_filter("\u{203a} q")
         u:command("/rewind")
         u:receive({TurnList={session_id="s-1",revision=1,turns={

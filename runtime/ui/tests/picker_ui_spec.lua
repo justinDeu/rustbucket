@@ -112,7 +112,7 @@ describe("rb.ui.pickers.open", function()
   it("refuses an unknown id, naming the built-ins", function()
     local u = ui()
     local err = u:eval([[return select(2, pcall(rb.ui.pickers.open, "themes"))]])
-    assert.matches(err, "file, model, provider, session")
+    assert.matches(err, "model, provider, session")
   end)
 
   it("runs a replacement in place of the built-in, and restore brings it back", function()
@@ -244,7 +244,7 @@ describe("rb.ui.pickers.open", function()
   end)
 
   it("runs the open hook of every built-in picker above the shipped opener", function()
-    for _, id in ipairs({ "file", "model", "provider", "session" }) do
+    for _, id in ipairs({ "model", "provider", "session" }) do
       local u = ui(string.format([[
         hook_runs = 0
         rb.ui.hook.set("picker.%s.open", function() hook_runs = hook_runs + 1 end)

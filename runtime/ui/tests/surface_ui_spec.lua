@@ -59,7 +59,7 @@ describe("rb.ui.surface and rb.ui.hook", function()
     -- its built-in picker ids.
     assert.equal(2, u:eval([[return rb.ui.surface.get("demo").version]]))
     assert.same(
-      { "agents", "approval", "autocomplete", "demo", "input", "picker", "picker.file",
+      { "agents", "approval", "autocomplete", "demo", "input", "picker",
         "picker.model", "picker.provider", "picker.session", "question", "statusline",
         "tool", "transcript" },
       u:eval([[return rb.ui.surface.list()]]),

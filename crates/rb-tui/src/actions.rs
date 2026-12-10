@@ -174,7 +174,7 @@ pub enum UiAction {
 
 impl UiAction {
     /// Whether the action may run ahead of the surface's modal key handlers
-    /// (the file picker, the palette, search, code-block mode). These are the
+    /// (the palette, search, code-block mode). These are the
     /// ways out: none of them answers a card or edits the
     /// input, so the approval quiet gap has nothing to guard.
     pub(crate) fn is_interrupt(&self) -> bool {

@@ -645,9 +645,9 @@ The groups (`rb.ui.hl.question`, one per part of the card): `border`,
 ### picker
 
 The floating pickers: the shared list every `rb.ui.picker.open` draws —
-the native box and a kit window's `picker_list` alike — and the four
-built-in pickers (`@` files, `/model`, `/providers`, `/sessions`), each a
-surface of its own: `picker.file`, `picker.model`, `picker.provider`,
+the native box and a kit window's `picker_list` alike — and the three
+built-in pickers (`/model`, `/providers`, `/sessions`), each a
+surface of its own: `picker.model`, `picker.provider`,
 `picker.session`, with one `open` hook and `replace = true`, so a plugin
 can stand in for what a command opens, the way a telescope builtin does.
 
@@ -677,8 +677,7 @@ The shared machinery is one surface, `picker`, version 1:
 - **options** (`rb.opt.ui.picker`): `titles` (a map of built-in id to box
   title), `hints` (a map of built-in id to whether the footer draws),
   `prompt` (the query prefix, default `"› "`), `prompts` (the same per
-  picker id, over the shared one; the file picker's default is the `@`
-  that opened it), `scrollbar` (whether a
+  picker id, over the shared one), `scrollbar` (whether a
   list that overflows draws a bar, default true), `columns` (a map of
   picker id to its column names, by position; the shipped openers build
   their cells from it) and `preset` (a map of picker id to a
@@ -714,18 +713,16 @@ characters and the right-aligned hint. Declared widths are honored; a
 column without one sizes to its text, and the last of those takes what is
 left, ellipsized.
 
-`rb.ui.pickers.open(id, opts?)` opens a built-in picker (`file`, `model`,
+`rb.ui.pickers.open(id, opts?)` opens a built-in picker (`model`,
 `provider`, `session`): its `open` hook runs with the call's opts table as
 the vm. Before the chain runs, the host fills the opts table's absent keys
 from the session on screen — `session_id`, `working_dir` — and from the
 picker's own context under its id (`model`: `models`, the cached
 provider-qualified list; `current`; `context_window`, of the current
-model). A key the caller passed wins. The `file` context is `paths`, the
-tree walk the host ran before the chain (the `@` picker lists them; an
-opener reached without it walks the tree itself). The chain bottoms out at
-the built-in: the shipped opener each of the four registers in
-`rb.ui.pickers.shipped` (`runtime/ui/lua/rb/ui/pickers/` — `file.lua`,
-`model.lua`, `provider.lua` and `session.lua`). It is the built-in under
+model). A key the caller passed wins. The chain bottoms out at
+the built-in: the shipped opener each of the three registers in
+`rb.ui.pickers.shipped` (`runtime/ui/lua/rb/ui/pickers/` — `model.lua`,
+`provider.lua` and `session.lua`). It is the built-in under
 the hooks, not a replacement. The `provider` context is
 `providers` (the cached `ProviderInfo` list) and `current`, the `session`
 context `current_session_id`.
@@ -835,46 +832,51 @@ groups are `ui.picker.*`; its two-line row (title over last reply) is one
 line with the reply in the preview pane; its "any other key keeps it"
 delete prompt is the confirm's default of keeping.
 
-The shipped file picker (`@`, `runtime/ui/lua/rb/ui/pickers/file.lua`)
-lists three kinds of entry in one fixed list, built once where it opens:
-the files of the working directory (`rb.ui.files.scan`, the bounded walk
-of `rb_tui::file_picker::scan_files`, at most 200), the session's MCP
-resources as `server:uri`, and the entries of the mention sources
-(`rb.ui.mention.collect`). A file and a resource carry
-`value = { path, kind }` (`kind` `file` or `resource`, the path the label
-again) and cells from `rb.opt.ui.picker.columns.file` — the cells know
-`path`, `kind`, `dir` (the path's directory, with its `/`) and `name`. A
-source entry carries `value = { path = <insert>, kind = "script", source
-= <id> }` and draws its `label` and the dimmed `detail` instead of
-columns, so a `picker.row` hook keyed `file` can tell the kinds apart. A
-label a file or resource already holds is dropped.
-
-The query is the picker's own query line, prefixed with the `@` that
-opened it (`rb.opt.ui.picker.prompts.file`, over the shared `prompt`);
-the input keeps only the `@` while the picker is open. Enter replaces
-that `@` with the highlighted entry — `@` and `value.path`, the cursor
-just past it, the words after the mention kept — Esc and `ctrl-c` leave
-the `@` in the input, Backspace over an empty query closes the picker and
-takes the `@` back out (the kit's `cancel_on_empty_backspace`), and with
-a query it edits the query. While any mention source is registered
-(`rb.ui.mention.has_sources`) the picker asks the sources again once per
-change of the query (`on_query`) and rebuilds the list in place through
-`rb.ui.picker.refresh`, keeping the query and the highlight; without one
-it sets no `on_query` at all, so a keystroke runs no Lua and the
-filtering of a fifty-thousand-file tree stays native. Nothing to list —
-no files, no resources, no entries — and the opener opens nothing: the
-`@` stays in the input and the chain ends there.
-
-Changelog: the query used to echo into the input as `@que` while the
-picker filtered; it now lives on the picker's own query line and the
-input holds only the `@`. The native Rust modal is gone with it, and so
-is the `modal.close` action that closed it: `ctrl-c` reaches the
-picker's own keys, as it does every overlay.
-
 ### autocomplete
 
 The completion popup under the input: slash commands by name, their
-argument values, version 1.
+argument values, and `@` mentions, version 1.
+
+**Mentions.** An `@` at the start of the input or after whitespace starts a
+mention, and the popup lists what it can name while the user keeps
+typing; the input never loses the keyboard. An `@` after any other
+character (`me@example.com`) starts nothing, and a line that begins with
+`/` is a command's. A space ends the mention, and Esc closes the popup
+with the text as typed. Tab accepts the highlighted entry, as does Enter,
+except that Enter on a name typed in full (not a directory) sends the line.
+Accepting replaces the whole word after the `@` and ends a file with a
+space; a directory ends with `/` and keeps the popup open for the next
+name, so a path completes one directory at a time. The entries, in
+order:
+
+- the entries of the scripts (`rb.ui.mention.register`), kind `agent` for
+  the source `agents` and `plugin` for any other, drawn as their `label`
+  and `detail` and inserting their own text;
+- the files: for a name, the files of the working directory matched
+  fuzzily (kind `file`, source `file`), from an index a thread builds the
+  first time a mention starts and renews every twenty seconds — the walk of
+  `rb_tui::mention::index_files`, at most 50,000 files, the same ignore
+  rules as `rb.ui.files.scan`; for a bare `@`, the entries of the working
+  directory; for a text with a `/` (`src/ru`, `./x`, `../x`, `/abs/`, `~/`),
+  the entries of that directory whose names match the part after the last
+  `/` (kinds `dir` and `file`, source `path`), directories first and with a
+  trailing `/`. `~` is the home directory, and a path outside the working
+  directory lists every name but the hidden ones. Names with whitespace are
+  left out, since a mention ends at whitespace;
+- the session's MCP resources as `server:uri` (kind `mcp`, source
+  `resource`).
+
+At most 100 files or path entries show. The answer to one question is kept
+for a second, and the walk never runs on the input loop. When the message
+is sent, `@path` mentions are read as before: a text file becomes a
+mention block, an image file a picture, a `server:uri` an MCP resource,
+and a name no file has stays in the text alone.
+
+Changelog: `@` used to open the file picker, a modal that took the
+keyboard and held the query on its own line. The picker, its `picker.file`
+surface and its options (`titles.file`, `columns.file`, `prompts.file`)
+are gone; the mention completes in the popup under the input instead.
+
 
 **Groups**: `ui.autocomplete.border`, `item`, `selected` (→
 `ui.list.selected`), `match`, `selected.match`, `description`,
