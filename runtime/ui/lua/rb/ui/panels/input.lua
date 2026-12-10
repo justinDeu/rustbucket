@@ -52,8 +52,8 @@ local function entry_string(entry, key)
 end
 
 -- The state of the box, the first that holds: dictation, search, observe
--- (the input steers a child), queued (a turn runs and messages wait behind
--- it), busy, idle.
+-- (a child's view is open, and the input talks to the child), queued (a turn
+-- runs and messages wait behind it), busy, idle.
 local function state_of(mode, observation, dictation, streaming, waiting_ms, waiting)
   if dictation and dictation.active then return "dictation" end
   if mode == "search" then return "search" end
@@ -82,14 +82,6 @@ rb.ui.panel.register("input", {
     local mode = ctx.mode or "insert"
     local area = ctx.area or {}
     local observation = ctx.state and ctx.state.observation
-    if observation and not observation.running then
-      local input = ctx.input or {}
-      return { kind = "card", title = "read-only child " .. observation.child_session_id,
-        style = "ui.input.border", border = "rounded", children = {
-          { kind = "text", text = observation.ended and "Observation ended · final transcript retained" or "Live observation · parent remains active" },
-          { kind = "text", text = "Esc returns to the parent. " .. (input.text or "") },
-        } }
-    end
 
     -- Normal input mode
     local input = ctx.input or (ctx.state and ctx.state.input) or {}
@@ -122,7 +114,10 @@ rb.ui.panel.register("input", {
       permission_mode = permission_mode,
     }
     if observation then
-      vm.observe = { alias = observation.alias, ended = observation.ended == true }
+      vm.observe = {
+        alias = observation.alias,
+        ended = observation.ended == true,
+      }
     end
     if dictation and dictation.active then
       vm.dictation = { phase = dictation.phase, error = dictation.error, spinner = dictation.spinner }
@@ -224,8 +219,9 @@ rb.ui.panel.register("input", {
         footer = " " .. plain_string(d.error, "see /dictation doctor")
       end
     elseif state == "observe" and vm.observe then
+      -- The agent on screen, in the box's top-left corner.
       local alias = vm.observe.alias
-      title = " \226\134\146 " .. (type(alias) == "string" and alias ~= "" and alias or "agent") .. " "
+      title = " " .. (type(alias) == "string" and alias ~= "" and alias or "agent") .. " "
     end
     if vm.overflow and (state == "idle" or state == "busy" or state == "queued") then
       title = string.format(" row %d/%d ", vm.cursor_row, vm.rows_total)

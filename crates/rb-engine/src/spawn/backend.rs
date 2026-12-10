@@ -492,6 +492,9 @@ impl Engine {
     /// Drop a child session from the maps: record, bus, runtime, provider
     /// selection and any approval it left pending. Its log stays on disk.
     pub(crate) async fn forget_child_session(&self, id: &str) {
+        // The run's turn slot, when it ended without freeing it (an error
+        // before its first turn, a panic): no message may wait on it.
+        self.active_turns.lock().await.remove(id);
         self.spawns.forget_context(id);
         self.sessions.remove_record(id).await;
         self.sessions
@@ -652,6 +655,17 @@ impl Engine {
         // From here on everything registered goes when `guard` does,
         // including the claim of this session for the run.
         let mut guard = ChildSession::new(self.clone(), &child_id, claim);
+        // The child's turn slot, held from before the session is live until
+        // the run ends: input a client sends it (`SubmitInput`) steers or
+        // queues behind the running turn as in any session, and `CancelTurn`
+        // interrupts that turn. Each turn of the run has a token of its own
+        // under the run's, so an interrupt stops one turn and the run's
+        // cancel stops them all.
+        let turn = cancel.child_token();
+        self.active_turns
+            .lock()
+            .await
+            .insert(child_id.clone(), turn.clone());
         self.sessions
             .insert_record(child_id.clone(), handle.clone())
             .await;
@@ -939,16 +953,25 @@ impl Engine {
                 Some(fork_parent) => fork_parent.agent.clone(),
                 None => Some(plan.agent.clone()),
             },
-            cancel: cancel.clone(),
+            cancel: turn,
         };
         let mailbox = self
             .child_mailbox(&child_id, &plan.lineage.parent_session_id, &runtime)
             .await?;
         guard.steering = Some((mailbox.clone(), handle.clone()));
+        let queue = self.session_queue(&child_id).await;
         let mut inject = self.inject_options(&runtime.host, &child_id, &plan.provider, &plan.model);
-        inject.steer = Some(mailbox.clone());
+        inject.steer = Some(Arc::new(crate::child_steering::ChildSteers {
+            mailbox: mailbox.clone(),
+            owner: Arc::new(crate::turns::queue::SteerView {
+                session_id: child_id.clone(),
+                queue: queue.clone(),
+                bus: Some(bus.clone()),
+            }),
+        }));
         let options = RunTurnOptions {
-            // This mailbox belongs only to this existing child run.
+            // The mailbox belongs only to this existing child run; the
+            // queue is the child session's own.
             inject,
             visible_tools: plan.visible_tools.clone(),
             max_tool_result_chars,
@@ -988,6 +1011,7 @@ impl Engine {
                     }
                 })
             };
+            let mut setup = setup;
             let mut input = TurnInput::Continue;
             // Set once the child was told to hand its result in: a schema
             // child that ends a turn without recording one gets exactly one
@@ -1019,6 +1043,20 @@ impl Engine {
                             tracing::warn!(%error, child_id, "could not save the nudge");
                         }
                         drop(record);
+                        input = TurnInput::Continue;
+                        continue;
+                    }
+                    // The turn is over. A message waiting in the child's
+                    // queue starts its next turn in this run, as a queued
+                    // message starts the next turn of any session; with
+                    // none, the slot frees and the run ends.
+                    if let Some((next, item)) =
+                        engine.next_child_turn(&child_id, &queue, &cancel).await
+                    {
+                        setup.cancel = next;
+                        engine
+                            .start_child_turn(&child_id, &handle, log.as_ref(), &hooks, &item, &tx)
+                            .await;
                         input = TurnInput::Continue;
                         continue;
                     }
@@ -1057,6 +1095,8 @@ impl Engine {
                     }
                 }
             };
+            // Whatever ended the run, no message may wait on its slot now.
+            engine.active_turns.lock().await.remove(&child_id);
             if let Err(error) = mailbox.close(&*handle.lock().await).await {
                 tracing::warn!(%error, child_id, "could not finalize child steering receipts");
             }
@@ -1117,6 +1157,77 @@ impl Engine {
                 usage,
             }
         }))
+    }
+}
+
+impl Engine {
+    /// The token of the next turn of the child run `child_id` and the
+    /// message that starts it, when one waits in the child's queue and the
+    /// run goes on: it was not cancelled and the daemon does not stop. With
+    /// none, the child's turn slot is freed under the same lock, so a
+    /// message admitted after is refused rather than left waiting for a
+    /// turn nobody starts.
+    pub(crate) async fn next_child_turn(
+        &self,
+        child_id: &str,
+        queue: &crate::turns::queue::SessionQueue,
+        cancel: &CancellationToken,
+    ) -> Option<(CancellationToken, crate::turns::queue::QueueItem)> {
+        let mut turns = self.active_turns.lock().await;
+        let stopping = cancel.is_cancelled()
+            || self.lifecycle.is_draining()
+            || self
+                .lifecycle
+                .boundary_stop
+                .load(std::sync::atomic::Ordering::Acquire);
+        match (!stopping).then(|| queue.claim_next(false)).flatten() {
+            Some(item) => {
+                let token = cancel.child_token();
+                turns.insert(child_id.to_string(), token.clone());
+                Some((token, item))
+            }
+            None => {
+                turns.remove(child_id);
+                None
+            }
+        }
+    }
+
+    /// Put the queued message `item` in the child's transcript as the user
+    /// message its next turn answers, and tell the child's clients it was
+    /// delivered.
+    async fn start_child_turn(
+        &self,
+        child_id: &str,
+        handle: &SessionHandle,
+        log: &dyn rb_agent::session::SessionLog,
+        hooks: &Arc<dyn rb_agent::hooks::Hooks>,
+        item: &crate::turns::queue::QueueItem,
+        tx: &tokio::sync::mpsc::UnboundedSender<ServerEvent>,
+    ) {
+        {
+            let mut record = handle.lock().await;
+            if !record.messages.iter().any(|m| m.id == item.message_id) {
+                if let Some(text) = &item.owner_text {
+                    record.owner_inputs.push(rb_schema::session::OwnerInput {
+                        message_id: item.message_id.clone(),
+                        text: text.clone(),
+                    });
+                }
+                let mut message = TranscriptMessage::new(Role::User, item.content.clone());
+                message.id = item.message_id.clone();
+                record.messages.push(message.clone());
+                record.touch();
+                if let Err(error) = log.save(&record).await {
+                    tracing::warn!(%error, child_id, "could not save the queued message");
+                }
+                let _ = tx.send(ServerEvent::MessageAdded {
+                    message: message.clone(),
+                });
+                rb_agent::hooks::notify_added(hooks.as_ref(), &record, &message).await;
+            }
+        }
+        self.deliver_queued(child_id, item, tx).await;
     }
 }
 

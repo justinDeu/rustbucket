@@ -5,11 +5,16 @@ impl TuiRuntime {
     pub(crate) async fn handle_server_event(&mut self, event: ServerEvent) -> Result<()> {
         // A reload is the moment the files are likely to have changed.
         let reloaded = matches!(event, ServerEvent::PermissionsReloaded { .. });
+        let viewed_was_running = self.snapshot.viewed_child_running();
         let result = self.handle_server_event_inner(event).await;
         // A refused or ended watch clears the view: the main session's draft
         // is the input again before any key, paste or script reaches it.
         if self.snapshot.observation.is_none() {
             self.restore_parent_draft();
+        }
+        // The child on screen started another run: the view follows it.
+        if result.is_ok() && !viewed_was_running && self.snapshot.viewed_child_running() {
+            self.follow_resumed_child().await?;
         }
         if reloaded {
             self.check_config_stale();
@@ -59,7 +64,7 @@ impl TuiRuntime {
                 .as_ref()
                 .is_some_and(|o| &o.observer_id == observer_id)
         {
-            self.notice(format!("Child observation refused: {reason}"));
+            self.notice(format!("The agent's view could not open: {reason}"));
         }
         match &event {
             ServerEvent::InputRejected {

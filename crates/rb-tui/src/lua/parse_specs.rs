@@ -487,6 +487,11 @@ pub(super) fn lua_table_to_command_spec(
             .ok()
             .flatten()
             .unwrap_or(false),
+        session: tbl
+            .get::<Option<bool>>("session")
+            .ok()
+            .flatten()
+            .unwrap_or(false),
     })
 }
 

@@ -362,10 +362,14 @@ pub fn reduce(snapshot: &mut SessionView, event: ServerEvent) -> anyhow::Result<
                 return Ok(());
             }
             for event in events {
-                // The child view has no approval or command/control surface.
+                // The child's view takes its transcript, its stream and its
+                // queue. The approvals of the tree come on the top-level
+                // session's own stream, and its view shows them.
                 if matches!(
                     event,
                     ServerEvent::MessageAdded { .. }
+                        | ServerEvent::InputQueue { .. }
+                        | ServerEvent::InputDelivered { .. }
                         | ServerEvent::AssistantMessageStart
                         | ServerEvent::AssistantTextDelta { .. }
                         | ServerEvent::AssistantThinkingDelta { .. }

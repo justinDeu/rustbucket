@@ -183,10 +183,15 @@ local function selected(u)
   end
 end
 
+-- The messages sent to a child's own session (`SubmitInput`), as `message`
+-- and `child_id`.
 local function steers(u)
   local out = {}
   for _, request in ipairs(u:sent()) do
-    if request.ChildSteer then out[#out + 1] = request.ChildSteer end
+    local submit = request.SubmitInput
+    if submit and submit.session_id ~= "s-1" then
+      out[#out + 1] = { message = submit.content, child_id = submit.session_id }
+    end
   end
   return out
 end
@@ -312,7 +317,7 @@ describe("moving into the agent list", function()
     assert.matches(selected(u), "main")
     u:press("<Enter>")
     assert.falsy(selected(u))
-    assert.falsy(find_row(u, "→ reviewer"))
+    assert.matches(select(2, find_row(u, "main")), "● main")
   end)
 
   it("keeps the selection on the same child when the roster changes", function()
@@ -337,10 +342,9 @@ describe("a child's view", function()
     u:press("<Enter>")
   end
 
-  it("titles the input with the alias and marks the viewed child", function()
+  it("marks the viewed child in the list, which stays under the input", function()
     local u = ui()
     open_reviewer(u)
-    assert.truthy(find_row(u, "→ reviewer"))
     local _, marked = find_row(u, "▸")
     assert.matches(marked, "reviewer")
     assert.matches(select(2, find_row(u, "main")), "○ main")
@@ -377,7 +381,6 @@ describe("a child's view", function()
     u:press("<Down>")
     u:press("<Esc>")
     assert.falsy(selected(u))
-    assert.falsy(find_row(u, "→ reviewer"))
     assert.matches(select(2, find_row(u, "main")), "● main")
   end)
 
@@ -398,5 +401,50 @@ describe("a child's view", function()
     u:press("<Esc>")
     _, status = find_row(u, "shortcuts")
     assert.falsy(status:find("glm", 1, true))
+  end)
+end)
+
+describe("the tree below a child's view", function()
+  local function nested(u)
+    roster(u, {
+      run("c1", "reviewer", "running", { started_at = NOW - 63 }),
+      run("g1", "digger", "running", { started_at = NOW - 10, parent_session_id = "c1", depth = 1 }),
+    })
+  end
+
+  it("lists a child's children only while its view is open, and enters them", function()
+    local u = ui()
+    nested(u)
+    assert.falsy(find_row(u, "digger"), "main lists its own children")
+    u:press("<Down>")
+    u:press("<Enter>")
+    assert.same("c1", watches(u)[1].child_session_id)
+    local _, row = find_row(u, "digger")
+    assert.truthy(row, "the child's children are listed under it")
+    -- Down to the grandchild and in: the same steps lead down the tree.
+    u:press("<Down>")
+    u:press("<Down>")
+    u:press("<Down>")
+    assert.matches(selected(u), "digger")
+    u:press("<Enter>")
+    assert.same("g1", watches(u)[#watches(u)].child_session_id)
+    local _, marked = find_row(u, "▸")
+    assert.matches(marked, "digger")
+    -- A message goes to the grandchild's own session.
+    u:paste("dig deeper")
+    u:press("<Enter>")
+    assert.same("g1", steers(u)[1].child_id)
+  end)
+
+  it("Esc goes up one level at a time", function()
+    local u = ui()
+    nested(u)
+    u:eval("rb.ui.agent.open('g1')")
+    u:press("<Esc>")
+    assert.same("c1", watches(u)[#watches(u)].child_session_id)
+    local _, marked = find_row(u, "▸")
+    assert.matches(marked, "reviewer")
+    u:press("<Esc>")
+    assert.matches(select(2, find_row(u, "main")), "● main")
   end)
 end)

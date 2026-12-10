@@ -362,6 +362,40 @@ impl Engine {
             bus.is_input_owner(client_id),
             "parent input ownership required"
         );
+        self.resume_for_owner(parent_session_id, child_session_id, action_id, message)
+            .await
+    }
+
+    /// Resume the finished child `child_session_id` of `parent_session_id`
+    /// with `message`, for the input owner of their tree (the caller checked
+    /// that). The parent's authority is the resume's: a top-level parent's
+    /// as it stands, a live child parent's own spawn context, so a resume at
+    /// any depth runs as the parent's model would start it, and the parent
+    /// hears it end. A parent that is a child no longer running has no
+    /// authority left to give: that resume is refused.
+    pub(crate) async fn resume_for_owner(
+        self: Arc<Self>,
+        parent_session_id: &str,
+        child_session_id: &str,
+        action_id: &str,
+        message: &str,
+    ) -> Result<Vec<ServerEvent>> {
+        anyhow::ensure!(
+            !action_id.is_empty() && action_id.len() <= 128,
+            "invalid action id"
+        );
+        anyhow::ensure!(
+            !message.trim().is_empty() && message.len() <= 64 * 1024,
+            "message must be 1..65536 bytes"
+        );
+        let parent = match self.spawns.context_of(parent_session_id) {
+            Some(context) => context,
+            None if self.session_is_a_child(parent_session_id).await? => anyhow::bail!(
+                "the agent that started {child_session_id} is not running: \
+                 run that one again first"
+            ),
+            None => self.top_level_spawn_context(parent_session_id).await?,
+        };
         let (remembered, first) =
             self.spawns
                 .claim_resume_action(parent_session_id, action_id, child_session_id);
@@ -372,18 +406,21 @@ impl Engine {
                 runs: self.spawns.roster_of(parent_session_id),
             }]);
         }
-        let parent = self.top_level_spawn_context(parent_session_id).await?;
         let (_, workspace_roots) = self.parent_workspace(parent_session_id).await;
+        // A live parent's refusal zones carry down; a top-level parent holds
+        // none of its own.
+        let write_refusals = self
+            .get_runtime(parent_session_id)
+            .await
+            .map(|runtime| runtime.write_refusals.clone())
+            .unwrap_or_default();
         let ask = ResumeAsk {
             name: remembered,
             task: message.to_string(),
             agent: None,
             output_schema: None,
             workspace_roots,
-            // The parent's own refusal zones are not reachable from its
-            // saved record; a worktree child still gets its own zone from
-            // the marker of its copy when the resume is claimed.
-            write_refusals: Default::default(),
+            write_refusals,
             // The owner asks here, and may resume a child it stopped.
             refuse_owner_stopped: false,
         };
@@ -397,6 +434,54 @@ impl Engine {
                 Err(error)
             }
         }
+    }
+
+    /// A message for the finished child `child_id` (`SubmitInput` to a
+    /// session that is not live): it runs again with the message, as an
+    /// idle session starts a turn with one. Text only: a resume takes no
+    /// picture. The answer says the message started a run. Boxed: a turn
+    /// can submit input, and a resume ends in turns, so the future's type
+    /// must not be its own.
+    pub(crate) fn submit_to_finished_child<'a>(
+        self: Arc<Self>,
+        child_id: &'a str,
+        submission: crate::turns::Submission,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<ServerEvent>> + Send + 'a>> {
+        Box::pin(async move { self.finished_child_input(child_id, submission).await })
+    }
+
+    async fn finished_child_input(
+        self: Arc<Self>,
+        child_id: &str,
+        submission: crate::turns::Submission,
+    ) -> Result<ServerEvent> {
+        let parent = self
+            .store
+            .peek(child_id)
+            .await
+            .ok()
+            .and_then(|record| record.parent_id)
+            .ok_or_else(|| anyhow!("no live session: {child_id}"))?;
+        anyhow::ensure!(
+            submission.images.is_empty(),
+            "a finished agent runs again on text only: send the message without pictures"
+        );
+        let client_msg_id = if submission.client_msg_id.is_empty() {
+            uuid::Uuid::new_v4().to_string()
+        } else {
+            submission.client_msg_id.clone()
+        };
+        self.resume_for_owner(&parent, child_id, &client_msg_id, &submission.content)
+            .await?;
+        Ok(ServerEvent::InputAdmitted {
+            session_id: child_id.to_string(),
+            client_msg_id,
+            seq: 0,
+            delivery: submission.delivery,
+            outcome: rb_ipc::Admission::Started,
+            note: (!submission.mentions.is_empty())
+                .then(|| "the agent runs again with the text; file mentions stay text".to_string()),
+        })
     }
 
     /// Remember that the owner stopped child `child_id` through a client:

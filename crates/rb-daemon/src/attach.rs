@@ -760,6 +760,34 @@ pub(crate) async fn require_input_owner(
     }
 }
 
+/// What a client types goes to a session it owns the input of, or to a
+/// child agent below one, at any depth: the owner of a tree's input owns
+/// the input of every agent in it. A child's lineage is read from the
+/// store, so a finished child is placed as a running one is.
+pub(crate) async fn require_input_authority(
+    app: &SharedApp,
+    attachments: &Arc<Mutex<Attachments>>,
+    session_id: &str,
+) -> anyhow::Result<()> {
+    let exact = require_input_owner(app, attachments, session_id).await;
+    if exact.is_ok() {
+        return Ok(());
+    }
+    let attached: Vec<(String, u64)> = attachments
+        .lock()
+        .await
+        .by_session
+        .iter()
+        .map(|(id, client)| (id.clone(), *client))
+        .collect();
+    for (root, client) in attached {
+        if root != session_id && app.may_read_descendant(&root, client, session_id).await {
+            return Ok(());
+        }
+    }
+    exact
+}
+
 fn not_owner(session_id: &str) -> rb_engine::Refusal {
     rb_engine::Refusal::new(
         rb_ipc::ErrorCode::NotOwner,

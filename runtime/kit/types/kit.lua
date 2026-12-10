@@ -776,7 +776,6 @@ function clue.visible() end
 ---@field min_width? integer
 ---@field min_height? integer
 ---@field input_context? string
----@field observation? boolean
 ---@field on_input? fun(ctx: table, ev: rb.ui.InputEvent): table?
 
 ---@class rb.ui.kit.Panel: rb.ui.kit.Component

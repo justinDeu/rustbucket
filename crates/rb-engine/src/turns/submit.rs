@@ -79,6 +79,18 @@ impl Engine {
     ) -> Result<ServerEvent> {
         let operation = self.admit_operation()?;
         self.note_activity();
+        // A child agent that finished takes a message as any idle session
+        // does: it runs again with it, under its parent's authority.
+        if self.get_session(session_id).await.is_none() {
+            return self
+                .clone()
+                .submit_to_finished_child(session_id, submission)
+                .await;
+        }
+        // A child's turns are its run's: the run takes what waits in the
+        // child's queue when a turn ends, and no turn of the plain kind ever
+        // starts for a child.
+        let child = self.spawns.is_child_session(session_id);
         let Submission {
             content,
             mentions,
@@ -86,9 +98,6 @@ impl Engine {
             delivery,
             client_msg_id,
         } = submission;
-        self.get_session(session_id)
-            .await
-            .ok_or_else(|| anyhow!("no live session: {session_id}"))?;
         let client_msg_id = if client_msg_id.is_empty() {
             uuid::Uuid::new_v4().to_string()
         } else if client_msg_id.len() > MAX_CLIENT_MSG_ID
@@ -189,6 +198,7 @@ impl Engine {
         // find nothing, and leave the message with nobody to start it.
         let mut started = None;
         let mut after_drain = false;
+        let mut run_ended = false;
         let (outcome, seq) = {
             let mut turns = self.active_turns.lock().await;
             held.release();
@@ -217,6 +227,12 @@ impl Engine {
                     after_drain = true;
                     Admission::Pending
                 }
+                // The child's run freed its slot as it ended, between the
+                // check above and here: nothing would take the message.
+                None if child => {
+                    run_ended = true;
+                    Admission::Pending
+                }
                 None => match queue.claim_next(awaiting) {
                     Some(next) => {
                         let ours = next.client_msg_id == item.client_msg_id;
@@ -234,6 +250,12 @@ impl Engine {
             };
             (outcome, seq)
         };
+        if run_ended {
+            let _ = queue.remove(&client_msg_id);
+            return Err(anyhow!(
+                "this agent's run has just ended: send the message again to run it once more"
+            ));
+        }
         if outcome != Admission::Started {
             publish(&bus, session_id, &queue);
         }
@@ -417,7 +439,10 @@ impl Engine {
                     session_id: session_id.to_string(),
                 });
                 token.cancel();
-            } else if waiting && let Some(item) = queue.claim_next(false) {
+            } else if waiting
+                && !self.spawns.is_child_session(session_id)
+                && let Some(item) = queue.claim_next(false)
+            {
                 let token = CancellationToken::new();
                 turns.insert(session_id.to_string(), token.clone());
                 started = Some((token, item));
@@ -456,6 +481,10 @@ impl Engine {
     /// Start a turn with the next waiting message, when the session is idle
     /// and nothing holds the message back. Returns whether a turn started.
     pub(crate) async fn try_drain_input(self: Arc<Self>, session_id: &str) -> bool {
+        // A child's run drains its own queue (`next_child_turn`).
+        if self.spawns.is_child_session(session_id) {
+            return false;
+        }
         let Ok(operation) = self.admit_start() else {
             self.clone().spawn_input_drain(session_id.to_string());
             return false;

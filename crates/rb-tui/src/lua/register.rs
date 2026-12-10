@@ -815,9 +815,9 @@ pub(super) fn register_renderer_namespace(
 // rb.ui.keymap
 // ---------------------------------------------------------------------------
 
-// Drop the function callbacks of `slots`: out of the keymap's side table,
-// the callback table, and the action registry an observation binding filled.
-// Each lock is taken and dropped on its own; none is held with another.
+// Drop the function callbacks of `slots`: out of the keymap's side table
+// and the callback table. Each lock is taken and dropped on its own; none is
+// held with another.
 fn release_keymap_fns(
     regs: &UiRegistries,
     slots: impl IntoIterator<Item = (ClaimOwner, KeyBindingKey)>,
@@ -826,7 +826,6 @@ fn release_keymap_fns(
         let id = regs.keymap_fns.lock().map_err(lock_err)?.take(&owner, &key);
         if let Some(id) = id {
             regs.callbacks.lock().map_err(lock_err)?.remove(&id);
-            regs.actions.lock().map_err(lock_err)?.remove(&id);
         }
     }
     Ok(())
@@ -857,7 +856,7 @@ pub(super) fn register_keymap_namespace(
                 let who = "rb.ui.keymap.set";
                 let seq =
                     parse_lua_key(&key).map_err(|e| mlua::Error::RuntimeError(e.to_string()))?;
-                let (context, desc, observation) = keymap_opts(opts.as_ref(), who)?;
+                let (context, desc) = keymap_opts(opts.as_ref(), who)?;
                 let owner = ClaimOwner::of_call(lua, &roots);
                 let key = KeyBindingKey {
                     mode,
@@ -889,22 +888,6 @@ pub(super) fn register_keymap_namespace(
                             // so nothing will ever name the callback.
                             regs.callbacks.lock().map_err(lock_err)?.remove(&id);
                             return Ok(());
-                        }
-                        if observation {
-                            // What `allowed_in_observation` looks for: a
-                            // child's read-only view grants no other Lua.
-                            regs.actions.lock().map_err(lock_err)?.replace(
-                                crate::actions::ActionSpec {
-                                    description: desc.clone().unwrap_or_default(),
-                                    action: UiAction::LuaCallback {
-                                        callback_id: id.clone(),
-                                    },
-                                    id: id.clone(),
-                                    palette: false,
-                                    source: owner.key(),
-                                    observation: true,
-                                },
-                            );
                         }
                         release_keymap_fns(&regs, [(owner.clone(), key.clone())])?;
                         regs.keymap_fns
@@ -945,7 +928,7 @@ pub(super) fn register_keymap_namespace(
             move |lua, (mode, key, opts): (String, String, Option<Table>)| {
                 let seq =
                     parse_lua_key(&key).map_err(|e| mlua::Error::RuntimeError(e.to_string()))?;
-                let (context, _, _) = keymap_opts(opts.as_ref(), "rb.ui.keymap.unset")?;
+                let (context, _) = keymap_opts(opts.as_ref(), "rb.ui.keymap.unset")?;
                 let owner = ClaimOwner::of_call(lua, &roots);
                 let key = KeyBindingKey {
                     mode,
@@ -1812,12 +1795,10 @@ fn lua_table_to_dictation_config(
 /// The options of `rb.ui.keymap.set` and `unset`: the panel a key is limited
 /// to, and a description for `/keys`. The binding's owner is the file that
 /// makes the call, so the old free-string `source` is an error.
-fn keymap_opts(
-    opts: Option<&Table>,
-    who: &str,
-) -> mlua::Result<(Option<String>, Option<String>, bool)> {
+/// The `context` and `desc` of a binding's options.
+fn keymap_opts(opts: Option<&Table>, who: &str) -> mlua::Result<(Option<String>, Option<String>)> {
     let Some(opts) = opts else {
-        return Ok((None, None, false));
+        return Ok((None, None));
     };
     if !matches!(opts.get::<Value>("source")?, Value::Nil) {
         return Err(mlua::Error::RuntimeError(format!(
@@ -1832,7 +1813,6 @@ fn keymap_opts(
     Ok((
         opts.get::<Option<String>>("context")?,
         opts.get::<Option<String>>("desc")?,
-        opts.get::<Option<bool>>("observation")?.unwrap_or(false),
     ))
 }
 

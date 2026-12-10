@@ -9,6 +9,9 @@ mod approvals;
 #[path = "agent_messaging.rs"]
 mod messaging;
 
+#[path = "child_input.rs"]
+mod child_input;
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn spawn_child_unknown_agent_returns_error() {
     let app = Arc::new(build_engine(fake_config()).expect("build_engine"));

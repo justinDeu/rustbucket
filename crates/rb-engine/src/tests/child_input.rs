@@ -1,0 +1,220 @@
+//! A child agent takes input as any session does: a message the tree's
+//! owner sends it steers its running turn, waits for the turn to end, or
+//! interrupts it, and a finished child runs again with one.
+
+use super::*;
+use rb_ipc::{Admission, Delivery};
+use rb_providers::ProviderRequest;
+use tokio::sync::Notify;
+
+/// Holds the first request that carries `needle` until released, then
+/// answers like the echo provider.
+struct Held {
+    needle: &'static str,
+    armed: std::sync::atomic::AtomicBool,
+    entered: Arc<Notify>,
+    release: Arc<Notify>,
+}
+
+#[async_trait::async_trait]
+impl Provider for Held {
+    async fn send(&self, request: ProviderRequest) -> Result<rb_providers::ProviderEventStream> {
+        let carries = request
+            .messages
+            .iter()
+            .flat_map(|message| &message.content)
+            .any(
+                |block| matches!(block, ContentBlock::Text { text } if text.contains(self.needle)),
+            );
+        if carries && self.armed.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            self.entered.notify_one();
+            self.release.notified().await;
+        }
+        EchoProvider.send(request).await
+    }
+}
+
+/// An engine whose first child request (the task "look") waits for
+/// `release`, the parent ready, and a background child started and held in
+/// its first turn. Returns the engine, the parent's id, the child's id and
+/// the release.
+async fn held_child() -> (Arc<Engine>, String, String, Arc<Notify>) {
+    let app = Arc::new(build_engine(fake_config()).expect("build_engine"));
+    let entered = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    app.providers
+        .set_default_provider(Arc::new(Held {
+            needle: "look",
+            armed: true.into(),
+            entered: entered.clone(),
+            release: release.clone(),
+        }))
+        .await;
+    let parent_id = parent_ready_to_spawn(&app, "explore-test").await;
+    let context = app.top_level_spawn_context(&parent_id).await.unwrap();
+    let (child, _) = app
+        .clone()
+        .spawn_background(
+            &context,
+            SpawnRequest {
+                write_refusals: Default::default(),
+                parent_session_id: parent_id.clone(),
+                agent: "explore-test".into(),
+                task: "look".into(),
+                cwd: scratch_dir(),
+                title: Some("Look around".into()),
+                mode_override: Some("dangerous".into()),
+                provider_override: None,
+                model_override: None,
+                surface: rb_agent::agents::SpawnSurface::Inline,
+                workspace_roots: Vec::new(),
+                parent_tool_use_id: None,
+                output_schema: None,
+                isolation: None,
+            },
+        )
+        .await
+        .expect("spawn_background");
+    tokio::time::timeout(Duration::from_secs(20), entered.notified())
+        .await
+        .expect("the child's first request");
+    (app, parent_id, child, release)
+}
+
+fn message(text: &str, delivery: Delivery, id: &str) -> crate::turns::Submission {
+    crate::turns::Submission {
+        content: text.to_string(),
+        mentions: Vec::new(),
+        images: Vec::new(),
+        delivery,
+        client_msg_id: id.to_string(),
+    }
+}
+
+async fn run_ended(app: &Arc<Engine>, child: &str) {
+    until("the child's run to end", || {
+        app.spawns
+            .view(child)
+            .is_some_and(|run| run.outcome.is_some())
+    })
+    .await;
+}
+
+/// A queued message waits for the running turn to end and starts the next
+/// turn of the same run: the parent hears one end, after both turns.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_queued_message_runs_as_the_childs_next_turn_in_the_same_run() {
+    let (app, _parent, child, release) = held_child().await;
+    assert!(
+        app.active_turns.lock().await.contains_key(&child),
+        "a running child holds its turn slot"
+    );
+    let admitted = app
+        .submit_input(&child, "tui", message("then this", Delivery::Queue, "q-1"))
+        .await
+        .expect("admitted");
+    assert!(
+        matches!(
+            admitted,
+            ServerEvent::InputAdmitted {
+                outcome: Admission::Pending,
+                ..
+            }
+        ),
+        "{admitted:?}"
+    );
+    release.notify_one();
+    run_ended(&app, &child).await;
+    let record = app.store().load(&child).await.unwrap();
+    let texts = transcript_texts(&record);
+    let look = texts.iter().position(|t| t == "look").expect("the task");
+    let then = texts
+        .iter()
+        .position(|t| t == "then this")
+        .expect("the queued message");
+    assert!(look < then, "{texts:?}");
+    assert_eq!(texts.last().map(String::as_str), Some("ack"), "{texts:?}");
+    assert!(!app.active_turns.lock().await.contains_key(&child));
+    assert!(app.queued_inputs(&child).is_empty());
+}
+
+/// A steer joins the running turn of the child, as it joins any session's.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_steer_joins_the_running_turn_of_the_child() {
+    let (app, _parent, child, release) = held_child().await;
+    app.submit_input(&child, "tui", message("steer this", Delivery::Steer, "s-1"))
+        .await
+        .expect("admitted");
+    release.notify_one();
+    run_ended(&app, &child).await;
+    let record = app.store().load(&child).await.unwrap();
+    let texts = transcript_texts(&record);
+    assert!(texts.iter().any(|t| t == "steer this"), "{texts:?}");
+    assert!(app.queued_inputs(&child).is_empty());
+}
+
+/// An interrupt of the child's turn (the slot's token, as `CancelTurn`
+/// raises it) ends its run as cancelled, never as an owner stop, and a
+/// message then runs the finished child again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_interrupt_ends_the_run_without_an_owner_stop_and_a_message_runs_it_again() {
+    let (app, parent, child, release) = held_child().await;
+    app.active_turns
+        .lock()
+        .await
+        .get(&child)
+        .expect("the child's slot")
+        .cancel();
+    release.notify_one();
+    run_ended(&app, &child).await;
+    until_forgotten(&app, &child).await;
+    assert!(
+        !app.owner_stopped(&child).await,
+        "an interrupt stops nothing for good"
+    );
+    assert!(
+        app.spawns
+            .roster_of(&parent)
+            .iter()
+            .any(|run| run.run_id == child && run.status == rb_ipc::AgentRunStatus::Cancelled),
+        "the parent hears it was cancelled"
+    );
+
+    let admitted = app
+        .submit_input(&child, "tui", message("go on", Delivery::Steer, "r-1"))
+        .await
+        .expect("a finished child runs again");
+    assert!(
+        matches!(
+            admitted,
+            ServerEvent::InputAdmitted {
+                outcome: Admission::Started,
+                ..
+            }
+        ),
+        "{admitted:?}"
+    );
+    until_child_texts(&app, &child, &["go on", "ack"]).await;
+}
+
+/// A message that comes as the child's run frees its slot is refused, not
+/// left in a queue no turn will take: no plain turn ever starts for a child.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn no_plain_turn_starts_for_a_child_without_its_run() {
+    let (app, _parent, child, release) = held_child().await;
+    // The run's slot goes, as it does when the run decides to end.
+    let token = app.active_turns.lock().await.remove(&child).expect("slot");
+    let error = app
+        .submit_input(&child, "tui", message("late", Delivery::Steer, "l-1"))
+        .await
+        .expect_err("no turn would take it");
+    assert!(
+        error.to_string().contains("run has just ended"),
+        "{error:#}"
+    );
+    assert!(app.queued_inputs(&child).is_empty());
+    assert!(!app.clone().try_drain_input(&child).await);
+    app.active_turns.lock().await.insert(child.clone(), token);
+    release.notify_one();
+    run_ended(&app, &child).await;
+}

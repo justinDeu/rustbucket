@@ -16,7 +16,7 @@ M.defaults = {
   ["ui.input.border.queued"] = "ui.border.focus",
   ["ui.input.border.search"] = "ui.border.focus",
   ["ui.input.border.dictation"] = "ui.border.focus",
-  -- Steering a child names it in the title; the box reads as the child's.
+  -- A child's view names it in the title; the box reads as the child's.
   ["ui.input.border.observe"] = "agents.alias",
   -- Idle and plan mode draw the base border.
   ["ui.input.border.idle"] = "ui.input.border",

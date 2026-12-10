@@ -29,6 +29,8 @@ enum Answer {
 }
 
 impl TuiRuntime {
+    /// Leave the child's view for the parent's. The parent's draft comes
+    /// back, and the daemon stops the watch.
     pub(crate) async fn leave_child_observation(&mut self) -> Result<()> {
         if let Some(observation) = self.snapshot.observation.take() {
             self.reset_chord();
@@ -49,57 +51,40 @@ impl TuiRuntime {
         Ok(())
     }
 
-    /// Whether the child on show has finished: its watch ended, or its run
-    /// is over. Its view stays, read-only, until the user leaves it.
-    pub(crate) fn observed_child_finished(&self) -> bool {
-        self.snapshot
-            .observation
-            .as_ref()
-            .is_some_and(|observation| {
-                observation.ended
-                    || self
-                        .snapshot
-                        .runs
-                        .by_id
-                        .get(&observation.child_session_id)
-                        .is_some_and(|run| run["status"] != "running")
-            })
-    }
-
-    /// Typing in a finished child's view: say once that it finished, and
-    /// where the way back is. What was typed goes nowhere.
-    pub(crate) fn tell_child_finished(&mut self) {
-        let Some(observer) = self
-            .snapshot
-            .observation
-            .as_ref()
-            .map(|observation| observation.observer_id.clone())
-        else {
-            return;
-        };
-        if self.leave.told_finished.as_ref() == Some(&observer) {
-            return;
+    /// From a child's view, the view of the agent above it: its parent's
+    /// when that is a child too, else the main session's.
+    pub(crate) async fn go_up_a_level(&mut self) -> Result<()> {
+        let parent = self.snapshot.viewed_parent_child();
+        self.leave_child_observation().await?;
+        if let Some(parent) = parent {
+            self.begin_child_observation(parent).await?;
         }
-        self.leave.told_finished = Some(observer);
-        self.notice(
-            "This agent has finished, so its view is read-only and takes no message. \
-             Esc returns to the parent.",
-        );
+        Ok(())
     }
 
-    /// Open the view of the running child `child_session_id`. The input
-    /// becomes the child's, empty; the main session's draft waits for the
-    /// way back.
+    /// Switch the view to the child `child_session_id`, running or
+    /// finished: its transcript fills the view and the input talks to it.
+    /// The main session's draft waits for the way back.
     pub(crate) async fn begin_child_observation(&mut self, child_session_id: String) -> Result<()> {
+        if self.snapshot.session_id.is_none() {
+            return Ok(());
+        }
+        self.surface.parent_draft = Some(std::mem::take(&mut self.surface.input));
+        self.surface.autocomplete_selected = 0;
+        self.surface.autocomplete_dismissed = None;
+        self.watch_child(child_session_id).await
+    }
+
+    /// Ask the daemon for the child's stream under a new watch, and start
+    /// its view over. The input is left as it is.
+    async fn watch_child(&mut self, child_session_id: String) -> Result<()> {
         let Some(parent_session_id) = self.snapshot.session_id.clone() else {
             return Ok(());
         };
         let observer_id = uuid::Uuid::new_v4().to_string();
         self.snapshot
             .begin_observation(observer_id.clone(), child_session_id.clone());
-        self.surface.parent_draft = Some(std::mem::take(&mut self.surface.input));
-        self.surface.autocomplete_selected = 0;
-        self.surface.autocomplete_dismissed = None;
+        self.snapshot.observation_live_output.clear();
         self.client
             .send(ClientRequest::WatchChild {
                 observer_id,
@@ -112,6 +97,24 @@ impl TuiRuntime {
         Ok(())
     }
 
+    /// The child on screen runs again (a resume, the user's or its parent
+    /// agent's) while its view shows the end of an earlier run: watch the
+    /// new run. The draft typed in the view stays.
+    pub(crate) async fn follow_resumed_child(&mut self) -> Result<()> {
+        let Some(observation) = self.snapshot.observation.as_ref() else {
+            return Ok(());
+        };
+        if !observation.ended || !self.link_connected() {
+            return Ok(());
+        }
+        let old = observation.observer_id.clone();
+        let child = observation.child_session_id.clone();
+        self.client
+            .send(ClientRequest::UnwatchChild { observer_id: old })
+            .await?;
+        self.watch_child(child).await
+    }
+
     /// Give the input back to the main session, with the draft it had.
     pub(crate) fn restore_parent_draft(&mut self) {
         if let Some(draft) = self.surface.parent_draft.take() {
@@ -119,15 +122,6 @@ impl TuiRuntime {
             self.surface.autocomplete_selected = 0;
             self.surface.autocomplete_dismissed = None;
         }
-    }
-
-    /// The child the input steers: the one on screen while it runs.
-    pub(crate) fn steer_target(&self) -> Option<String> {
-        self.snapshot
-            .observation_steerable()
-            .then(|| self.snapshot.observation.as_ref())
-            .flatten()
-            .map(|observation| observation.child_session_id.clone())
     }
 
     /// Ask the daemon to add `message` to the next request of the running
@@ -228,77 +222,21 @@ impl TuiRuntime {
         Ok(true)
     }
 
-    /// Whether `action` is a Lua action registered to run in a child's view.
-    pub(crate) fn observation_action(&self, action: &UiAction) -> bool {
-        let UiAction::LuaCallback { callback_id } = action else {
-            return false;
-        };
-        self.lua
-            .registries
-            .actions
-            .lock()
-            .unwrap()
-            .get(callback_id)
-            .is_some_and(|spec| spec.observation)
-    }
-
-    /// What a child's view lets through: the keys that move the view, the
-    /// steering input, and the Lua actions registered for it.
-    fn allowed_in_observation(&self, action: &UiAction) -> bool {
-        let steering_input = self.steer_target().is_some() && matches!(action, UiAction::Input(_));
-        steering_input
-            || self.observation_action(action)
-            || matches!(
-                action,
-                UiAction::Scroll { .. }
-                    | UiAction::Page { .. }
-                    | UiAction::Noop
-                    | UiAction::Quit
-                    | UiAction::ObservationNext
-                    | UiAction::ObservationPrevious
-                    | UiAction::ObservationParent
-            )
-    }
-
     pub(crate) async fn dispatch_action(&mut self, action: UiAction) -> Result<LoopControl> {
-        if self.snapshot.observation.is_some() && !self.allowed_in_observation(&action) {
-            self.notice("Read-only child observation. Esc returns to the parent.");
+        // Esc in a child's view goes up a level, in every mode that binds it
+        // to `input.interrupt_queue` (insert, normal and approval by
+        // default). It never interrupts a turn there: Ctrl-C interrupts the
+        // child's (`handle_cancel_or_exit`).
+        if self.snapshot.observation.is_some() && matches!(action, UiAction::InterruptForQueue) {
+            self.go_up_a_level().await?;
             return Ok(LoopControl::Continue);
         }
         match action {
-            UiAction::ObservationParent => {
-                self.leave_child_observation().await?;
-                Ok(LoopControl::Continue)
-            }
-            UiAction::ObservationNext | UiAction::ObservationPrevious => {
-                let mut children: Vec<_> = self
-                    .snapshot
-                    .runs
-                    .by_id
-                    .iter()
-                    .filter(|(_, row)| row["status"] == "running")
-                    .map(|(id, _)| id.clone())
-                    .collect();
-                children.sort();
-                if !children.is_empty() && self.link_connected() {
-                    let current = self
-                        .snapshot
-                        .observation
-                        .as_ref()
-                        .and_then(|o| children.iter().position(|id| id == &o.child_session_id));
-                    let previous = matches!(action, UiAction::ObservationPrevious);
-                    let index = match current {
-                        Some(i) if previous => (i + children.len() - 1) % children.len(),
-                        Some(i) => (i + 1) % children.len(),
-                        None if previous => children.len() - 1,
-                        None => 0,
-                    };
-                    if self.snapshot.session_id.is_some() {
-                        self.leave_child_observation().await?;
-                        self.reset_chord();
-                        self.begin_child_observation(children[index].clone())
-                            .await?;
-                    }
+            UiAction::AgentBack => {
+                if self.snapshot.observation.is_some() {
+                    self.go_up_a_level().await?;
+                } else {
+                    self.notice("no agent view to return from");
                 }
                 Ok(LoopControl::Continue)
             }
@@ -1339,6 +1277,26 @@ impl TuiRuntime {
             Ok((name, args)) => {
                 use rb_ipc::TranscriptMessage;
 
+                // A command that acts on the attached session would act on
+                // the main session from a child's view, not on the child the
+                // screen shows: it is refused there. Daemon commands are all
+                // such (they may start a turn); the UI's say `session = true`.
+                if self.snapshot.observation.is_some()
+                    && self
+                        .lua
+                        .registries
+                        .commands
+                        .lock()
+                        .unwrap()
+                        .get(&name)
+                        .is_some_and(|spec| spec.session)
+                {
+                    self.notice(format!(
+                        "/{name} acts on the main session, not this agent. Esc returns to it."
+                    ));
+                    return Ok(LoopControl::Continue);
+                }
+
                 // The owner-only commands run here, in Rust, and only for
                 // the line the owner typed: no Lua, a plugin's included,
                 // can grant self-dev rights or stop a swap.
@@ -1777,12 +1735,8 @@ impl TuiRuntime {
                     return Ok((LoopControl::Continue, None));
                 }
                 if name == "agent.back" {
-                    if self.snapshot.observation.is_some() {
-                        self.leave_child_observation().await?;
-                    } else {
-                        self.notice("no agent view to return from");
-                    }
-                    return Ok((LoopControl::Continue, None));
+                    let control = Box::pin(self.dispatch_action(UiAction::AgentBack)).await?;
+                    return Ok((control, None));
                 }
                 if let Some(action) = resolve_named_action(&name) {
                     return Ok((LoopControl::Continue, Some(action)));
@@ -1882,37 +1836,80 @@ impl TuiRuntime {
     }
 
     pub(crate) async fn handle_cancel_or_exit(&mut self) -> Result<LoopControl> {
-        let is_streaming = self.is_agent_running();
-
-        if is_streaming {
+        if self.snapshot.observation.is_some() {
+            return self.cancel_in_child_view().await;
+        }
+        if self.is_agent_running() {
             // Cancel the current turn but keep what waits: the daemon starts
             // the next queued message once the turn has ended.
-            if let Some(ref session_id) = self.snapshot.session_id.clone() {
+            if let Some(session_id) = self.snapshot.session_id.clone() {
                 self.client
-                    .send(ClientRequest::CancelTurn {
-                        session_id: session_id.clone(),
-                    })
+                    .send(ClientRequest::CancelTurn { session_id })
                     .await?;
             }
             self.snapshot.daemon.status = "cancelling\u{2026}".to_string();
             return Ok(LoopControl::Continue);
         }
+        if self.dismiss_modal() {
+            return Ok(LoopControl::Continue);
+        }
+        if self.second_press("Press Ctrl-C again to exit") {
+            return Ok(LoopControl::Exit);
+        }
+        Ok(LoopControl::Continue)
+    }
 
-        // Dismiss top modal if any (except approval).
+    /// Ctrl-C in a child's view, as in any session but on the child: it
+    /// interrupts the child's running turn (`CancelTurn` of the child),
+    /// which ends its run as cancelled, never stopped for good, so a
+    /// message runs it again. It never cancels the main session's turn and
+    /// never quits: with the child idle, a modal closes, and a double press
+    /// goes up a level.
+    async fn cancel_in_child_view(&mut self) -> Result<LoopControl> {
+        if self.snapshot.viewed_child_running() {
+            if let Some(session_id) = self.snapshot.input_session_id().map(str::to_string) {
+                self.client
+                    .send(ClientRequest::CancelTurn { session_id })
+                    .await?;
+            }
+            self.snapshot.daemon.status = "cancelling\u{2026}".to_string();
+            return Ok(LoopControl::Continue);
+        }
+        if self.dismiss_modal() {
+            return Ok(LoopControl::Continue);
+        }
+        if self.second_press("Press Ctrl-C again to go back") {
+            self.snapshot.daemon.status = "ready".to_string();
+            self.go_up_a_level().await?;
+        }
+        Ok(LoopControl::Continue)
+    }
+
+    /// Close the top modal, unless it is an approval. Returns whether one
+    /// closed.
+    fn dismiss_modal(&mut self) -> bool {
         if let Some(top) = self.surface.modal_stack.last()
             && top != "approval"
         {
             self.surface.modal_stack.pop();
-            return Ok(LoopControl::Continue);
+            return true;
         }
+        false
+    }
 
+    /// Whether this Ctrl-C is the second of a double press. The first arms
+    /// the window and says `status`; the second disarms it.
+    fn second_press(&mut self, status: &str) -> bool {
         let now = Instant::now();
         match self.cancel_deadline {
-            Some(deadline) if now < deadline => Ok(LoopControl::Exit),
+            Some(deadline) if now < deadline => {
+                self.cancel_deadline = None;
+                true
+            }
             _ => {
                 self.cancel_deadline = Some(now + self.timing().cancel_double_press);
-                self.snapshot.daemon.status = "Press Ctrl-C again to exit".to_string();
-                Ok(LoopControl::Continue)
+                self.snapshot.daemon.status = status.to_string();
+                false
             }
         }
     }

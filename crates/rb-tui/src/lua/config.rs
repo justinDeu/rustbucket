@@ -947,26 +947,6 @@ mod tests {
                 .any(|r| r.get("SetPermissionMode").is_some())
         );
         key(&mut ui, "x", true).await;
-        key(&mut ui, "right", false).await;
-        assert_eq!(
-            ui.sent()
-                .iter()
-                .rev()
-                .find(|r| r.get("WatchChild").is_some())
-                .unwrap()["WatchChild"]["child_session_id"],
-            "child-b"
-        );
-        key(&mut ui, "x", true).await;
-        key(&mut ui, "left", false).await;
-        assert_eq!(
-            ui.sent()
-                .iter()
-                .rev()
-                .find(|r| r.get("WatchChild").is_some())
-                .unwrap()["WatchChild"]["child_session_id"],
-            "child-a"
-        );
-        key(&mut ui, "x", true).await;
         key(&mut ui, "up", false).await;
         let watches = ui
             .sent()

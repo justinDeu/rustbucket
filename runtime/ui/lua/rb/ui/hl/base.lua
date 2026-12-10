@@ -141,6 +141,8 @@ M.defaults = {
   ["agents.action"] = { fg = "fg_dim" },
   ["agents.hint"] = { fg = "fg_dim" },
   ["agents.selected"] = { bg = "selection_bg", fg = "fg", bold = true },
+  -- The marker of the agent on screen: main, or the child whose view is open.
+  ["agents.current"] = { fg = "accent", bold = true },
   ["agents.running"] = { fg = "warn" },
   ["agents.succeeded"] = { fg = "ok" },
   ["agents.failed"] = { fg = "err" },

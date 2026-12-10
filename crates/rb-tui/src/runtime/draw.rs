@@ -271,9 +271,8 @@ impl TuiRuntime {
         // in keeps the `approval` mode off, and one that left while a batch
         // waits enters it, so everything below measures against the truth.
         self.reconcile_approval_replacement();
-        let approval_active = self.snapshot.observation.is_none()
-            && self.surface.mode == "approval"
-            && !self.snapshot.approval.batch.is_empty();
+        let approval_active =
+            self.surface.mode == "approval" && !self.snapshot.approval.batch.is_empty();
         // `screen` is for the overlays and the window layer. The layout gets
         // `area`: what docked windows leave of the screen, and all of it
         // while an approval is up (`solve_window_docks`).
@@ -290,9 +289,13 @@ impl TuiRuntime {
 
         // Refresh local snapshot fields before either measuring or rendering.
         // Assign only changes so idle frames keep the serialization cache.
-        let queued: Vec<crate::state::QueuedMessageView> = self
-            .snapshot
-            .queue
+        // What waits in the queue of the session on screen: a child's own in
+        // its view.
+        let shown_queue = match &self.snapshot.observation {
+            Some(observation) => &observation.view.queue,
+            None => &self.snapshot.queue,
+        };
+        let queued: Vec<crate::state::QueuedMessageView> = shown_queue
             .iter()
             .map(|item| (item.text.as_str(), Some(item)))
             .chain(
@@ -423,14 +426,11 @@ impl TuiRuntime {
                     let source = panel.measure.as_deref()?;
                     // Share the renderer's native wrap cache; only a bounded
                     // count, never the draft, crosses into the sizing VM.
-                    let text =
-                        if self.snapshot.observation.is_some() && self.steer_target().is_none() {
-                            ""
-                        } else if self.surface.mode == "search" {
-                            self.surface.search_input.as_str()
-                        } else {
-                            self.surface.input.text.as_str()
-                        };
+                    let text = if self.surface.mode == "search" {
+                        self.surface.search_input.as_str()
+                    } else {
+                        self.surface.input.text.as_str()
+                    };
                     let options = self.lua.registries.options.lock().unwrap();
                     let input_options = options.input.merged(self.input_state(), self.plan_mode());
                     let geometry = crate::input_layout::geometry(width, &input_options);
@@ -892,22 +892,19 @@ impl TuiRuntime {
         // In search mode the input panel renders the in-progress query instead
         // of the (always-empty) input buffer, so typing reads as search input.
         // The cursor is a byte offset, like the input buffer's.
-        let (input_text, input_cursor, input_selection) =
-            if self.snapshot.observation.is_some() && self.steer_target().is_none() {
-                ("", 0, None)
-            } else if self.surface.mode == "search" {
-                (
-                    self.surface.search_input.as_str(),
-                    self.surface.search_input.len(),
-                    None,
-                )
-            } else {
-                (
-                    self.surface.input.text.as_str(),
-                    self.surface.input.cursor,
-                    self.surface.input.selection,
-                )
-            };
+        let (input_text, input_cursor, input_selection) = if self.surface.mode == "search" {
+            (
+                self.surface.search_input.as_str(),
+                self.surface.search_input.len(),
+                None,
+            )
+        } else {
+            (
+                self.surface.input.text.as_str(),
+                self.surface.input.cursor,
+                self.surface.input.selection,
+            )
+        };
         let input = self
             .lua
             .input_value(input_text, input_cursor, input_selection)?;

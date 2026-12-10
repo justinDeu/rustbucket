@@ -60,7 +60,10 @@ pub enum ClientRequest {
         session_id: String,
         operation_id: String,
     },
-    /// Read-only observation of a live descendant of an attached parent.
+    /// The stream of a descendant of an attached parent, live or finished,
+    /// for a client's view of it. The watch itself is read-only: a message
+    /// to the child goes by `ChildSteer` or `ResumeChild`, and its approvals
+    /// come to the top-level session.
     WatchChild {
         observer_id: String,
         parent_session_id: String,

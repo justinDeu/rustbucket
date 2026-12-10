@@ -638,3 +638,55 @@ async fn when_the_owner_of_the_input_is_detached_the_next_client_takes_it() {
     .await;
     detach(&mut next, &s.id).await;
 }
+
+/// The input owner of a tree sends to a child agent in it as to any session:
+/// the message waits behind the child's running turn. A client that only
+/// watches the tree, and one that is not attached to it, are refused.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_trees_input_owner_sends_to_a_child_and_no_one_else_does() {
+    let (s, gate) = stalled_session().await;
+    let mut owner = Client::connect_as(&s.app, rb_ipc::ClientKind::Tui);
+    attach_as_client(&mut owner, &s.id).await;
+    let (child, task) = live_child(&s, &mut owner).await;
+    let submit = |id: &str| ClientRequest::SubmitInput {
+        session_id: child.clone(),
+        content: "and then this".into(),
+        mentions: Vec::new(),
+        delivery: rb_ipc::Delivery::Queue,
+        images: Vec::new(),
+        client_msg_id: id.into(),
+    };
+
+    owner.send(submit("owner-1")).await;
+    let (outcome, _) = owner
+        .until("InputAdmitted", PROMPT, |e| match e {
+            ServerEvent::InputAdmitted {
+                session_id,
+                outcome,
+                ..
+            } if *session_id == child => Some(*outcome),
+            _ => None,
+        })
+        .await;
+    assert_eq!(outcome, rb_ipc::Admission::Pending, "it waits for the turn");
+    assert_eq!(s.app.queued_inputs(&child).len(), 1);
+
+    let mut watcher = Client::connect_as(&s.app, rb_ipc::ClientKind::Tui);
+    attach_as_client(&mut watcher, &s.id).await;
+    let mut stranger = Client::connect_as(&s.app, rb_ipc::ClientKind::Tui);
+    for (client, id) in [(&mut watcher, "watcher-1"), (&mut stranger, "stranger-1")] {
+        client.send(submit(id)).await;
+        client
+            .until("InputRejected", PROMPT, |e| match e {
+                ServerEvent::InputRejected { client_msg_id, .. } if client_msg_id == id => Some(()),
+                _ => None,
+            })
+            .await;
+    }
+    assert_eq!(s.app.queued_inputs(&child).len(), 1, "only the owner's");
+
+    gate.notify_one();
+    detach(&mut watcher, &s.id).await;
+    detach(&mut owner, &s.id).await;
+    let _ = tokio::time::timeout(PROMPT, task).await;
+}

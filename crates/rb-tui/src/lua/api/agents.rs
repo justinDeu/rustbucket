@@ -269,7 +269,7 @@ pub(in crate::lua) fn register(
         ui_doc(
             "rb.ui.agent.open",
             "fun(child_id: string)",
-            "Open the child `child_id` (an `id` of `rb.ui.agent.list`) as the `/agents` picker does: a running child becomes a live view whose input steers it, a finished one shows its saved transcript.",
+            "Switch the view to the agent `child_id` (an `id` of `rb.ui.agent.list`, at any depth) as the `/agents` picker does: its transcript fills the view, live while it runs, and the input talks to it as to any session. A message steers or queues behind its running turn, and runs a finished one again. The attached session stays attached, and its draft waits for the way back.",
         ),
         move |_, child_id: String| {
             if child_id.trim().is_empty() {
@@ -287,7 +287,7 @@ pub(in crate::lua) fn register(
         ui_doc(
             "rb.ui.agent.back",
             "fun()",
-            "Return to the parent from a child's view, as Esc does. Nothing happens, besides a notice, when no child is open.",
+            "Go up a level from a child's view, as Esc does: to the agent that started it, or to the main session. Nothing happens, besides a notice, when no child is open.",
         ),
         move |_, ()| {
             effects.push(UiEffect::AgentNav("agent.back".to_string()));

@@ -159,12 +159,10 @@ impl Handler {
             client_msg_id: client_msg_id.clone(),
             message,
         };
-        if let Err(refusal) = validate_turn_context(app, attachments, &session_id).await {
-            let message = match refusal {
-                ServerEvent::Error { message, .. } => message,
-                _ => "input admission refused".to_string(),
-            };
-            return reply.event(rejected(message));
+        // The engine says when the session is not live; a finished child
+        // agent takes the message too, and runs again with it.
+        if let Err(refusal) = require_input_authority(app, attachments, &session_id).await {
+            return reply.event(rejected(refusal.to_string()));
         }
         let from = attachments.lock().await.client.clone();
         match app.submit_input(&session_id, &from, submission).await {
@@ -183,7 +181,7 @@ impl Handler {
         images: Vec<rb_ipc::ImageInput>,
     ) {
         tracing::info!(session_id, client_msg_id, "editing a queued message");
-        if let Err(e) = require_input_owner(&self.app, &self.attachments, &session_id).await {
+        if let Err(e) = require_input_authority(&self.app, &self.attachments, &session_id).await {
             return reply.refused(e);
         }
         match self
@@ -203,7 +201,7 @@ impl Handler {
         client_msg_id: String,
     ) {
         tracing::info!(session_id, client_msg_id, "removing a queued message");
-        if let Err(e) = require_input_owner(&self.app, &self.attachments, &session_id).await {
+        if let Err(e) = require_input_authority(&self.app, &self.attachments, &session_id).await {
             return reply.refused(e);
         }
         match self.app.remove_queued(&session_id, &client_msg_id).await {
@@ -218,7 +216,7 @@ impl Handler {
         session_id: String,
         transition_id: Option<String>,
     ) {
-        if let Err(e) = require_input_owner(&self.app, &self.attachments, &session_id).await {
+        if let Err(e) = require_input_authority(&self.app, &self.attachments, &session_id).await {
             return reply.refused(e);
         }
         reply.result(

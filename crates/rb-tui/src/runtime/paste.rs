@@ -57,7 +57,7 @@ impl TuiRuntime {
         self.reset_chord();
         // The active `input` node of the window or panel with the keys. A
         // paste lands where typing would, and typing reaches a focused field
-        // before the observation branch below. A Lua overlay parks the fields
+        // before the child-view branch below. A Lua overlay parks the fields
         // as it does for keys; `field_owner_with_keys` already parks while an
         // approval, a question or a native overlay owns input. A nodes-mode
         // picker hosted by the window with the keys takes the paste, as it
@@ -70,15 +70,12 @@ impl TuiRuntime {
             return Ok(());
         }
         if self.snapshot.observation.is_some() {
-            if self.steer_target().is_some() {
-                // Text for the child. Pictures and paths stay the main
-                // session's.
-                self.release_capturing_panel();
-                let text = normalize_paste(pasted);
-                if self.surface.input.text.len() + text.len() <= MAX_INPUT_BYTES {
-                    self.insert_into_input(&text);
-                }
-                return Ok(());
+            // Text for the child: a steer or a resume carries no picture, so
+            // pictures and paths stay the main session's.
+            self.release_capturing_panel();
+            let text = normalize_paste(pasted);
+            if self.surface.input.text.len() + text.len() <= MAX_INPUT_BYTES {
+                self.insert_into_input(&text);
             }
             return Ok(());
         }

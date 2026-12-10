@@ -55,6 +55,8 @@ function M.setup()
     end })
   end)
   local function cycle(ctx, reverse)
+    -- The mode is the main session's: a child's view leaves it alone.
+    if ctx.state.observation then return end
     local current = (ctx.state.permission or {}).current_mode
     local next_mode = current == 'build' and 'plan' or 'build'
     if current ~= 'build' and current ~= 'plan' and reverse then next_mode = 'plan' end
@@ -72,15 +74,10 @@ function M.setup()
     ['<C-x> e'] = 'input.edit', ['<C-x> b'] = 'opencode.sidebar',
     ['<C-x> a'] = 'opencode.modes', ['<C-x> s'] = '/usage',
     ['<C-x> <Down>'] = 'opencode.child', ['<C-x> <Up>'] = 'agents.leave',
-    ['<C-x> <Right>'] = 'observation.next', ['<C-x> <Left>'] = 'observation.previous',
     ['<C-x> c'] = '/compact', ['<C-a>'] = 'input.move_start',
     ['<C-e>'] = 'input.move_end',
     ['<Tab>'] = 'opencode.mode-next', ['<S-BackTab>'] = 'opencode.mode-prev',
   }) do rb.ui.keymap.set('insert', key, action) end
-  for key, action in pairs({
-    ['<C-x> <Right>'] = 'observation.next', ['<C-x> <Left>'] = 'observation.previous',
-    ['<C-x> <Up>'] = 'observation.parent',
-  }) do rb.ui.keymap.set('observation', key, action) end
   -- Native completion consumes Tab/BackTab before this insert fallback.
   -- Ctrl-C remains cancellation, rather than making a pending approval exit.
 end

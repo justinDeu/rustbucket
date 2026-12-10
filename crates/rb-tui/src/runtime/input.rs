@@ -63,72 +63,6 @@ impl TuiRuntime {
             // switch): the main session's draft returns all the same.
             self.restore_parent_draft();
         }
-        if self.snapshot.observation.is_some() {
-            // Resolve data-only observation bindings, never Lua callbacks. Native
-            // Escape remains an unconditional way back to the parent's surface.
-            if key.kind == KeyEventKind::Release {
-                return Ok(LoopControl::Continue);
-            }
-            // A panel that holds the keys (the agent list) is driven by its
-            // own bindings, in the child's view as in the main one. Esc
-            // still leaves the view.
-            if key.code != KeyCode::Esc && self.focus_captures_keys() {
-                return self.handle_non_menu_key(key).await;
-            }
-            if key.code != KeyCode::Esc
-                && let Some(chord) = key_event_to_chord(key)
-            {
-                self.push_chord(chord);
-                let resolution = self.lua.registries.keymaps.lock().unwrap().resolve(
-                    "observation",
-                    None,
-                    self.key_buf.as_slice(),
-                );
-                match resolution {
-                    KeyResolution::Pending => return Ok(LoopControl::Continue),
-                    KeyResolution::Match(binding) => {
-                        self.reset_chord();
-                        if matches!(
-                            binding.action,
-                            UiAction::ObservationNext
-                                | UiAction::ObservationPrevious
-                                | UiAction::ObservationParent
-                                | UiAction::Noop
-                                | UiAction::Scroll { .. }
-                                | UiAction::Page { .. }
-                        ) {
-                            return self.dispatch_action(binding.action).await;
-                        }
-                        return Ok(LoopControl::Continue);
-                    }
-                    KeyResolution::None => self.reset_chord(),
-                }
-            }
-            // The parent's draft and approval route stay intact.
-            if key.code != KeyCode::Esc && self.steer_target().is_some() {
-                return self.handle_steer_key(key).await;
-            }
-            match key.code {
-                KeyCode::Esc => self.leave_child_observation().await?,
-                KeyCode::Enter | KeyCode::Char(_) if self.observed_child_finished() => {
-                    self.tell_child_finished();
-                }
-                KeyCode::Enter => {
-                    self.notice("Read-only observation: Esc returns to the parent.");
-                }
-                KeyCode::PageUp | KeyCode::PageDown => {
-                    let pages = if key.code == KeyCode::PageUp { -1 } else { 1 };
-                    return self
-                        .dispatch_action(UiAction::Page {
-                            panel: "transcript".into(),
-                            pages,
-                        })
-                        .await;
-                }
-                _ => {}
-            }
-            return Ok(LoopControl::Continue);
-        }
         // The popup Esc closed stays closed only for the text it was closed
         // at. Once the text has changed it may open again.
         if self
@@ -235,61 +169,6 @@ impl TuiRuntime {
             self.focus_panel(None);
             self.settle_focus();
         }
-    }
-
-    /// A key while the input steers the child on screen. It edits the draft
-    /// the way insert mode does, through the insert keymap's `input.*`
-    /// actions, and Enter sends the draft to the child. A binding that is
-    /// neither an input action nor a Lua action registered for a child's view
-    /// does nothing here: the view grants no other authority.
-    async fn handle_steer_key(&mut self, key: KeyEvent) -> Result<LoopControl> {
-        let Some(chord) = key_event_to_chord(key) else {
-            return Ok(LoopControl::Continue);
-        };
-        self.push_chord(chord);
-        let resolution = self.lua.registries.keymaps.lock().unwrap().resolve(
-            "insert",
-            None,
-            self.key_buf.as_slice(),
-        );
-        match resolution {
-            KeyResolution::Pending => {
-                self.chord_is_pending();
-                Ok(LoopControl::Continue)
-            }
-            KeyResolution::Match(binding) => {
-                self.reset_chord();
-                match binding.action {
-                    UiAction::Input(action) => self.dispatch_action(UiAction::Input(action)).await,
-                    // The agent list hangs off Down from this input.
-                    action if self.observation_action(&action) => {
-                        self.dispatch_action(action).await
-                    }
-                    _ => Ok(LoopControl::Continue),
-                }
-            }
-            KeyResolution::None => {
-                let chord = self.key_buf.as_slice().last().cloned();
-                self.reset_chord();
-                if let Some(c) = chord.and_then(|chord| chord_to_char(&chord)) {
-                    self.insert_into_input(&c.to_string());
-                }
-                Ok(LoopControl::Continue)
-            }
-        }
-    }
-
-    /// Send the draft to the child on screen and clear the box. A draft the
-    /// daemon could not be asked for stays, so nothing typed is lost.
-    async fn send_steer_draft(&mut self, child_id: String) -> Result<LoopControl> {
-        let message = self.surface.input.text.trim().to_string();
-        if message.is_empty() {
-            return Ok(LoopControl::Continue);
-        }
-        if self.send_child_steer(&child_id, &message).await? {
-            self.surface.input = InputState::default();
-        }
-        Ok(LoopControl::Continue)
     }
 
     async fn handle_non_menu_key(&mut self, key: KeyEvent) -> Result<LoopControl> {
@@ -412,17 +291,7 @@ impl TuiRuntime {
                         // drive: typing hands the keyboard back to the input
                         // (`rb.ui.focus.input`), and the key lands in the
                         // draft as if typed there. Chords with Ctrl or Alt
-                        // stay dropped (`chord_to_char` refuses them), and a
-                        // read-only child view takes the key only while its
-                        // input can steer the child.
-                        if self.snapshot.observation.is_some() {
-                            if self.steer_target().is_none() {
-                                return Ok(LoopControl::Continue);
-                            }
-                            self.release_capturing_panel();
-                            self.insert_into_input(&c.to_string());
-                            return Ok(LoopControl::Continue);
-                        }
+                        // stay dropped (`chord_to_char` refuses them).
                         self.release_capturing_panel();
                     }
                     let is_at_trigger = c == '@';
@@ -539,12 +408,16 @@ impl TuiRuntime {
     }
 
     /// Ask the daemon to deliver `input` to the session as `delivery`.
+    /// In a child's view the session is the child: it steers, queues or
+    /// interrupts the child's turn by the same rules, and a finished child
+    /// runs again with the message.
     async fn send_input(&mut self, input: String, delivery: Delivery) -> Result<LoopControl> {
         let session_id = self
             .snapshot
-            .session_id
-            .clone()
+            .input_session_id()
+            .map(str::to_string)
             .ok_or_else(|| anyhow!("missing session id"))?;
+        let child_view = self.snapshot.observation.is_some();
 
         // Extract @-file mentions and read each into a structured payload.
         // The raw typed text is sent as-is; the daemon assembles the
@@ -570,7 +443,8 @@ impl TuiRuntime {
         // shows the "Thinking..." spinner — the daemon's
         // AssistantMessageStart event might not arrive for several hundred
         // milliseconds. One that joins a turn leaves the spinner as it is.
-        if !self.is_agent_running() {
+        // A child's view shows the child's own stream instead.
+        if !child_view && !self.is_agent_running() {
             self.surface.waiting_since = Some(Instant::now());
             self.snapshot.transcript.streaming.waiting = true;
             self.snapshot.daemon.status = "streaming".to_string();
@@ -646,7 +520,7 @@ impl TuiRuntime {
         let mut at = 0;
         while at < self.surface.pending_submissions.len() {
             let pending = &self.surface.pending_submissions[at];
-            if pending.rejected && self.snapshot.session_id.as_ref() == Some(&pending.session_id) {
+            if pending.rejected && self.snapshot.input_session_id() == Some(&pending.session_id) {
                 let pending = self.surface.pending_submissions.remove(at);
                 self.restore_unsent(&pending.content, pending.attachments);
             } else {
@@ -740,17 +614,9 @@ impl TuiRuntime {
     }
 
     pub(crate) async fn handle_input_action(&mut self, action: InputAction) -> Result<LoopControl> {
-        // While a child's view is open the input steers that child: the
-        // sending actions mean one thing, and the input keeps no history.
-        let steering = self.steer_target();
-        if let Some(child_id) = &steering
-            && matches!(
-                action,
-                InputAction::Submit | InputAction::Queue | InputAction::SendNow
-            )
-        {
-            return self.send_steer_draft(child_id.clone()).await;
-        }
+        // A child's view sends to the child the way the main view sends to
+        // the main session (`send_input`).
+        let child_view = self.snapshot.observation.is_some();
         match action {
             InputAction::Submit => return self.submit_input(Delivery::Steer).await,
             InputAction::Queue => return self.submit_input(Delivery::Queue).await,
@@ -760,7 +626,7 @@ impl TuiRuntime {
                 self.surface.input.text.clear();
                 self.surface.input.cursor = 0;
                 // The pictures belong to the main session's draft.
-                if steering.is_none() {
+                if !child_view {
                     self.surface.attachments.clear();
                 }
             }
@@ -808,14 +674,15 @@ impl TuiRuntime {
                 let input = &mut self.surface.input;
                 if let Some(new_cursor) = new_cursor {
                     input.cursor = new_cursor;
-                } else if steering.is_some() {
-                    // The input keeps no history while it steers a child.
-                } else if input.text.is_empty()
+                } else if !child_view
+                    && input.text.is_empty()
                     && (!self.surface.deferred_commands.is_empty()
                         || !self.snapshot.queue.is_empty())
                 {
                     // Take the most recent waiting message back into the
-                    // input box so the user can edit or cancel it.
+                    // input box so the user can edit or cancel it. What
+                    // waits is the main session's, so a child's view skips
+                    // it.
                     self.pull_back_last_pending().await?;
                 } else if let Some(text) = self.surface.history.navigate_older(&input.text) {
                     input.text = text.to_string();
@@ -828,7 +695,7 @@ impl TuiRuntime {
                 let input = &mut self.surface.input;
                 if let Some(new_cursor) = new_cursor {
                     input.cursor = new_cursor;
-                } else if steering.is_none() {
+                } else {
                     let was_navigating = self.surface.history.is_navigating();
                     if let Some(text) = self.surface.history.navigate_newer() {
                         input.text = text.to_string();
@@ -915,7 +782,7 @@ impl TuiRuntime {
         if self.surface.mode == "search" {
             return "search";
         }
-        if self.snapshot.observation_steerable() {
+        if self.snapshot.observation.is_some() {
             return "observe";
         }
         if self.surface.waiting_since.is_some()

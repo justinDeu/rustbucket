@@ -74,6 +74,8 @@ rb.ui.command.register("help", {
 })
 
 rb.ui.command.register("model", {
+  -- It changes the attached session: refused in a child's view.
+  session     = true,
   group       = "Model & mode",
   -- No arg lists models across ALL registered providers, each entry
   -- provider-qualified (e.g. `zai/glm-5`). A bare `<model>` switches within
@@ -109,6 +111,8 @@ rb.ui.command.register("model", {
 local EFFORT_LEVELS = { "off", "low", "medium", "high", "xhigh", "max" }
 
 rb.ui.command.register("effort", {
+  -- It changes the attached session: refused in a child's view.
+  session     = true,
   group       = "Model & mode",
   -- The daemon applies the change from the next turn: a turn keeps one
   -- reasoning setting from start to end. The status line shows the value
@@ -188,6 +192,8 @@ rb.ui.command.register("providers", {
 })
 
 rb.ui.command.register("mode", {
+  -- It changes the attached session: refused in a child's view.
+  session     = true,
   group       = "Model & mode",
   description = "Show or switch the permission mode",
   palette     = true,
@@ -259,6 +265,8 @@ rb.ui.command.register("permissions", {
 })
 
 rb.ui.command.register("add-dir", {
+  -- It changes the attached session: refused in a child's view.
+  session     = true,
   group       = "Session",
   -- The file tools work in the working directory and the directories added
   -- here. With no path this lists them. A path may be absolute, relative to
@@ -348,6 +356,8 @@ rb.ui.command.register("trust", {
 -- typed, so no Lua (a plugin's included) can grant self-dev rights or stop a
 -- swap. These entries give them their help, palette rows and completion.
 rb.ui.command.register("selfdev", {
+  -- It changes the attached session: refused in a child's view.
+  session     = true,
   group       = "Session",
   description = "Give or take this session's self-dev rights (selfdev_reload)",
   palette     = true,
@@ -360,6 +370,8 @@ rb.ui.command.register("selfdev", {
 })
 
 rb.ui.command.register("monitor", {
+  -- It changes the attached session: refused in a child's view.
+  session     = true,
   group       = "Session",
   description = "Cancel an armed monitor of this session by its id (a swap's wait list shows it)",
   palette     = false,
@@ -797,6 +809,8 @@ rb.ui.command.register("sessions", {
 })
 
 rb.ui.command.register("rename", {
+  -- It changes the attached session: refused in a child's view.
+  session     = true,
   group       = "Session",
   description = "Name this session",
   palette     = true,
@@ -821,6 +835,8 @@ local function export_request(ctx, session_id, format, path)
 end
 
 rb.ui.command.register("export", {
+  -- It changes the attached session: refused in a child's view.
+  session     = true,
   group       = "Session",
   -- With no path the daemon writes a file named after the session in an
   -- exports folder under the data directory, so a repository stays clean.
@@ -884,6 +900,8 @@ rb.ui.command.register("new", {
 })
 
 rb.ui.command.register("rewind", {
+  -- It changes the attached session: refused in a child's view.
+  session     = true,
   group       = "Session",
   -- Cut the conversation back to before a turn of yours. The turn and all
   -- after it leave the transcript, the model, effort and mode go back to what
@@ -904,6 +922,8 @@ rb.ui.command.register("rewind", {
 })
 
 rb.ui.command.register("undo", {
+  -- It changes the attached session: refused in a child's view.
+  session     = true,
   group       = "Session",
   -- /rewind's cut, one prompt back and without the picker or the question:
   -- the newest turn of yours and all after it leave the transcript, the
@@ -923,6 +943,8 @@ rb.ui.command.register("undo", {
 })
 
 rb.ui.command.register("redo", {
+  -- It changes the attached session: refused in a child's view.
+  session     = true,
   group       = "Session",
   -- /undo's counterweight, for files only: the workspace goes back the way
   -- it was right before the last code restore (/undo, /rewind with files,
@@ -941,6 +963,8 @@ rb.ui.command.register("redo", {
 })
 
 rb.ui.command.register("fork", {
+  -- It changes the attached session: refused in a child's view.
+  session     = true,
   group       = "Session",
   -- Copy the conversation into a new session and open it. Pick a turn to copy
   -- only what came before it, or the top row for all of it. The original is

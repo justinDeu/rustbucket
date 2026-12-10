@@ -18,7 +18,7 @@ and its regression coverage; it is not this current presentation.
 
 The two-row footer shows reported identity and actual permission mode. Shift-Tab
 cycles daemon-reported modes (opens the picker until loaded); Alt-G selects a
-running agent for read-only observation. Up to four agent rows show only reported
+running agent and switches to its view. Up to four agent rows show only reported
 telemetry. Missing usage is not invented. Native approval review suppresses the
 footer; ask/plan cards and authorization safeguards stay native. Ctrl-G retains
 external editing. No fake auto mode, native scrollback or Claude branding is added.

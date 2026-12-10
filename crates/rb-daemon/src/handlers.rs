@@ -324,7 +324,7 @@ impl Handler {
 
     pub(crate) async fn run_queue(&self, reply: ReplyTo, session_id: String) {
         tracing::info!(session_id, "running the queue");
-        if let Err(e) = require_input_owner(&self.app, &self.attachments, &session_id).await {
+        if let Err(e) = require_input_authority(&self.app, &self.attachments, &session_id).await {
             return reply.refused(e);
         }
         match self.app.run_queue(&session_id).await {
