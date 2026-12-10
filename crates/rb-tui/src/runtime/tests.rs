@@ -5698,15 +5698,14 @@ async fn a_deferred_command_waits_while_the_daemon_has_messages_to_run() {
 }
 
 #[tokio::test]
-async fn a_picker_opens_during_a_turn_and_a_change_waits() {
+async fn a_model_picker_and_a_model_change_both_run_during_a_turn() {
     let (_dir, mut runtime, _rx) = make_runtime().await;
     simulate_turn_in_progress(&mut runtime);
 
-    // Bare `/model` is the picker: local. With a name it switches the
-    // session, which is not.
+    // The daemon applies a switch from the next turn on, so naming a model
+    // does not wait for the turn, and bare `/model` is the picker.
     submit_text(&mut runtime, "/model some-model").await;
-    assert_eq!(runtime.surface.deferred_commands.len(), 1);
-    runtime.surface.deferred_commands.clear();
+    assert!(runtime.surface.deferred_commands.is_empty());
 
     submit_text(&mut runtime, "/model").await;
     assert!(runtime.surface.deferred_commands.is_empty());

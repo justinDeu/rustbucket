@@ -1243,3 +1243,278 @@ async fn reconnect_is_offered_only_while_the_link_is_down() {
             .any(|item| item.value == "reconnect")
     );
 }
+
+/// What the screen shows once the effects Lua asked for are taken up: a
+/// picker or a question is a window, so it is found by what it draws.
+async fn screen_text(runtime: &mut TuiRuntime) -> String {
+    runtime.pump_ui_effects().await.unwrap();
+    let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
+    terminal
+        .draw(|frame| runtime.draw(frame).expect("draw ok"))
+        .unwrap();
+    let buffer = terminal.backend().buffer().clone();
+    (0..buffer.area.height)
+        .map(|y| {
+            (0..buffer.area.width)
+                .map(|x| buffer[(x, y)].symbol().to_string())
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+// The completion popup's keys. Tab completes the highlighted row. Enter
+// completes it only after the highlight was moved or on a partial word, and
+// runs the line as typed where an argument is due and nothing is typed of it.
+
+#[tokio::test]
+async fn enter_after_a_command_and_a_space_opens_its_picker_and_picks_no_value() {
+    // `/theme ` lists the themes, and Enter used to be taken for a choice.
+    let (_dir, mut runtime, rx) = make_runtime().await;
+    type_line(&mut runtime, "/theme ");
+    assert!(!runtime.compute_autocomplete_items().is_empty());
+
+    runtime.handle_key(key(KeyCode::Enter)).await.unwrap();
+
+    assert!(runtime.surface.input.text.is_empty(), "the line ran");
+    let shown = screen_text(&mut runtime).await;
+    assert!(shown.contains("Theme"), "the theme picker is open: {shown}");
+    assert!(nothing_sent(rx).await);
+}
+
+#[tokio::test]
+async fn an_arrow_then_enter_takes_the_highlighted_theme() {
+    let (_dir, mut runtime, rx) = make_runtime().await;
+    type_line(&mut runtime, "/theme ");
+    let items = runtime.compute_autocomplete_matches();
+
+    runtime.handle_key(key(KeyCode::Down)).await.unwrap();
+    runtime.handle_key(key(KeyCode::Enter)).await.unwrap();
+
+    assert_eq!(runtime.surface.input.text, format!("/theme {} ", items[1]));
+    assert!(!screen_text(&mut runtime).await.contains("Theme"));
+    assert!(nothing_sent(rx).await, "a completion sends nothing");
+}
+
+#[tokio::test]
+async fn tab_takes_the_first_theme_and_never_runs_the_line() {
+    let (_dir, mut runtime, rx) = make_runtime().await;
+    type_line(&mut runtime, "/theme ");
+    let items = runtime.compute_autocomplete_matches();
+
+    runtime.handle_key(key(KeyCode::Tab)).await.unwrap();
+
+    assert_eq!(runtime.surface.input.text, format!("/theme {} ", items[0]));
+    assert!(!screen_text(&mut runtime).await.contains("Theme"));
+    assert!(nothing_sent(rx).await);
+}
+
+#[tokio::test]
+async fn esc_closes_the_argument_popup_and_keeps_the_line() {
+    let (_dir, mut runtime, rx) = make_runtime().await;
+    type_line(&mut runtime, "/theme ");
+
+    runtime.handle_key(key(KeyCode::Esc)).await.unwrap();
+
+    assert!(runtime.compute_autocomplete_items().is_empty());
+    assert_eq!(runtime.surface.input.text, "/theme ");
+    assert_eq!(runtime.surface.mode, "insert");
+    assert!(nothing_sent(rx).await);
+}
+
+#[tokio::test]
+async fn enter_on_a_theme_typed_in_full_runs_it_without_replacing_it() {
+    let (_dir, mut runtime, rx) = make_runtime().await;
+    let first = {
+        type_line(&mut runtime, "/theme ");
+        runtime.compute_autocomplete_matches().remove(0)
+    };
+    type_line(&mut runtime, &format!("/theme {first}"));
+
+    runtime.handle_key(key(KeyCode::Enter)).await.unwrap();
+
+    assert!(runtime.surface.input.text.is_empty(), "the line ran");
+    let shown = screen_text(&mut runtime).await;
+    assert!(
+        shown.contains(&format!("Theme set to {first}")),
+        "the named theme was set, with no picker: {shown}"
+    );
+    assert!(nothing_sent(rx).await);
+}
+
+/// A command of the UI with two arguments that both complete, the first of
+/// them required.
+fn register_pick(runtime: &mut TuiRuntime) {
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("pick.lua");
+    std::fs::write(
+        &config,
+        r#"
+        rb.ui.command.register("pick", {
+          description = "Two arguments",
+          during_turn = "run",
+          args = {
+            { name = "first", required = true, complete = { "alpha", "beta" } },
+            { name = "second", required = true, complete = { "one", "two" } },
+          },
+          run = function(ctx) return ctx.ipc.request("RenameSession", {
+            session_id = ctx.session_id, title = table.concat(ctx.args, " ") }) end,
+        })
+    "#,
+    )
+    .unwrap();
+    runtime.lua.run_test_file(&config).unwrap();
+}
+
+#[tokio::test]
+async fn enter_where_a_required_argument_is_due_fills_in_no_value() {
+    let (_dir, mut runtime, rx) = make_runtime().await;
+    register_pick(&mut runtime);
+    type_line(&mut runtime, "/pick ");
+    assert_eq!(
+        runtime.compute_autocomplete_matches(),
+        ["alpha", "beta"],
+        "the popup lists the values"
+    );
+
+    runtime.handle_key(key(KeyCode::Enter)).await.unwrap();
+
+    assert_ne!(runtime.surface.input.text, "/pick alpha ");
+    let text = transcript_text(&runtime);
+    let shown = screen_text(&mut runtime).await;
+    assert!(
+        shown.contains("beta") || text.contains("/pick needs <first>"),
+        "the command answers: {text}{shown}"
+    );
+    assert!(nothing_sent(rx).await);
+}
+
+#[tokio::test]
+async fn enter_at_a_later_argument_with_nothing_typed_runs_the_line_as_typed() {
+    let (_dir, mut runtime, rx) = make_runtime().await;
+    register_pick(&mut runtime);
+    type_line(&mut runtime, "/pick alpha ");
+    assert_eq!(runtime.compute_autocomplete_matches(), ["one", "two"]);
+
+    runtime.handle_key(key(KeyCode::Enter)).await.unwrap();
+
+    assert_ne!(runtime.surface.input.text, "/pick alpha one ");
+    let text = transcript_text(&runtime);
+    let shown = screen_text(&mut runtime).await;
+    assert!(
+        shown.contains("two") || text.contains("/pick needs <second>"),
+        "the command answers: {text}{shown}"
+    );
+    assert!(nothing_sent(rx).await);
+}
+
+#[tokio::test]
+async fn a_partial_later_argument_still_completes_on_enter() {
+    let (_dir, mut runtime, rx) = make_runtime().await;
+    register_pick(&mut runtime);
+    type_line(&mut runtime, "/pick alpha tw");
+
+    runtime.handle_key(key(KeyCode::Enter)).await.unwrap();
+
+    assert_eq!(runtime.surface.input.text, "/pick alpha two ");
+    assert!(nothing_sent(rx).await);
+}
+
+// What a command does when it is typed while a turn runs.
+
+fn busy(runtime: &mut TuiRuntime) {
+    runtime.snapshot.transcript.streaming.text = "working".into();
+}
+
+#[tokio::test]
+async fn commands_that_need_no_turn_run_at_once_during_one() {
+    for (line, want) in [
+        ("/reload", "ReloadPermissions"),
+        ("/skills", "ListCommands"),
+        ("/effort high", "SetReasoningEffort"),
+        ("/model some-model", "SetModel"),
+        ("/mcp", "McpStatus"),
+    ] {
+        let (_dir, mut runtime, rx) = make_runtime().await;
+        busy(&mut runtime);
+        runtime.run_or_defer(line.to_string()).await.unwrap();
+        assert!(
+            runtime.surface.deferred_commands.is_empty(),
+            "{line} was held back"
+        );
+        let request = tokio::time::timeout(Duration::from_millis(200), rx)
+            .await
+            .unwrap_or_else(|_| panic!("{line} sent nothing"))
+            .expect("request");
+        assert!(
+            format!("{request:?}").starts_with(want),
+            "{line}: {request:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn trust_asks_its_question_at_once_during_a_turn() {
+    let (_dir, mut runtime, rx) = make_runtime().await;
+    busy(&mut runtime);
+
+    runtime.run_or_defer("/trust".to_string()).await.unwrap();
+
+    assert!(runtime.surface.deferred_commands.is_empty());
+    let shown = screen_text(&mut runtime).await;
+    assert!(
+        shown.contains("Trust this workspace"),
+        "the question is on screen: {shown}"
+    );
+    assert!(
+        nothing_sent(rx).await,
+        "nothing is trusted before the answer"
+    );
+}
+
+#[tokio::test]
+async fn commands_that_need_the_session_wait_for_the_turn() {
+    use rb_ipc::{CommandInfo, CommandKind};
+    let (_dir, mut runtime, rx) = make_runtime().await;
+    runtime
+        .handle_server_event(ServerEvent::CommandList {
+            session_id: "s-1".into(),
+            commands: vec![
+                CommandInfo {
+                    name: "compact".into(),
+                    short: None,
+                    description: "Summarize".into(),
+                    kind: CommandKind::Builtin,
+                    owner: "core".into(),
+                    args: Vec::new(),
+                    arg_hint: None,
+                    aliases: Vec::new(),
+                    hidden: false,
+                },
+                CommandInfo {
+                    name: "review".into(),
+                    short: None,
+                    description: "A skill".into(),
+                    kind: CommandKind::Skill,
+                    owner: "user".into(),
+                    args: Vec::new(),
+                    arg_hint: Some("[pr]".into()),
+                    aliases: Vec::new(),
+                    hidden: false,
+                },
+            ],
+        })
+        .await
+        .unwrap();
+    busy(&mut runtime);
+
+    for line in ["/compact", "/review 12", "/add-dir /tmp"] {
+        runtime.run_or_defer(line.to_string()).await.unwrap();
+    }
+
+    assert_eq!(
+        runtime.surface.deferred_commands,
+        ["/compact", "/review 12", "/add-dir /tmp"]
+    );
+    assert!(nothing_sent(rx).await);
+}

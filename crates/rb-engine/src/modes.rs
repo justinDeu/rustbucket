@@ -665,7 +665,13 @@ impl Engine {
         Ok(engine
             .reload_session_serialized(session_id, false)
             .await?
-            .unwrap_or_default())
+            .unwrap_or_else(|| {
+                vec![ServerEvent::MessageAdded {
+                    message: TranscriptMessage::system_text(
+                        "trusted: a turn is running, so the project code loads when the turn ends",
+                    ),
+                }]
+            }))
     }
 }
 

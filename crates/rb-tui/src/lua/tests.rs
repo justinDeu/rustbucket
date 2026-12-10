@@ -687,6 +687,71 @@ fn a_command_chooses_what_it_does_during_a_turn() {
     assert_eq!(commands.get("clear").unwrap().name, "new");
 }
 
+/// Every command of the stdlib and what it does while a turn runs. The
+/// table is the audit: a command that needs the session's record, which a
+/// turn holds, queues. The rest runs at once: it opens local UI, reads what
+/// the client has, or asks the daemon for something it applies without the
+/// turn's slot or at the next turn. `/rewind`, `/undo`, `/redo`, `/fork` and
+/// `/new` run too, and the daemon refuses the change with a notice.
+#[test]
+fn the_stdlib_commands_run_during_a_turn_but_the_ones_that_need_the_session() {
+    use crate::commands::DuringTurn;
+    let host = make_host();
+    host.load_stdlib().expect("load_stdlib ok");
+    let commands = host.registries.commands.lock().unwrap();
+    let queued = ["add-dir"];
+    let run = [
+        "help",
+        "model",
+        "effort",
+        "usage",
+        "providers",
+        "mode",
+        "permissions",
+        "reload",
+        "config",
+        "trust",
+        "selfdev",
+        "monitor",
+        "swap",
+        "agents",
+        "prompt",
+        "theme",
+        "highlight",
+        "status",
+        "context",
+        "cost",
+        "keys",
+        "messages",
+        "copy",
+        "reconnect",
+        "restart-daemon",
+        "layout",
+        "mouse",
+        "exit",
+        "skills",
+        "sessions",
+        "rename",
+        "export",
+        "new",
+        "rewind",
+        "undo",
+        "redo",
+        "fork",
+        "inspect",
+        "jobs",
+        "mcp",
+    ];
+    for name in queued {
+        let spec = commands.get(name).unwrap_or_else(|| panic!("no /{name}"));
+        assert_eq!(spec.during_turn, DuringTurn::Queue, "/{name}");
+    }
+    for name in run {
+        let spec = commands.get(name).unwrap_or_else(|| panic!("no /{name}"));
+        assert_eq!(spec.during_turn, DuringTurn::Run, "/{name}");
+    }
+}
+
 #[test]
 fn a_command_names_its_group_and_whether_it_shows_only_offline() {
     let host = make_host();

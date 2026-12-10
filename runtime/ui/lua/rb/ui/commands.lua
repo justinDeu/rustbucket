@@ -1,15 +1,13 @@
 -- Slash commands / command palette.
 --
 -- `during_turn` says what typing the command while a turn runs does. "run"
--- runs it at once: it opens local UI or answers from what the client has.
--- "queue", the default, waits for the turn to end and shows a queued card.
--- A function gets `{ args, input }` and answers "run" or "queue".
-
--- For a command that opens a picker bare and changes the session with an
--- argument: the picker is local, the change waits for the turn.
-local function run_without_args(ctx)
-  return #ctx.args == 0 and "run" or "queue"
-end
+-- runs it at once: it opens local UI, answers from what the client has, or
+-- asks the daemon for something it applies without the turn's slot or at the
+-- next turn (a setting, a read, a reload that waits for the turn on its own).
+-- "queue", the default, waits for the turn to end and shows a queued card:
+-- the command needs the session's record, which a turn holds. A function
+-- gets `{ args, input }` and answers "run" or "queue". Every command here
+-- says which it is, so the rule never rests on the default.
 
 -- The answers of these commands share one look: `{ kind = "notice", ... }`
 -- with title, status (ok, warn, err, info), lines, table (rows of key, desc,
@@ -90,7 +88,9 @@ rb.ui.command.register("model", {
   -- and model together.
   description = "Show or switch the model (spans all providers)",
   palette     = true,
-  during_turn = run_without_args,
+  -- The daemon applies a switch from the next turn on: the turn that runs
+  -- keeps the provider it started with.
+  during_turn = "run",
   slash       = true,
   aliases     = { "models" },
   -- The name arg completes inline as `provider/model` from the daemon's
@@ -127,7 +127,7 @@ rb.ui.command.register("effort", {
   palette     = true,
   slash       = true,
   aliases     = { "reasoning", "think" },
-  during_turn = run_without_args,
+  during_turn = "run",
   args        = {
     { name = "level", required = false, complete = EFFORT_LEVELS },
   },
@@ -280,6 +280,9 @@ rb.ui.command.register("add-dir", {
   description = "Add a directory to the workspace, or list the workspace",
   palette     = true,
   slash       = true,
+  -- The daemon reads and writes the session's record, which a turn holds for
+  -- its whole length: the answer would wait for the turn either way.
+  during_turn = "queue",
   aliases     = { "dirs" },
   args        = { { name = "path", required = false } },
   run = function(ctx)
@@ -301,6 +304,9 @@ rb.ui.command.register("reload", {
   description = "Reload config, plugins and permissions from init.lua",
   palette     = true,
   slash       = true,
+  -- The daemon reloads the daemon's scripts at once, and a session in a turn
+  -- reloads when the turn ends, with a notice that says so.
+  during_turn = "run",
   args        = {},
   run = function(ctx)
     return ctx.ipc.request("ReloadPermissions", { session_id = ctx.session_id })
@@ -335,6 +341,10 @@ rb.ui.command.register("trust", {
   description = "Trust this workspace's project code as it is now and load it",
   palette     = true,
   slash       = true,
+  -- The question is local, and queued it would open after the turn and take
+  -- the keys typed meanwhile. The daemon records the trust at once and the
+  -- session loads the project code when its turn ends.
+  during_turn = "run",
   args        = {},
   run = function(ctx)
     local dir = ctx.state and ctx.state.working_dir
@@ -797,6 +807,8 @@ rb.ui.command.register("skills", {
   description = "List available skills",
   palette     = true,
   slash       = true,
+  -- A read of the roster; it takes no turn slot.
+  during_turn = "run",
   args        = {},
   run = function(ctx)
     return ctx.ipc.request("ListCommands", { session_id = ctx.session_id })
