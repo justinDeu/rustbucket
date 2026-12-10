@@ -1,6 +1,7 @@
 //! What letting go of a turn slot does, at every holder that is not a turn:
 //! the admission goes with the slot, and what waited for the session starts.
 
+use crate::Engine;
 use crate::inject::InjectSender;
 use crate::testing::{FnProvider, TestSession, fake_config, test_session, text};
 use rb_ipc::ServerEvent;
@@ -32,9 +33,10 @@ async fn requests_reach(requests: &mut watch::Receiver<usize>, n: usize) {
         .expect("the provider stays");
 }
 
-/// Rewind `s` to before its newest turn, through the engine's own rewind.
-async fn rewind_last(s: &TestSession) {
-    let listed = s.app.list_turns(&s.id).await.unwrap().remove(0);
+/// Rewind session `id` to before its newest turn, through the engine's own
+/// rewind.
+async fn rewind_last(app: Arc<Engine>, id: String) {
+    let listed = app.list_turns(&id).await.unwrap().remove(0);
     let ServerEvent::TurnList {
         revision, turns, ..
     } = listed
@@ -42,11 +44,9 @@ async fn rewind_last(s: &TestSession) {
         panic!("expected TurnList, got {listed:?}")
     };
     let last = turns.last().expect("a turn to rewind");
-    let events = s
-        .app
-        .clone()
+    let events = app
         .rewind_session(
-            &s.id,
+            &id,
             &last.message_id,
             revision,
             rb_ipc::SnapshotRestore::Conversation,
@@ -56,23 +56,61 @@ async fn rewind_last(s: &TestSession) {
     assert!(events.is_empty(), "the rewind went through: {events:?}");
 }
 
-/// A message left waiting with nothing to start it: it was queued while
-/// another holder had the slot, and that holder let go without a drain.
-async fn stranded_message(s: &TestSession, text: &str) {
-    s.app.hold_turn_for_test(&s.id, CancellationToken::new());
+/// Wait until something holds `id`'s slot. The holder takes it on a task of
+/// its own and tells nobody, so this looks again after each yield.
+async fn until_held(app: &Engine, id: &str) {
+    tokio::time::timeout(HANG_LIMIT, async {
+        while !app.turn_running(id) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the slot is taken");
+}
+
+fn queued(text: &str) -> crate::turns::Submission {
+    crate::turns::Submission {
+        content: text.to_string(),
+        mentions: Vec::new(),
+        images: Vec::new(),
+        delivery: rb_ipc::Delivery::Queue,
+        client_msg_id: String::new(),
+    }
+}
+
+/// A rewind holds the slot and its admission like a turn does. Freeing one
+/// and not the other once left the admission behind, and the next swap's
+/// drain waited for it forever.
+#[tokio::test]
+async fn a_swap_drains_after_a_rewind() {
+    let (s, _) = session().await;
+    s.send("turn 1", CancellationToken::new()).await;
+    s.send("turn 2", CancellationToken::new()).await;
+    rewind_last(s.app.clone(), s.id.clone()).await;
+    assert!(!s.app.turn_running(&s.id));
+
+    let epoch = s.app.begin_swap().unwrap();
+    s.app
+        .drain_handoff(epoch, HANG_LIMIT)
+        .await
+        .expect("nothing is left to wait for");
+    s.app.abort_handoff();
+}
+
+/// A message admitted while a rewind holds the slot starts once the rewind
+/// lets go of it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_message_queued_during_a_rewind_starts_after_it() {
+    let (s, mut requests) = session().await;
+    s.send("turn 1", CancellationToken::new()).await;
+    s.send("turn 2", CancellationToken::new()).await;
+    // The rewind takes the slot, then waits for the record held here.
+    let record = s.handle.lock().await;
+    let rewind = tokio::spawn(rewind_last(s.app.clone(), s.id.clone()));
+    until_held(&s.app, &s.id).await;
     let admitted = s
         .app
-        .submit_input(
-            &s.id,
-            "test",
-            crate::turns::Submission {
-                content: text.to_string(),
-                mentions: Vec::new(),
-                images: Vec::new(),
-                delivery: rb_ipc::Delivery::Queue,
-                client_msg_id: String::new(),
-            },
-        )
+        .submit_input(&s.id, "test", queued("waited"))
         .await
         .unwrap();
     assert!(
@@ -85,44 +123,14 @@ async fn stranded_message(s: &TestSession, text: &str) {
         ),
         "{admitted:?}"
     );
-    s.app.free_turn_for_test(&s.id);
-}
-
-/// A rewind holds the slot and its admission like a turn does. Freeing one
-/// and not the other once left the admission behind, and the next swap's
-/// drain waited for it forever.
-#[tokio::test]
-async fn a_swap_drains_after_a_rewind() {
-    let (s, _) = session().await;
-    s.send("turn 1", CancellationToken::new()).await;
-    s.send("turn 2", CancellationToken::new()).await;
-    rewind_last(&s).await;
-    assert!(!s.app.turn_running(&s.id));
-
-    let epoch = s.app.begin_swap().unwrap();
-    s.app
-        .drain_handoff(epoch, HANG_LIMIT)
-        .await
-        .expect("nothing is left to wait for");
-    s.app.abort_handoff();
-}
-
-/// A rewind that lets go of the slot starts the message that waited for it.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_rewind_that_frees_the_slot_starts_a_waiting_message() {
-    let (s, mut requests) = session().await;
-    s.send("turn 1", CancellationToken::new()).await;
-    s.send("turn 2", CancellationToken::new()).await;
-    stranded_message(&s, "waited").await;
-
-    rewind_last(&s).await;
+    drop(record);
+    rewind.await.unwrap();
     requests_reach(&mut requests, 3).await;
-    assert!(s.app.queued_inputs(&s.id).is_empty());
 }
 
 /// The owner's text stored without a wake holds the slot while it is
 /// saved. A note that asked to wake the session meanwhile runs once it lets
-/// go, and so does a message that waited.
+/// go.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn stored_owner_text_lets_a_waiting_wake_run() {
     let (s, mut requests) = session().await;
@@ -130,8 +138,23 @@ async fn stored_owner_text_lets_a_waiting_wake_run() {
         client: "tui".to_string(),
         owner: true,
     };
-    // Queued while the slot is held, so no wake ran for it.
-    s.app.hold_turn_for_test(&s.id, CancellationToken::new());
+    // The text takes the slot, then waits for the record held here.
+    let record = s.handle.lock().await;
+    let stored = tokio::spawn({
+        let (app, id, owner) = (s.app.clone(), s.id.clone(), owner.clone());
+        async move {
+            app.inject(
+                &id,
+                &owner,
+                NoteSpec::new("text", "stored for later"),
+                false,
+                Framing::User,
+            )
+            .await
+            .unwrap();
+        }
+    });
+    until_held(&s.app, &s.id).await;
     s.app
         .inject(
             &s.id,
@@ -142,19 +165,9 @@ async fn stored_owner_text_lets_a_waiting_wake_run() {
         )
         .await
         .unwrap();
-    s.app.free_turn_for_test(&s.id);
     assert_eq!(*requests.borrow(), 0);
-
-    s.app
-        .inject(
-            &s.id,
-            &owner,
-            NoteSpec::new("text", "stored for later"),
-            false,
-            Framing::User,
-        )
-        .await
-        .unwrap();
+    drop(record);
+    stored.await.unwrap();
     requests_reach(&mut requests, 1).await;
 }
 

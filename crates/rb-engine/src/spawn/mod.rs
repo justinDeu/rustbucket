@@ -258,10 +258,12 @@ impl Engine {
         )
         .kind("agent")
         .untrusted();
-        let claims = self.clone();
-        let claim_run = run_id.to_string();
-        let claim: rb_agent::inject::Claim =
-            Arc::new(move || claims.claim_agent_notice(&claim_run, generation));
+        let (looks, takes) = (self.clone(), self.clone());
+        let (look_run, take_run) = (run_id.to_string(), run_id.to_string());
+        let claim = rb_agent::inject::Claim::new(
+            move || looks.spawns.report_pending(&look_run, generation),
+            move || takes.claim_agent_notice(&take_run, generation),
+        );
         self.queue_core_note(parent_session_id.to_string(), spec, true, Some(claim))
             .await;
     }

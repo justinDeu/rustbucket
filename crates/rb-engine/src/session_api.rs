@@ -338,9 +338,6 @@ impl SessionHost for EngineSessions {
             .inject_queue(session)
             .push(Note::from_source(source, note), wake);
         if wake {
-            engine
-                .attention
-                .fire(session, crate::attention::WaitEvent::Notice);
             let Some(runtime) = &self.runtime else {
                 return Err("the daemon has no runtime to wake the session on".to_string());
             };

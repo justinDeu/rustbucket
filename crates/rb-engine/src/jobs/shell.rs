@@ -71,9 +71,12 @@ impl Engine {
                         let spec = NoteSpec::new(format!("job.{}", note_name(&job_id)), text)
                             .kind("job")
                             .untrusted();
-                        let jobs = app.jobs.clone();
-                        let claim: rb_agent::inject::Claim =
-                            Arc::new(move || jobs.claim_notice(&job_id));
+                        let (looks, takes) = (app.jobs.clone(), app.jobs.clone());
+                        let job = job_id.clone();
+                        let claim = rb_agent::inject::Claim::new(
+                            move || looks.notice_pending(&job),
+                            move || takes.claim_notice(&job_id),
+                        );
                         // Waking an idle session runs a whole turn. Detached,
                         // so the next event does not wait for it.
                         tokio::spawn(async move {

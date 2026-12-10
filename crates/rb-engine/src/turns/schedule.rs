@@ -41,9 +41,10 @@ impl Engine {
     /// One decision waits per session at a time: asking again before it
     /// runs adds nothing.
     pub(crate) fn schedule(self: &Arc<Self>, session_id: &str) {
-        if tokio::runtime::Handle::try_current().is_err() {
+        self.inbox.adopt(self);
+        let Some(runtime) = self.inbox.runtime() else {
             return;
-        }
+        };
         if !self.turn_slots.mark_scheduled(session_id) {
             return;
         }
@@ -53,7 +54,7 @@ impl Engine {
         let engine = WeakEngine::new(self);
         let lifecycle = self.lifecycle.clone();
         let session_id = session_id.to_string();
-        tokio::spawn(async move {
+        runtime.spawn(async move {
             lifecycle.wait_open().await;
             let Some(engine) = engine.upgrade() else {
                 return;

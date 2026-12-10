@@ -52,8 +52,11 @@ impl Engine {
             return queue;
         }
         let path = self.store.queue_path(session_id);
-        self.inputs
-            .get_or_insert_with(session_id, || SessionQueue::new(Some(path)))
+        self.inputs.get_or_insert_with(session_id, || {
+            let queue = SessionQueue::new(Some(path));
+            queue.set_on_push(self.inbox.hook(session_id));
+            queue
+        })
     }
 
     /// Load the queue a session left on disk, for a session that was just
@@ -66,6 +69,7 @@ impl Engine {
         let stored: std::collections::HashSet<&str> =
             session.messages.iter().map(|m| m.id.as_str()).collect();
         let queue = SessionQueue::load(self.store.queue_path(&session.id), &stored);
+        queue.set_on_push(self.inbox.hook(&session.id));
         self.inputs.set(&session.id, queue);
     }
 
@@ -214,13 +218,6 @@ impl Engine {
                             session_id: session_id.to_string(),
                         });
                         token.cancel();
-                    } else if delivery == Delivery::Steer {
-                        // The running turn takes the message at its next
-                        // request. A `wait` of the turn's ends now instead of
-                        // sitting on the steer until its timeout; the message
-                        // itself still travels the one delivery path.
-                        self.attention
-                            .fire(session_id, crate::attention::WaitEvent::Steer);
                     }
                     Admission::Pending
                 }

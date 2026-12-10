@@ -94,7 +94,7 @@ impl Engine {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .remove(session_id);
-        self.attention.forget(session_id);
+        self.inbox.forget(session_id);
         // Drop the bus only after announcing the close, so any attached
         // clients see SessionClosed before their writers go silent.
         //

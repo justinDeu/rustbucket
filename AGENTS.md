@@ -369,10 +369,11 @@ guide shows is `tests/fixtures/starter/`, and two tests load it.
   Its end queues a `JobNotice` on the monitor wake queue. The running turn
   takes it with its next provider request, an idle session is woken with it, and
   `JobManager::claim_notice` lets exactly one of them deliver it. A turn
-  blocked in `wait` ends for it too (`WaitEvent::Notice`), so a job's end
+  blocked in `wait` ends for it too (reason `notice`), so a job's end
   never waits out the wait's timeout. A tool result
   that already reported the end (`job_output`, `job_kill`) acknowledges the
-  notice instead. The permission engine judges a background command as the
+  notice instead, and a wait then hears nothing of it: it looks at the
+  claim (`Claim::is_pending`) and never takes it. The permission engine judges a background command as the
   shell command it is: `run_in_background` is not one of its facts. The job
   tools are not built-ins: the engine registers `job_output` and `job_kill`
   for a top-level session beside the spawn and monitor tools
@@ -891,6 +892,16 @@ the tool result.
   holds the slot's cancel token and the admission a swap's drain waits for,
   and letting go of it, by a call or a drop, frees both and schedules the
   session.
+- Each session has a news epoch (`turns/inbox.rs`). The stores move it
+  when they take news: the input queue when a message becomes takeable, the
+  note queue for a note that asks for a wake or an actionable delegation
+  message (never a passive one), the run table when a child ends. A
+  producer only pushes: the store's `on_push` moves the epoch and schedules
+  the session. `wait` watches the epoch and reads the stores again each time
+  it moves. It ends for a watched child's end, a message, a steer, a queued
+  message or a wake note; with `until = all`, only the end of a job or a
+  monitor the session started counts among the notes. The roster keeps the
+  rows of the runs a wait watches.
 - `Engine::schedule` (`turns/schedule.rs`) is the one place that decides
   what starts next in a session: nothing while it closes, for a child (its
   run takes its own queue), while its slot is held or while a swap drains;

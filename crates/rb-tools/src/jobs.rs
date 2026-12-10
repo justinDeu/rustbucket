@@ -654,6 +654,18 @@ impl JobManager {
         }
     }
 
+    /// Whether a job's notice is still owed: neither claimed nor
+    /// acknowledged. Looking takes nothing.
+    pub fn notice_pending(&self, job_id: &str) -> bool {
+        self.registry
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .jobs
+            .iter()
+            .find(|j| j.id == job_id)
+            .is_some_and(|job| job.notice.load(Ordering::Acquire) == NOTICE_PENDING)
+    }
+
     /// Stop a job: SIGTERM to its process group, SIGKILL after the grace.
     /// Returns once the job has ended. Stopping an ended job is not an error
     /// and changes nothing.

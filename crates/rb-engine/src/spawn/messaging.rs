@@ -224,22 +224,6 @@ impl super::SpawnService {
                 starting: false,
             },
         );
-        // An actionable message is one its target can act on at once: a wait
-        // of the target's ends with it. A passive one defers by design and
-        // never wakes anyone.
-        if delivery != AgentMessageDelivery::Passive {
-            let from = runs
-                .get(sender)
-                .map(|run| run.alias.clone())
-                .unwrap_or_else(|| sender.to_string());
-            self.attention.fire(
-                &target,
-                crate::attention::WaitEvent::Message {
-                    from,
-                    action_id: result.action_id.clone(),
-                },
-            );
-        }
         Ok((result, true))
     }
 

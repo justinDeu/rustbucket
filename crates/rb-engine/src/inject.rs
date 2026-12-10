@@ -72,13 +72,22 @@ impl Injects {
         }
         Ok(())
     }
-    /// The queue of `session_id`, made the first time it is asked for.
-    pub(crate) fn queue(&self, session_id: &str) -> InjectQueue {
+    /// The queue of `session_id`, made the first time it is asked for and
+    /// then told `on_push`.
+    pub(crate) fn queue(
+        &self,
+        session_id: &str,
+        on_push: impl FnOnce() -> rb_agent::inject::OnPush,
+    ) -> InjectQueue {
         self.queues
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .entry(session_id.to_string())
-            .or_default()
+            .or_insert_with(|| {
+                let queue = InjectQueue::new();
+                queue.set_on_push(on_push());
+                queue
+            })
             .clone()
     }
 
@@ -163,7 +172,8 @@ pub struct InjectSender {
 impl Engine {
     /// The session's queue of notes.
     pub fn inject_queue(&self, session_id: &str) -> InjectQueue {
-        self.injects.queue(session_id)
+        self.injects
+            .queue(session_id, || self.inbox.hook(session_id))
     }
 
     /// The `inject` settings a session starts from, before its
@@ -242,8 +252,6 @@ impl Engine {
         if queued && wake {
             // A turn blocked in `wait` ends for it and takes the note with
             // its next request. An idle session is woken below.
-            self.attention
-                .fire(&session_id, crate::attention::WaitEvent::Notice);
             self.schedule(&session_id);
         }
     }
@@ -314,8 +322,6 @@ impl Engine {
         self.inject_queue(session_id)
             .push(Note::from_source(&source, note), wake);
         if wake {
-            self.attention
-                .fire(session_id, crate::attention::WaitEvent::Notice);
             self.schedule(session_id);
         }
         Ok(())

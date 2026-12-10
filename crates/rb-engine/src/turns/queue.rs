@@ -263,6 +263,32 @@ pub(crate) struct SessionQueue {
     /// `queue.json` in the session's directory; `None` is for in-memory tests.
     path: Option<PathBuf>,
     state: Mutex<State>,
+    /// Told when a message becomes one a turn may take: news for the
+    /// session.
+    on_push: PushHook,
+}
+
+/// What a queue tells when it takes news.
+#[derive(Default)]
+struct PushHook(Mutex<Option<Arc<dyn Fn() + Send + Sync>>>);
+
+impl std::fmt::Debug for PushHook {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PushHook")
+    }
+}
+
+impl PushHook {
+    fn set(&self, hook: Arc<dyn Fn() + Send + Sync>) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(hook);
+    }
+
+    fn call(&self) {
+        let hook = self.0.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if let Some(hook) = hook {
+            hook();
+        }
+    }
 }
 
 impl SessionQueue {
@@ -275,7 +301,13 @@ impl SessionQueue {
                 auth_revision: 0,
                 ..State::default()
             }),
+            on_push: PushHook::default(),
         }
+    }
+
+    /// Tell `on_push` whenever a message becomes one a turn may take.
+    pub(crate) fn set_on_push(&self, on_push: Arc<dyn Fn() + Send + Sync>) {
+        self.on_push.set(on_push);
     }
 
     /// The queue saved at `path`, without the messages the transcript holds
@@ -478,6 +510,7 @@ impl SessionQueue {
     /// freed its slot for the caller to start one.
     pub(crate) fn release(&self, message_id: &str) {
         self.lock().held.retain(|id| id != message_id);
+        self.on_push.call();
     }
 
     fn confirm_durable(&self) -> std::io::Result<()> {
@@ -640,6 +673,18 @@ impl SessionQueue {
         state.items[..state.visible()]
             .iter()
             .any(|item| item.delivery == Delivery::Steer && !item.urgent && !item.claimed)
+    }
+
+    /// Whether a message waits for the running turn to end: one that is not
+    /// a steer the turn takes, or a steer moved to the front.
+    pub(crate) fn has_queued(&self) -> bool {
+        let state = self.lock();
+        if state.fault.is_some() || state.unresolved.is_some() {
+            return false;
+        }
+        state.items[..state.visible()]
+            .iter()
+            .any(|item| !item.claimed && (item.delivery != Delivery::Steer || item.urgent))
     }
 
     /// The messages the transcript holds now leave the queue. Returns them.
