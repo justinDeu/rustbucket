@@ -168,10 +168,15 @@ describe("the model picker", function()
     answer(u, {}, "")
     local text = joined(u)
     assert.falsy(text:find("Models", 1, true), "the window closed:\n" .. text)
-    assert.truthy(
-      text:find("No registered providers. Open /providers to register one.", 1, true),
-      "the hint shows"
-    )
+    -- The hint is a notice, read from the message layer's history: the
+    -- status line holds no events.
+    local hints = 0
+    for _, rec in ipairs(u:eval("return rb.ui.msg.history()")) do
+      if rec.text:find("No registered providers. Open /providers to register one.", 1, true) then
+        hints = hints + 1
+      end
+    end
+    assert.equal(1, hints, "the hint is one notice")
     assert.falsy(set_model(u), "no SetModel went out")
   end)
 

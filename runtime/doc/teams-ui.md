@@ -32,6 +32,15 @@ The renderers for `content.pipeline_event`, `content.agent_run_event`,
 type that reaches them yet. They stay with the teams runtime and are marked
 unstable.
 
+## The status line
+
+This component draws nothing into the status line. The `team_status`
+(`teams: N`, the teams that have members) and `pipeline_status` (`pipes: N`,
+the pipelines that run) segments belong to the `ui` component and show in the
+dim body color. What the teams do as they work is the transcript's to show,
+through the renderers above, and the status line does not repeat it. See
+[ui.md](ui.md#customizing-the-status-line) to hide or change either segment.
+
 ## Options
 
 `rb.opt.teams_ui = { enabled = true }`.

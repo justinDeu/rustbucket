@@ -997,8 +997,16 @@ pub(super) fn segment_render_from_lua_value(v: Value) -> Result<SegmentRender> {
                     let part_style = entry.raw_get::<Option<String>>("style").ok().flatten();
                     spans.push((part, part_style));
                 }
-                // The plain text of a segment drawn in parts is their sum.
-                text = spans.iter().map(|(t, _)| t.as_str()).collect();
+                // The plain text of a segment drawn in parts is their sum. A
+                // `text` that says something else is an edit of the node a
+                // hook took from `ctx.default()`: the parts no longer
+                // describe it, so the text stands and they go.
+                let sum: String = spans.iter().map(|(t, _)| t.as_str()).collect();
+                if text.is_empty() || text == sum {
+                    text = sum;
+                } else {
+                    spans.clear();
+                }
             }
             let icon: Option<String> = tbl.raw_get::<Option<String>>("icon").ok().flatten();
             let min_width: Option<u16> = tbl

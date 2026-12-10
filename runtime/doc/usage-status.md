@@ -46,10 +46,30 @@ setup, before your `init.lua` UI calls run. A segment goes to the end of the
 group, so with the default options they follow `model`, `cwd` and `git` on
 the left. The list may name a segment of a plugin.
 
+## Changing one segment
+
+To change how one segment reads, set a hook on its id and leave the rest of
+the line alone. This shows `context` as the share alone:
+
+```lua
+rb.ui.hook.set("statusline.segment", function(state)
+  local context = state.status and state.status.context
+  if not context or not context.percent then
+    return nil
+  end
+  return { text = "ctx " .. math.floor(context.percent) .. "%", style = "body.dim" }
+end, { key = "context" })
+```
+
+`rb.opt.ui.statusline.segments.cost = { hide = true }` hides a segment. The
+[status line section of ui.md](ui.md#customizing-the-status-line) has more
+examples, adding a segment of your own among them.
+
 ## Your own statusline
 
 A `statusline` panel your `init.lua` replaces draws its own line, and the
-default composition never shows. Set `segments = {}` so the component inserts
+default composition never shows. Reach for this only when the line's whole
+shape is yours: a hook or an option changes one segment without it. Set `segments = {}` so the component inserts
 nothing, and place the segments by id:
 
 ```lua

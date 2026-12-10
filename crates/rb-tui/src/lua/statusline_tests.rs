@@ -86,7 +86,7 @@ fn the_center_status_stays_quiet_while_the_connection_segment_speaks() {
 }
 
 #[test]
-fn the_status_says_running_while_a_command_writes_and_thinking_otherwise() {
+fn the_status_does_not_narrate_the_models_own_work() {
     let host = host();
     let streaming = |extra: Json| {
         let mut streaming = json!({ "tools_executing": true });
@@ -98,21 +98,52 @@ fn the_status_says_running_while_a_command_writes_and_thinking_otherwise() {
             "transcript": { "streaming": streaming },
         })
     };
-    assert_eq!(text(&host, "status", streaming(json!({}))), "thinking");
+    // The transcript's spinner and tool cards show these; the line is quiet.
+    assert_eq!(text(&host, "status", streaming(json!({}))), "");
     let live = json!({ "live_output": [{ "tool_use_id": "t", "lines": ["x"] }] });
-    assert_eq!(text(&host, "status", streaming(live)), "running");
+    assert_eq!(text(&host, "status", streaming(live)), "");
+    let tools = json!({ "tool_uses": { "t": { "name": "shell" } }, "waiting": true });
+    assert_eq!(text(&host, "status", streaming(tools)), "");
 }
 
 #[test]
-fn the_new_session_banner_is_not_a_status() {
+fn a_status_that_is_an_event_does_not_reach_the_line() {
     let host = host();
-    let mut state = link("connected");
-    state["daemon"]["status"] = json!("provider: zai-coding | model: glm-4.7");
-    assert_eq!(text(&host, "status", state), "");
-    // Another message of the daemon still shows.
-    let mut state = link("connected");
-    state["daemon"]["status"] = json!("permission mode: plan");
-    assert_eq!(text(&host, "status", state), "permission mode: plan");
+    // The last event of the daemon is stale a moment later: the transcript
+    // and the notices show it, and the line does not keep it.
+    for event in [
+        "provider: zai-coding | model: glm-4.7",
+        "permission mode: plan",
+        "tool ran: read_file",
+        "permissions reloaded (mode: plan)",
+        "renamed: a title",
+        "2 agents",
+        "error (see transcript)",
+        "tool error (shell): exit 1",
+        "ready",
+    ] {
+        let mut state = link("connected");
+        state["daemon"]["status"] = json!(event);
+        assert_eq!(text(&host, "status", state), "", "{event}");
+    }
+}
+
+#[test]
+fn a_status_that_is_a_standing_state_shows_in_the_dim_color() {
+    let host = host();
+    for standing in [
+        "cancelling\u{2026}",
+        "interrupting\u{2026}",
+        "running /compact",
+        "compacting conversation\u{2026}",
+        "Press Ctrl-C again to exit",
+    ] {
+        let mut state = link("connected");
+        state["daemon"]["status"] = json!(standing);
+        let seg = segment(&host, "status", state);
+        assert_eq!(seg.text, standing);
+        assert_eq!(seg.style.as_deref(), Some("body.dim"), "{standing}");
+    }
 }
 
 #[test]
@@ -150,7 +181,7 @@ fn the_status_names_the_auto_reviewer_while_it_judges_the_batch() {
         // `reviewing` is a bare list of tool-use ids in the client's view.
         "reviewing"
     );
-    assert_eq!(text(&host, "status", state(json!([]))), "running tools");
+    assert_eq!(text(&host, "status", state(json!([]))), "");
 }
 
 #[test]
@@ -177,6 +208,22 @@ fn the_auto_review_segment_names_an_open_circuit_only() {
 fn team_and_pipeline_segments_hide_when_there_is_nothing_to_show() {
     let host = host();
     assert_eq!(text(&host, "team_status", json!({ "teams": {} })), "");
+    // A team with no member is not worth a count.
+    assert_eq!(
+        text(
+            &host,
+            "team_status",
+            json!({ "teams": { "by_id": { "t1": { "member_count": 0 } } } })
+        ),
+        ""
+    );
+    let seg = segment(
+        &host,
+        "team_status",
+        json!({ "teams": { "by_id": { "t1": { "member_count": 2 } } } }),
+    );
+    assert_eq!(seg.text, "teams: 1");
+    assert_eq!(seg.style.as_deref(), Some("body.dim"));
     assert_eq!(
         text(&host, "pipeline_status", json!({ "pipelines": {} })),
         ""
@@ -187,19 +234,19 @@ fn team_and_pipeline_segments_hide_when_there_is_nothing_to_show() {
             "pipeline_status",
             json!({ "pipelines": { "active_count": 2 } })
         ),
-        "pipes:2"
+        "pipes: 2"
     );
 }
 
 #[test]
-fn spawn_activity_distinguishes_dispatch_await_and_background_child() {
+fn spawn_activity_names_only_the_background_child() {
     use rb_client::view::{SessionView, reduce};
     use rb_ipc::{ContentBlock, Role, ServerEvent, TranscriptMessage};
     let host = host();
     let mut view = SessionView::default();
     let status = |view: &SessionView| text(&host, "status", serde_json::to_value(view).unwrap());
     reduce(&mut view, ServerEvent::AssistantMessageStart).unwrap();
-    assert_eq!(status(&view), "thinking");
+    assert_eq!(status(&view), "");
     reduce(
         &mut view,
         ServerEvent::AssistantToolUseStart {
@@ -208,7 +255,7 @@ fn spawn_activity_distinguishes_dispatch_await_and_background_child() {
         },
     )
     .unwrap();
-    assert_eq!(status(&view), "preparing tools");
+    assert_eq!(status(&view), "");
     reduce(
         &mut view,
         ServerEvent::AssistantMessageFinished {
@@ -224,7 +271,7 @@ fn spawn_activity_distinguishes_dispatch_await_and_background_child() {
         },
     )
     .unwrap();
-    assert_eq!(status(&view), "running tools");
+    assert_eq!(status(&view), "");
     reduce(
         &mut view,
         ServerEvent::ChildSpawned {
@@ -236,7 +283,7 @@ fn spawn_activity_distinguishes_dispatch_await_and_background_child() {
         },
     )
     .unwrap();
-    assert_eq!(status(&view), "running tools");
+    assert_eq!(status(&view), "agents: 1");
     reduce(
         &mut view,
         ServerEvent::MessageAdded {
@@ -257,11 +304,7 @@ fn spawn_activity_distinguishes_dispatch_await_and_background_child() {
         },
     )
     .unwrap();
-    assert_eq!(
-        status(&view),
-        "thinking",
-        "silent provider phase, not tool execution"
-    );
+    assert_eq!(status(&view), "agents: 1");
     reduce(
         &mut view,
         ServerEvent::TurnReady {
@@ -428,11 +471,11 @@ fn a_plan_user_keeps_the_quota_in_the_default_line() {
 fn background_work_stays_visible_in_the_default_line() {
     let host = host();
     let mut state = full_state();
-    state["teams"] = json!({ "by_id": { "t1": {} } });
+    state["teams"] = json!({ "by_id": { "t1": { "member_count": 1 } } });
     state["pipelines"] = json!({ "active_count": 2 });
     let line = line_text(&render(&host, &state, 140));
-    assert!(line.contains("teams:1"), "{line:?}");
-    assert!(line.contains("pipes:2"), "{line:?}");
+    assert!(line.contains("teams: 1"), "{line:?}");
+    assert!(line.contains("pipes: 2"), "{line:?}");
 }
 
 // A user who replaces the statusline panel (a `init.lua` that draws its own

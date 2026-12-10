@@ -382,7 +382,14 @@ every value may be a function, evaluated through
 built-in is the segment's `render` (a `rb.ui.statusline.segment`
 registration); the vm is the state, and `ctx.width` the line's width. A
 hook that returns `nil` falls through to the render; `false` hides the
-segment; a node replaces it.
+segment; a node replaces it. `ctx.default()` returns the built-in's node. A
+segment drawn in parts (`context`, `limits`) carries `spans` beside `text`;
+a hook that sets a `text` other than the parts' sum has edited the node, so
+the text stands and the parts go. Worked examples, for changing, adding and
+hiding one segment, are in [ui.md](ui.md#customizing-the-status-line).
+Registering a segment under an id a runtime component registered also works
+(the user's file ranks higher), but changes of an existing segment belong in
+this hook.
 
 **Replacement**: not through `rb.ui.replace` — register a panel instead,
 `rb.ui.panel.register("statusline", { render = function(ctx) ... end })`.
@@ -392,6 +399,15 @@ composed into groups with `rb.ui.statusline.register` / `patch` / `insert`
 (`rb.ui.statusline.render` composes them). A
 segment's render returns `{ text, style, spans?, icon? }` or `nil` when it
 has nothing to say.
+
+**What the line holds.** Steady state only. The `status` segment says
+`paused` (a card waits), `reviewing` (the auto reviewer judges a batch),
+`agents: N` (children run) and the standing daemon states `cancelling…`,
+`interrupting…`, `running /command`, `compacting…` and `Press Ctrl-C again`.
+It does not narrate the model's own work, and `state.daemon.status`, the last
+event the client saw (`tool ran: x`, `renamed: y`), never reaches the line:
+the transcript and the notice layer show events. `team_status` (`teams: N`)
+and `pipeline_status` (`pipes: N`) use the dim body color.
 
 ### input
 

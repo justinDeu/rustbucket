@@ -1918,10 +1918,10 @@ async fn an_empty_model_answer_closes_the_picker_with_the_providers_hint() {
         !overlay_ids(&runtime).iter().any(|id| id == "model"),
         "the picker closed on the empty answer"
     );
+    let drawn = screen(&mut runtime, 100, 30);
     assert!(
-        screen(&mut runtime, 100, 30)
-            .contains("No registered providers. Open /providers to register one."),
-        "the hint shows"
+        drawn.contains("No registered providers"),
+        "the hint shows:\n{drawn}"
     );
     assert_eq!(sent(&log).await.len(), 1, "only the ListModels went out");
 }
