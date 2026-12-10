@@ -1,6 +1,7 @@
 //! Subcommands that are clients of the daemon or of the session files: they
 //! sit above every other module.
 
+pub mod doc;
 pub mod grants;
 pub mod health;
 pub mod live;

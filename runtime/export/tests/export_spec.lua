@@ -13,8 +13,11 @@ end
 
 describe("rb.session.transcript and rb.export.markdown", function()
   it("hands a plugin the saved session", function()
+    -- With the `rustbucket` component off: its skills note would be the
+    -- transcript's second message.
     local s = rb.test.session({
       init = [[
+        rb.opt.rustbucket = { enabled = false }
         rb.commands.register("peek", {
           description = "show the transcript header",
           run = function(ctx)

@@ -447,7 +447,7 @@ The Lua that ships with the binary lives in two places. `runtime/` holds the
 runtime components, one directory per component, docs in `runtime/doc/`:
 `agents`, `permissions`, `prompt`, `providers`, `reminders`, `todo`, `ui`, `msg`,
 `themes`, `usage-status`, `teams-ui`, `update-ui`, `selfdev`, `health`, `format`,
-`export`, `kit` and `util`. They always load and take options as
+`export`, `kit`, `rustbucket` (skills about rustbucket itself) and `util`. They always load and take options as
 `rb.opt.<name>`. `plugins/` holds the optional `git`, `dictation` and `vim` plugins
 (`docs/plugins.md` has the layout and the load order). Module names are
 stable: a user's `require("rb.permissions.modes")` or
@@ -458,6 +458,9 @@ in the config directory replaces it.
   `plugins/` (but a plugin's `tests/`) into `OUT_DIR`, and `crates/rustbucket/src/bundle.rs` includes
   it. The daemon takes it through `EngineBuilder::bundle` and the TUI through
   `TuiStartArgs::bundle`. Nothing is written to disk at run time.
+  `runtime/doc/*.md` goes to a table of its own (`bundle::DOCS`), which
+  `rustbucket doc` prints with the bundled plugins' docs and any shipped file
+  (`crates/rustbucket/src/cmd/doc.rs`).
 - Tests do not embed. Engine tests give the builder
   `rb_engine_testing::bundled_plugins()`, which reads `plugins/` from the
   repository, and `LuaHost::load_bundled` and `UiLuaHost::load_stdlib` load
@@ -667,7 +670,13 @@ reserved, and a test keeps the list whole.
   (global) or `.rustbucket/skills/<name>/` (project-level, shadows global by name).
   A plugin's `skills/` directory adds skills named `<plugin>:<name>`, which
   shadow nothing. The short name finds one when no user or project skill has
-  it and exactly one plugin does. A session's roots live in
+  it and exactly one plugin does. A runtime component's or bundled plugin's
+  skills are read from the binary when the set resolves
+  (`SkillSource::Embedded`, `plugins/components.rs`) and rank lowest: a bare
+  user, project or registered skill of the same short name hides them
+  (`PluginSkills::shipped`). `rustbucket:configure` is one: every Lua example
+  in a shipped `SKILL.md` must appear verbatim in a spec of its component,
+  which runs it (`bundle.rs` checks). A session's roots live in
   `SessionPlugins::skill_roots` and in its tool state. See `docs/plugins.md`.
 - Each `SKILL.md` has YAML frontmatter (`name`, `description`,
   `user-invocable`, `allowed-tools`, `triggers`, `argument-hint`) and a

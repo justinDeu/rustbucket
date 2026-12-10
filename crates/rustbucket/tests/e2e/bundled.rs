@@ -6,13 +6,14 @@ use crate::harness::{Env, Holder, Script};
 use serde_json::{Value, json};
 
 /// The runtime that loads with no config, in load order.
-const RUNTIME: [&str; 17] = [
+const RUNTIME: [&str; 18] = [
     "export",
     "format",
     "permissions",
     "agents",
     "prompt",
     "providers",
+    "rustbucket",
     "themes",
     "kit",
     "msg",

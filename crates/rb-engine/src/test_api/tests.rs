@@ -51,7 +51,8 @@ async fn a_scripted_turn_answers_and_the_request_is_captured() {
         r#"
         describe("a session", function()
           it("answers a scripted turn", function()
-            local s = rb.test.session()
+            -- The runtime's skills note would join the turn's messages.
+            local s = rb.test.session({ init = "rb.opt.rustbucket = { enabled = false }" })
             local result = s:turn("hello there", { { { text = "hi back" } } })
             assert.equal(result.stop_reason, "end_turn")
             assert.equal(#result.messages, 2)
@@ -245,7 +246,8 @@ async fn notes_patches_and_the_session_lifecycle() {
         "probe",
         r#"
         it("delivers a note the plugin injects", function()
-          local s = rb.test.session()
+          -- The runtime's skills note would be one more.
+          local s = rb.test.session({ init = "rb.opt.rustbucket = { enabled = false }" })
           local result = s:turn("hi", { { { text = "ok" } } })
           assert.equal(#result.notes, 1)
           local note = result.notes[1]

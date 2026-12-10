@@ -187,7 +187,9 @@ function M.providers(h, host)
     return
   end
   for _, provider in ipairs(providers) do
-    local text = provider.name .. " (" .. provider.kind .. "): " .. (provider.detail or "no credential needed")
+    -- A provider that sends no credential has a JSON null detail.
+    local detail = type(provider.detail) == "string" and provider.detail or "no credential needed"
+    local text = provider.name .. " (" .. provider.kind .. "): " .. detail
     if provider.ok then
       h.ok(text)
     elseif provider.name == host.current then

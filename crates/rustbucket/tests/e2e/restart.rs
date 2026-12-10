@@ -22,7 +22,7 @@ async fn a_restart_with_a_pending_approval_resumes_to_a_usable_session(wire: Wir
         .await;
     holder.until("BatchApprovalRequested").await;
 
-    drop(holder);
+    holder.leave().await;
     env.stop(daemon).await;
     let _daemon = env.serve().await;
     let (mut holder, resumed) = Holder::open(&env, Some(&id)).await;

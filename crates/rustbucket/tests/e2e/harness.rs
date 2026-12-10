@@ -556,6 +556,25 @@ impl Holder {
         holder
     }
 
+    /// Hang up and wait until the daemon is done with this connection: it
+    /// closed the sessions the connection held, ended their turns and
+    /// closed the socket. A plain drop returns at once, and a `serve kill`
+    /// right after it can find the turn and the client still there.
+    pub async fn leave(self) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let Self {
+            mut reader,
+            mut writer,
+            ..
+        } = self;
+        writer.shutdown().await.expect("hang up");
+        let mut rest = Vec::new();
+        tokio::time::timeout(CHILD_LIMIT, reader.read_to_end(&mut rest))
+            .await
+            .expect("the daemon never closed the connection")
+            .expect("read to the end");
+    }
+
     /// Open `resume` (or a new session) and keep it open. Returns the id.
     pub async fn open(env: &Env, resume: Option<&str>) -> (Self, String) {
         Self::open_with(env, resume, json!({})).await

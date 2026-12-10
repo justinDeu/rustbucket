@@ -120,7 +120,9 @@ async fn an_unanswered_question_waits_for_another_client() {
     fourth.until("AttachAccepted").await;
     let rest = fourth.drain(std::time::Duration::from_millis(300)).await;
     assert!(!rest.iter().any(|(name, _)| name == "Question"), "{rest:?}");
-    drop((second, third, fourth));
+    second.leave().await;
+    third.leave().await;
+    fourth.leave().await;
     env.stop(daemon).await;
 }
 
@@ -327,6 +329,7 @@ async fn the_owner_of_either_session_answers_a_shared_question() {
     first.until("PermissionsReloaded").await;
     let grants = recorded(&env, "grants").to_string();
     assert!(grants.contains("\"wake\""), "{grants}");
-    drop((first, second));
+    first.leave().await;
+    second.leave().await;
     env.stop(daemon).await;
 }

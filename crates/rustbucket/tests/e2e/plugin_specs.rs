@@ -90,6 +90,7 @@ plugin_specs! {
     prompt_specs_pass: "runtime" / "prompt",
     providers_specs_pass: "runtime" / "providers",
     reminders_specs_pass: "runtime" / "reminders",
+    rustbucket_specs_pass: "runtime" / "rustbucket",
     selfdev_specs_pass: "runtime" / "selfdev",
     teams_ui_specs_pass: "runtime" / "teams-ui",
     themes_specs_pass: "runtime" / "themes",

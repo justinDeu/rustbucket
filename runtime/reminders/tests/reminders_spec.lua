@@ -5,6 +5,14 @@ local function say(text)
   return { { text = text or "ok" } }
 end
 
+-- A session with the `rustbucket` component off: its skills note opens
+-- every session, and these specs count the reminders' notes.
+local function session(opts)
+  opts = opts or {}
+  opts.init = "rb.opt.rustbucket = { enabled = false }\n" .. (opts.init or "")
+  return rb.test.session(opts)
+end
+
 local function read(path, id)
   return { tool = "read_file", input = { path = path }, id = id }
 end
@@ -40,7 +48,7 @@ local ALLOW = "The permission mode is now dangerous. Tool calls run without aski
 
 describe("date", function()
   it("tells the model once when the day moved on", function()
-    local s = rb.test.session({ date = "2026-10-05" })
+    local s = session({ date = "2026-10-05" })
     local first = s:turn("one", { say() })
     assert.equal(#first.notes, 0, "the start date is in the system prompt")
     s:set_date("2026-10-06")
@@ -57,14 +65,14 @@ describe("date", function()
   end)
 
   it("says nothing on the same date", function()
-    local s = rb.test.session({ date = "2026-10-05" })
+    local s = session({ date = "2026-10-05" })
     s:turn("one", { say() })
     s:turn("two", { say() })
     assert.equal(#s:notes(), 0)
   end)
 
   it("says the next date again", function()
-    local s = rb.test.session({ date = "2026-10-05" })
+    local s = session({ date = "2026-10-05" })
     s:turn("one", { say() })
     s:set_date("2026-10-06")
     s:turn("two", { say() })
@@ -75,7 +83,7 @@ describe("date", function()
   end)
 
   it("keeps the date of each child apart", function()
-    local s = rb.test.session({ date = "2026-10-05" })
+    local s = session({ date = "2026-10-05" })
     s:turn("one", { say() })
     s:set_date("2026-10-06")
     local results = s:children({
@@ -90,7 +98,7 @@ describe("date", function()
   end)
 
   it("is off with date = false", function()
-    local s = rb.test.session({ date = "2026-10-05", opts = { reminders = { date = false } } })
+    local s = session({ date = "2026-10-05", opts = { reminders = { date = false } } })
     s:turn("one", { say() })
     s:set_date("2026-10-06")
     assert.equal(#s:turn("two", { say() }).notes, 0)
@@ -99,7 +107,7 @@ end)
 
 describe("mode", function()
   it("tells the model the plan mode text", function()
-    local s = rb.test.session()
+    local s = session()
     s:set_mode("plan")
     local result = s:turn("go", { say() })
     assert.equal(#result.notes, 1)
@@ -110,7 +118,7 @@ describe("mode", function()
   end)
 
   it("pins the text of the other shipped modes", function()
-    local s = rb.test.session({ mode = "plan", dangerous = true })
+    local s = session({ mode = "plan", dangerous = true })
     s:turn("one", { say() })
     s:set_mode("dangerous")
     assert.equal(s:turn("two", { say() }).notes[1].text, ALLOW)
@@ -119,7 +127,7 @@ describe("mode", function()
   end)
 
   it("says plan, regular, plan as three notes", function()
-    local s = rb.test.session()
+    local s = session()
     s:set_mode("plan")
     s:turn("one", { say() })
     s:set_mode("regular")
@@ -134,13 +142,13 @@ describe("mode", function()
   end)
 
   it("says nothing when the mode stays", function()
-    local s = rb.test.session()
+    local s = session()
     s:set_mode("regular")
     assert.equal(#s:turn("one", { say() }).notes, 0)
   end)
 
   it("batches two switches before one request into two notes in order", function()
-    local s = rb.test.session({ dangerous = true })
+    local s = session({ dangerous = true })
     s:set_mode("plan")
     s:set_mode("dangerous")
     local result = s:turn("go", { say() })
@@ -150,7 +158,7 @@ describe("mode", function()
   end)
 
   it("describes a mode of the user with its label and description", function()
-    local s = rb.test.session({
+    local s = session({
       files = {
         [".rustbucket/init.lua"] = [[
           rb.permissions.register_mode("project.dev", {
@@ -170,7 +178,7 @@ describe("mode", function()
   end)
 
   it("restates a mode that is not the starting one after a compaction", function()
-    local s = rb.test.session()
+    local s = session()
     s:turn("one", { say() })
     local function after_compaction(mode)
       local answers = s:fire("context.inject", { reason = "compact", mode = mode, cwd = s.workspace })
@@ -195,7 +203,7 @@ describe("mode", function()
   end)
 
   it("takes the mode before the first switch as the starting one", function()
-    local s = rb.test.session()
+    local s = session()
     s:set_mode("plan")
     local answers = s:fire("context.inject", { reason = "compact", mode = "plan", cwd = s.workspace })
     local restated = 0
@@ -216,7 +224,7 @@ describe("mode", function()
   end)
 
   it("is off with mode = false", function()
-    local s = rb.test.session({ opts = { reminders = { mode = false } } })
+    local s = session({ opts = { reminders = { mode = false } } })
     s:set_mode("plan")
     assert.equal(#s:turn("go", { say() }).notes, 0)
   end)
@@ -228,7 +236,7 @@ describe("model", function()
   end
 
   it("tells the model when the user switches", function()
-    local s = rb.test.session()
+    local s = session()
     s:set_model("claude-opus-4-7")
     local notes = model_notes(s, "go")
     assert.equal(#notes, 1)
@@ -242,7 +250,7 @@ describe("model", function()
   end)
 
   it("says A to B, B to A, A to B as three notes", function()
-    local s = rb.test.session()
+    local s = session()
     s:set_model("claude-opus-4-7")
     model_notes(s, "one")
     s:set_model("claude-sonnet-4-5")
@@ -255,20 +263,20 @@ describe("model", function()
   end)
 
   it("tells the model a change of effort", function()
-    local s = rb.test.session()
+    local s = session()
     s:set_effort("high")
     local notes = model_notes(s, "go")
     assert.equal(notes[1].text, "The user changed the reasoning effort from medium to high.")
   end)
 
   it("says nothing for the effort it already had", function()
-    local s = rb.test.session()
+    local s = session()
     s:set_effort("medium")
     assert.equal(#model_notes(s, "go"), 0)
   end)
 
   it("words the changes", function()
-    local s = rb.test.session()
+    local s = session()
     local function text(from, to)
       return s:eval(string.format(
         "local json = rb.json.decode return require('rb.reminders.model').text(json(%q), json(%q))",
@@ -298,7 +306,7 @@ describe("model", function()
   end)
 
   it("ignores a change an agent definition made", function()
-    local s = rb.test.session()
+    local s = session()
     local from = { provider = "anthropic", model = "claude-sonnet-4-5", effort = "medium" }
     local to = { provider = "anthropic", model = "claude-opus-4-7", effort = "medium" }
     s:fire("model.changed", { by = "agent_definition", from = from, to = to })
@@ -308,7 +316,7 @@ describe("model", function()
   end)
 
   it("is off with model = false", function()
-    local s = rb.test.session({ opts = { reminders = { model = false } } })
+    local s = session({ opts = { reminders = { model = false } } })
     s:set_model("claude-opus-4-7")
     assert.equal(#model_notes(s, "go"), 0)
   end)
@@ -318,7 +326,7 @@ describe("files", function()
   local CHANGED = "src/lib.rs changed on disk after it was last read. Read it again before editing it."
 
   it("tells the model a file it read changed on disk", function()
-    local s = rb.test.session({ files = { ["src/lib.rs"] = "one\n" } })
+    local s = session({ files = { ["src/lib.rs"] = "one\n" } })
     turn_with(s, "read it", { read("src/lib.rs") })
     rb.test.fs.write("src/lib.rs", "two\n")
     local result = s:turn("next", { say() })
@@ -331,20 +339,20 @@ describe("files", function()
   end)
 
   it("says nothing for a file that did not change", function()
-    local s = rb.test.session({ files = { ["src/lib.rs"] = "one\n" } })
+    local s = session({ files = { ["src/lib.rs"] = "one\n" } })
     turn_with(s, "read it", { read("src/lib.rs") })
     assert.equal(#s:turn("next", { say() }).notes, 0)
   end)
 
   it("says nothing for a touch that kept the content", function()
-    local s = rb.test.session({ files = { ["src/lib.rs"] = "one\n" } })
+    local s = session({ files = { ["src/lib.rs"] = "one\n" } })
     turn_with(s, "read it", { read("src/lib.rs") })
     rb.test.fs.write("src/lib.rs", "one\n")
     assert.equal(#s:turn("next", { say() }).notes, 0)
   end)
 
   it("says a change once however many requests follow", function()
-    local s = rb.test.session({ files = { ["src/lib.rs"] = "one\n" } })
+    local s = session({ files = { ["src/lib.rs"] = "one\n" } })
     turn_with(s, "read it", { read("src/lib.rs") })
     rb.test.fs.write("src/lib.rs", "two\n")
     assert.equal(#s:turn("next", { say() }).notes, 1)
@@ -352,7 +360,7 @@ describe("files", function()
   end)
 
   it("says a second change after a re-read as a second note", function()
-    local s = rb.test.session({ files = { ["src/lib.rs"] = "one\n" } })
+    local s = session({ files = { ["src/lib.rs"] = "one\n" } })
     turn_with(s, "read it", { read("src/lib.rs") })
     rb.test.fs.write("src/lib.rs", "two\n")
     s:turn("next", { say() })
@@ -366,7 +374,7 @@ describe("files", function()
   end)
 
   it("does not report the model's own edit", function()
-    local s = rb.test.session({ files = { ["src/lib.rs"] = "one\n" } })
+    local s = session({ files = { ["src/lib.rs"] = "one\n" } })
     turn_with(s, "read it", { read("src/lib.rs") })
     turn_with(s, "edit it", {
       { tool = "edit_file", input = { path = "src/lib.rs", old_string = "one", new_string = "two" } },
@@ -383,7 +391,7 @@ describe("files", function()
       files[path] = "old\n"
       calls[#calls + 1] = read(path, "r" .. i)
     end
-    local s = rb.test.session({ files = files, opts = { reminders = { files_max = 5 } } })
+    local s = session({ files = files, opts = { reminders = { files_max = 5 } } })
     turn_with(s, "read them", calls)
     for i = 1, 6 do
       rb.test.fs.write(string.format("f%d.txt", i), "new\n")
@@ -404,7 +412,7 @@ describe("files", function()
   end)
 
   it("cuts the list of names in the summary", function()
-    local text = rb.test.session():eval([[
+    local text = session():eval([[
       local paths = {}
       for i = 1, 12 do paths[i] = "g" .. i end
       return require("rb.reminders.files").more_text(paths)
@@ -417,7 +425,7 @@ describe("files", function()
   end)
 
   it("keeps the files of two children apart", function()
-    local s = rb.test.session({ files = { ["a.txt"] = "a\n", ["b.txt"] = "b\n" } })
+    local s = session({ files = { ["a.txt"] = "a\n", ["b.txt"] = "b\n" } })
     local results = s:children({
       { agent = "explore", task = "read alpha", responses = { { read("a.txt") }, say() } },
       { agent = "explore", task = "read beta", responses = { { read("b.txt") }, say() } },
@@ -427,7 +435,7 @@ describe("files", function()
   end)
 
   it("is off with files = false", function()
-    local s = rb.test.session({ files = { ["src/lib.rs"] = "one\n" }, opts = { reminders = { files = false } } })
+    local s = session({ files = { ["src/lib.rs"] = "one\n" }, opts = { reminders = { files = false } } })
     turn_with(s, "read it", { read("src/lib.rs") })
     rb.test.fs.write("src/lib.rs", "two\n")
     assert.equal(#s:turn("next", { say() }).notes, 0)
@@ -451,7 +459,7 @@ describe("nested", function()
   end
 
   it("attaches the file of a subdirectory to the first read there", function()
-    local s = rb.test.session({
+    local s = session({
       files = { ["sub/AGENTS.md"] = "Use tabs.\n", ["sub/x.rs"] = "x", ["sub/y.rs"] = "y" },
     })
     local result = turn_with(s, "read it", { read("sub/x.rs", "r1") })
@@ -468,7 +476,7 @@ describe("nested", function()
   end)
 
   it("takes AGENTS.md before CLAUDE.md, as the system prompt does", function()
-    local s = rb.test.session({
+    local s = session({
       files = { ["sub/AGENTS.md"] = "agents", ["sub/CLAUDE.md"] = "claude", ["sub/x.rs"] = "x" },
     })
     local notes = nested(turn_with(s, "read it", { read("sub/x.rs") }).notes)
@@ -477,14 +485,14 @@ describe("nested", function()
   end)
 
   it("uses CLAUDE.md when it is the only one", function()
-    local s = rb.test.session({ files = { ["sub/CLAUDE.md"] = "claude", ["sub/x.rs"] = "x" } })
+    local s = session({ files = { ["sub/CLAUDE.md"] = "claude", ["sub/x.rs"] = "x" } })
     local notes = nested(turn_with(s, "read it", { read("sub/x.rs") }).notes)
     assert.equal(#notes, 1)
     assert.matches(notes[1].text, "claude")
   end)
 
   it("notes each directory of the chain, outermost first, all attached to the call", function()
-    local s = rb.test.session({
+    local s = session({
       files = {
         ["a/AGENTS.md"] = "outer",
         ["a/b/CLAUDE.md"] = "inner",
@@ -502,7 +510,7 @@ describe("nested", function()
   end)
 
   it("does not repeat a directory a read already noted when a deeper one comes", function()
-    local s = rb.test.session({
+    local s = session({
       files = { ["a/AGENTS.md"] = "outer", ["a/x.rs"] = "x", ["a/b/AGENTS.md"] = "inner", ["a/b/y.rs"] = "y" },
     })
     assert.equal(#nested(turn_with(s, "one", { read("a/x.rs") }).notes), 1)
@@ -512,17 +520,17 @@ describe("nested", function()
   end)
 
   it("leaves the working directory's own file to the system prompt", function()
-    local s = rb.test.session({ files = { ["AGENTS.md"] = "root", ["x.rs"] = "x" } })
+    local s = session({ files = { ["AGENTS.md"] = "root", ["x.rs"] = "x" } })
     assert.equal(#nested(turn_with(s, "read it", { read("x.rs") }).notes), 0)
   end)
 
   it("says nothing for a directory without an instruction file", function()
-    local s = rb.test.session({ files = { ["sub/x.rs"] = "x" } })
+    local s = session({ files = { ["sub/x.rs"] = "x" } })
     assert.equal(#nested(turn_with(s, "read it", { read("sub/x.rs") }).notes), 0)
   end)
 
   it("notes an edit and a write as it notes a read", function()
-    local s = rb.test.session({
+    local s = session({
       files = { ["e/AGENTS.md"] = "e rules", ["e/x.rs"] = "old", ["w/AGENTS.md"] = "w rules" },
     })
     local edit = turn_with(s, "edit", {
@@ -541,7 +549,7 @@ describe("nested", function()
   end)
 
   it("says nothing when the model read the instruction file itself", function()
-    local s = rb.test.session({
+    local s = session({
       files = { ["sub/AGENTS.md"] = "rules", ["sub/x.rs"] = "x" },
     })
     assert.equal(#nested(turn_with(s, "read the rules", { read("sub/AGENTS.md") }).notes), 0)
@@ -549,14 +557,14 @@ describe("nested", function()
   end)
 
   it("says nothing for a call that failed", function()
-    local s = rb.test.session({ files = { ["sub/AGENTS.md"] = "rules" } })
+    local s = session({ files = { ["sub/AGENTS.md"] = "rules" } })
     local result = turn_with(s, "read it", { read("sub/missing.rs") })
     assert.equal(result.tool_results[1].is_error, true)
     assert.equal(#nested(result.notes), 0)
   end)
 
   it("says nothing for a tool that is not a file tool", function()
-    local s = rb.test.session({ files = { ["sub/AGENTS.md"] = "rules", ["sub/x.rs"] = "needle" } })
+    local s = session({ files = { ["sub/AGENTS.md"] = "rules", ["sub/x.rs"] = "needle" } })
     local result = turn_with(s, "search", {
       { tool = "grep", input = { pattern = "needle", path = "sub" } },
     })
@@ -564,7 +572,7 @@ describe("nested", function()
   end)
 
   it("gives a parallel read in the same directory to the first call only", function()
-    local s = rb.test.session({
+    local s = session({
       files = { ["sub/AGENTS.md"] = "rules", ["sub/x.rs"] = "x", ["sub/y.rs"] = "y" },
     })
     local result = turn_with(s, "read both", { read("sub/x.rs", "r1"), read("sub/y.rs", "r2") })
@@ -575,7 +583,7 @@ describe("nested", function()
 
   it("cuts a file at nested_max_bytes and says so", function()
     local body = string.rep("0123456789", 100)
-    local s = rb.test.session({
+    local s = session({
       files = { ["sub/AGENTS.md"] = body, ["sub/x.rs"] = "x" },
       opts = { reminders = { nested_max_bytes = 256 } },
     })
@@ -592,7 +600,7 @@ describe("nested", function()
   end)
 
   it("does not cut a multibyte character in half", function()
-    local text = rb.test.session():eval(
+    local text = session():eval(
       [[return require("rb.reminders.nested").text("/w/sub/AGENTS.md", "sub", "ab" .. string.rep("é", 4), 5)]]
     )
     assert.equal(
@@ -604,7 +612,7 @@ describe("nested", function()
   it("refuses instruction file names from a project config", function()
     -- The project's file stops at the refused assignment; the session opens
     -- with the user's choice, the default here.
-    local s = rb.test.session({
+    local s = session({
       files = {
         [".rustbucket/init.lua"] = "rb.opt.prompt = { instruction_files = { '.netrc' } }\nafter_refusal = true",
       },
@@ -614,17 +622,17 @@ describe("nested", function()
   end)
 
   it("defaults to AGENTS.md then CLAUDE.md", function()
-    local s = rb.test.session()
+    local s = session()
     assert.same({ "AGENTS.md", "CLAUDE.md" }, s:eval("return rb.prompt.instruction_files()"))
   end)
 
   it("skips a blank file", function()
-    local s = rb.test.session({ files = { ["sub/AGENTS.md"] = "  \n\n", ["sub/x.rs"] = "x" } })
+    local s = session({ files = { ["sub/AGENTS.md"] = "  \n\n", ["sub/x.rs"] = "x" } })
     assert.equal(#nested(turn_with(s, "read it", { read("sub/x.rs") }).notes), 0)
   end)
 
   it("notes a directory again after a compaction", function()
-    local s = rb.test.session({
+    local s = session({
       files = { ["sub/AGENTS.md"] = "rules", ["sub/x.rs"] = "x", ["sub/y.rs"] = "y" },
     })
     assert.equal(#nested(turn_with(s, "one", { read("sub/x.rs") }).notes), 1)
@@ -640,7 +648,7 @@ describe("nested", function()
   end)
 
   it("gives each of two children its own note on its own call", function()
-    local s = rb.test.session({
+    local s = session({
       files = { ["sub/AGENTS.md"] = "rules", ["sub/x.rs"] = "x", ["sub/y.rs"] = "y" },
     })
     local results = s:children({
@@ -664,7 +672,7 @@ describe("nested", function()
   end)
 
   it("is off with nested = false", function()
-    local s = rb.test.session({
+    local s = session({
       files = { ["sub/AGENTS.md"] = "rules", ["sub/x.rs"] = "x" },
       opts = { reminders = { nested = false } },
     })
@@ -678,7 +686,7 @@ describe("on the wire", function()
   end
 
   it("sends the date note as a system message after the user's text", function()
-    local s = rb.test.session({ date = "2026-10-05", model_caps = { system_messages = true } })
+    local s = session({ date = "2026-10-05", model_caps = { system_messages = true } })
     s:turn("one", { say() })
     s:set_date("2026-10-06")
     s:turn("two", { say() })
@@ -699,7 +707,7 @@ describe("on the wire", function()
   end)
 
   it("sends the date note as text in the user message for a model without system messages", function()
-    local s = rb.test.session({ date = "2026-10-05", model_caps = { system_messages = false } })
+    local s = session({ date = "2026-10-05", model_caps = { system_messages = false } })
     s:turn("one", { say() })
     s:set_date("2026-10-06")
     s:turn("two", { say() })
@@ -717,7 +725,7 @@ describe("on the wire", function()
   it("sends a note of the tool batch behind the merged tool results", function()
     local files = { ["sub/AGENTS.md"] = "rules", ["sub/x.rs"] = "x" }
     for _, caps in ipairs({ true, false }) do
-      local s = rb.test.session({ files = files, model_caps = { system_messages = caps } })
+      local s = session({ files = files, model_caps = { system_messages = caps } })
       turn_with(s, "read it", { read("sub/x.rs", "r1") })
       local message = last(s:requests()[2].wire)
       -- A note that concerns a call goes with the call's result, whatever
@@ -739,7 +747,7 @@ describe("on the wire", function()
     end)
     local changed = "f.txt changed on disk after it was last read. Read it again before editing it."
     local function run(caps)
-      local s = rb.test.session({ files = { ["f.txt"] = "old\n" }, model_caps = { system_messages = caps } })
+      local s = session({ files = { ["f.txt"] = "old\n" }, model_caps = { system_messages = caps } })
       turn_with(s, "read it", { read("f.txt") })
       turn_with(s, "change it", { { tool = "shell", input = { command = "mutate" } } })
       local requests = s:requests()
@@ -761,7 +769,7 @@ describe("on the wire", function()
   end)
 
   it("sends a mode note queued while idle behind the next user message", function()
-    local s = rb.test.session({ model_caps = { system_messages = true } })
+    local s = session({ model_caps = { system_messages = true } })
     s:set_mode("plan")
     s:turn("go", { say() })
     local wire = s:requests()[1].wire
@@ -776,7 +784,7 @@ describe("on the wire", function()
   end)
 
   it("keeps the note where it was when the conversation goes on", function()
-    local s = rb.test.session({ model_caps = { system_messages = true } })
+    local s = session({ model_caps = { system_messages = true } })
     s:set_mode("plan")
     s:turn("one", { say() })
     s:turn("two", { say() })
@@ -792,7 +800,7 @@ end)
 
 describe("the plugin", function()
   it("is on by default with every module", function()
-    local s = rb.test.session()
+    local s = session()
     local info
     for _, plugin in ipairs(s:plugins()) do
       if plugin.name == "reminders" then
@@ -810,14 +818,14 @@ describe("the plugin", function()
   end)
 
   it("adds no tool and no prompt text", function()
-    local s = rb.test.session({ opts = { reminders = { date = false } } })
+    local s = session({ opts = { reminders = { date = false } } })
     local before = #s:tools()
-    local with = rb.test.session()
+    local with = session()
     assert.equal(#with:tools(), before)
   end)
 
   it("holds no grant and reads files only under the working directory", function()
-    local s = rb.test.session()
+    local s = session()
     for _, plugin in ipairs(s:plugins()) do
       if plugin.name == "reminders" then
         assert.same(plugin.grants, {})

@@ -121,6 +121,12 @@ pub enum Command {
     /// `.rustbucket/plugins/`, MCP servers and the prompt files of a repository. It runs with your rights, so it waits
     /// for you. A changed file asks again.
     Trust(TrustArgs),
+    /// Print the docs that ship in the binary. With no topic, list the
+    /// topics, where your config directory is and where the daemon writes
+    /// the Lua API stubs. A topic is a runtime component (`ui`,
+    /// `permissions`) or a bundled plugin (`git`). A path under `runtime/` or
+    /// `plugins/` prints that shipped file, or lists a directory's files.
+    Doc(DocArgs),
     /// Work with plugins.
     Plugin {
         #[command(subcommand)]
@@ -270,6 +276,12 @@ pub struct PluginTestArgs {
     /// Print the result as one JSON document.
     #[arg(long)]
     pub json: bool,
+}
+
+#[derive(Clone, Debug, Args)]
+pub struct DocArgs {
+    /// A topic, or a path such as `runtime/ui/lua/rb/ui/keymaps.lua`.
+    pub topic: Option<String>,
 }
 
 #[derive(Clone, Debug, Args)]

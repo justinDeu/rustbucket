@@ -20,11 +20,17 @@ fn messages(request: &Value) -> Vec<Value> {
     request["messages"].as_array().cloned().unwrap_or_default()
 }
 
-/// The text of the last message with `role`.
+/// The text of the last message with `role` that is not a note: a session
+/// opens with the runtime's skills note after the prompt.
 fn last_text(request: &Value, role: &str) -> String {
     messages(request)
         .iter()
         .rev()
+        .filter(|m| {
+            !m["content"]
+                .as_str()
+                .is_some_and(|t| t.starts_with("<reminder "))
+        })
         .find(|m| m["role"] == role)
         .and_then(|m| m["content"].as_str().map(str::to_string))
         .unwrap_or_default()

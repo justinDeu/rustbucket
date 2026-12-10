@@ -532,8 +532,17 @@ async fn resumed_session_answers_calls_left_open_by_a_restart() {
 
     let request = first_request_after(&app, &id, "sorry, I had to restart").await;
     assert_every_tool_call_is_answered(&request.messages);
+    // Past the notes (the runtime's skills note), the new message is last.
     assert!(
-        matches!(request.messages.last().map(|m| m.role), Some(Role::User)),
+        matches!(
+            request
+                .messages
+                .iter()
+                .rev()
+                .find(|m| m.role != Role::Note)
+                .map(|m| m.role),
+            Some(Role::User)
+        ),
         "the new message is the last thing the model sees"
     );
 }
