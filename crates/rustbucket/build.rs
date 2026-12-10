@@ -113,7 +113,12 @@ fn update_identity(commit: &str) -> String {
     // `RUSTBUCKET_UPDATE_KEYS` names at run time.
     let manifest = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("manifest dir"));
     let key_file = manifest.join("update-key.pub");
-    println!("cargo:rerun-if-changed={}", key_file.display());
+    // Cargo counts a watched path that does not exist as changed, so watching
+    // an absent key file reran this script and rebuilt the crate on every
+    // build. The file is only present where releases are built.
+    if key_file.exists() {
+        println!("cargo:rerun-if-changed={}", key_file.display());
+    }
     let keys = match var("RUSTBUCKET_UPDATE_PUBKEY") {
         Some(list) => keys::parse(&keys::split(&list).join("\n"))
             .unwrap_or_else(|error| panic!("RUSTBUCKET_UPDATE_PUBKEY: {error}")),
