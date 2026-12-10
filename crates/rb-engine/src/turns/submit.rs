@@ -270,7 +270,7 @@ impl Engine {
         // swap was cancelled or rolled back), or on the daemon that comes
         // next, which gets it with the checkpoint.
         if after_drain {
-            self.clone().spawn_input_drain(session_id.to_string());
+            self.schedule(session_id);
         }
         if let Some((slot, next)) = started {
             self.clone().spawn_queued_turn(session_id, bus, slot, next);
@@ -421,7 +421,7 @@ impl Engine {
         session_id: &str,
         transition_id: Option<&str>,
     ) -> Result<()> {
-        let operation = self.admit_operation()?;
+        let _operation = self.admit_operation()?;
         self.get_session(session_id)
             .await
             .ok_or_else(|| anyhow!("no live session: {session_id}"))?;
@@ -430,110 +430,38 @@ impl Engine {
             .get_bus(session_id)
             .await
             .ok_or_else(|| anyhow!("no live session: {session_id}"))?;
-        let mut started = None;
+        let mut idle = false;
         {
-            let mut slots = self.turn_slots.lock();
+            let slots = self.turn_slots.lock();
             let Some(waiting) = queue.prioritize_oldest(transition_id) else {
                 return Ok(());
             };
-            if let Some(token) = slots.token(session_id) {
-                bus.send(ServerEvent::TurnCancelled {
-                    session_id: session_id.to_string(),
-                });
-                token.cancel();
-            } else if waiting
-                && !self.spawns.is_child_session(session_id)
-                && let Some(item) = queue.claim_next(false)
-            {
-                started = slots
-                    .claim(
-                        self,
-                        session_id,
-                        SlotKind::Turn,
-                        CancellationToken::new(),
-                        Some(operation),
-                    )
-                    .map(|slot| (slot, item));
+            match slots.token(session_id) {
+                Some(token) => {
+                    bus.send(ServerEvent::TurnCancelled {
+                        session_id: session_id.to_string(),
+                    });
+                    token.cancel();
+                }
+                None => idle = waiting,
             }
         }
-        if let Some((slot, item)) = started {
-            self.clone().spawn_queued_turn(session_id, bus, slot, item);
+        // Moved to the front, the message is the next to start, also past
+        // a waiting approval.
+        if idle {
+            self.schedule_now(session_id).await;
         }
         Ok(())
     }
 
-    /// Start a turn with the oldest waiting message when the session is
-    /// idle. Returns whether one started.
+    /// Start what waits for an idle session: its oldest waiting message,
+    /// or a wake. Returns whether a turn started.
     pub async fn run_queue(self: &Arc<Self>, session_id: &str) -> Result<bool> {
         let _operation = self.admit_operation()?;
         self.get_session(session_id)
             .await
             .ok_or_else(|| anyhow!("no live session: {session_id}"))?;
-        Ok(self.clone().try_drain_input(session_id).await)
-    }
-
-    /// Fire and forget: start the next waiting message's turn when the
-    /// session is idle. A turn calls this after it frees its slot.
-    pub(crate) fn spawn_input_drain(self: Arc<Self>, session_id: String) {
-        // The task holds no strong handle until it drains: an engine its
-        // owner dropped, or one parked behind a swap's fence, is not kept
-        // alive for it, nor the session locks its store holds.
-        let engine = crate::engine_ref::WeakEngine::new(&self);
-        let lifecycle = self.lifecycle.clone();
-        drop(self);
-        tokio::spawn(async move {
-            lifecycle.wait_open().await;
-            let Some(engine) = engine.upgrade() else {
-                return;
-            };
-            engine.try_drain_input(&session_id).await;
-        });
-    }
-
-    /// Start a turn with the next waiting message, when the session is idle
-    /// and nothing holds the message back. Returns whether a turn started.
-    pub(crate) async fn try_drain_input(self: Arc<Self>, session_id: &str) -> bool {
-        // A child's run drains its own queue (`next_child_turn`).
-        if self.spawns.is_child_session(session_id) {
-            return false;
-        }
-        let Ok(operation) = self.admit_start() else {
-            self.clone().spawn_input_drain(session_id.to_string());
-            return false;
-        };
-        let Some(queue) = self.inputs.get(session_id) else {
-            return false;
-        };
-        let awaiting = self.session_awaiting_approval(session_id).await;
-        if !queue.has_startable(awaiting) {
-            return false;
-        }
-        let Some(bus) = self.get_bus(session_id).await else {
-            return false;
-        };
-        let (slot, item) = {
-            let mut slots = self.turn_slots.lock();
-            if slots.token(session_id).is_some() {
-                return false;
-            }
-            let Some(item) = queue.claim_next(awaiting) else {
-                return false;
-            };
-            let Some(slot) = slots.claim(
-                &self,
-                session_id,
-                SlotKind::Turn,
-                CancellationToken::new(),
-                Some(operation),
-            ) else {
-                return false;
-            };
-            (slot, item)
-        };
-        // Runs on a task of its own: the turn it starts ends in a drain of
-        // its own, which would otherwise nest without end.
-        self.spawn_queued_turn(session_id, bus, slot, item);
-        true
+        Ok(self.schedule_now(session_id).await != super::Started::Nothing)
     }
 
     /// The transcript holds the message that starts a turn: it leaves the
@@ -564,7 +492,7 @@ impl Engine {
             .await;
     }
 
-    fn spawn_queued_turn(
+    pub(super) fn spawn_queued_turn(
         self: Arc<Self>,
         session_id: &str,
         bus: Arc<SessionBus>,
@@ -623,7 +551,8 @@ impl Engine {
 
 /// A message admitted but held from turns until its admission holds the turn
 /// lock. Dropped before that (the request was cancelled), it lets turns take
-/// the message and asks for a drain, so the message is not left unstarted.
+/// the message and schedules the session, so the message is not left
+/// unstarted.
 pub(super) struct Held<'a> {
     pub(super) engine: &'a Arc<Engine>,
     pub(super) session_id: &'a str,
@@ -646,11 +575,7 @@ impl Drop for Held<'_> {
             return;
         };
         self.queue.release(&id);
-        if tokio::runtime::Handle::try_current().is_ok() {
-            self.engine
-                .clone()
-                .spawn_input_drain(self.session_id.to_string());
-        }
+        self.engine.schedule(self.session_id);
     }
 }
 

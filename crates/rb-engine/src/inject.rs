@@ -23,7 +23,6 @@ use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tokio_util::sync::CancellationToken;
 
 pub use rb_script::config::inject::{DEFAULT_MAX_WAKES_PER_HOUR, InjectConfig};
 
@@ -245,7 +244,7 @@ impl Engine {
             // its next request. An idle session is woken below.
             self.attention
                 .fire(&session_id, crate::attention::WaitEvent::Notice);
-            self.try_drain_wakes(&session_id).await;
+            self.schedule(&session_id);
         }
     }
 
@@ -317,7 +316,7 @@ impl Engine {
         if wake {
             self.attention
                 .fire(session_id, crate::attention::WaitEvent::Notice);
-            self.clone().spawn_wake_drain(session_id.to_string());
+            self.schedule(session_id);
         }
         Ok(())
     }
@@ -425,66 +424,6 @@ impl Engine {
         Ok(())
     }
 
-    /// Start a turn for the notes queued for `session_id`, when one of them
-    /// asked to wake it and the session is idle. A running turn takes them
-    /// with its next request instead, and whoever frees the turn slot calls
-    /// this again. Public so the daemon can trigger a drain.
-    pub async fn try_drain_wakes(self: Arc<Self>, session_id: &str) {
-        let Ok(operation) = self.admit_start() else {
-            self.clone().spawn_wake_drain(session_id.to_string());
-            return;
-        };
-        // Never start a turn while the session waits for a tool approval:
-        // the calls are not answered yet. The approval continuation drains
-        // when it ends.
-        if self.session_awaiting_approval(session_id).await {
-            return;
-        }
-        let queue = self.inject_queue(session_id);
-        if !queue.wants_wake() {
-            return;
-        }
-        let Some(bus) = self.get_bus(session_id).await else {
-            return;
-        };
-        let per_hour = self
-            .session_inject_config(session_id)
-            .await
-            .max_wakes_per_hour;
-        let slot = {
-            let mut slots = self.turn_slots.lock();
-            if slots.token(session_id).is_some() {
-                return;
-            }
-            // Settle the claims now: a job whose end the model already heard
-            // of is no reason for a turn, and uses up no wake.
-            let notes = queue.take();
-            if notes.is_empty() {
-                return;
-            }
-            queue.restore(notes);
-            if !self
-                .injects
-                .admit_wake(session_id, per_hour, Instant::now())
-            {
-                return;
-            }
-            let Some(slot) = slots.claim(
-                &self,
-                session_id,
-                crate::turns::SlotKind::Turn,
-                CancellationToken::new(),
-                Some(operation),
-            ) else {
-                return;
-            };
-            slot
-        };
-        TurnRunner::new(self.clone())
-            .run(session_id.to_string(), bus, slot, TurnWork::Wake)
-            .await;
-    }
-
     /// True when the session has an outstanding tool-approval request. Used
     /// to hold wakes and `TurnReady` until the approval resolves (the
     /// pending `tool_use` blocks must be answered before anything else is
@@ -495,25 +434,6 @@ impl Engine {
             .await
             .values()
             .any(|pending| pending.session_id == session_id)
-    }
-
-    /// Fire-and-forget: drain any wakes queued for `session_id`. A turn calls
-    /// this after freeing its slot so a wake that arrived while it was in
-    /// flight runs next.
-    pub fn spawn_wake_drain(self: Arc<Self>, session_id: String) {
-        // The task holds no strong handle until it drains: an engine its
-        // owner dropped, or one parked behind a swap's fence, is not kept
-        // alive for it, nor the session locks its store holds.
-        let engine = crate::engine_ref::WeakEngine::new(&self);
-        let lifecycle = self.lifecycle.clone();
-        drop(self);
-        tokio::spawn(async move {
-            lifecycle.wait_open().await;
-            let Some(engine) = engine.upgrade() else {
-                return;
-            };
-            engine.try_drain_wakes(&session_id).await;
-        });
     }
 
     /// The harness's own `context.inject` producer for the engine's

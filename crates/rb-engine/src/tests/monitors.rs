@@ -229,7 +229,7 @@ async fn monitor_wake_is_deferred_while_a_turn_is_in_flight() {
 
     // Free the slot and drain: the deferred wake now runs.
     app.free_turn_for_test(&id);
-    app.clone().spawn_wake_drain(id.clone());
+    app.schedule(&id);
 
     let mut woke = false;
     for _ in 0..200 {

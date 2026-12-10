@@ -418,7 +418,7 @@ async fn agent_messaging_wake_stall_preserves_budget_fit_backlog_and_late_arriva
         delivered.clone(),
     );
 
-    s.app.clone().try_drain_wakes(&s.id).await;
+    s.app.schedule_now(&s.id).await;
     wait_for_wake_to_settle(&s.app, &s.id, &queue).await;
     assert!(
         !queue.is_empty(),
@@ -449,7 +449,7 @@ async fn agent_messaging_wake_stall_preserves_budget_fit_backlog_and_late_arriva
         true,
         delivered,
     );
-    s.app.clone().try_drain_wakes(&s.id).await;
+    s.app.schedule_now(&s.id).await;
     wait_for_wake_to_settle(&s.app, &s.id, &queue).await;
     let requests = requests.lock().unwrap_or_else(|e| e.into_inner());
     assert_eq!(
@@ -574,7 +574,7 @@ async fn agent_messaging_queue_waits_for_pending_approval_before_waking() {
     assert!(s.app.inject_queue(&s.id).wants_wake());
 
     s.app.pending_approvals.lock().await.remove(&approval_id);
-    s.app.clone().try_drain_wakes(&s.id).await;
+    s.app.schedule_now(&s.id).await;
     asked.notified().await;
     wait_for_wake_to_settle(&s.app, &s.id, &s.app.inject_queue(&s.id)).await;
     assert_eq!(requests.lock().unwrap_or_else(|e| e.into_inner()).len(), 1);

@@ -280,8 +280,7 @@ impl Engine {
             && receipt.status == AgentMessageStatus::Queued
             && self.inject_queue(&receipt.target_session_id).wants_wake()
         {
-            self.clone()
-                .spawn_wake_drain(receipt.target_session_id.clone());
+            self.schedule(&receipt.target_session_id);
         }
         Ok(receipt)
     }

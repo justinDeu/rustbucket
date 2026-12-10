@@ -349,7 +349,7 @@ impl SessionHost for EngineSessions {
             // turn and must still respect the fence.
             runtime.spawn(async move {
                 let _operation = operation;
-                engine.try_drain_wakes(&session).await
+                engine.schedule(&session);
             });
         }
         Ok(())

@@ -38,7 +38,7 @@ async fn send_like_the_daemon(s: &TestSession, message: &str) -> Vec<ServerEvent
         .await
         .expect("send_message");
     s.app.free_turn_for_test(&s.id);
-    s.app.clone().spawn_wake_drain(s.id.clone());
+    s.app.schedule(&s.id);
     let mut rx = rx;
     let mut events = Vec::new();
     while let Ok(event) = rx.try_recv() {

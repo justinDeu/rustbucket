@@ -711,7 +711,10 @@ async fn claimed_command_slot_is_counted_until_release() {
         runner.claim_checked("new").await.unwrap_err(),
         AdmissionError::HandoffInProgress
     );
-    assert!(!app.clone().try_drain_input("held").await);
+    assert_eq!(
+        app.schedule_now("held").await,
+        crate::turns::Started::Nothing
+    );
     let drain = app.drain_swap(epoch, Duration::from_secs(30), |_, _| {});
     tokio::pin!(drain);
     assert!(

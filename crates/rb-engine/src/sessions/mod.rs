@@ -150,6 +150,14 @@ impl Sessions {
         })
     }
 
+    /// Whether a close of `id` is in progress.
+    pub(crate) fn is_closing(&self, id: &str) -> bool {
+        self.closing
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains_key(id)
+    }
+
     /// Wait until no close of `id` is in progress.
     pub(crate) async fn closed(&self, id: &str) {
         let done = self

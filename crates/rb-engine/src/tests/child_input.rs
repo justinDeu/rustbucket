@@ -194,6 +194,35 @@ async fn an_interrupt_ends_the_run_without_an_owner_stop_and_a_message_runs_it_a
     until_child_texts(&app, &child, &["go on", "ack"]).await;
 }
 
+/// A note that asks to wake a child (a job or a message ended) never starts
+/// a lead turn on it, even in the moment its run has let go of the slot and
+/// its session is still live: the child's run takes its own notes.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_wake_note_for_a_child_starts_no_lead_turn() {
+    let (app, _parent, child, release) = held_child().await;
+    let token = app.free_turn_for_test(&child).expect("slot");
+    app.clone()
+        .queue_core_note(
+            child.clone(),
+            rb_schema::hook::NoteSpec::new("job.1", "Job 1 exited 0."),
+            true,
+            None,
+        )
+        .await;
+    assert_eq!(
+        app.schedule_now(&child).await,
+        crate::turns::Started::Nothing
+    );
+    assert!(!app.turn_running(&child), "no turn took the child's slot");
+    assert!(
+        app.inject_queue(&child).wants_wake(),
+        "the note still waits"
+    );
+    app.hold_turn_for_test(&child, token);
+    release.notify_one();
+    run_ended(&app, &child).await;
+}
+
 /// A message that comes as the child's run frees its slot is refused, not
 /// left in a queue no turn will take: no plain turn ever starts for a child.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -210,7 +239,10 @@ async fn no_plain_turn_starts_for_a_child_without_its_run() {
         "{error:#}"
     );
     assert!(app.queued_inputs(&child).is_empty());
-    assert!(!app.clone().try_drain_input(&child).await);
+    assert_eq!(
+        app.schedule_now(&child).await,
+        crate::turns::Started::Nothing
+    );
     app.hold_turn_for_test(&child.clone(), token);
     release.notify_one();
     run_ended(&app, &child).await;

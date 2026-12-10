@@ -511,7 +511,7 @@ in the config directory replaces it.
   A hook never is. A command or RPC runner sets it when it starts the
   callback. The cut is `Engine::rewind_to_count`, the engine's own rewind.
 - `rb.inject.queue` parses the note strictly, queues it with the owner as
-  its source and, with `wake`, drains the session's wakes. A plugin may not
+  its source and, with `wake`, schedules the session. A plugin may not
   wake until the wake grant exists.
 - `rb.session.read_files` shows the session's read cache
   (`rb_tools::ReadRecord`: `read_at`, `mtime`, `bytes`, `sha256`).
@@ -879,15 +879,22 @@ the tool result.
   with a steer waiting goes on with it. A turn that cannot take one (a
   compaction) leaves it as a queued message.
 - `Queue` and the messages a turn leaves behind start the next turn, one per
-  turn, oldest first, when the slot frees (`Engine::try_drain_input`, after
+  turn, oldest first, when the slot frees (`Engine::schedule`, after
   `TurnReady`). `Interrupt` cancels the running turn through its token and goes
   ahead of the rest. The turn slot and the queue change together under the
   slot lock, so a message is never left with no turn to start it.
 - A `TurnSlot` (`turns/slot.rs`) is the only way to hold a session's turn
   slot: a turn, a command, a rewind, a reload, a child run or a close. It
   holds the slot's cancel token and the admission a swap's drain waits for,
-  and letting go of it, by a call or a drop, frees both and starts what
-  queued for the session meanwhile.
+  and letting go of it, by a call or a drop, frees both and schedules the
+  session.
+- `Engine::schedule` (`turns/schedule.rs`) is the one place that decides
+  what starts next in a session: nothing while it closes, for a child (its
+  run takes its own queue), while its slot is held or while a swap drains;
+  else the next waiting message, else a wake turn within the hourly cap.
+  An approval that waits holds back wakes and every message but one that
+  supersedes it. Opening a session schedules it, unless messages wait in
+  its queue: a client starts those (`RunQueue`).
 - Input requests of one session run in their own ordered lane in the daemon, so
   a steer is neither reordered nor held behind an attach that waits for a turn.
 - A comment on an approval (`ApprovalDecision::reason` on an approved call

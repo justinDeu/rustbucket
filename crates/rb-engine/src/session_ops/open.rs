@@ -495,9 +495,9 @@ impl Engine {
             .insert_runtime(session_id.clone(), Arc::new(runtime))
             .await;
         // A root mailbox is actionable only after its runtime and bus exist.
-        // Restoring it may schedule the ordinary rate-limited wake; it never
-        // recreates the child run that originally sent the durable message.
-        let mailbox_wake = self.spawns.restore_messages(
+        // Restoring it never recreates the child run that originally sent
+        // the durable message: the session's schedule below wakes it.
+        self.spawns.restore_messages(
             self,
             &session_id,
             resuming && root_session,
@@ -683,12 +683,22 @@ impl Engine {
             events.push(notice);
         }
 
+        // A wake the session kept runs now: a restored wake note, a restored
+        // message to the root. Messages left in its queue wait for a client
+        // to start them (`RunQueue`), as they did before the session
+        // stopped, and so does a wake behind them: its turn would start them
+        // when it ends.
+        let queued = self
+            .inputs
+            .get(&session_id)
+            .is_some_and(|queue| queue.has_startable(false));
+        if !queued {
+            self.schedule(&session_id);
+        }
+
         // The provider's model list is a network round trip that held the
         // session for most of a second. The session opens without it, and a
         // window the list changes reaches the session's status when it lands.
-        if mailbox_wake {
-            self.clone().spawn_wake_drain(session_id.clone());
-        }
         // The task must not keep the engine alive: it would hold the
         // session's lock after its owner dropped the engine. It holds the
         // engine only while it works, and ends when the engine is gone.
