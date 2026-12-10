@@ -77,7 +77,7 @@ rb.ui.command.register("model", {
   -- It changes the attached session: refused in a child's view.
   session     = true,
   group       = "Model & mode",
-  -- No arg lists models across ALL registered providers, each entry
+  -- No arg opens the picker over ALL registered providers, each entry
   -- provider-qualified (e.g. `zai/glm-5`). A bare `<model>` switches within
   -- the active provider; a qualified `<provider>/<model>` switches provider
   -- and model together.
@@ -86,12 +86,11 @@ rb.ui.command.register("model", {
   during_turn = run_without_args,
   slash       = true,
   aliases     = { "models" },
-  -- No inline completion for the name arg: the no-arg float IS the model
-  -- selection surface (see the else branch below). An arg completion here
-  -- would capture Enter to accept a highlighted model and force a direct
-  -- SetModel, so bare `/model` could never reach the picker (issue #87). A
-  -- manually typed `/model <name>` still parses and switches directly.
-  args        = { { name = "name", required = false } },
+  -- The name arg completes inline as `provider/model` from the daemon's
+  -- list, the session's own model marked. Enter on a bare `/model` (or
+  -- `/model ` with nothing typed) still runs the command and opens the
+  -- picker: the popup takes Enter only for an argument being typed.
+  args        = { { name = "name", required = false, complete = "models" } },
   run = function(ctx)
     local model_name = ctx.args[1]
     if model_name and model_name ~= "" then

@@ -6745,23 +6745,262 @@ async fn command_palette_renders_through_float_node() {
 }
 
 // ---------------------------------------------------------------------------
-// Picker precedence for `/model` — issue #87
+// `/model` in the input box
 //
-// Regression guard: typing the full command name and pressing Enter must open
-// the no-arg float, NOT accept an inline model-name completion that captures
-// Enter and force-switches the model. The inline "models" arg completion was
-// removed; the float is the only selection surface for the bare command.
+// The name argument completes inline as `provider/model`. Enter on a bare
+// `/model` still opens the picker (issue #87): the popup takes Enter only for
+// an argument being typed, never for the command alone.
 // ---------------------------------------------------------------------------
+
+/// The cached aggregate the daemon sends for `ListModels`: three providers,
+/// the session on `zai/glm-5`, the catalog's figures for two of the models.
+fn seed_model_list(runtime: &mut TuiRuntime) {
+    runtime.snapshot.model.provider = Some("all".into());
+    runtime.snapshot.model.models = vec![
+        "anthropic/claude-sonnet-5-5".into(),
+        "openai/gpt-6".into(),
+        "zai/glm-5".into(),
+        "zai/glm-pro".into(),
+    ];
+    runtime.snapshot.model.details = [
+        (
+            "zai/glm-5".to_string(),
+            rb_ipc::ModelDetail {
+                context_window: Some(200_000),
+                input_per_mtok: Some(0.6),
+                output_per_mtok: Some(2.2),
+                reasoning: true,
+                vision: false,
+            },
+        ),
+        (
+            "anthropic/claude-sonnet-5-5".to_string(),
+            rb_ipc::ModelDetail {
+                context_window: Some(1_000_000),
+                input_per_mtok: Some(3.0),
+                output_per_mtok: Some(15.0),
+                reasoning: true,
+                vision: true,
+            },
+        ),
+    ]
+    .into();
+    // The daemon reports the current model bare.
+    runtime.snapshot.provider.current = Some("zai".into());
+    runtime.snapshot.model.current = Some("glm-5".into());
+}
+
+fn type_input(runtime: &mut TuiRuntime, text: &str) {
+    runtime.surface.mode = "insert".into();
+    runtime.surface.input.text = text.to_string();
+    runtime.surface.input.cursor = text.len();
+}
 
 #[tokio::test]
 async fn manual_model_arg_submit_switches_directly() {
+    let (_dir, mut runtime, log) = make_runtime_logging().await;
+    // A manually typed, provider-qualified name switches directly when the
+    // list is not cached yet: nothing completes it, so Enter submits. Typing
+    // the argument asked for the list on the way.
+    type_input(&mut runtime, "/model zai/glm-5");
+
+    runtime
+        .handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
+        .await
+        .expect("handle enter");
+
+    let requests = sent(&log).await;
+    assert!(
+        matches!(
+            requests.first(),
+            Some(ClientRequest::ListModels { provider: None })
+        ),
+        "the completion list is asked for once: {requests:?}"
+    );
+    match requests.last() {
+        Some(ClientRequest::SetModel { model, .. }) => assert_eq!(model, "zai/glm-5"),
+        other => panic!("expected SetModel, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn model_arg_completes_from_the_models_source() {
+    let (_dir, mut runtime, _rx) = make_runtime().await;
+    type_input(&mut runtime, "/model ");
+
+    match runtime.autocomplete_context() {
+        Some(AcContext::Argument {
+            command, arg_index, ..
+        }) => {
+            assert_eq!(command, "model");
+            assert_eq!(arg_index, 0);
+        }
+        _ => panic!("expected argument context past the space"),
+    }
+    assert!(
+        matches!(
+            runtime.arg_complete_source("model", 0),
+            Some(ArgComplete::Source(ref source)) if source == "models"
+        ),
+        "the model name arg completes from the models source"
+    );
+    assert!(
+        runtime.compute_autocomplete_items().is_empty(),
+        "nothing completes before the daemon's list lands"
+    );
+}
+
+#[tokio::test]
+async fn model_arg_candidates_are_provider_slash_model_with_the_current_marked() {
+    let (_dir, mut runtime, _rx) = make_runtime().await;
+    seed_model_list(&mut runtime);
+    type_input(&mut runtime, "/model ");
+
+    let items = runtime.compute_autocomplete_items();
+    let values: Vec<&str> = items.iter().map(|i| i.value.as_str()).collect();
+    assert_eq!(
+        values,
+        [
+            "anthropic/claude-sonnet-5-5",
+            "openai/gpt-6",
+            "zai/glm-5",
+            "zai/glm-pro"
+        ],
+        "every provider's models, qualified"
+    );
+    assert!(
+        items
+            .iter()
+            .all(|i| i.kind == "arg" && i.source == "models")
+    );
+
+    let describe = |value: &str| {
+        items
+            .iter()
+            .find(|i| i.value == value)
+            .unwrap()
+            .description
+            .clone()
+    };
+    assert_eq!(
+        describe("zai/glm-5"),
+        "\u{25cf} current  200k  $0.6/$2.2  reasoning",
+        "the session's model is marked, then window, price and features"
+    );
+    assert_eq!(
+        describe("anthropic/claude-sonnet-5-5"),
+        "1m  $3/$15  reasoning  vision"
+    );
+    assert_eq!(
+        describe("openai/gpt-6"),
+        "",
+        "an unknown model has no blurb"
+    );
+    assert!(
+        !describe("zai/glm-pro").contains("current"),
+        "only the session's own model is marked: a bare name two providers \
+         share would mark both"
+    );
+}
+
+#[tokio::test]
+async fn model_arg_pro_finds_the_model_by_its_name() {
+    let (_dir, mut runtime, _rx) = make_runtime().await;
+    seed_model_list(&mut runtime);
+    type_input(&mut runtime, "/model pro");
+    assert_eq!(runtime.compute_autocomplete_matches(), ["zai/glm-pro"]);
+}
+
+#[tokio::test]
+async fn model_arg_fuzzy_matches_the_provider_and_the_model_parts() {
+    let (_dir, mut runtime, _rx) = make_runtime().await;
+    seed_model_list(&mut runtime);
+
+    // The provider part alone.
+    type_input(&mut runtime, "/model zai");
+    assert_eq!(
+        runtime.compute_autocomplete_matches(),
+        ["zai/glm-5", "zai/glm-pro"]
+    );
+    // Both parts, each abbreviated.
+    type_input(&mut runtime, "/model an/son");
+    assert_eq!(
+        runtime.compute_autocomplete_matches(),
+        ["anthropic/claude-sonnet-5-5"]
+    );
+    // A model typed in full leads the longer ones that contain it.
+    type_input(&mut runtime, "/model zai/glm-5");
+    assert_eq!(runtime.compute_autocomplete_matches()[0], "zai/glm-5");
+}
+
+#[tokio::test]
+async fn model_arg_qualifies_a_list_of_one_provider() {
+    let (_dir, mut runtime, _rx) = make_runtime().await;
+    // A `ModelList` for one provider carries bare names.
+    runtime.snapshot.model.provider = Some("zai".into());
+    runtime.snapshot.model.models = vec!["glm-5".into(), "glm-pro".into()];
+    runtime.snapshot.provider.current = Some("zai".into());
+    runtime.snapshot.model.current = Some("glm-5".into());
+    type_input(&mut runtime, "/model ");
+
+    let items = runtime.compute_autocomplete_items();
+    assert_eq!(
+        items.iter().map(|i| i.value.as_str()).collect::<Vec<_>>(),
+        ["zai/glm-5", "zai/glm-pro"]
+    );
+    assert!(items[0].description.contains("current"));
+}
+
+#[tokio::test]
+async fn tab_on_a_model_fills_the_input_with_provider_slash_model() {
+    let (_dir, mut runtime, _rx) = make_runtime().await;
+    seed_model_list(&mut runtime);
+    type_input(&mut runtime, "/model zai/glm-p");
+
+    runtime
+        .handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE))
+        .await
+        .expect("handle tab");
+
+    assert_eq!(runtime.surface.input.text, "/model zai/glm-pro ");
+    assert_eq!(
+        runtime.surface.input.cursor,
+        runtime.surface.input.text.len()
+    );
+}
+
+#[tokio::test]
+async fn enter_on_a_partial_model_fills_it_and_a_second_enter_switches() {
     let (_dir, mut runtime, rx) = make_runtime().await;
-    runtime.surface.mode = "insert".into();
-    // A manually typed, provider-qualified name still switches directly. Past
-    // the space the arg has no completion source, so the popup is closed and
-    // Enter reaches the normal submit path.
-    runtime.surface.input.text = "/model zai/glm-5".to_string();
-    runtime.surface.input.cursor = runtime.surface.input.text.len();
+    seed_model_list(&mut runtime);
+    type_input(&mut runtime, "/model glm-p");
+
+    runtime
+        .handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
+        .await
+        .expect("handle enter");
+    assert_eq!(
+        runtime.surface.input.text, "/model zai/glm-pro ",
+        "the first Enter completes, a bare name included"
+    );
+
+    runtime
+        .handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
+        .await
+        .expect("handle enter");
+    match rx.await.expect("captured request") {
+        ClientRequest::SetModel { model, .. } => assert_eq!(model, "zai/glm-pro"),
+        other => panic!("expected SetModel, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn enter_on_a_model_typed_in_full_switches_with_the_list_cached() {
+    let (_dir, mut runtime, rx) = make_runtime().await;
+    seed_model_list(&mut runtime);
+    // `zai/glm-5` is also the start of nothing else, but `zai/glm-pro`
+    // matches loosely: the exact entry leads and Enter runs the line.
+    type_input(&mut runtime, "/model zai/glm-5");
 
     runtime
         .handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
@@ -6775,31 +7014,34 @@ async fn manual_model_arg_submit_switches_directly() {
 }
 
 #[tokio::test]
-async fn model_arg_has_no_inline_completion() {
-    let (_dir, mut runtime, _rx) = make_runtime().await;
-    // Past the space we are in Argument context for `model` arg 0. With the
-    // inline "models" source removed, there is no completion candidate to pop —
-    // so nothing can capture Enter and pre-empt the float / direct switch.
-    runtime.surface.input.text = "/model ".to_string();
-    runtime.surface.input.cursor = runtime.surface.input.text.len();
-
-    match runtime.autocomplete_context() {
-        Some(AcContext::Argument {
-            command, arg_index, ..
-        }) => {
-            assert_eq!(command, "model");
-            assert_eq!(arg_index, 0);
-        }
-        _ => panic!("expected argument context past the space"),
+async fn enter_on_a_bare_model_command_opens_the_picker_not_a_completion() {
+    for line in ["/model", "/model "] {
+        let (_dir, mut runtime, log) = make_runtime_logging().await;
+        seed_model_list(&mut runtime);
+        runtime.publish_input();
+        type_input(&mut runtime, line);
+        runtime
+            .handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
+            .await
+            .expect("handle enter");
+        runtime.sync_effects();
+        assert_eq!(
+            runtime.surface.input.text, "",
+            "`{line}` ran as a command instead of completing a model"
+        );
+        assert!(
+            runtime.lua_ui.overlays.iter().any(|o| o.spec.id == "model"),
+            "`{line}` opened the model picker"
+        );
+        // No `SetModel` went out for the highlighted model.
+        assert!(
+            !sent(&log)
+                .await
+                .iter()
+                .any(|r| matches!(r, ClientRequest::SetModel { .. })),
+            "the popup did not choose a model for the user"
+        );
     }
-    assert!(
-        runtime.arg_complete_source("model", 0).is_none(),
-        "the model name arg must declare no completion source"
-    );
-    assert!(
-        runtime.compute_autocomplete_items().is_empty(),
-        "no inline completion items should surface for the model arg"
-    );
 }
 
 // -----------------------------------------------------------------------

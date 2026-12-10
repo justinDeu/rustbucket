@@ -259,6 +259,10 @@ The floating pickers, help and job lists.
 | `ui.picker.auth.warn` | `ui.warn` |
 | `ui.picker.auth.err` | `ui.err` |
 | `ui.picker.auth.dim` | `ui.picker.dim` |
+| `ui.picker.col.provider` | `ui.picker.dim` |
+| `ui.picker.col.context` | `ui.picker.dim` |
+| `ui.picker.col.cost` | `ui.picker.dim` |
+| `ui.picker.col.features` | `ui.picker.dim` |
 | `ui.picker.col.updated` | `ui.picker.dim` |
 | `ui.picker.col.messages` | `ui.picker.dim` |
 | `ui.picker.col.cwd` | `ui.picker.dim` |

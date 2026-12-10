@@ -7,6 +7,14 @@
     ],
     "current": "glm-4.7",
     "source": "cached",
-    "context_window": 128000
+    "context_window": 128000,
+    "details": {
+      "glm-4.7": {
+        "context_window": 128000,
+        "input_per_mtok": 0.6,
+        "output_per_mtok": 2.2,
+        "reasoning": true
+      }
+    }
   }
 }

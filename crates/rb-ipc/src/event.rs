@@ -2,7 +2,7 @@
 
 use crate::input::{Admission, Delivery, QueuedInput};
 use crate::live::{ClientInfo, ClientRef, LiveSession};
-use crate::provider::{ModelListSource, ProviderInfo};
+use crate::provider::{ModelDetail, ModelListSource, ProviderInfo};
 use crate::request::ImagePayload;
 use crate::team::{RuntimeTeamInfo, RuntimeTeamMemberInfo, TeamMessageView};
 use rb_schema::approval::{BatchApprovalItem, HeldToolInfo};
@@ -349,6 +349,11 @@ pub enum ServerEvent {
         /// daemons or when the model is unknown to the catalog.
         #[serde(default)]
         context_window: Option<u32>,
+        /// What the catalog knows of each model, keyed as `models` names it.
+        /// A model the catalog does not know has no entry. Absent on older
+        /// daemons.
+        #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+        details: std::collections::BTreeMap<String, ModelDetail>,
     },
     ModelChanged {
         model: String,

@@ -35,7 +35,7 @@
     "type": "map",
     "values": { "type": "list", "items": "string" },
     "default": {
-      "model": ["model", "provider", "context", "cost"],
+      "model": ["provider", "model", "context", "cost", "features"],
       "provider": ["name", "auth", "models"],
       "session": ["title", "updated", "messages", "cwd"]
     },

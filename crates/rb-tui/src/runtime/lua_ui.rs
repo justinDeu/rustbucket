@@ -518,9 +518,17 @@ pub(super) type TakenAnswer = (
 /// What one long part of the picker context was last built from, so
 /// [`TuiRuntime::publish_input`] rebuilds it only when its source moved.
 /// Each entry is the list the part published with the scalars beside it.
+pub(super) struct ModelPart {
+    models: Vec<String>,
+    details: std::collections::BTreeMap<String, rb_ipc::ModelDetail>,
+    current: Option<String>,
+    provider: Option<String>,
+    window: Option<u32>,
+}
+
 #[derive(Default)]
 pub(super) struct PickerParts {
-    model: Option<(Vec<String>, Option<String>, Option<u32>)>,
+    model: Option<ModelPart>,
     provider: Option<(Vec<rb_ipc::ProviderInfo>, Option<String>)>,
 }
 
@@ -1165,20 +1173,29 @@ impl TuiRuntime {
                 picker_ctx.working_dir = working_dir;
                 picker_ctx.session = Arc::new(json!({ "current_session_id": session_id }));
             }
-            let (current, window) = (
-                snapshot.model.current.clone(),
-                snapshot.model.context_window,
-            );
-            let models = &snapshot.model.models;
-            if !parts
-                .model
-                .as_ref()
-                .is_some_and(|(seen, at, wide)| seen == models && *at == current && *wide == window)
-            {
-                parts.model = Some((models.clone(), current.clone(), window));
+            let moved = !parts.model.as_ref().is_some_and(|seen| {
+                seen.models == snapshot.model.models
+                    && seen.details == snapshot.model.details
+                    && seen.current == snapshot.model.current
+                    && seen.provider == snapshot.provider.current
+                    && seen.window == snapshot.model.context_window
+            });
+            if moved {
+                let part = ModelPart {
+                    models: snapshot.model.models.clone(),
+                    details: snapshot.model.details.clone(),
+                    current: snapshot.model.current.clone(),
+                    provider: snapshot.provider.current.clone(),
+                    window: snapshot.model.context_window,
+                };
                 picker_ctx.model = Arc::new(json!({
-                    "models": models, "current": current, "context_window": window,
+                    "models": part.models,
+                    "details": part.details,
+                    "current": part.current,
+                    "current_provider": part.provider,
+                    "context_window": part.window,
                 }));
+                parts.model = Some(part);
             }
             let current = snapshot.provider.current.clone();
             let providers = &snapshot.provider.providers;

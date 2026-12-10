@@ -212,6 +212,10 @@ pub struct ModelSnapshot {
     pub current: Option<String>,
     pub provider: Option<String>,
     pub models: Vec<String>,
+    /// What the daemon's catalog knows of each of `models`, keyed as the list
+    /// names them.
+    #[serde(default)]
+    pub details: std::collections::BTreeMap<String, rb_ipc::ModelDetail>,
     #[serde(default)]
     pub context_window: Option<u32>,
     /// The session's reasoning effort ("off", "low", ...), as the daemon

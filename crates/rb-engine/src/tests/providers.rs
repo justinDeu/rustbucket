@@ -19,6 +19,7 @@ async fn list_models_all_providers_spans_and_qualifies() {
         provider,
         models,
         current,
+        details,
         ..
     } = app.list_models_all_providers(None).await;
 
@@ -63,6 +64,42 @@ async fn list_models_all_providers_spans_and_qualifies() {
         !current.contains('/'),
         "current model should be bare, got `{current}`"
     );
+
+    // What the catalog knows of a model rides with the list, keyed the way
+    // the list names it, and only for models the list holds.
+    assert!(
+        !details.is_empty(),
+        "the catalog states figures for some models"
+    );
+    assert!(
+        details.keys().all(|id| models.contains(id)),
+        "a detail is keyed by a listed, qualified id: {:?}",
+        details.keys().collect::<Vec<_>>()
+    );
+    let opus = details
+        .get("anthropic/claude-opus-4-7")
+        .expect("the catalog knows the Anthropic model");
+    assert!(opus.context_window.is_some_and(|window| window >= 200_000));
+    assert!(opus.input_per_mtok.is_some() && opus.output_per_mtok.is_some());
+    assert!(opus.reasoning, "the catalog says the model reasons");
+}
+
+/// A list of one provider keys its details by the bare model name, as it
+/// names the models.
+#[tokio::test]
+async fn list_models_of_one_provider_keys_details_by_the_bare_name() {
+    let app = Arc::new(build_engine(fake_config()).expect("build_engine"));
+    let listing = app
+        .list_models(Some("anthropic"), None)
+        .await
+        .expect("anthropic lists");
+    assert!(
+        listing.models.iter().any(|m| m == "claude-opus-4-7"),
+        "{:?}",
+        listing.models
+    );
+    assert!(listing.details.contains_key("claude-opus-4-7"));
+    assert!(listing.details.keys().all(|id| !id.contains('/')));
 }
 
 /// A provider-qualified `/model <provider>/<model>` switches BOTH the active

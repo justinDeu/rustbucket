@@ -571,7 +571,7 @@ pub fn install(lua: &Lua, api: &CommandsApi) -> mlua::Result<()> {
              `submit(text, { mentions = paths })` (starts a user turn with the text once the \
              command returns), `compact({ focus, instructions })` (compacts the conversation \
              once the command returns, the words telling the summary what to keep), `inject(note)`, `set_title(text)` and `cancelled()`. An argument's \
-             `complete` is a list of values or one of `files`, `agents`, `skills` and `models`: a \
+             `complete` is a list of values or one of `files`, `agents`, `skills` and `models` (every registered provider's models, as `provider/model`): a \
              function is not supported, because a client completes without asking the daemon.",
         )
         .phase(Phase::Reg)

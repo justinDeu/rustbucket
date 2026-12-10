@@ -1769,7 +1769,7 @@ async fn a_keystroke_that_changes_no_list_builds_no_part_of_the_picker_context()
     );
     assert_eq!(
         global::<String>(&runtime, "provider_seen"),
-        "0|nil|nil|1|zai",
+        "0|zai|nil|1|zai",
         "the provider part is the provider picker's own opts"
     );
 }
@@ -1779,6 +1779,7 @@ fn seed_models(runtime: &mut TuiRuntime) {
     runtime.snapshot.model.models = vec!["zai/glm-5".into(), "openai/gpt-6".into()];
     // `current` is the bare model name, the daemon's spelling.
     runtime.snapshot.model.current = Some("glm-5".into());
+    runtime.snapshot.provider.current = Some("zai".into());
     runtime.snapshot.model.context_window = Some(200000);
     runtime.publish_input();
 }
@@ -1790,6 +1791,7 @@ fn model_list(models: &[&str], current: &str) -> ServerEvent {
         current: current.into(),
         source: rb_ipc::ModelListSource::Configured,
         context_window: Some(200000),
+        details: Default::default(),
     }
 }
 
@@ -1800,10 +1802,10 @@ async fn the_model_picker_opens_on_the_cache_and_refreshes_from_the_answer() {
     settle_drawn(&mut runtime).await;
     run(&runtime, r#"rb.ui.pickers.open("model")"#);
     settle_drawn(&mut runtime).await;
-    // The cached aggregate draws at once: the provider heading, the current
-    // model marked and highlighted, its context window beside it.
+    // The cached aggregate draws at once: the provider before each model,
+    // the current one marked and highlighted, its context window beside it.
     let shown = screen(&mut runtime, 100, 30);
-    for want in ["Models", "zai", "● glm-5", "200k", "gpt-6"] {
+    for want in ["Models", "● zai", "glm-5", "200k", "gpt-6"] {
         assert!(shown.contains(want), "{want}: {shown}");
     }
     assert!(
@@ -1928,6 +1930,18 @@ async fn pickers_open_fills_the_opts_from_the_session_and_the_caller_wins() {
     runtime.snapshot.model.models = vec!["zai/glm-5".into(), "openai/gpt-6".into()];
     runtime.snapshot.model.current = Some("zai/glm-5".into());
     runtime.snapshot.model.context_window = Some(200000);
+    runtime.snapshot.provider.current = Some("zai".into());
+    runtime.snapshot.model.details = [(
+        "zai/glm-5".to_string(),
+        rb_ipc::ModelDetail {
+            context_window: Some(200000),
+            input_per_mtok: Some(0.6),
+            output_per_mtok: Some(2.2),
+            reasoning: true,
+            vision: false,
+        },
+    )]
+    .into();
     runtime.publish_input();
     // The caller's `current` wins over the session's, and its own keys pass
     // through untouched; the rest is what the host filled.
@@ -1950,6 +1964,12 @@ async fn pickers_open_fills_the_opts_from_the_session_and_the_caller_wins() {
     let models: Vec<String> = seen.get("models").unwrap();
     assert_eq!(models, ["zai/glm-5", "openai/gpt-6"]);
     assert_eq!(seen.get::<i64>("context_window").unwrap(), 200000);
+    assert_eq!(seen.get::<String>("current_provider").unwrap(), "zai");
+    let details: mlua::Table = seen.get("details").unwrap();
+    let glm: mlua::Table = details.get("zai/glm-5").unwrap();
+    assert_eq!(glm.get::<i64>("context_window").unwrap(), 200000);
+    assert_eq!(glm.get::<f64>("input_per_mtok").unwrap(), 0.6);
+    assert!(glm.get::<bool>("reasoning").unwrap());
 }
 
 #[tokio::test]
@@ -3279,4 +3299,39 @@ async fn dismissing_the_startup_picker_drops_the_launch_flag() {
         .unwrap();
     assert!(overlay_ids(&runtime).is_empty());
     assert_eq!(runtime.launch_wait, LaunchWait::None);
+}
+
+#[tokio::test]
+async fn a_picker_column_names_where_it_starts_in_the_label() {
+    let (_dir, runtime) = rig().await;
+    let ok = runtime
+        .lua
+        .eval_json(
+            r#"
+            local id = rb.ui.picker.open({
+              id = "cols", title = "T",
+              items = { { label = "zai/glm-5", columns = {
+                { text = "zai", label_from = 0 }, { text = "glm-5", label_from = 4 },
+              } } },
+              on_select = function() end,
+            })
+            return type(id) == "string"
+            "#,
+        )
+        .expect("a column may say where it starts in the label");
+    assert_eq!(ok, serde_json::json!(true));
+    let failed = runtime
+        .lua
+        .eval_json(
+            r#"
+            local ok, err = pcall(rb.ui.picker.open, {
+              id = "bad", title = "T",
+              items = { { label = "x", columns = { { text = "x", label_from = -1 } } } },
+              on_select = function() end,
+            })
+            return not ok and tostring(err):find("label_from", 1, true) ~= nil
+            "#,
+        )
+        .expect("the bad column raises inside the script");
+    assert_eq!(failed, serde_json::json!(true));
 }

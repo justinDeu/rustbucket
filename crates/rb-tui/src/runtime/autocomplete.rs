@@ -275,15 +275,11 @@ impl TuiRuntime {
                     .map(|p| (p.name.clone(), p.description.clone()))
                     .collect(),
                 // The sources a daemon command may name. The model list is
-                // the session's provider's, and the skills are the daemon's
-                // roster. `files` and `agents` complete nothing here yet.
-                "models" => self
-                    .snapshot
-                    .model
-                    .models
-                    .iter()
-                    .map(|m| (m.clone(), String::new()))
-                    .collect(),
+                // every registered provider's, each model as `provider/model`
+                // with what the catalog knows of it. The skills are the
+                // daemon's roster. `files` and `agents` complete nothing here
+                // yet.
+                "models" => self.model_candidates(),
                 "skills" => {
                     let cmds = self.lua.registries.commands.lock().unwrap();
                     cmds.names_by_source("skill")
@@ -306,6 +302,38 @@ impl TuiRuntime {
                 _ => Vec::new(),
             },
         }
+    }
+
+    /// The models the popup offers as `provider/model`, each with a short
+    /// description: a mark on the session's own model, then its window, its
+    /// price per million tokens and what it can do, as far as the catalog
+    /// stated them. The daemon's list spans every provider once the first
+    /// `ModelList` of the aggregate lands; a list of one provider is
+    /// qualified with that provider's name.
+    fn model_candidates(&self) -> Vec<(String, String)> {
+        let model = &self.snapshot.model;
+        let spans_providers = model.provider.as_deref() == Some("all");
+        let list_provider = model
+            .provider
+            .as_deref()
+            .or(self.snapshot.provider.current.as_deref());
+        let current = match (self.snapshot.provider.current.as_deref(), &model.current) {
+            (Some(provider), Some(name)) => Some(format!("{provider}/{name}")),
+            _ => None,
+        };
+        model
+            .models
+            .iter()
+            .map(|name| {
+                let id = match list_provider {
+                    Some(provider) if !spans_providers => format!("{provider}/{name}"),
+                    _ => name.clone(),
+                };
+                let detail = model.details.get(name);
+                let description = model_blurb(current.as_deref() == Some(id.as_str()), detail);
+                (id, description)
+            })
+            .collect()
     }
 
     /// What a Lua source gives for the argument being typed. Typing the next
@@ -525,6 +553,15 @@ impl TuiRuntime {
         let empty = match source.as_str() {
             "modes" => self.snapshot.permission.modes.is_empty(),
             "providers" => self.snapshot.provider.providers.is_empty(),
+            // Only the aggregate spans every provider. Once it is held, the
+            // request may go out again if a list of one provider replaces it.
+            "models" => {
+                let aggregate = self.snapshot.model.provider.as_deref() == Some("all");
+                if aggregate {
+                    self.arg_fetch_requested.remove("models");
+                }
+                !aggregate
+            }
             _ => false, // themes are synchronous
         };
         if !empty || !self.arg_fetch_requested.insert(source.clone()) {
@@ -541,6 +578,11 @@ impl TuiRuntime {
                     .await?
             }
             "providers" => self.client.send(ClientRequest::ListProviders).await?,
+            "models" => {
+                self.client
+                    .send(ClientRequest::ListModels { provider: None })
+                    .await?
+            }
             _ => {}
         }
         Ok(())
@@ -731,4 +773,38 @@ impl TuiRuntime {
         self.ensure_arg_completion_data().await?;
         Ok(LoopControl::Continue)
     }
+}
+
+/// `128000` as `128k`, `1000000` as `1m`.
+pub(crate) fn short_tokens(tokens: u32) -> String {
+    if tokens >= 1_000_000 {
+        format!("{}m", tokens as f64 / 1_000_000.0)
+    } else {
+        format!("{}k", tokens / 1000)
+    }
+}
+
+/// The description of a model row: `current` for the session's own model,
+/// then the window, `$in/$out` per million tokens and the capabilities the
+/// catalog stated, two spaces apart.
+pub(crate) fn model_blurb(current: bool, detail: Option<&rb_ipc::ModelDetail>) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    if current {
+        parts.push("\u{25cf} current".to_string());
+    }
+    if let Some(detail) = detail {
+        if let Some(window) = detail.context_window {
+            parts.push(short_tokens(window));
+        }
+        if let (Some(input), Some(output)) = (detail.input_per_mtok, detail.output_per_mtok) {
+            parts.push(format!("${input}/${output}"));
+        }
+        if detail.reasoning {
+            parts.push("reasoning".to_string());
+        }
+        if detail.vision {
+            parts.push("vision".to_string());
+        }
+    }
+    parts.join("  ")
 }
