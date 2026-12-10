@@ -1147,6 +1147,10 @@ end)
                 .unwrap()
                 .to_string();
             // That run's own turn and close are not the ones looked for.
+            // Its handlers may still be writing when `run` exits, so the
+            // marks go only once both are there.
+            rb_engine_testing::wait_for_file(&marks.join(format!("closed-{saved}"))).await;
+            rb_engine_testing::wait_for_file(&marks.join(format!("finished-{saved}"))).await;
             std::fs::remove_dir_all(&marks).expect("clear the marks");
             args.extend(["--resume", saved.as_str()]);
         }
