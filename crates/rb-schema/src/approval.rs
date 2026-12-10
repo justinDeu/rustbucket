@@ -88,6 +88,13 @@ pub struct ApprovalDecision {
     /// command.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grant: Option<GrantBreadth>,
+    /// On a denial: the user wrote `reason` for the model to act on, so the
+    /// turn goes on and the model's next request reads it as the call's
+    /// result. Without it a denial ends the turn, which is what a client that
+    /// answers for no one wants (a headless run, an interrupt). It takes
+    /// effect only with a `reason`. Ignored on an approval.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub continue_turn: bool,
 }
 
 /// How broad the standing allow an approval makes is. Ordered narrowest
@@ -113,6 +120,7 @@ impl ApprovalDecision {
             choice: None,
             input: None,
             grant: None,
+            continue_turn: false,
         }
     }
 
@@ -124,6 +132,7 @@ impl ApprovalDecision {
             choice: None,
             input: None,
             grant: None,
+            continue_turn: false,
         }
     }
 
@@ -135,11 +144,28 @@ impl ApprovalDecision {
         }
     }
 
-    /// A denial that tells the model why.
+    /// Whether this answer is a denial the turn goes on after: the user
+    /// wrote a reason for the model and asked for [`Self::continue_turn`].
+    pub fn continues_turn(&self) -> bool {
+        !self.approved
+            && self.continue_turn
+            && self.reason.as_deref().is_some_and(|r| !r.trim().is_empty())
+    }
+
+    /// A denial that tells the model why. The turn still ends.
     pub fn deny_with_reason(reason: impl Into<String>) -> Self {
         Self {
             reason: Some(reason.into()),
             ..Self::deny()
+        }
+    }
+
+    /// A denial in the user's own words: the model reads them as the call's
+    /// result and the turn goes on.
+    pub fn deny_and_continue(reason: impl Into<String>) -> Self {
+        Self {
+            continue_turn: true,
+            ..Self::deny_with_reason(reason)
         }
     }
 }
@@ -341,6 +367,39 @@ pub struct ScopeNeed {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_denial_with_words_that_asks_to_continue_continues() {
+        let words = |approved, continue_turn, reason: Option<&str>| ApprovalDecision {
+            approved,
+            continue_turn,
+            reason: reason.map(str::to_string),
+            ..ApprovalDecision::deny()
+        };
+        let rows = [
+            (words(false, true, Some("use staging")), true),
+            (words(false, true, Some("  ")), false),
+            (words(false, true, None), false),
+            (words(false, false, Some("use staging")), false),
+            (words(true, true, Some("use staging")), false),
+        ];
+        for (decision, continues) in rows {
+            assert_eq!(decision.continues_turn(), continues, "{decision:?}");
+        }
+        assert!(ApprovalDecision::deny_and_continue("x").continues_turn());
+        assert!(!ApprovalDecision::deny_with_reason("x").continues_turn());
+    }
+
+    #[test]
+    fn continue_turn_is_absent_from_the_wire_unless_set() {
+        let old: ApprovalDecision =
+            serde_json::from_value(serde_json::json!({ "approved": false })).unwrap();
+        assert!(!old.continue_turn);
+        let wire = serde_json::to_value(ApprovalDecision::deny()).unwrap();
+        assert!(wire.get("continue_turn").is_none());
+        let wire = serde_json::to_value(ApprovalDecision::deny_and_continue("x")).unwrap();
+        assert_eq!(wire["continue_turn"], true);
+    }
 
     #[test]
     fn approval_grants_are_optional_and_round_trip() {

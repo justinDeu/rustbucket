@@ -719,6 +719,7 @@ async fn t_denies_with_the_reason_the_model_reads() {
         decision.reason.as_deref(),
         Some("use the staging database instead")
     );
+    assert!(decision.continue_turn, "the agent goes on with the words");
     assert_eq!(runtime.surface.approval_feedback, None, "the editor closed");
 }
 
@@ -1066,6 +1067,22 @@ async fn answer_from_lua_maps_each_kind_onto_a_decision() {
             Some("use the staging database"),
             "the reason is trimmed"
         );
+        assert!(decision.continue_turn, "the agent goes on with the words");
+    }
+    // `deny` with no reason: a plain denial that ends the turn.
+    {
+        let (_dir, mut runtime, log) = make_runtime_logging().await;
+        runtime.surface.mode = "normal".into();
+        ask(&mut runtime, vec![shell_item("lua-p")]).await;
+        runtime.before_lua();
+        eval(
+            &runtime,
+            r#"assert(rb.ui.approval.answer("lua-p", { kind = "deny" }) == true)"#,
+        );
+        runtime.pump_ui_effects().await.expect("pump");
+        let decision = one_decision(&sent(&log).await).expect("a response");
+        assert!(!decision.approved && decision.reason.is_none());
+        assert!(!decision.continue_turn, "a bare denial ends the turn");
     }
     // `comment`: approves once, with words for the model.
     {

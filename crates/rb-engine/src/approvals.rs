@@ -55,7 +55,10 @@ impl Engine {
     }
 
     /// Answer the batch `session_id` is waiting on and, when every call in
-    /// it was approved, run them and the rest of the turn. Returns the
+    /// it was approved, run them and the rest of the turn. A batch that is
+    /// not approved in full runs nothing. It ends the turn, unless a denial
+    /// carries the user's reason and asks the turn to go on: the model then
+    /// reads the results and answers. Returns the
     /// approval request the turn paused on again, if it did, for the caller
     /// to announce once the turn slot is free.
     pub async fn handle_batch_approval(
@@ -160,12 +163,11 @@ impl Engine {
             .all(|(approval_id, _)| decisions.get(approval_id).is_some_and(|dec| dec.approved));
 
         if !all_approved {
-            // The turn ends here, so it is the turn's last step, and its
-            // hooks run in its scope.
-            let _scope = rb_agent::hooks::TurnScope::open(hooks.clone(), session_id, &setup.cancel);
+            // The turn's hooks run in its scope while the batch is settled.
+            let scope = rb_agent::hooks::TurnScope::open(hooks.clone(), session_id, &setup.cancel);
             // Nothing in the batch runs. Every call the turn paused on gets
             // a result saying why, so the transcript stays valid and the
-            // model can adapt once the user speaks again.
+            // model can adapt.
             let mut sess = session.lock().await;
             for call in open_tool_calls(&sess.messages) {
                 let entry = batch
@@ -199,6 +201,29 @@ impl Engine {
             }
             drop(sess);
 
+            // A denial the user wrote words for, and asked the turn to go on
+            // with, hands the model those results: its next request reads
+            // them. The loop ends the turn through its own scope and hooks.
+            let continues = batch.iter().any(|(approval_id, _)| {
+                decisions
+                    .get(approval_id)
+                    .is_some_and(ApprovalDecision::continues_turn)
+            });
+            if continues {
+                drop(scope);
+                let outcome = backend
+                    .run(
+                        &setup,
+                        &mut *session.lock().await,
+                        log.as_ref(),
+                        sink.into(),
+                        TurnInput::Continue,
+                        options,
+                    )
+                    .await?;
+                return Ok(self.record_turn_outcome(session_id, outcome).await);
+            }
+
             // The turn ends here, so its hooks hear of it. What they return
             // is no use: nothing is left to continue.
             hooks
@@ -212,14 +237,14 @@ impl Engine {
                     cwd: cwd.to_string_lossy().into_owned(),
                 })
                 .await;
-            // A denied batch ends the turn here without running the agent
-            // loop further. Signal turn-end so the client resets its
-            // streaming state (waiting / tools_executing); otherwise
-            // is_agent_running() stays true and Esc keeps cancelling instead
-            // of entering transcript navigation mode.
+            // Signal turn-end so the client resets its streaming state
+            // (waiting / tools_executing); otherwise is_agent_running()
+            // stays true and Esc keeps cancelling instead of entering
+            // transcript navigation mode.
             let _ = sink.send(ServerEvent::TurnCancelled {
                 session_id: session_id.to_string(),
             });
+            drop(scope);
             return Ok(None);
         }
 
