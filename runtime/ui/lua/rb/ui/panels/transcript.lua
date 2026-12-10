@@ -1653,6 +1653,31 @@ local function append_streaming_rows(rows, streaming, width, ctx)
   rows[#rows + 1] = spacer(1)
 end
 
+-- The live blocks (`rb.ui.live`) under everything that streams: keyed parts
+-- that change in place, such as the wait before a request is retried. They
+-- are status lines, as the spinner is, so they sit right under the streaming
+-- tail, and the run of them ends in the tail's one spacer.
+local function append_live_rows(rows, width, ctx)
+  local live = rb.ui.live
+  if type(live) ~= "table" or type(live.nodes) ~= "function" then
+    return
+  end
+  local entries = live.nodes(ctx_with(ctx, { width = width }))
+  if #entries == 0 then
+    return
+  end
+  local last = rows[#rows]
+  if type(last) == "table" and last.kind == "spacer" then
+    rows[#rows] = nil
+  end
+  for _, entry in ipairs(entries) do
+    local before = #rows
+    append_render_node_rows(rows, entry.node, width, "body")
+    apply_gutter(rows, before + 1, #rows, false)
+  end
+  rows[#rows + 1] = spacer(1)
+end
+
 -- Correlation maps a call id to its result (`results`) and to the index of
 -- the message that holds the call (`call_ids`). Results live in a later
 -- message than their call; a scan is published only once it completes.
@@ -2563,6 +2588,7 @@ local function prepare(ctx)
     -- read-only here so the cache stays intact between frames.
     local tail_rows = {}
     append_streaming_rows(tail_rows, streaming, content_width, ctx)
+    append_live_rows(tail_rows, content_width, ctx)
 
     -- Build the cards of what waits (messages the daemon holds for a turn,
     -- commands this terminal holds) and pin them to the bottom of the

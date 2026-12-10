@@ -141,12 +141,14 @@ async fn drive(
             } => (error, content_seen),
         };
 
-        let typed = error.downcast_ref::<ProviderError>();
-        let delay = match typed {
-            Some(typed) if !content_seen => policy.delay_for(typed, retries_done),
+        let retry = match error.downcast_ref::<ProviderError>() {
+            Some(typed) if !content_seen => policy
+                .delay_for(typed, retries_done)
+                .zip(typed.kind.retry_cause())
+                .map(|(delay, cause)| (delay, cause, typed.status)),
             _ => None,
         };
-        let Some(delay) = delay else {
+        let Some((delay, cause, status)) = retry else {
             let _ = tx.send(Err(final_error(error, retries_done, &policy)));
             return;
         };
@@ -164,6 +166,8 @@ async fn drive(
             max_retries: policy.max_retries,
             delay,
             reason: error.to_string(),
+            cause,
+            status,
         };
         if tx.send(Ok(notice)).is_err() {
             return;

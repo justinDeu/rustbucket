@@ -225,8 +225,8 @@ pub enum Event {
     UserMessage {
         message: TranscriptMessage,
     },
-    /// A line the daemon added to the transcript: a cancel marker, a retry
-    /// notice, a monitor's outcome. Some are kept with the session, some
+    /// A line the daemon added to the transcript: a cancel marker, a
+    /// monitor's outcome. Some are kept with the session, some
     /// are shown only.
     SystemMessage {
         message: TranscriptMessage,
@@ -335,6 +335,21 @@ pub enum Event {
     /// A status line the daemon sent: nothing the transcript keeps.
     Notice {
         text: String,
+    },
+    /// A request failed for a transient reason before any content arrived,
+    /// and is sent again at `retry_at`, in milliseconds since the Unix
+    /// epoch. Nothing is recorded: the request's next event supersedes it.
+    Retry {
+        /// Which retry this is, counting from 1.
+        attempt: u32,
+        max_retries: u32,
+        cause: rb_schema::event::RetryCause,
+        /// The HTTP status of the failed attempt, when it had one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        status: Option<u16>,
+        reason: String,
+        delay_ms: u64,
+        retry_at: u64,
     },
     Error {
         code: String,
@@ -914,6 +929,23 @@ impl EventMapper {
             },
             ServerEvent::StatusChanged { status } => Event::Status { status },
             ServerEvent::Info { message } => Event::Notice { text: message },
+            ServerEvent::ProviderRetry {
+                attempt,
+                max_retries,
+                cause,
+                status,
+                reason,
+                delay_ms,
+                retry_at,
+            } => Event::Retry {
+                attempt,
+                max_retries,
+                cause,
+                status,
+                reason,
+                delay_ms,
+                retry_at,
+            },
             ServerEvent::Error { message, .. } => Event::Error {
                 code: "error".to_string(),
                 message,
@@ -1275,6 +1307,23 @@ impl SessionEvent {
             },
             Event::Notice { text } => ServerEvent::Info {
                 message: text.clone(),
+            },
+            Event::Retry {
+                attempt,
+                max_retries,
+                cause,
+                status,
+                reason,
+                delay_ms,
+                retry_at,
+            } => ServerEvent::ProviderRetry {
+                attempt: *attempt,
+                max_retries: *max_retries,
+                cause: *cause,
+                status: *status,
+                reason: reason.clone(),
+                delay_ms: *delay_ms,
+                retry_at: *retry_at,
             },
             Event::Error { message, .. } => ServerEvent::Error {
                 message: message.clone(),

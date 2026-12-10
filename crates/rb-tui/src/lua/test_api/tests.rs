@@ -133,6 +133,7 @@ shipped_ui_specs! {
     (shipped_ui_spec_inspect, "inspect_ui_spec.lua"),
     (shipped_ui_spec_key_hints, "key_hints_ui_spec.lua"),
     (shipped_ui_spec_keys, "keys_ui_spec.lua"),
+    (shipped_ui_spec_live_blocks, "live_blocks_ui_spec.lua"),
     (shipped_ui_spec_messages, "messages_ui_spec.lua"),
     (shipped_ui_spec_permissions, "permissions_ui_spec.lua"),
     (shipped_ui_spec_picker_model, "picker_model_ui_spec.lua"),

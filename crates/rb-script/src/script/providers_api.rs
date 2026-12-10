@@ -123,6 +123,9 @@ pub fn register_rb_providers(
                 if let Some(tls) = tls_field(&opts).map_err(rt_err)? {
                     cfg.tls = tls;
                 }
+                if let Some(options) = options_field(&opts).map_err(rt_err)? {
+                    cfg.options = options;
+                }
             }
             cfg.registered = true;
             cfg.source = ProviderSource::Lua;
@@ -472,6 +475,7 @@ fn table_to_provider(
     let transport = transport_field(spec, &mut notes).unwrap_or_default();
     let auth_base_url: Option<String> = spec.get::<Option<String>>("auth_base_url").ok().flatten();
     let tls = tls_field(spec)?.unwrap_or_default();
+    let options = options_field(spec)?.unwrap_or_default();
 
     let source = if registered {
         ProviderSource::Lua
@@ -495,6 +499,7 @@ fn table_to_provider(
         model_overrides: Default::default(),
         transport,
         tls,
+        options,
     };
     if let Some(models) = models {
         providers_models::apply(keys.lua, &mut cfg, models);
@@ -512,6 +517,19 @@ fn transport_field(spec: &Table, notes: &mut Vec<String>) -> Option<rb_providers
         return None;
     }
     providers_models::transport("transport", &value, notes)
+}
+
+/// Read the optional `options` table: settings only the entry's kind reads,
+/// kept as JSON for its factory to check.
+fn options_field(spec: &Table) -> Result<Option<serde_json::Value>> {
+    match spec.get::<Value>("options").map_err(mlua_err)? {
+        Value::Nil => Ok(None),
+        value @ Value::Table(_) => Ok(Some(rb_lua::json::from_lua(&value).map_err(mlua_err)?)),
+        other => Err(anyhow!(
+            "`options` must be a table, got {}",
+            other.type_name()
+        )),
+    }
 }
 
 /// Read an optional table of string pairs (`headers`) from a Lua spec.
@@ -613,6 +631,9 @@ fn provider_to_table(lua: &Lua, cfg: &ProviderConfig) -> Result<Table> {
         tls.set("client_key", cfg.tls.client_key.clone())?;
         tls.set("ca_cert", cfg.tls.ca_cert.clone())?;
         tbl.set("tls", tls)?;
+    }
+    if !cfg.options.is_null() {
+        tbl.set("options", rb_lua::json::to_lua(lua, &cfg.options)?)?;
     }
     if !cfg.headers.is_empty() {
         let headers = lua.create_table()?;
@@ -1215,6 +1236,34 @@ mod tests {
             .expect_err("unknown tls key");
         assert!(
             error.to_string().contains("tls.client_crt: unknown key"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn an_entry_keeps_the_options_its_kind_reads() {
+        let (lua, registry) = vm_with_builtin_providers();
+        lua.load(
+            r#"rb.providers.setup({ flaky = { kind = "fake", default_model = "fake",
+                 options = { schedule = { 429, "ok" }, cycle = true } } })
+               rb.providers.register("flaky", { options = { schedule = { "reset" } } })
+               assert(rb.providers.get("flaky").options.schedule[1] == "reset")"#,
+        )
+        .exec()
+        .expect("declare");
+        let registry = registry.lock().unwrap();
+        assert_eq!(
+            registry.get("flaky").unwrap().options,
+            serde_json::json!({ "schedule": ["reset"] })
+        );
+
+        let (lua, _) = vm_with_builtin_providers();
+        let error = lua
+            .load(r#"rb.providers.add{ name = "x", kind = "fake", default_model = "m", options = 3 }"#)
+            .exec()
+            .expect_err("options that are no table");
+        assert!(
+            error.to_string().contains("`options` must be a table"),
             "{error}"
         );
     }

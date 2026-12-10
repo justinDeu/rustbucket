@@ -1,0 +1,11 @@
+{
+  "ProviderRetry": {
+    "attempt": 2,
+    "max_retries": 5,
+    "cause": "rate_limited",
+    "status": 429,
+    "reason": "Anthropic rate limit reached (HTTP 429): Number of request tokens has exceeded your per-minute rate limit",
+    "delay_ms": 7000,
+    "retry_at": 1791201607250
+  }
+}

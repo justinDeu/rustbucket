@@ -59,6 +59,7 @@ fn mock_registry(base_url: String) -> Vec<ProviderConfig> {
         headers: Default::default(),
         auth_base_url: None,
         tls: Default::default(),
+        options: Default::default(),
         model_overrides: Default::default(),
         transport: Default::default(),
     }]
@@ -189,7 +190,9 @@ async fn built_provider_retries_a_transient_failure_and_honors_retry_after() {
                 max_retries,
                 delay,
                 reason,
-            } => retries.push((attempt, max_retries, delay, reason)),
+                status,
+                ..
+            } => retries.push((attempt, max_retries, delay, reason, status)),
             ProviderEvent::MessageStop { .. } => break,
             _ => {}
         }
@@ -204,7 +207,8 @@ async fn built_provider_retries_a_transient_failure_and_honors_retry_after() {
             2,
             // The server's wait, not the one-second default backoff.
             Duration::ZERO,
-            "127.0.0.1 server error (HTTP 503): try again shortly".to_string()
+            "127.0.0.1 server error (HTTP 503): try again shortly".to_string(),
+            Some(503)
         )]
     );
 }

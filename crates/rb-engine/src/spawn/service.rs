@@ -827,6 +827,7 @@ impl SpawnService {
     pub(crate) fn observe(&self, id: &str, event: &ServerEvent) -> bool {
         let activity = match event {
             ServerEvent::AssistantMessageStart => Some("responding"),
+            ServerEvent::ProviderRetry { .. } => Some("waiting to retry"),
             ServerEvent::AssistantThinkingDelta { .. } => Some("thinking"),
             ServerEvent::AssistantTextDelta { .. } => Some("writing"),
             ServerEvent::AssistantToolUseStart { .. } => Some("preparing tool"),

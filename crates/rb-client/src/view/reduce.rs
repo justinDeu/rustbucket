@@ -539,6 +539,30 @@ pub fn reduce(snapshot: &mut SessionView, event: ServerEvent) -> anyhow::Result<
             snapshot.permission.auto_review_blocked = open;
         }
 
+        // A request waits to be sent again. The wait shows until the
+        // request's next event: a start resets the streaming state, the
+        // content events below clear it, and so do the turn's end, a cancel
+        // and an error.
+        ServerEvent::ProviderRetry {
+            attempt,
+            max_retries,
+            cause,
+            status,
+            reason,
+            delay_ms,
+            retry_at,
+        } => {
+            snapshot.transcript.streaming.retry = Some(RetryView {
+                attempt,
+                max_retries,
+                cause,
+                status,
+                reason,
+                delay_ms,
+                retry_at,
+            });
+        }
+
         // The live tail of a running call is display only, and a client
         // that draws it keeps it itself.
         ServerEvent::ToolOutputDelta { .. } => {}
@@ -587,6 +611,7 @@ pub fn reduce(snapshot: &mut SessionView, event: ServerEvent) -> anyhow::Result<
 
         ServerEvent::AssistantTextDelta { text } => {
             snapshot.transcript.streaming.waiting = false;
+            snapshot.transcript.streaming.retry = None;
             snapshot.transcript.streaming.text.push_str(&text);
             if !text.is_empty() {
                 let blocks = &mut snapshot.transcript.streaming.blocks;
@@ -600,6 +625,7 @@ pub fn reduce(snapshot: &mut SessionView, event: ServerEvent) -> anyhow::Result<
 
         ServerEvent::AssistantThinkingDelta { text } => {
             snapshot.transcript.streaming.waiting = false;
+            snapshot.transcript.streaming.retry = None;
             snapshot.transcript.streaming.thinking.push_str(&text);
             if !text.is_empty() {
                 let blocks = &mut snapshot.transcript.streaming.blocks;
@@ -613,6 +639,7 @@ pub fn reduce(snapshot: &mut SessionView, event: ServerEvent) -> anyhow::Result<
 
         ServerEvent::AssistantToolUseStart { id, name } => {
             snapshot.transcript.streaming.waiting = false;
+            snapshot.transcript.streaming.retry = None;
             snapshot
                 .transcript
                 .streaming
@@ -2466,6 +2493,94 @@ mod tests {
         .unwrap();
         assert!(snap.transcript.streaming.text.is_empty());
         assert_eq!(snap.transcript.messages.len(), 1);
+    }
+
+    fn retry(attempt: u32) -> ServerEvent {
+        ServerEvent::ProviderRetry {
+            attempt,
+            max_retries: 5,
+            cause: rb_ipc::RetryCause::RateLimited,
+            status: Some(429),
+            reason: "Anthropic rate limit reached (HTTP 429)".into(),
+            delay_ms: 2_000,
+            retry_at: 1_000_000 + u64::from(attempt) * 2_000,
+        }
+    }
+
+    /// The wait shows while it lasts, a later retry replaces it, and
+    /// whatever comes next of the request or the turn clears it.
+    #[test]
+    fn a_retry_shows_until_the_request_or_the_turn_moves_on() {
+        let mut snap = SessionView::default();
+        reduce(&mut snap, retry(1)).unwrap();
+        reduce(&mut snap, retry(2)).unwrap();
+        assert_eq!(
+            snap.transcript.streaming.retry,
+            Some(RetryView {
+                attempt: 2,
+                max_retries: 5,
+                cause: rb_ipc::RetryCause::RateLimited,
+                status: Some(429),
+                reason: "Anthropic rate limit reached (HTTP 429)".into(),
+                delay_ms: 2_000,
+                retry_at: 1_004_000,
+            })
+        );
+
+        let session_id = || "s".to_string();
+        let clears = [
+            ServerEvent::AssistantMessageStart,
+            ServerEvent::AssistantTextDelta { text: "hi".into() },
+            ServerEvent::AssistantThinkingDelta { text: "hm".into() },
+            ServerEvent::AssistantToolUseStart {
+                id: "t1".into(),
+                name: "read_file".into(),
+            },
+            ServerEvent::TurnReady {
+                session_id: session_id(),
+            },
+            ServerEvent::TurnCancelled {
+                session_id: session_id(),
+            },
+            ServerEvent::Error {
+                message: "gave up after 5 retries".into(),
+                code: None,
+            },
+        ];
+        for event in clears {
+            let name = format!("{event:?}");
+            let mut snap = SessionView::default();
+            reduce(&mut snap, retry(1)).unwrap();
+            reduce(&mut snap, event).unwrap();
+            assert_eq!(snap.transcript.streaming.retry, None, "{name}");
+        }
+    }
+
+    /// Three rate limits and then the reply, as the stream brings them: the
+    /// transcript holds the reply and no line for any of the waits.
+    #[test]
+    fn retries_that_end_in_a_reply_leave_only_the_reply() {
+        let mut snap = SessionView::default();
+        for event in [
+            retry(1),
+            retry(2),
+            retry(3),
+            ServerEvent::AssistantMessageStart,
+            ServerEvent::AssistantTextDelta {
+                text: "made it".into(),
+            },
+            ServerEvent::AssistantMessageFinished {
+                message: make_msg(Role::Assistant, "made it"),
+            },
+            ServerEvent::TurnReady {
+                session_id: "s".into(),
+            },
+        ] {
+            reduce(&mut snap, event).unwrap();
+        }
+        let roles: Vec<Role> = snap.transcript.messages.iter().map(|m| m.role).collect();
+        assert_eq!(roles, vec![Role::Assistant]);
+        assert_eq!(snap.transcript.streaming.retry, None);
     }
 
     fn make_tool_use_msg(id: &str, name: &str) -> TranscriptMessage {

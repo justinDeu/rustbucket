@@ -1,10 +1,10 @@
 //! Provider kinds: how a provider entry becomes a driver.
 //!
 //! An entry's `kind` names a [`ProviderFactory`]. The three built-in drivers
-//! register the way a fourth would, through [`ProviderKinds::register`]. A
-//! host that talks to a vendor of its own implements the factory, registers
-//! it and writes `kind = "<its key>"` in a provider entry. Nothing in the
-//! engine matches on a kind.
+//! and the `fake` kind ([`crate::fake`]) register the way another would,
+//! through [`ProviderKinds::register`]. A host that talks to a vendor of its
+//! own implements the factory, registers it and writes `kind = "<its key>"`
+//! in a provider entry. Nothing in the engine matches on a kind.
 
 use crate::anthropic::AnthropicProvider;
 use crate::config::{ProviderConfig, ProviderKind};
@@ -86,14 +86,14 @@ impl ProviderKinds {
         }
     }
 
-    /// The three built-in drivers. The Codex driver reads the model list it
+    /// The three built-in drivers and the fake. The Codex driver reads the model list it
     /// last fetched from nowhere: use [`ProviderKinds::builtin_in`] to give
     /// it the cache dir that holds that cache.
     pub fn builtin() -> Self {
         Self::builtin_with(None)
     }
 
-    /// The three built-in drivers, with the Codex driver reading the served
+    /// The three built-in drivers and the fake, with the Codex driver reading the served
     /// model list cached in `cache_dir`.
     pub fn builtin_in(cache_dir: impl Into<PathBuf>) -> Self {
         Self::builtin_with(Some(cache_dir.into()))
@@ -101,10 +101,11 @@ impl ProviderKinds {
 
     fn builtin_with(cache_dir: Option<PathBuf>) -> Self {
         let mut kinds = Self::empty();
-        let builtin: [Arc<dyn ProviderFactory>; 3] = [
+        let builtin: [Arc<dyn ProviderFactory>; 4] = [
             Arc::new(OpenAiCompatFactory),
             Arc::new(OpenAiCodexFactory { cache_dir }),
             Arc::new(AnthropicFactory),
+            Arc::new(FakeFactory),
         ];
         for factory in builtin {
             kinds
@@ -282,6 +283,25 @@ impl ProviderFactory for AnthropicFactory {
     }
 }
 
+/// Canned replies and scheduled failures, for reproducing retries
+/// ([`crate::fake`]).
+struct FakeFactory;
+
+impl ProviderFactory for FakeFactory {
+    fn kind(&self) -> &str {
+        crate::fake::KIND
+    }
+
+    fn build(
+        &self,
+        spec: &ProviderConfig,
+        _creds: Arc<dyn CredentialSource>,
+        _http: &HttpOptions,
+    ) -> Result<Arc<dyn Provider>, ProviderError> {
+        Ok(Arc::new(crate::fake::FakeProvider::new(spec)?))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -303,6 +323,7 @@ mod tests {
             headers: Default::default(),
             auth_base_url: None,
             tls: Default::default(),
+            options: Default::default(),
             model_overrides: Default::default(),
             transport: Default::default(),
         }
@@ -326,10 +347,10 @@ mod tests {
     }
 
     #[test]
-    fn the_builtin_kinds_are_the_three_drivers() {
+    fn the_builtin_kinds_are_the_three_drivers_and_the_fake() {
         assert_eq!(
             ProviderKinds::builtin().kinds(),
-            ["anthropic", "openai-codex", "openai-compat"]
+            ["anthropic", "fake", "openai-codex", "openai-compat"]
         );
     }
 
@@ -337,7 +358,7 @@ mod tests {
     fn a_fourth_kind_registers_beside_the_builtin_ones() {
         let mut kinds = ProviderKinds::builtin();
         kinds.register(Arc::new(Fourth)).unwrap();
-        assert_eq!(kinds.kinds().len(), 4);
+        assert_eq!(kinds.kinds().len(), 5);
         let provider = kinds.build(
             &spec(ProviderKind::parse("fourth").unwrap()),
             Arc::new(NoCredential),

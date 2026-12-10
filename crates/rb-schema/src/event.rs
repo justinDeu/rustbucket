@@ -158,6 +158,40 @@ pub enum TurnEvent {
         owner: String,
         change: PatchChange,
     },
+    /// A request failed for a transient reason before any content arrived,
+    /// and the provider layer sends it again at `retry_at`. Display only:
+    /// nothing is recorded. The next event of the request (its start, its
+    /// content, another retry or the error that ends the turn) supersedes it.
+    ProviderRetry {
+        /// Which retry this is, counting from 1.
+        attempt: u32,
+        max_retries: u32,
+        cause: RetryCause,
+        /// The HTTP status of the failed attempt, when it had one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        status: Option<u16>,
+        /// The failure, in words for the user.
+        reason: String,
+        /// The wait before the next attempt, in milliseconds.
+        delay_ms: u64,
+        /// When the next attempt goes out, in milliseconds since the Unix
+        /// epoch, so a client counts down without further events.
+        retry_at: u64,
+    },
+}
+
+/// Why a request is sent again: the transient kinds of provider failure.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RetryCause {
+    /// The provider throttled the request (HTTP 429).
+    RateLimited,
+    /// The provider is shedding load (HTTP 529).
+    Overloaded,
+    /// The provider failed on its side (5xx).
+    Server,
+    /// The connection failed or the stream broke off.
+    Connection,
 }
 
 /// Why a turn did not succeed, as a tag a program can branch on. The same
