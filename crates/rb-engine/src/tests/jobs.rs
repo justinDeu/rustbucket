@@ -632,6 +632,55 @@ async fn a_job_that_ends_mid_turn_rides_the_next_provider_request() {
     s.app.close_session(&s.id).await.expect("close");
 }
 
+/// A turn blocked in `wait` ends for a job's end instead of sleeping out its
+/// timeout, and the notice rides the request after the wait.
+///
+/// The wait watches no child, so before the job event reached it nothing but
+/// the timeout (a minute here) could end it, and the owner saw a turn that
+/// spun on after the job was gone.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_job_that_ends_while_the_turn_waits_ends_the_wait() {
+    let gates = TestDir::new();
+    let job_ends = gates.path().join("job-ends");
+    let job = format!(
+        "until [ -e {} ]; do sleep 0.02; done; echo hi",
+        job_ends.display()
+    );
+    let (provider, requests) = FnProvider::new(move |n, _| match n {
+        0 => tool_calls(&[(
+            "bg",
+            "shell",
+            json!({ "command": job, "run_in_background": true }),
+        )]),
+        1 => tool_calls(&[("w", "wait", json!({ "timeout_ms": 60000 }))]),
+        _ => text("done"),
+    });
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
+
+    let steps = async {
+        wait_for_requests(&requests, 2).await;
+        std::fs::write(&job_ends, "").expect("let the job end");
+    };
+    let turn = async { tokio::join!(send_like_the_daemon(&s, "go"), steps) };
+    tokio::time::timeout(Duration::from_secs(20), turn)
+        .await
+        .expect("the job's end released the wait");
+
+    let (output, is_error) = s.result_of("w").await;
+    assert!(!is_error, "{output}");
+    let waited: serde_json::Value = serde_json::from_str(&output).expect("json");
+    assert_eq!(waited["reason"], "notice", "{output}");
+    {
+        let sent = requests.lock().unwrap();
+        assert_eq!(sent.len(), 3, "no extra wake turn");
+        assert_eq!(request_job_notices(&sent[2]), 1, "the notice rides on");
+    }
+    let saved = s.handle.lock().await;
+    assert_eq!(job_notices(&saved.messages).len(), 1);
+    drop(saved);
+    s.app.close_session(&s.id).await.expect("close");
+}
+
 /// A model that already learned how the job ended from `job_output` is not
 /// told again by a notice.
 ///

@@ -146,10 +146,11 @@ fn spawn_cancel_descriptor() -> ToolDescriptor {
 fn wait_descriptor() -> ToolDescriptor {
     ToolDescriptor {
         name: WAIT_TOOL_NAME.to_string(),
-        description: "Wait until a watched background child ends, a message arrives or \
-             the user steers; returns why. `ids`: run ids or aliases (default: all \
-             running). `until`: \"any\" or \"all\" (a message or steer ends it either way). \
-             `timeout_ms`: 0 looks once, default 600000."
+        description: "Wait until a watched background child ends, a message arrives, \
+             the user steers or a job or monitor ends; returns why. `ids`: run ids or \
+             aliases (default: all running). `until`: \"any\" or \"all\" (a message, a \
+             steer or a job or monitor ending ends it either way). `timeout_ms`: 0 looks \
+             once, default 600000."
             .to_string(),
         input_schema: serde_json::json!({
             "type": "object",
@@ -633,7 +634,8 @@ impl Watched {
 }
 
 /// Waits for what the session should hear next: a watched child that ended,
-/// a delegation message, the user's steer, or the timeout. Any session may
+/// a delegation message, the user's steer, a note that asked to wake the
+/// session (a job or a monitor ended), or the timeout. Any session may
 /// wait on its own children and on what is addressed to itself; the timeout
 /// bounds every wait, so no session deadlocks in one.
 pub(crate) struct WaitTool {
@@ -732,6 +734,12 @@ impl Tool for WaitTool {
                 .collect();
             let all_ended = !states.is_empty() && states.iter().all(|state| state.ended());
             let messages = spawns.actionable_messages(&ctx.session_id);
+            // The end of a child has its own reason above, and `until` decides
+            // when it ends the wait.
+            let wake_notes = self
+                .engine
+                .inject_queue(&ctx.session_id)
+                .has_wake_note(|note| note.spec.kind.as_deref() != Some("agent"));
             let (reason, reply_events): (&str, Vec<serde_json::Value>) =
                 if !until_all && !children.is_empty() {
                     ("child_finished", children)
@@ -753,6 +761,10 @@ impl Tool for WaitTool {
                     )
                 } else if queue.has_steers() {
                     ("steer", vec![serde_json::json!({ "kind": "steer" })])
+                } else if wake_notes {
+                    // A job or a monitor ended, or a note asked for a wake.
+                    // The next request carries it.
+                    ("notice", vec![serde_json::json!({ "kind": "notice" })])
                 } else if expired {
                     (
                         if watched.is_empty() {

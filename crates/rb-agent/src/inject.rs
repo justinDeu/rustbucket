@@ -499,6 +499,14 @@ impl InjectQueue {
                 .any(|m| m.wake)
     }
 
+    /// Whether a queued note that `counts` asked to wake the session: what a
+    /// running turn's `wait` ends for. Delegation messages are not asked.
+    pub fn has_wake_note(&self, counts: impl Fn(&Note) -> bool) -> bool {
+        self.lock()
+            .iter()
+            .any(|queued| queued.wake && counts(&queued.note))
+    }
+
     pub fn is_empty(&self) -> bool {
         self.lock().is_empty()
             && self

@@ -5,7 +5,8 @@
 //! A producer fires an event the moment the thing happens — a watched child
 //! ends (`SpawnService::finish`), a delegation message reaches the session
 //! (`send_message`, never a passive one), the user steers the running turn
-//! (`submit_input`). A wait drains the queue each time it wakes, so an event
+//! (`submit_input`), a note that asked to wake the session is queued (a job
+//! or a monitor ended, an `Inject`: `queue_core_note`, `inject`). A wait drains the queue each time it wakes, so an event
 //! that fired before it started is still in the queue at its entry: the race
 //! between the event and the listen cannot lose one. The events are only
 //! signals; the truth they point at lives where it always did (the run
@@ -35,6 +36,10 @@ pub(crate) enum WaitEvent {
     Message { from: String, action_id: String },
     /// The user steered the running turn.
     Steer,
+    /// A note that asked to wake the session reached its queue: a job or a
+    /// monitor ended, or a client or script injected one. The wait reads the
+    /// queue for the truth. The note itself rides the next request.
+    Notice,
 }
 
 /// The events one session waits on.
