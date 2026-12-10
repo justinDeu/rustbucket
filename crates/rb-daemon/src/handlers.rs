@@ -286,12 +286,12 @@ impl Handler {
         reply.send(Vec::new());
         let runner = TurnRunner::new(app.clone());
         spawn_admitted(admission, async move {
-            let ApprovalTurn { bus, cancel, held } = turn;
+            let ApprovalTurn { bus, slot, held } = turn;
             runner
                 .run(
                     session_id,
                     bus,
-                    cancel,
+                    slot,
                     TurnWork::Approval { decisions, held },
                 )
                 .await;

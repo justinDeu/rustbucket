@@ -508,8 +508,8 @@ async fn a_code_restore_waits_for_another_session_in_the_workspace() {
     assert!(s.work.join("b.txt").exists(), "nothing was restored");
 
     // The other session's turn over, the rewind goes through.
-    held.cancel();
-    app.active_turns.lock().await.remove(&other);
+    held.token().cancel();
+    drop(held);
     let (removed, code, _) = rewound(
         &s.app,
         &s,
@@ -563,8 +563,8 @@ async fn a_code_restore_waits_for_a_session_under_the_workspace() {
     assert_eq!(read(&s.work.join("a.txt")), "two\n");
     assert!(s.work.join("b.txt").exists(), "nothing was restored");
 
-    held.cancel();
-    s.app.active_turns.lock().await.remove(&other);
+    held.token().cancel();
+    drop(held);
     let (removed, code, _) = rewound(
         &s.app,
         &s,

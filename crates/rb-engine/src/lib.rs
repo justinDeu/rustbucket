@@ -152,14 +152,6 @@ pub(crate) use registry::TeamRuntime;
 pub(crate) use tools::build_tool_registry;
 pub(crate) use turns::{ContextFor, QueueItem, TurnContext, TurnRunner, TurnWork};
 
-/// Map from session id to the cooperative cancel token of its in-flight turn.
-/// Lifted out of `daemon::server` onto `Engine` (issue #94) so the daemon's
-/// client-turn paths and the monitor wake path share one serialization point:
-/// a monitor may only inject a continuation when this slot is free, and the
-/// turn-completion path drains queued wakes. `CancelTurn` semantics are
-/// unchanged — the daemon still reads the token out of this map.
-pub type ActiveTurns = Arc<Mutex<HashMap<String, CancellationToken>>>;
-
 /// Daemon-shared handle. Cheaply cloneable; Engine uses interior
 /// mutability so callers do not need to lock the whole struct just to
 /// look up a session.

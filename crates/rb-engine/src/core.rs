@@ -5,7 +5,7 @@ use crate::config::{Paths, Settings};
 use crate::providers::Providers;
 use crate::sessions::Sessions;
 use crate::settings::EngineSettings;
-use crate::{ActiveTurns, TeamRuntime, build_tool_registry};
+use crate::{TeamRuntime, build_tool_registry};
 use anyhow::Result;
 use rb_agent::hooks::Hooks;
 use rb_agent::host::PendingApprovals;
@@ -85,10 +85,10 @@ pub struct Engine {
     /// [`SpawnService`].
     pub(crate) spawns: Arc<crate::spawn::SpawnService>,
     pub(crate) child_mailboxes: Mutex<HashMap<String, Arc<crate::child_steering::Mailbox>>>,
-    /// In-flight turn tokens, keyed by session (issue #94). Shared with the
-    /// daemon's client-turn paths so a monitor wake and a user turn can never
-    /// run two agent loops over one transcript. See [`ActiveTurns`].
-    pub(crate) active_turns: ActiveTurns,
+    /// Each session's turn slot: a monitor wake, a queued message and a
+    /// client's turn never run two agent loops over one transcript. See
+    /// [`crate::turns::slot`].
+    pub(crate) turn_slots: Arc<crate::turns::TurnSlots>,
     /// Every session's queue of notes for the model, and its wakes. See
     /// [`crate::inject`].
     pub(crate) injects: crate::inject::Injects,
@@ -196,7 +196,7 @@ fn engine_fields_are_send_sync(engine: &Engine) {
         host_tools,
         spawns,
         child_mailboxes,
-        active_turns,
+        turn_slots,
         injects,
         attention,
         inputs,
@@ -245,7 +245,7 @@ fn engine_fields_are_send_sync(engine: &Engine) {
     send_sync(host_tools);
     send_sync(spawns);
     send_sync(child_mailboxes);
-    send_sync(active_turns);
+    send_sync(turn_slots);
     send_sync(injects);
     send_sync(attention);
     send_sync(inputs);
@@ -580,7 +580,7 @@ impl Engine {
             host_tools,
             spawns,
             child_mailboxes: Mutex::new(HashMap::new()),
-            active_turns: Arc::new(Mutex::new(HashMap::new())),
+            turn_slots: Arc::default(),
             injects: crate::inject::Injects::default(),
             attention,
             inputs: crate::turns::Queues::default(),
@@ -714,10 +714,33 @@ impl Engine {
         Ok(())
     }
 
-    /// The shared in-flight-turn map. The daemon sources its `active_turns`
-    /// from here so client turns and monitor wakes serialize on one lock.
-    pub fn active_turns(&self) -> ActiveTurns {
-        self.active_turns.clone()
+    /// Whether a turn, a command or another holder has `session_id`'s turn
+    /// slot.
+    pub fn turn_running(&self, session_id: &str) -> bool {
+        self.turn_slots.is_held(session_id)
+    }
+
+    /// How many sessions' turn slots are held.
+    pub fn running_turns(&self) -> usize {
+        self.turn_slots.len()
+    }
+
+    /// `CancelTurn`: cancel what holds `session_id`'s slot. `TurnCancelled`
+    /// goes to the session's bus before the token is raised and while the
+    /// slot is locked, so the turn's end never comes before the cancel that
+    /// stopped it. `None` when nothing holds the slot; otherwise whether the
+    /// session had a bus to tell.
+    pub async fn cancel_turn(&self, session_id: &str) -> Option<bool> {
+        let bus = self.get_bus(session_id).await;
+        let slots = self.turn_slots.lock();
+        let token = slots.token(session_id)?;
+        if let Some(bus) = &bus {
+            bus.send(rb_ipc::ServerEvent::TurnCancelled {
+                session_id: session_id.to_string(),
+            });
+        }
+        token.cancel();
+        Some(bus.is_some())
     }
 
     /// The provider boot asked for, registered or not.

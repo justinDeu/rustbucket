@@ -492,9 +492,6 @@ impl Engine {
     /// Drop a child session from the maps: record, bus, runtime, provider
     /// selection and any approval it left pending. Its log stays on disk.
     pub(crate) async fn forget_child_session(&self, id: &str) {
-        // The run's turn slot, when it ended without freeing it (an error
-        // before its first turn, a panic): no message may wait on it.
-        self.active_turns.lock().await.remove(id);
         self.spawns.forget_context(id);
         self.sessions.remove_record(id).await;
         self.sessions
@@ -661,11 +658,19 @@ impl Engine {
         // interrupts that turn. Each turn of the run has a token of its own
         // under the run's, so an interrupt stops one turn and the run's
         // cancel stops them all.
-        let turn = cancel.child_token();
-        self.active_turns
+        // The slot frees whenever the run ends, an error before its first
+        // turn and a panic included: no message may wait on it.
+        let slot = self
+            .turn_slots
             .lock()
-            .await
-            .insert(child_id.clone(), turn.clone());
+            .claim(
+                &self,
+                &child_id,
+                crate::turns::SlotKind::Child,
+                cancel.child_token(),
+                None,
+            )
+            .ok_or_else(|| anyhow!("agent {child_id} is busy: its turn slot is held"))?;
         self.sessions
             .insert_record(child_id.clone(), handle.clone())
             .await;
@@ -953,7 +958,7 @@ impl Engine {
                 Some(fork_parent) => fork_parent.agent.clone(),
                 None => Some(plan.agent.clone()),
             },
-            cancel: turn,
+            cancel: slot.token().clone(),
         };
         let mailbox = self
             .child_mailbox(&child_id, &plan.lineage.parent_session_id, &runtime)
@@ -1017,6 +1022,7 @@ impl Engine {
             // child that ends a turn without recording one gets exactly one
             // nudge, and a turn that still ends without one fails the run.
             let mut nudged = false;
+            let mut slot = Some(slot);
             let result = loop {
                 let outcome = run_turn_with_options(
                     &setup,
@@ -1050,10 +1056,10 @@ impl Engine {
                     // queue starts its next turn in this run, as a queued
                     // message starts the next turn of any session; with
                     // none, the slot frees and the run ends.
-                    if let Some((next, item)) =
-                        engine.next_child_turn(&child_id, &queue, &cancel).await
-                    {
-                        setup.cancel = next;
+                    let held = slot.take().expect("the run holds its slot between turns");
+                    if let Some((next, item)) = engine.next_child_turn(held, &queue, &cancel) {
+                        setup.cancel = next.token().clone();
+                        slot = Some(next);
                         engine
                             .start_child_turn(&child_id, &handle, log.as_ref(), &hooks, &item, &tx)
                             .await;
@@ -1096,7 +1102,7 @@ impl Engine {
                 }
             };
             // Whatever ended the run, no message may wait on its slot now.
-            engine.active_turns.lock().await.remove(&child_id);
+            drop(slot);
             if let Err(error) = mailbox.close(&*handle.lock().await).await {
                 tracing::warn!(%error, child_id, "could not finalize child steering receipts");
             }
@@ -1161,19 +1167,19 @@ impl Engine {
 }
 
 impl Engine {
-    /// The token of the next turn of the child run `child_id` and the
-    /// message that starts it, when one waits in the child's queue and the
-    /// run goes on: it was not cancelled and the daemon does not stop. With
-    /// none, the child's turn slot is freed under the same lock, so a
+    /// The slot of the child run's next turn, with a token of its own, and
+    /// the message that starts it, when one waits in the child's queue and
+    /// the run goes on: it was not cancelled and the daemon does not stop.
+    /// With none, the child's turn slot is freed under the same lock, so a
     /// message admitted after is refused rather than left waiting for a
     /// turn nobody starts.
-    pub(crate) async fn next_child_turn(
+    pub(crate) fn next_child_turn(
         &self,
-        child_id: &str,
+        mut slot: crate::turns::TurnSlot,
         queue: &crate::turns::queue::SessionQueue,
         cancel: &CancellationToken,
-    ) -> Option<(CancellationToken, crate::turns::queue::QueueItem)> {
-        let mut turns = self.active_turns.lock().await;
+    ) -> Option<(crate::turns::TurnSlot, crate::turns::queue::QueueItem)> {
+        let mut slots = self.turn_slots.lock();
         let stopping = cancel.is_cancelled()
             || self.lifecycle.is_draining()
             || self
@@ -1182,12 +1188,11 @@ impl Engine {
                 .load(std::sync::atomic::Ordering::Acquire);
         match (!stopping).then(|| queue.claim_next(false)).flatten() {
             Some(item) => {
-                let token = cancel.child_token();
-                turns.insert(child_id.to_string(), token.clone());
-                Some((token, item))
+                slot.renew_in(&mut slots, cancel.child_token());
+                Some((slot, item))
             }
             None => {
-                turns.remove(child_id);
+                slot.release_in(&mut slots);
                 None
             }
         }

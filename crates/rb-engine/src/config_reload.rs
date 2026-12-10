@@ -47,19 +47,19 @@ impl Engine {
         announce: bool,
     ) -> Result<Option<Vec<ServerEvent>>> {
         let runner = crate::TurnRunner::new(self.clone());
-        match runner.claim_checked(session_id).await {
-            Ok(Some(_)) => {}
+        let slot = match runner.claim_checked(session_id).await {
+            Ok(Some(slot)) => slot,
             Ok(None) => {
                 self.mark_pending(session_id).await;
                 return Ok(None);
             }
             Err(error) => return Err(error.into()),
-        }
+        };
         let events = {
             let _serial = self.config_reload.lock().await;
             self.reload_session(session_id, announce).await
         };
-        runner.free(session_id).await;
+        slot.release();
         events.map(Some)
     }
 
@@ -197,12 +197,11 @@ impl Engine {
         }
         let runner = crate::TurnRunner::new(self.clone());
         // Holding the slot keeps a new turn from starting mid-reload.
-        match runner.claim_checked(session_id).await {
-            Ok(Some(_)) => {}
-            _ => return,
-        }
+        let Ok(Some(slot)) = runner.claim_checked(session_id).await else {
+            return;
+        };
         self.reload_held(session_id).await;
-        runner.free(session_id).await;
+        slot.release();
     }
 
     /// [`Engine::apply_pending_reload`] in a task, for the end of a turn: the

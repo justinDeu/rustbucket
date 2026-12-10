@@ -106,7 +106,7 @@ async fn run_ended(app: &Arc<Engine>, child: &str) {
 async fn a_queued_message_runs_as_the_childs_next_turn_in_the_same_run() {
     let (app, _parent, child, release) = held_child().await;
     assert!(
-        app.active_turns.lock().await.contains_key(&child),
+        app.turn_running(&child),
         "a running child holds its turn slot"
     );
     let admitted = app
@@ -134,7 +134,7 @@ async fn a_queued_message_runs_as_the_childs_next_turn_in_the_same_run() {
         .expect("the queued message");
     assert!(look < then, "{texts:?}");
     assert_eq!(texts.last().map(String::as_str), Some("ack"), "{texts:?}");
-    assert!(!app.active_turns.lock().await.contains_key(&child));
+    assert!(!app.turn_running(&child));
     assert!(app.queued_inputs(&child).is_empty());
 }
 
@@ -159,10 +159,7 @@ async fn a_steer_joins_the_running_turn_of_the_child() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_interrupt_ends_the_run_without_an_owner_stop_and_a_message_runs_it_again() {
     let (app, parent, child, release) = held_child().await;
-    app.active_turns
-        .lock()
-        .await
-        .get(&child)
+    app.turn_token_for_test(&child)
         .expect("the child's slot")
         .cancel();
     release.notify_one();
@@ -203,7 +200,7 @@ async fn an_interrupt_ends_the_run_without_an_owner_stop_and_a_message_runs_it_a
 async fn no_plain_turn_starts_for_a_child_without_its_run() {
     let (app, _parent, child, release) = held_child().await;
     // The run's slot goes, as it does when the run decides to end.
-    let token = app.active_turns.lock().await.remove(&child).expect("slot");
+    let token = app.free_turn_for_test(&child).expect("slot");
     let error = app
         .submit_input(&child, "tui", message("late", Delivery::Steer, "l-1"))
         .await
@@ -214,7 +211,7 @@ async fn no_plain_turn_starts_for_a_child_without_its_run() {
     );
     assert!(app.queued_inputs(&child).is_empty());
     assert!(!app.clone().try_drain_input(&child).await);
-    app.active_turns.lock().await.insert(child.clone(), token);
+    app.hold_turn_for_test(&child.clone(), token);
     release.notify_one();
     run_ended(&app, &child).await;
 }

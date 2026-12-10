@@ -23,6 +23,7 @@ use tokio_util::sync::CancellationToken;
 mod backends;
 pub(crate) mod queue;
 mod runner;
+pub(crate) mod slot;
 mod submit;
 
 pub use backends::TurnBackends;
@@ -31,6 +32,8 @@ pub(crate) use queue::MAX_WAITING;
 pub use queue::QueueItem;
 pub(crate) use queue::Queues;
 pub use runner::{TurnRunner, TurnWork};
+pub use slot::TurnSlot;
+pub(crate) use slot::{SlotKind, TurnSlots};
 pub use submit::{SWAP_NOTE, Submission};
 
 /// A reload replaces the runtime rather than mutating the gate captured by

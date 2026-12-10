@@ -275,7 +275,7 @@ async fn the_users_text_does_not_land_behind_a_waiting_approval() {
     assert!(refused.to_string().contains("approval"), "{refused}");
     assert_eq!(s.handle.lock().await.messages.len(), before);
     // The refusal gave the turn slot back.
-    assert!(!s.app.active_turns.lock().await.contains_key(&s.id));
+    assert!(!s.app.turn_running(&s.id));
 
     s.app.pending_approvals().lock().await.clear();
     s.app

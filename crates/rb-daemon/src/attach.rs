@@ -597,11 +597,11 @@ pub(crate) async fn start_client_turn(
     // cancel arriving immediately can't miss the token and a monitor wake
     // can't claim the same slot in a check/insert gap.
     let runner = TurnRunner::new(app.clone());
-    let Some(cancel) = runner.claim(&session_id).await else {
+    let Some(slot) = runner.claim(&session_id).await else {
         return reply.event(turn_in_progress());
     };
     reply.send(Vec::new());
-    runner.run(session_id, bus, cancel, work).await;
+    runner.run(session_id, bus, slot, work).await;
 }
 
 /// Run a command of the session for its owner. The command holds the turn
@@ -622,7 +622,7 @@ pub(crate) async fn run_command(
         Err(refusal) => return reply.event(refusal),
     };
     let runner = TurnRunner::new(app.clone());
-    let Some(cancel) = runner.claim(&session_id).await else {
+    let Some(slot) = runner.claim(&session_id).await else {
         return reply.event(turn_in_progress());
     };
     // What the reply says, so the client that ran the command learns it is
@@ -633,23 +633,23 @@ pub(crate) async fn run_command(
         turn,
     };
     match app
-        .run_command(&session_id, &name, &args, origin, &bus, &cancel)
+        .run_command(&session_id, &name, &args, origin, &bus, slot.token())
         .await
     {
         Ok(rb_engine::CommandEnd::Turn(work)) => {
             reply.event(done(true));
-            runner.run(session_id, bus, cancel, work).await;
+            runner.run(session_id, bus, slot, work).await;
         }
         Ok(rb_engine::CommandEnd::Done) => {
             bus.discard_turn();
-            runner.release(&session_id).await;
+            runner.release(slot).await;
             reply.event(done(false));
         }
         Err(e) => {
             // A cancelled command leaves its `TurnCancelled` in the stream's
             // turn, and the next turn's result would say it was cancelled.
             bus.discard_turn();
-            runner.release(&session_id).await;
+            runner.release(slot).await;
             reply.error(format!("{e:#}"));
         }
     }
@@ -672,11 +672,11 @@ fn turn_in_progress() -> ServerEvent {
 }
 
 /// What `begin_batch_approval` hands to the continuation: the session's bus,
-/// the claimed turn slot's token, and the held auto-allow calls taken from
+/// the claimed turn slot, and the held auto-allow calls taken from
 /// the stash.
 pub(crate) struct ApprovalTurn {
     pub(crate) bus: Arc<rb_engine::bus::SessionBus>,
-    pub(crate) cancel: CancellationToken,
+    pub(crate) slot: rb_engine::turns::TurnSlot,
     pub(crate) held: Vec<rb_engine::HeldCall>,
 }
 
@@ -701,7 +701,7 @@ pub(crate) async fn begin_batch_approval(
 
     // The continuation of a turn that paused may start while a swap drains:
     // the drain waits for it.
-    let Some(cancel) = TurnRunner::new(app.clone())
+    let Some(slot) = TurnRunner::new(app.clone())
         .claim_continuation(session_id)
         .await
     else {
@@ -716,7 +716,7 @@ pub(crate) async fn begin_batch_approval(
         .remove(session_id)
         .unwrap_or_default();
 
-    Ok(ApprovalTurn { bus, cancel, held })
+    Ok(ApprovalTurn { bus, slot, held })
 }
 
 /// Mode control may target a live descendant of a session this connection

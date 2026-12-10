@@ -104,7 +104,6 @@ pub(crate) struct Handler {
 pub(crate) struct Dispatcher<'a> {
     handler: Handler,
     conn: ConnTx,
-    active_turns: &'a ActiveTurns,
     shutdown_tx: &'a Arc<watch::Sender<bool>>,
     connections: &'a Arc<AtomicUsize>,
     build_id: &'a Arc<str>,
@@ -160,7 +159,6 @@ impl<'a> Dispatcher<'a> {
         app: &SharedApp,
         attachments: &Arc<Mutex<Attachments>>,
         conn: &ConnTx,
-        active_turns: &'a ActiveTurns,
         shutdown_tx: &'a Arc<watch::Sender<bool>>,
         connections: &'a Arc<AtomicUsize>,
         build_id: &'a Arc<str>,
@@ -171,7 +169,6 @@ impl<'a> Dispatcher<'a> {
                 attachments: attachments.clone(),
             },
             conn: conn.clone(),
-            active_turns,
             shutdown_tx,
             connections,
             build_id,
@@ -1023,35 +1020,28 @@ impl<'a> Dispatcher<'a> {
 
     async fn cancel_turn(&self, reply: ReplyTo, session_id: String) {
         tracing::info!(session_id, "cancel turn requested");
-        // The slot stays in `active_turns`: the spawning task removes it when
-        // its turn finishes, and removing it here would race with a
-        // quickly-arriving second cancel against a fresh turn. The lock is
-        // held until the cancel is announced and the token raised. The turn
-        // frees its slot, and so ends, only after that, so its end never
-        // comes before the announcement of the cancel that stopped it.
-        let turns = self.active_turns.lock().await;
-        if let Some(token) = turns.get(&session_id).cloned() {
-            // TurnCancelled is a session-scoped event: broadcast so any other
-            // attached client sees the cancel too.
-            if let Some(bus) = self.handler.app.get_bus(&session_id).await {
-                bus.send(ServerEvent::TurnCancelled {
-                    session_id: session_id.clone(),
-                });
+        // The slot stays held: the turn frees it when it finishes, so a
+        // second cancel that arrives quickly never reaches a fresh turn.
+        // `TurnCancelled` is a session-scoped event, broadcast so every
+        // attached client sees the cancel, and it goes out before the turn
+        // can end.
+        match self.handler.app.cancel_turn(&session_id).await {
+            Some(true) => {
                 reply.send(Vec::new());
-            } else {
+                tracing::info!(session_id, "cancel signal raised");
+            }
+            Some(false) => {
                 reply.event(ServerEvent::TurnCancelled {
                     session_id: session_id.clone(),
                 });
+                tracing::info!(session_id, "cancel signal raised");
             }
-            token.cancel();
-            drop(turns);
-            tracing::info!(session_id, "cancel signal raised");
-        } else {
-            drop(turns);
-            tracing::debug!(session_id, "no active turn to cancel");
-            reply.event(ServerEvent::Info {
-                message: "no active turn to cancel".to_string(),
-            });
+            None => {
+                tracing::debug!(session_id, "no active turn to cancel");
+                reply.event(ServerEvent::Info {
+                    message: "no active turn to cancel".to_string(),
+                });
+            }
         }
     }
 
@@ -1189,7 +1179,7 @@ impl<'a> Dispatcher<'a> {
 
     async fn get_version(&self, reply: ReplyTo) {
         let app = &self.handler.app;
-        let turns = self.active_turns.lock().await.len();
+        let turns = app.running_turns();
         let (default_provider, default_model) = app.default_selection().await;
         reply.result(Ok(vec![ServerEvent::VersionInfo {
             version: self.build_id.to_string(),

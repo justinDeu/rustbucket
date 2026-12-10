@@ -3,20 +3,16 @@ use crate::TurnRunner;
 use rb_schema::transcript::{ContentBlock, Role, TranscriptMessage};
 use tokio_util::sync::CancellationToken;
 
-/// Start `s`'s turn in the background, holding its slot in `active_turns` as
+/// Start `s`'s turn in the background, holding its slot as
 /// the daemon's turn runner does.
 async fn running_turn(
     s: crate::testing::TestSession,
     cancel: CancellationToken,
 ) -> tokio::task::JoinHandle<crate::testing::TestSession> {
-    s.app
-        .active_turns
-        .lock()
-        .await
-        .insert(s.id.clone(), cancel.clone());
+    s.app.hold_turn_for_test(&s.id, cancel.clone());
     tokio::spawn(async move {
         s.send("go", cancel).await;
-        s.app.active_turns.lock().await.remove(&s.id);
+        s.app.free_turn_for_test(&s.id);
         s
     })
 }
@@ -450,7 +446,7 @@ async fn a_parked_call_is_answered_and_its_turn_continues() {
     assert!(request.contains("Reload complete"), "{request}");
     assert!(!request.contains("in progress"), "{request}");
     tokio::time::timeout(Duration::from_secs(10), async {
-        while s.app.active_turns.lock().await.contains_key(&s.id) {
+        while s.app.turn_running(&s.id) {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     })
@@ -678,7 +674,7 @@ async fn shutdown_cancels_a_turn_that_misses_its_grace() {
     app.stop_turns_for_shutdown(Duration::from_millis(200), Duration::from_secs(3))
         .await;
     assert!(cancel.is_cancelled());
-    assert!(app.active_turns.lock().await.is_empty());
+    assert!(app.running_turns() == 0);
     tokio::time::timeout(rb_testing::HANG_LIMIT, turn)
         .await
         .unwrap()
@@ -709,7 +705,7 @@ async fn claimed_command_slot_is_counted_until_release() {
     let cfg = crate::testing::fake_config_in(&dir, &[]);
     let app = Arc::new(Engine::builder(cfg.paths, cfg.settings).build().unwrap());
     let runner = TurnRunner::new(app.clone());
-    runner.claim_checked("held").await.unwrap().unwrap();
+    let held = runner.claim_checked("held").await.unwrap().unwrap();
     let epoch = app.begin_swap().unwrap();
     assert_eq!(
         runner.claim_checked("new").await.unwrap_err(),
@@ -724,14 +720,14 @@ async fn claimed_command_slot_is_counted_until_release() {
             .is_err(),
         "a claimed slot holds the drain"
     );
-    runner.release("held").await;
+    runner.release(held).await;
     tokio::time::timeout(Duration::from_secs(10), &mut drain)
         .await
         .unwrap()
         .unwrap();
     app.abort_handoff();
-    assert!(runner.claim_checked("held").await.unwrap().is_some());
-    runner.release("held").await;
+    let held = runner.claim_checked("held").await.unwrap();
+    runner.release(held.expect("the slot is free")).await;
 }
 
 /// A swap carries the unlock of a session the launch unlocked: the parked
@@ -776,13 +772,7 @@ async fn a_swap_carries_the_launch_unlock_to_the_session_it_continues() {
             runtime.current_mode().await,
             if unlocked { "dangerous" } else { "regular" }
         );
-        until("the continued turn ends", || {
-            s.app
-                .active_turns
-                .try_lock()
-                .is_ok_and(|turns| !turns.contains_key(&s.id))
-        })
-        .await;
+        until("the continued turn ends", || !s.app.turn_running(&s.id)).await;
     }
 }
 

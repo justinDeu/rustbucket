@@ -406,10 +406,10 @@ async fn a_turn_ends_with_its_result_before_it_frees_the_session() {
     let s = test_session(fake_config(), provider, "regular", "").await;
     let mut watcher = Watcher::attach(&s.app, &s.id).await;
     let runner = TurnRunner::new(s.app.clone());
-    let cancel = runner.claim(&s.id).await.expect("the slot is free");
+    let slot = runner.claim(&s.id).await.expect("the slot is free");
     let bus = s.app.get_bus(&s.id).await.expect("bus");
 
-    let held = s.app.active_turns.lock().await;
+    let held = s.app.turn_slots.lock();
     let turn = tokio::spawn({
         let id = s.id.clone();
         async move {
@@ -417,7 +417,7 @@ async fn a_turn_ends_with_its_result_before_it_frees_the_session() {
                 .run(
                     id,
                     bus,
-                    cancel,
+                    slot,
                     TurnWork::Message(vec![ContentBlock::Text {
                         text: "go".to_string(),
                     }]),
@@ -430,7 +430,7 @@ async fn a_turn_ends_with_its_result_before_it_frees_the_session() {
         .until("a result while the slot is held", has_result)
         .await;
     assert!(!has_idle(&events), "the idle state says the slot is free");
-    assert!(held.contains_key(&s.id), "the turn still holds the slot");
+    assert!(held.token(&s.id).is_some(), "the turn still holds the slot");
     drop(held);
     turn.await.expect("the turn ends");
     let rest = watcher.until("the idle state", has_idle).await;

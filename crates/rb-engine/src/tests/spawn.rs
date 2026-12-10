@@ -1359,7 +1359,7 @@ async fn a_background_child_wakes_its_idle_parent() {
     daemon_turn(&s, "go").await;
     assert_eq!(requests_of(&requests, "lead").len(), 2, "the turn ended");
     assert!(
-        s.app.active_turns.lock().await.get(&s.id).is_none(),
+        s.app.turn_token_for_test(&s.id).is_none(),
         "the parent is idle"
     );
 
@@ -1839,16 +1839,16 @@ async fn cancelling_the_turn_stops_a_wait() {
     define(&s, agent("scout", &["shell"], SpawnAllowList::None, 0)).await;
 
     let runner = TurnRunner::new(s.app.clone());
-    let cancel = runner.claim(&s.id).await.expect("the slot is free");
+    let slot = runner.claim(&s.id).await.expect("the slot is free");
+    let cancel = slot.token().clone();
     let bus = s.app.get_bus(&s.id).await.expect("bus");
-    let turn_cancel = cancel.clone();
     let id = s.id.clone();
     let turn = tokio::spawn(async move {
         runner
             .run(
                 id,
                 bus,
-                turn_cancel,
+                slot,
                 TurnWork::Message(vec![ContentBlock::Text { text: "go".into() }]),
             )
             .await;
@@ -4721,17 +4721,17 @@ async fn a_cancelled_resume_does_not_strand_the_child() {
     // parked in it, and the hook's three seconds outlast the executor's
     // two-second grace.
     let runner = TurnRunner::new(s.app.clone());
-    let cancel = runner.claim(&s.id).await.expect("the slot is free");
+    let slot = runner.claim(&s.id).await.expect("the slot is free");
+    let cancel = slot.token().clone();
     let app = s.app.clone();
     let turn_id = s.id.clone();
-    let turn_token = cancel.clone();
     let turn = tokio::spawn(async move {
         let bus = app.get_bus(&turn_id).await.expect("bus");
         runner
             .run(
                 turn_id.clone(),
                 bus,
-                turn_token,
+                slot,
                 TurnWork::Message(vec![ContentBlock::Text {
                     text: "again".to_string(),
                 }]),
@@ -4837,17 +4837,17 @@ async fn an_abandoned_resume_run_releases_the_child() {
     // The parent's next turn resumes the child; the child's request parks
     // inside the provider, so the run is going when the turn is cancelled.
     let runner = TurnRunner::new(s.app.clone());
-    let cancel = runner.claim(&s.id).await.expect("the slot is free");
+    let slot = runner.claim(&s.id).await.expect("the slot is free");
+    let cancel = slot.token().clone();
     let app = s.app.clone();
     let turn_id = s.id.clone();
-    let turn_token = cancel.clone();
     let turn = tokio::spawn(async move {
         let bus = app.get_bus(&turn_id).await.expect("bus");
         runner
             .run(
                 turn_id.clone(),
                 bus,
-                turn_token,
+                slot,
                 TurnWork::Message(vec![ContentBlock::Text {
                     text: "again".to_string(),
                 }]),

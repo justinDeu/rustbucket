@@ -245,7 +245,7 @@ async fn child_steering_failed_save_keeps_pending_and_completion_cancels_unused(
         Status::Cancelled
     );
     assert!(admit(&s, &m, client, "new").await.is_err());
-    assert!(s.app.active_turns.lock().await.is_empty());
+    assert!(s.app.running_turns() == 0);
 }
 
 #[tokio::test]
@@ -322,7 +322,7 @@ async fn child_steering_restart_receipts_reconcile_without_waking_child() {
             }
         );
         assert!(admit(&s, &m, client, "new").await.is_err());
-        assert!(s.app.active_turns.lock().await.is_empty());
+        assert!(s.app.running_turns() == 0);
     }
 }
 
@@ -475,7 +475,7 @@ async fn child_steering_completed_parent_reopen_recovers_only_matching_receipts(
         unrelated.parent_id = Some("unrelated".into());
         s.app.store.save(&unrelated).await.unwrap();
         assert!(admit(&s, &m, owner, "prior").await.is_err());
-        assert!(s.app.active_turns.lock().await.is_empty());
+        assert!(s.app.running_turns() == 0);
     }
 }
 

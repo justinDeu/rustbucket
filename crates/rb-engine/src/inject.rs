@@ -345,7 +345,7 @@ impl Engine {
             return Err(anyhow!("the text is empty"));
         }
         let runner = TurnRunner::new(self.clone());
-        let Some(cancel) = runner.claim(session_id).await else {
+        let Some(slot) = runner.claim(session_id).await else {
             let submission = crate::turns::Submission {
                 content: note.text,
                 mentions: Vec::new(),
@@ -372,7 +372,7 @@ impl Engine {
                     .run(
                         session_id,
                         bus,
-                        cancel,
+                        slot,
                         TurnWork::OwnerMessage {
                             blocks: content,
                             text: owner_text,
@@ -393,7 +393,9 @@ impl Engine {
             self.append_user_message(session_id, content, owner_text)
                 .await
         };
-        self.active_turns.lock().await.remove(session_id);
+        // Freed with what waits for the session scheduled: a wake or a
+        // message that came while the text was stored starts now.
+        slot.release();
         stored
     }
 
@@ -445,9 +447,13 @@ impl Engine {
         let Some(bus) = self.get_bus(session_id).await else {
             return;
         };
-        let token = {
-            let mut turns = self.active_turns.lock().await;
-            if turns.contains_key(session_id) {
+        let per_hour = self
+            .session_inject_config(session_id)
+            .await
+            .max_wakes_per_hour;
+        let slot = {
+            let mut slots = self.turn_slots.lock();
+            if slots.token(session_id).is_some() {
                 return;
             }
             // Settle the claims now: a job whose end the model already heard
@@ -457,27 +463,25 @@ impl Engine {
                 return;
             }
             queue.restore(notes);
-            let per_hour = self
-                .session_inject_config(session_id)
-                .await
-                .max_wakes_per_hour;
             if !self
                 .injects
                 .admit_wake(session_id, per_hour, Instant::now())
             {
                 return;
             }
-            let token = CancellationToken::new();
-            turns.insert(session_id.to_string(), token.clone());
-            token
+            let Some(slot) = slots.claim(
+                &self,
+                session_id,
+                crate::turns::SlotKind::Turn,
+                CancellationToken::new(),
+                Some(operation),
+            ) else {
+                return;
+            };
+            slot
         };
-        self.lifecycle
-            .turns
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(session_id.to_string(), operation);
         TurnRunner::new(self.clone())
-            .run(session_id.to_string(), bus, token, TurnWork::Wake)
+            .run(session_id.to_string(), bus, slot, TurnWork::Wake)
             .await;
     }
 
@@ -497,17 +501,17 @@ impl Engine {
     /// this after freeing its slot so a wake that arrived while it was in
     /// flight runs next.
     pub fn spawn_wake_drain(self: Arc<Self>, session_id: String) {
-        // Until the task runs it holds no strong handle, so an engine its
-        // owner dropped is not kept alive for it. Once it runs it holds the
-        // engine across `wait_open`, which on a dormant engine lasts until the
-        // commit.
+        // The task holds no strong handle until it drains: an engine its
+        // owner dropped, or one parked behind a swap's fence, is not kept
+        // alive for it, nor the session locks its store holds.
         let engine = crate::engine_ref::WeakEngine::new(&self);
+        let lifecycle = self.lifecycle.clone();
         drop(self);
         tokio::spawn(async move {
+            lifecycle.wait_open().await;
             let Some(engine) = engine.upgrade() else {
                 return;
             };
-            engine.lifecycle.wait_open().await;
             engine.try_drain_wakes(&session_id).await;
         });
     }

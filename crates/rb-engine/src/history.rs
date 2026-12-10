@@ -163,24 +163,19 @@ impl Engine {
                 APPROVAL_PENDING,
             ));
         }
-        if TurnRunner::new(self.clone())
-            .claim(session_id)
-            .await
-            .is_none()
-        {
+        let Some(slot) = TurnRunner::new(self.clone()).claim(session_id).await else {
             return Ok(refused(
                 session_id,
                 op,
                 HistoryRefusal::TurnRunning,
                 TURN_RUNNING,
             ));
-        }
+        };
         let result = self
             .rewind_claimed(session_id, &session, message_id, expected_revision, restore)
             .await;
-        self.active_turns.lock().await.remove(session_id);
-        // A wake that arrived while the slot was ours runs now.
-        self.clone().spawn_wake_drain(session_id.to_string());
+        // A wake or a message that arrived while the slot was ours runs now.
+        slot.release();
         result
     }
 
@@ -549,22 +544,17 @@ impl Engine {
                 APPROVAL_PENDING,
             ));
         }
-        if TurnRunner::new(self.clone())
-            .claim(session_id)
-            .await
-            .is_none()
-        {
+        let Some(slot) = TurnRunner::new(self.clone()).claim(session_id).await else {
             return Ok(refused(
                 session_id,
                 op,
                 HistoryRefusal::TurnRunning,
                 TURN_RUNNING,
             ));
-        }
+        };
         let result = self.redo_claimed(session_id, &session).await;
-        self.active_turns.lock().await.remove(session_id);
-        // A wake that arrived while the slot was ours runs now.
-        self.clone().spawn_wake_drain(session_id.to_string());
+        // A wake or a message that arrived while the slot was ours runs now.
+        slot.release();
         result
     }
 
@@ -635,7 +625,7 @@ impl Engine {
         let op = HistoryOp::Fork;
         let record = match self.get_session(session_id).await {
             Some(handle) => {
-                if self.active_turns.lock().await.contains_key(session_id) {
+                if self.turn_slots.is_held(session_id) {
                     return Ok(refused(
                         session_id,
                         op,

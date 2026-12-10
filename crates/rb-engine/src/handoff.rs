@@ -338,7 +338,7 @@ impl Engine {
         titles: &mut Titles,
     ) -> Vec<WaitItem> {
         let mut wait = Vec::new();
-        let mut turns: Vec<String> = self.active_turns.lock().await.keys().cloned().collect();
+        let mut turns: Vec<String> = self.turn_slots.ids();
         turns.sort();
         for id in turns {
             let parent = self.child_parent(&id).await;
@@ -676,7 +676,7 @@ impl Engine {
         if self.wait_turns_ended(grace).await {
             return;
         }
-        let tokens: Vec<_> = self.active_turns.lock().await.values().cloned().collect();
+        let tokens = self.turn_slots.tokens();
         tracing::warn!(
             turns = tokens.len(),
             "turns did not reach a safe boundary before shutdown; cancelling them"
@@ -690,7 +690,7 @@ impl Engine {
     async fn wait_turns_ended(&self, within: Duration) -> bool {
         let deadline = tokio::time::Instant::now() + within;
         loop {
-            if self.active_turns.lock().await.is_empty() {
+            if self.turn_slots.is_empty() {
                 return true;
             }
             if tokio::time::Instant::now() >= deadline {

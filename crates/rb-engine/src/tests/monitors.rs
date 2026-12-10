@@ -207,7 +207,7 @@ async fn monitor_wake_is_deferred_while_a_turn_is_in_flight() {
 
     // Simulate a client turn already in flight for this session.
     let in_flight = CancellationToken::new();
-    app.active_turns.lock().await.insert(id.clone(), in_flight);
+    app.hold_turn_for_test(&id.clone(), in_flight);
 
     app.clone()
         .monitor_register(monitor_call(
@@ -228,7 +228,7 @@ async fn monitor_wake_is_deferred_while_a_turn_is_in_flight() {
     );
 
     // Free the slot and drain: the deferred wake now runs.
-    app.active_turns.lock().await.remove(&id);
+    app.free_turn_for_test(&id);
     app.clone().spawn_wake_drain(id.clone());
 
     let mut woke = false;

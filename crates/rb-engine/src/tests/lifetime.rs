@@ -127,22 +127,18 @@ async fn closing_a_session_stops_its_turn() {
     let (provider, _) = FnProvider::new(|_, _| text("done"));
     let s = test_session(fake_config(), provider, "regular", "").await;
     let token = CancellationToken::new();
-    s.app
-        .active_turns
-        .lock()
-        .await
-        .insert(s.id.clone(), token.clone());
+    s.app.hold_turn_for_test(&s.id.clone(), token.clone());
     // The turn frees its slot once it sees the cancel.
-    let turns = s.app.active_turns();
+    let app = s.app.clone();
     let id = s.id.clone();
     let watched = token.clone();
     let turn = tokio::spawn(async move {
         watched.cancelled().await;
-        turns.lock().await.remove(&id);
+        app.free_turn_for_test(&id);
     });
     s.app.close_session(&s.id).await.unwrap();
     assert!(token.is_cancelled());
-    assert!(!s.app.active_turns.lock().await.contains_key(&s.id));
+    assert!(!s.app.turn_running(&s.id));
     turn.await.unwrap();
 }
 
@@ -179,11 +175,7 @@ async fn what_comes_during_a_close_waits_for_it() {
     let s = test_session(fake_config(), provider, "regular", "").await;
     // A turn the close must wait for: it frees its slot when told.
     let token = CancellationToken::new();
-    s.app
-        .active_turns
-        .lock()
-        .await
-        .insert(s.id.clone(), token.clone());
+    s.app.hold_turn_for_test(&s.id.clone(), token.clone());
     let close = {
         let app = s.app.clone();
         let id = s.id.clone();
@@ -207,7 +199,7 @@ async fn what_comes_during_a_close_waits_for_it() {
     tokio::task::yield_now().await;
     assert!(!attach.is_finished() && !status.is_finished(), "they wait");
 
-    s.app.active_turns.lock().await.remove(&s.id);
+    s.app.free_turn_for_test(&s.id);
     close.await.unwrap().unwrap();
     assert!(attach.await.unwrap().is_err(), "the session is gone");
     assert!(!status.await.unwrap().live);
@@ -220,11 +212,7 @@ async fn a_second_close_waits_for_the_first() {
     let (provider, _) = FnProvider::new(|_, _| text("done"));
     let s = test_session(fake_config(), provider, "regular", "").await;
     let token = CancellationToken::new();
-    s.app
-        .active_turns
-        .lock()
-        .await
-        .insert(s.id.clone(), token.clone());
+    s.app.hold_turn_for_test(&s.id.clone(), token.clone());
     let first = {
         let app = s.app.clone();
         let id = s.id.clone();
@@ -239,11 +227,11 @@ async fn a_second_close_waits_for_the_first() {
     tokio::task::yield_now().await;
     assert!(!second.is_finished(), "it waits for the first");
 
-    s.app.active_turns.lock().await.remove(&s.id);
+    s.app.free_turn_for_test(&s.id);
     first.await.unwrap().unwrap();
     second.await.unwrap().unwrap();
     assert!(s.app.get_bus(&s.id).await.is_none());
-    assert!(!s.app.active_turns.lock().await.contains_key(&s.id));
+    assert!(!s.app.turn_running(&s.id));
 }
 
 fn of_process(pid: i32) -> crate::bus::AttachClient {

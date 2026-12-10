@@ -979,10 +979,7 @@ async fn held_queue_session() -> crate::testing::TestSession {
     let s = crate::testing::test_session(crate::testing::fake_config(), provider, "dangerous", "")
         .await;
     s.app
-        .active_turns
-        .lock()
-        .await
-        .insert(s.id.clone(), CancellationToken::new());
+        .hold_turn_for_test(&s.id.clone(), CancellationToken::new());
     s
 }
 
@@ -1087,7 +1084,7 @@ async fn the_engine_calls_an_unconfirmed_edit_an_error_and_delivers_nothing() {
     // The edit stands in memory, and nothing is delivered until it is
     // confirmed by sending it again.
     assert_eq!(waiting_texts(&s), ["changed"]);
-    s.app.active_turns.lock().await.remove(&s.id);
+    s.app.free_turn_for_test(&s.id);
     assert!(
         !s.app.run_queue(&s.id).await.unwrap(),
         "nothing starts while the edit is unconfirmed"
@@ -1136,7 +1133,7 @@ async fn the_engine_calls_an_unconfirmed_removal_an_error_and_delivers_nothing()
     // The message is out, and the queue delivers nothing until the removal
     // is confirmed.
     assert_eq!(waiting_texts(&s), ["two"]);
-    s.app.active_turns.lock().await.remove(&s.id);
+    s.app.free_turn_for_test(&s.id);
     assert!(
         !s.app.run_queue(&s.id).await.unwrap(),
         "nothing starts while the removal is unconfirmed"

@@ -100,7 +100,7 @@ async fn the_last_client_leaving_ends_the_session_and_its_turn() {
         assert!(s.app.get_bus(&s.id).await.is_none(), "detach={detaches}");
         assert!(s.app.get_session(&s.id).await.is_none());
         assert!(
-            !s.app.active_turns().lock().await.contains_key(&s.id),
+            !s.app.turn_running(&s.id),
             "the turn stopped with the session (detach={detaches})"
         );
     }
@@ -166,7 +166,6 @@ async fn a_daemon_that_shuts_down_ends_no_session() {
                 app.clone(),
                 shutdown_tx,
                 shutdown_rx,
-                app.active_turns(),
                 Arc::new(AtomicUsize::new(1)),
                 Arc::from("0.1.0+test"),
                 ConnLimits::default(),
@@ -613,7 +612,7 @@ async fn a_finished_child_is_viewed_from_its_saved_transcript() {
     );
     let bus = s.app.get_bus(&s.id).await.expect("the parent stays");
     assert_eq!(bus.holder_count(), 2);
-    assert!(s.app.active_turns().lock().await.contains_key(&s.id));
+    assert!(s.app.turn_running(&s.id));
 
     // Not the owner of the parent's input.
     reader.send(watch("reader", &child)).await;
@@ -700,7 +699,7 @@ async fn a_close_starts_nothing_that_waited_for_the_turn() {
         "no turn after the first"
     );
     assert!(s.app.get_bus(&s.id).await.is_none(), "it ended");
-    assert!(!s.app.active_turns().lock().await.contains_key(&s.id));
+    assert!(!s.app.turn_running(&s.id));
 }
 
 /// The session on show opened again by its own connection (a TUI picking

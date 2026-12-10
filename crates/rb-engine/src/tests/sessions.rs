@@ -436,10 +436,7 @@ async fn delete_session_refuses_while_a_turn_runs() {
     let id = s.id.clone();
     app.store.save(&s).await.unwrap();
     app.insert_session_for_test(s).await;
-    app.active_turns()
-        .lock()
-        .await
-        .insert(id.clone(), CancellationToken::new());
+    app.hold_turn_for_test(&id.clone(), CancellationToken::new());
 
     let err = app.delete_session(&id).await.unwrap_err();
     assert!(err.to_string().contains("turn is running"), "{err}");
@@ -645,10 +642,7 @@ async fn delete_session_is_refused_while_a_spawned_agent_runs() {
     child.parent_id = Some(lead.id.clone());
     app.store.save(&lead).await.unwrap();
     app.store.save(&child).await.unwrap();
-    app.active_turns()
-        .lock()
-        .await
-        .insert(child.id.clone(), CancellationToken::new());
+    app.hold_turn_for_test(&child.id.clone(), CancellationToken::new());
 
     assert!(app.delete_session(&lead.id).await.is_err());
     assert!(app.store.exists(&lead.id).await);

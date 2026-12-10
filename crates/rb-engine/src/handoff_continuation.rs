@@ -248,7 +248,7 @@ impl Engine {
             }
             tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         }
-        let Some(cancel) = claimed else {
+        let Some(slot) = claimed else {
             return Ok(true);
         };
         let bus = self
@@ -259,7 +259,7 @@ impl Engine {
         let id = id.to_string();
         tokio::spawn(async move {
             TurnRunner::new(engine)
-                .run(id, bus, cancel, TurnWork::Resume)
+                .run(id, bus, slot, TurnWork::Resume)
                 .await;
         });
         Ok(true)
