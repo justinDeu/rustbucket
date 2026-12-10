@@ -10,7 +10,7 @@
 use crate::Engine;
 use crate::Operation;
 use crate::engine_ref::WeakEngine;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use tokio_util::sync::CancellationToken;
@@ -20,6 +20,8 @@ use tokio_util::sync::CancellationToken;
 pub(crate) struct TurnSlots {
     map: Mutex<HashMap<String, Entry>>,
     next: AtomicU64,
+    /// Sessions with a decision of [`Engine::schedule`] waiting to run.
+    scheduled: Mutex<HashSet<String>>,
 }
 
 struct Entry {
@@ -33,12 +35,12 @@ struct Entry {
 /// What holds a slot, and so what its release schedules.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SlotKind {
-    /// A turn, a command, a rewind or a reload of a session: its release
-    /// starts what queued meanwhile.
+    /// A turn, a command, a rewind or a reload of a session.
     Turn,
     /// A child agent's run: the run takes its own queue between turns.
     Child,
-    /// A session that closes holds its slot to the end.
+    /// A session that closes holds its slot to the end, and its release
+    /// schedules nothing.
     Close,
 }
 
@@ -102,6 +104,22 @@ impl TurnSlots {
     pub(crate) fn free_raw(&self, session_id: &str) -> Option<CancellationToken> {
         let entry = self.map().remove(session_id)?;
         Some(entry.token.clone())
+    }
+
+    /// Note that a decision for `session_id` waits. False when one waits
+    /// already.
+    pub(crate) fn mark_scheduled(&self, session_id: &str) -> bool {
+        self.scheduled
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(session_id.to_string())
+    }
+
+    pub(crate) fn unmark_scheduled(&self, session_id: &str) {
+        self.scheduled
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(session_id);
     }
 
     fn map(&self) -> MutexGuard<'_, HashMap<String, Entry>> {
@@ -295,13 +313,10 @@ pub(crate) struct Vacated {
 
 impl Drop for Vacated {
     fn drop(&mut self) {
-        if self.kind == SlotKind::Turn
-            && tokio::runtime::Handle::try_current().is_ok()
+        if self.kind != SlotKind::Close
             && let Some(engine) = self.engine.upgrade()
         {
-            let session_id = std::mem::take(&mut self.session_id);
-            engine.clone().spawn_wake_drain(session_id.clone());
-            engine.spawn_input_drain(session_id);
+            engine.schedule(&self.session_id);
         }
         drop(self.operation.take());
     }

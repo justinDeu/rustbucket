@@ -23,6 +23,7 @@ use tokio_util::sync::CancellationToken;
 mod backends;
 pub(crate) mod queue;
 mod runner;
+mod schedule;
 pub(crate) mod slot;
 mod submit;
 
@@ -32,6 +33,7 @@ pub(crate) use queue::MAX_WAITING;
 pub use queue::QueueItem;
 pub(crate) use queue::Queues;
 pub use runner::{TurnRunner, TurnWork};
+pub(crate) use schedule::Started;
 pub use slot::TurnSlot;
 pub(crate) use slot::{SlotKind, TurnSlots};
 pub use submit::{SWAP_NOTE, Submission};

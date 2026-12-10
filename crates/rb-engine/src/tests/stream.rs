@@ -452,7 +452,7 @@ async fn a_wake_turn_that_fails_does_not_end_as_a_success() {
         true,
     );
 
-    s.app.clone().spawn_wake_drain(s.id.clone());
+    s.app.schedule(&s.id);
     let events = watcher.until("the wake's idle state", has_idle).await;
 
     let results = results(&events);

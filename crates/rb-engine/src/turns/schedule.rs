@@ -1,0 +1,157 @@
+//! What starts next in a session, decided in one place.
+//!
+//! Whatever may let a session start a turn asks for [`Engine::schedule`]: a
+//! slot that frees, a message admitted while a swap drains, a note that asks
+//! to wake the session, a session that opens. The decision, in order:
+//!
+//! 1. A closing session, or one with no bus, starts nothing.
+//! 2. A child session never starts a lead turn: its run takes its own queue
+//!    between turns (`next_child_turn`), and a message to a finished child
+//!    runs it again through the spawn path (`submit_to_finished_child`).
+//! 3. A held slot starts nothing: the running turn reads the queues at its
+//!    next request, and its release schedules again.
+//! 4. While a swap drains nothing starts: the session parks once until
+//!    admission reopens, then decides again.
+//! 5. A waiting message starts a turn. The notes ride it, and it counts as
+//!    no wake. While a tool approval waits, only a message that supersedes
+//!    it (an interrupt, or one moved to the front) starts.
+//! 6. A note that asked for a wake starts a wake turn, unless an approval
+//!    waits or the session is over its wakes for the hour.
+
+use super::slot::SlotKind;
+use super::{TurnRunner, TurnWork};
+use crate::Engine;
+use crate::engine_ref::WeakEngine;
+use std::sync::Arc;
+use std::time::Instant;
+use tokio_util::sync::CancellationToken;
+
+/// What a decision started.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Started {
+    Nothing,
+    /// A turn with the next waiting message.
+    Input,
+    /// A turn for the notes that asked for a wake.
+    Wake,
+}
+
+impl Engine {
+    /// Decide soon what starts next in `session_id`, on a task of its own.
+    /// One decision waits per session at a time: asking again before it
+    /// runs adds nothing.
+    pub(crate) fn schedule(self: &Arc<Self>, session_id: &str) {
+        if tokio::runtime::Handle::try_current().is_err() {
+            return;
+        }
+        if !self.turn_slots.mark_scheduled(session_id) {
+            return;
+        }
+        // The task holds no strong handle while it waits for a swap to
+        // reopen admission, so an engine its owner dropped (a daemon that
+        // handed off) is not kept alive, nor the sessions it holds.
+        let engine = WeakEngine::new(self);
+        let lifecycle = self.lifecycle.clone();
+        let session_id = session_id.to_string();
+        tokio::spawn(async move {
+            lifecycle.wait_open().await;
+            let Some(engine) = engine.upgrade() else {
+                return;
+            };
+            // Unmarked before the decision: what changes from here on asks
+            // for one of its own.
+            engine.turn_slots.unmark_scheduled(&session_id);
+            engine.schedule_now(&session_id).await;
+        });
+    }
+
+    /// Decide now what starts next in `session_id`, and start it. See the
+    /// module's notes for the order.
+    pub(crate) async fn schedule_now(self: &Arc<Self>, session_id: &str) -> Started {
+        if self.sessions.is_closing(session_id) {
+            return Started::Nothing;
+        }
+        let Some(bus) = self.get_bus(session_id).await else {
+            return Started::Nothing;
+        };
+        if self.spawns.is_child_session(session_id) || self.turn_slots.is_held(session_id) {
+            return Started::Nothing;
+        }
+        let awaiting = self.session_awaiting_approval(session_id).await;
+        let input = self.inputs.get(session_id);
+        let notes = self.inject_queue(session_id);
+        let wants_input = input
+            .as_ref()
+            .is_some_and(|queue| queue.has_startable(awaiting));
+        let wants_wake = !awaiting && notes.wants_wake();
+        if !wants_input && !wants_wake {
+            return Started::Nothing;
+        }
+        let Ok(operation) = self.admit_start() else {
+            // A swap began to drain: park until it reopens.
+            self.schedule(session_id);
+            return Started::Nothing;
+        };
+        let per_hour = if wants_wake {
+            self.session_inject_config(session_id)
+                .await
+                .max_wakes_per_hour
+        } else {
+            0
+        };
+        let mut slots = self.turn_slots.lock();
+        if slots.token(session_id).is_some() {
+            return Started::Nothing;
+        }
+        if let Some(item) = input.as_ref().and_then(|queue| queue.claim_next(awaiting)) {
+            let Some(slot) = slots.claim(
+                self,
+                session_id,
+                SlotKind::Turn,
+                CancellationToken::new(),
+                Some(operation),
+            ) else {
+                return Started::Nothing;
+            };
+            drop(slots);
+            self.clone().spawn_queued_turn(session_id, bus, slot, item);
+            return Started::Input;
+        }
+        if !wants_wake {
+            return Started::Nothing;
+        }
+        // The claims settle now: a job whose end the model already heard of
+        // is no reason for a turn, and uses up no wake.
+        let taken = notes.take();
+        if taken.is_empty() {
+            return Started::Nothing;
+        }
+        notes.restore(taken);
+        if !self
+            .injects
+            .admit_wake(session_id, per_hour, Instant::now())
+        {
+            return Started::Nothing;
+        }
+        let Some(slot) = slots.claim(
+            self,
+            session_id,
+            SlotKind::Turn,
+            CancellationToken::new(),
+            Some(operation),
+        ) else {
+            return Started::Nothing;
+        };
+        drop(slots);
+        let runner = TurnRunner::new(self.clone());
+        let session_id = session_id.to_string();
+        tokio::spawn(async move {
+            runner.run(session_id, bus, slot, TurnWork::Wake).await;
+        });
+        Started::Wake
+    }
+}
+
+#[cfg(test)]
+#[path = "schedule_tests.rs"]
+mod tests;

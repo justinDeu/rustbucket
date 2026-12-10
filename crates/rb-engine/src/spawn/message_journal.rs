@@ -302,7 +302,7 @@ mod tests {
                     .expect("resume must wake root mail without a user message");
             } else {
                 assert!(!resumed.inject_queue(&id).wants_wake());
-                resumed.clone().try_drain_wakes(&id).await;
+                resumed.schedule_now(&id).await;
             }
             let handle = resumed.get_session(&id).await.unwrap();
             let record = handle.lock().await;
