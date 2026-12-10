@@ -546,6 +546,12 @@ card has.
 - **calls**: `rb.ui.approval.view()`, `.answer(id, decision)` (`true`, or
   `nil, err` for an id the daemon does not hold, a breadth not offered, an
   index out of range), `.edit`, `.expand`, `.cycle_grant`.
+- **denials**: `deny` with a `reason` hands the model those words as the
+  call's result and the turn goes on, so the agent adapts without another
+  message from the user. `deny` with no `reason` ends the turn. In a batch
+  of several calls a denial with a `reason` still runs none of them: the
+  other calls are told another call was not approved, and the model reads
+  every result in its next request.
 
 ### question
 

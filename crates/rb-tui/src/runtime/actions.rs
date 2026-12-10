@@ -1036,6 +1036,7 @@ impl TuiRuntime {
                 choice: None,
                 input: edited,
                 grant: None,
+                continue_turn: false,
             },
             Answer::Plain { approved, scope } => ApprovalDecision {
                 approved,
@@ -1044,12 +1045,15 @@ impl TuiRuntime {
                 choice: None,
                 input: edited.filter(|_| approved),
                 grant: None,
+                continue_turn: false,
             },
             // The denial with a reason: the words are what the model reads
-            // as the call's result. Without any it is a plain denial.
+            // as the call's result, and the turn goes on with them. Without
+            // any it is a plain denial that ends the turn.
             Answer::Deny { reason } => ApprovalDecision {
                 approved: false,
                 scope: ApprovalScope::Once,
+                continue_turn: !reason.is_empty(),
                 reason: (!reason.is_empty()).then_some(reason),
                 choice: None,
                 input: None,
@@ -1065,6 +1069,7 @@ impl TuiRuntime {
                 choice: None,
                 input: edited,
                 grant: breadth,
+                continue_turn: false,
             },
             Answer::Choice { index, feedback } => {
                 let choice = item
@@ -1079,6 +1084,7 @@ impl TuiRuntime {
                     choice,
                     input: edited,
                     grant: None,
+                    continue_turn: false,
                 }
             }
         };

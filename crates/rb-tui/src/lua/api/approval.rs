@@ -159,6 +159,7 @@ pub(crate) fn build_decision(
                 choice: None,
                 input,
                 grant: None,
+                continue_turn: false,
             })
         }
         "session" => {
@@ -175,6 +176,7 @@ pub(crate) fn build_decision(
                 choice: None,
                 input,
                 grant: None,
+                continue_turn: false,
             })
         }
         // The standing answer of the always line: the scope and breadth the
@@ -235,6 +237,7 @@ pub(crate) fn build_decision(
                 choice: None,
                 input,
                 grant: breadth,
+                continue_turn: false,
             })
         }
         "deny" => {
@@ -246,6 +249,7 @@ pub(crate) fn build_decision(
             Ok(ApprovalDecision {
                 approved: false,
                 scope: Once,
+                continue_turn: reason.is_some(),
                 reason,
                 choice: None,
                 input: None,
@@ -269,6 +273,7 @@ pub(crate) fn build_decision(
                 choice: None,
                 input,
                 grant: None,
+                continue_turn: false,
             })
         }
         "choice" => {
@@ -297,6 +302,7 @@ pub(crate) fn build_decision(
                 choice: Some(option.choice),
                 input,
                 grant: None,
+                continue_turn: false,
             })
         }
         _ => unreachable!("the kind was checked at the parse"),

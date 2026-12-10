@@ -855,6 +855,154 @@ async fn denied_call_records_the_users_reason_and_ends_the_turn() {
     assert_eq!(results_in(&saved.messages, "call-read").len(), 1);
 }
 
+/// A denial the user wrote words for and asked to continue on does not end
+/// the turn: the batch settles as any denial does, and the model's next
+/// request carries the reason as the call's result. The client is not told
+/// the turn was cancelled, because it was not.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_denial_with_the_users_reason_continues_the_turn() {
+    let (provider, requests) = FnProvider::new(|call, _| match call {
+        0 => tool_calls(&[
+            ("call-rm", "shell", json!({ "command": "touch ran" })),
+            ("call-read", "read_file", json!({ "path": "note.txt" })),
+        ]),
+        _ => text("keeping the build output"),
+    });
+    let s = test_session(fake_config(), provider, "regular", "").await;
+    std::fs::write(s.work.join("note.txt"), "hello").expect("seed note");
+
+    let events = s.send("clean up", CancellationToken::new()).await;
+    let (items, _) = approval_request(&events).expect("the shell call needs approval");
+    let reason = "keep the build output, I still need it";
+    let decisions = HashMap::from([(
+        items[0].approval_id.clone(),
+        ApprovalDecision::deny_and_continue(reason),
+    )]);
+
+    let (result, events) = s.answer(decisions).await;
+    result.expect("handle_batch_approval");
+
+    assert!(!s.work.join("ran").exists(), "a denied call must not run");
+    let (output, is_error) = s.result_of("call-read").await;
+    assert!(is_error && output.contains("not approved"), "got: {output}");
+
+    let second = {
+        let requests = requests.lock().unwrap();
+        assert_eq!(requests.len(), 2, "the model answers the denial");
+        requests[1].clone()
+    };
+    assert_every_tool_call_is_answered(&second.messages);
+    let sent = second
+        .messages
+        .iter()
+        .flat_map(|message| message.content.iter())
+        .find_map(|block| match block {
+            ContentBlock::ToolResult {
+                tool_use_id,
+                output,
+                ..
+            } if tool_use_id == "call-rm" => Some(output.clone()),
+            _ => None,
+        })
+        .expect("the second request carries the denied call's result");
+    assert!(sent.contains("denied by the user"), "got: {sent}");
+    assert!(
+        sent.contains(reason),
+        "the reason must reach the model: {sent}"
+    );
+
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, ServerEvent::TurnCancelled { .. })),
+        "a turn that goes on is not cancelled"
+    );
+    assert!(
+        !s.hook_lines()
+            .iter()
+            .any(|line| line == "turn.complete denied"),
+        "the turn did not end as denied: {:?}",
+        s.hook_lines()
+    );
+    assert_eq!(s.pending_approval_count().await, 0);
+}
+
+/// A batch that is part approved and part denied with a reason runs none of
+/// it. The approved call is told another call was not approved, the denied
+/// one gets the reason, and the turn goes on because of the reason.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_partly_approved_batch_with_a_reason_runs_nothing_and_continues() {
+    let (provider, requests) = FnProvider::new(|call, _| match call {
+        0 => tool_calls(&[
+            ("call-one", "shell", json!({ "command": "touch one" })),
+            ("call-two", "shell", json!({ "command": "touch two" })),
+        ]),
+        _ => text("done"),
+    });
+    let s = test_session(fake_config(), provider, "regular", "").await;
+
+    let events = s.send("go", CancellationToken::new()).await;
+    let (items, _) = approval_request(&events).expect("both shell calls need approval");
+    let decisions = items
+        .iter()
+        .map(|item| {
+            let decision = if item.args["command"] == "touch one" {
+                ApprovalDecision::approve_once()
+            } else {
+                ApprovalDecision::deny_and_continue("use a different file name")
+            };
+            (item.approval_id.clone(), decision)
+        })
+        .collect();
+
+    let (result, _) = s.answer(decisions).await;
+    result.expect("handle_batch_approval");
+
+    let (output, is_error) = s.result_of("call-one").await;
+    assert!(is_error && output.contains("not approved"), "got: {output}");
+    let (output, is_error) = s.result_of("call-two").await;
+    assert!(
+        is_error && output.contains("use a different file name"),
+        "got: {output}"
+    );
+    assert!(!s.work.join("one").exists() && !s.work.join("two").exists());
+    assert_eq!(requests.lock().unwrap().len(), 2, "the turn went on");
+}
+
+/// A reason alone does not continue the turn: a client that answers for no
+/// one (a headless run, an interrupt) denies with words and wants the turn
+/// over. So does a request to continue with nothing to say.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_denial_that_does_not_ask_to_continue_ends_the_turn() {
+    let wants_continue_without_words = ApprovalDecision {
+        continue_turn: true,
+        ..ApprovalDecision::deny()
+    };
+    for decision in [
+        ApprovalDecision::deny_with_reason("the run was stopped"),
+        wants_continue_without_words,
+    ] {
+        let (provider, requests) = FnProvider::new(|call, _| match call {
+            0 => tool_calls(&[("call-rm", "shell", json!({ "command": "touch ran" }))]),
+            _ => text("done"),
+        });
+        let s = test_session(fake_config(), provider, "regular", "").await;
+        let events = s.send("go", CancellationToken::new()).await;
+        let (items, _) = approval_request(&events).expect("the shell call needs approval");
+        let decisions = HashMap::from([(items[0].approval_id.clone(), decision)]);
+
+        let (result, events) = s.answer(decisions).await;
+        result.expect("handle_batch_approval");
+
+        assert_eq!(requests.lock().unwrap().len(), 1, "the turn ended");
+        assert!(
+            events
+                .iter()
+                .any(|event| matches!(event, ServerEvent::TurnCancelled { .. }))
+        );
+    }
+}
+
 /// A response that leaves a pending call undecided approves nothing: the
 /// batch is atomic, so no call runs and each one is answered.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
