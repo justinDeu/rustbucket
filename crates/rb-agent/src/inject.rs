@@ -120,8 +120,49 @@ pub trait SteerQueue: Send + Sync + std::fmt::Debug {
 
 /// Decides, when a queued note is about to be delivered, whether it still
 /// should be: a background job's notice that the model already heard about
-/// is dropped.
-pub type Claim = Arc<dyn Fn() -> bool + Send + Sync>;
+/// is dropped. Looking ([`Claim::is_pending`]) changes nothing; taking
+/// ([`Claim::take`]) gives the right to deliver to one caller.
+#[derive(Clone)]
+pub struct Claim {
+    pending: Arc<dyn Fn() -> bool + Send + Sync>,
+    take: Arc<dyn Fn() -> bool + Send + Sync>,
+}
+
+impl Claim {
+    /// `pending` says, with no side effect, whether `take` would grant the
+    /// right now. `take` grants it to exactly one caller.
+    pub fn new(
+        pending: impl Fn() -> bool + Send + Sync + 'static,
+        take: impl Fn() -> bool + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            pending: Arc::new(pending),
+            take: Arc::new(take),
+        }
+    }
+
+    /// A claim that is settled already: granted or not, for good.
+    pub fn settled(granted: bool) -> Self {
+        Self::new(move || granted, move || granted)
+    }
+
+    /// Whether the note would still be delivered. Takes nothing.
+    pub fn is_pending(&self) -> bool {
+        (self.pending)()
+    }
+
+    /// Take the right to deliver the note. True for one caller.
+    pub fn take(&self) -> bool {
+        (self.take)()
+    }
+}
+
+/// Called once a delegation message is in the saved transcript.
+pub type Delivered = Arc<dyn Fn() -> bool + Send + Sync>;
+
+/// Told when news reaches the queue: a note that asks for a wake, or a
+/// delegation message the session can act on. Never for a passive one.
+pub type OnPush = Arc<dyn Fn() + Send + Sync>;
 
 struct Queued {
     note: Note,
@@ -138,6 +179,7 @@ pub struct InjectQueue {
     active_turn: Arc<Mutex<String>>,
     message_epoch: Arc<AtomicU64>,
     journal: Arc<Mutex<Option<Journal>>>,
+    on_push: Arc<Mutex<Option<OnPush>>>,
 }
 
 /// The note journal's file and what it is known to hold on disk.
@@ -162,7 +204,7 @@ const EMPTY_JOURNAL: &[u8] = b"[]";
 struct TrackedMessage {
     note: Note,
     excluded_turn: Option<String>,
-    delivered: Claim,
+    delivered: Delivered,
     wake_requested: bool,
     wake: bool,
 }
@@ -190,6 +232,23 @@ impl InjectQueue {
 
     fn lock(&self) -> std::sync::MutexGuard<'_, VecDeque<Queued>> {
         self.entries.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Tell `on_push` of every push that is news: see [`OnPush`].
+    pub fn set_on_push(&self, on_push: OnPush) {
+        *self.on_push.lock().unwrap_or_else(|e| e.into_inner()) = Some(on_push);
+    }
+
+    /// Tell the hook, once the queue's locks are let go.
+    fn pushed(&self) {
+        let hook = self
+            .on_push
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if let Some(hook) = hook {
+            hook();
+        }
     }
 
     /// Attach the durable plain-note journal once. Callback-bearing delegation
@@ -279,7 +338,7 @@ impl InjectQueue {
         if entries.iter().all(|queued| queued.claim.is_none()) {
             return false;
         }
-        entries.retain_mut(|queued| queued.claim.take().is_none_or(|claim| claim()));
+        entries.retain_mut(|queued| queued.claim.take().is_none_or(|claim| claim.take()));
         self.persist(&entries);
         true
     }
@@ -313,25 +372,35 @@ impl InjectQueue {
 
     /// Queue `note`. `wake` asks for a turn when the session is idle.
     pub fn push(&self, note: Note, wake: bool) {
-        let mut entries = self.lock();
-        entries.push_back(Queued {
-            note,
-            wake,
-            claim: None,
-        });
-        self.persist(&entries);
+        {
+            let mut entries = self.lock();
+            entries.push_back(Queued {
+                note,
+                wake,
+                claim: None,
+            });
+            self.persist(&entries);
+        }
+        if wake {
+            self.pushed();
+        }
     }
 
     /// Queue `note` unless a note with its key is queued already. `claim`,
     /// when given, decides at delivery whether it still goes out. False when
     /// it was queued before.
     pub fn push_once(&self, note: Note, wake: bool, claim: Option<Claim>) -> bool {
-        let mut entries = self.lock();
-        if entries.iter().any(|queued| queued.note.key == note.key) {
-            return false;
+        {
+            let mut entries = self.lock();
+            if entries.iter().any(|queued| queued.note.key == note.key) {
+                return false;
+            }
+            entries.push_back(Queued { note, wake, claim });
+            self.persist(&entries);
         }
-        entries.push_back(Queued { note, wake, claim });
-        self.persist(&entries);
+        if wake {
+            self.pushed();
+        }
         true
     }
 
@@ -343,7 +412,7 @@ impl InjectQueue {
 
     /// Reliable live delegation delivery: keep the note until its transcript
     /// record has been saved, even if a request's note budget defers it.
-    pub fn push_message(&self, note: Note, next_turn: bool, wake: bool, delivered: Claim) {
+    pub fn push_message(&self, note: Note, next_turn: bool, wake: bool, delivered: Delivered) {
         let excluded_turn = next_turn.then(|| {
             self.active_turn
                 .lock()
@@ -362,6 +431,10 @@ impl InjectQueue {
             // Publish the revision only after the message is visible under the
             // same mutex used by delivery and the EndTurn pending check.
             self.message_epoch.fetch_add(1, Ordering::Release);
+        }
+        drop(messages);
+        if !next_turn {
+            self.pushed();
         }
     }
 
@@ -457,7 +530,7 @@ impl InjectQueue {
             .clone();
         taken
             .into_iter()
-            .filter(|queued| queued.claim.as_ref().is_none_or(|claim| claim()))
+            .filter(|queued| queued.claim.as_ref().is_none_or(Claim::take))
             .map(|queued| queued.note)
             .chain(
                 self.messages
@@ -499,12 +572,15 @@ impl InjectQueue {
                 .any(|m| m.wake)
     }
 
-    /// Whether a queued note that `counts` asked to wake the session: what a
-    /// running turn's `wait` ends for. Delegation messages are not asked.
+    /// Whether a queued note that `counts` asked to wake the session and
+    /// will still be delivered: what a running turn's `wait` ends for. A
+    /// claim is looked at, never taken. Delegation messages are not asked.
     pub fn has_wake_note(&self, counts: impl Fn(&Note) -> bool) -> bool {
-        self.lock()
-            .iter()
-            .any(|queued| queued.wake && counts(&queued.note))
+        self.lock().iter().any(|queued| {
+            queued.wake
+                && counts(&queued.note)
+                && queued.claim.as_ref().is_none_or(Claim::is_pending)
+        })
     }
 
     pub fn is_empty(&self) -> bool {

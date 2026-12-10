@@ -398,7 +398,7 @@ async fn agent_messaging_wake_stall_preserves_budget_fit_backlog_and_late_arriva
     )
     .await;
     let queue = s.app.inject_queue(&s.id);
-    let delivered: rb_agent::inject::Claim = Arc::new(|| true);
+    let delivered: rb_agent::inject::Delivered = Arc::new(|| true);
     queue.push_message(
         mailbox_note("blocked", &"x".repeat(100), 10),
         false,

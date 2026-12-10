@@ -21,6 +21,7 @@ use tokio::sync::mpsc::UnboundedSender;
 use tokio_util::sync::CancellationToken;
 
 mod backends;
+mod inbox;
 pub(crate) mod queue;
 mod runner;
 mod schedule;
@@ -28,6 +29,7 @@ pub(crate) mod slot;
 mod submit;
 
 pub use backends::TurnBackends;
+pub(crate) use inbox::Inbox;
 #[cfg(test)]
 pub(crate) use queue::MAX_WAITING;
 pub use queue::QueueItem;

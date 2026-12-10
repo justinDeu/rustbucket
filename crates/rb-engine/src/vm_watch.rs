@@ -42,6 +42,7 @@ impl Engine {
     /// Let the watchdog's handler reach this engine.
     pub(crate) fn adopt_vm_watch(self: &Arc<Self>) {
         let _ = self.vm_watch.engine.get_or_init(|| WeakEngine::new(self));
+        self.inbox.adopt(self);
     }
 
     /// Watch the VM of `runtime`, the runtime of `session_id`: when the

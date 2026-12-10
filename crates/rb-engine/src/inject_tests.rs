@@ -305,7 +305,7 @@ async fn a_wake_whose_notes_were_all_claimed_uses_up_no_wake() {
     s.send("hello", CancellationToken::new()).await;
 
     // A job notice whose end a tool result already reported.
-    let spent: Claim = Arc::new(|| false);
+    let spent = Claim::settled(false);
     s.app
         .clone()
         .queue_core_note(

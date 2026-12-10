@@ -92,9 +92,9 @@ pub struct Engine {
     /// Every session's queue of notes for the model, and its wakes. See
     /// [`crate::inject`].
     pub(crate) injects: crate::inject::Injects,
-    /// Every session's attention: the events its `wait` tool blocks on. See
-    /// [`crate::attention`].
-    pub(crate) attention: crate::attention::Attentions,
+    /// Every session's news epoch, which its `wait` watches and every store
+    /// moves when it takes news. See [`crate::turns::Inbox`].
+    pub(crate) inbox: Arc<crate::turns::Inbox>,
     /// Every session's queue of user input.
     pub(crate) inputs: crate::turns::Queues,
     /// Background shell jobs of every session. A job ends with its session
@@ -201,7 +201,7 @@ fn engine_fields_are_send_sync(engine: &Engine) {
         child_mailboxes,
         turn_slots,
         injects,
-        attention,
+        inbox,
         inputs,
         jobs,
         development,
@@ -251,7 +251,7 @@ fn engine_fields_are_send_sync(engine: &Engine) {
     send_sync(child_mailboxes);
     send_sync(turn_slots);
     send_sync(injects);
-    send_sync(attention);
+    send_sync(inbox);
     send_sync(inputs);
     send_sync(jobs);
     send_sync(development);
@@ -542,12 +542,12 @@ impl Engine {
             registry_read,
         );
 
-        let attention = crate::attention::Attentions::default();
+        let inbox = Arc::new(crate::turns::Inbox::default());
         let spawns = Arc::new(crate::spawn::SpawnService::new(
             settings.max_concurrent_spawns,
             settings.max_spawn_depth,
             spawn_backend,
-            attention.clone(),
+            inbox.clone(),
         ));
         let tools = build_tool_registry(paths.skill_roots());
 
@@ -587,7 +587,7 @@ impl Engine {
             child_mailboxes: Mutex::new(HashMap::new()),
             turn_slots: Arc::default(),
             injects: crate::inject::Injects::default(),
-            attention,
+            inbox,
             inputs: crate::turns::Queues::default(),
             jobs: JobManager::new(),
             development,

@@ -147,10 +147,10 @@ fn wait_descriptor() -> ToolDescriptor {
     ToolDescriptor {
         name: WAIT_TOOL_NAME.to_string(),
         description: "Wait until a watched background child ends, a message arrives, \
-             the user steers or a job or monitor ends; returns why. `ids`: run ids or \
-             aliases (default: all running). `until`: \"any\" or \"all\" (a message, a \
-             steer or a job or monitor ending ends it either way). `timeout_ms`: 0 looks \
-             once, default 600000."
+             the user sends input or a job or monitor ends; returns why. `ids`: run ids \
+             or aliases (default: all running). `until`: \"any\" or \"all\" (a message, \
+             the user's input or the end of a job or monitor you started ends it either \
+             way). `timeout_ms`: 0 looks once, default 600000."
             .to_string(),
         input_schema: serde_json::json!({
             "type": "object",
@@ -538,12 +538,10 @@ impl Tool for SpawnCancelTool {
 }
 
 /// One watched child at one pass of the wait loop: its run-table view, or
-/// the roster's record of a run that ended and left the table, or the event
-/// its finish fired — the last only for the moment neither has the end yet.
+/// the roster's record of a run that ended and left the table.
 struct Watched {
     view: Option<RunView>,
     ended: Option<EndedRun>,
-    event: Option<crate::attention::WaitEvent>,
 }
 
 impl Watched {
@@ -552,10 +550,6 @@ impl Watched {
             .as_ref()
             .is_some_and(|view| view.outcome.is_some())
             || self.ended.is_some()
-            || matches!(
-                &self.event,
-                Some(crate::attention::WaitEvent::ChildFinished { .. })
-            )
     }
 
     /// Whether the model has not heard of the end: no notice, no tool
@@ -579,25 +573,20 @@ impl Watched {
         })
     }
 
+    /// The run's alias and status label. A run that left the table and has
+    /// no ended row yet is in the instant before its end is recorded: it
+    /// still runs.
     fn alias_and_status(&self) -> (String, &str) {
         if let Some(view) = &self.view {
-            return (
-                view.alias.clone(),
-                view.outcome
-                    .as_ref()
-                    .expect("an ended view has an outcome")
-                    .status
-                    .label(),
-            );
+            let status = view
+                .outcome
+                .as_ref()
+                .map_or("running", |outcome| outcome.status.label());
+            return (view.alias.clone(), status);
         }
-        if let Some(ended) = &self.ended {
-            return (ended.alias.clone(), ended.status);
-        }
-        match &self.event {
-            Some(crate::attention::WaitEvent::ChildFinished { alias, status, .. }) => {
-                (alias.clone(), status.as_str())
-            }
-            _ => unreachable!("an ended run is recorded somewhere"),
+        match &self.ended {
+            Some(ended) => (ended.alias.clone(), ended.status),
+            None => (String::new(), "running"),
         }
     }
 
@@ -633,11 +622,27 @@ impl Watched {
     }
 }
 
+/// Whether a note that asked for a wake ends a wait: with `until = all`,
+/// only the end of a job or a monitor the session started; else any note
+/// but a child's end, which has its own reason.
+fn note_ends_wait(note: &rb_schema::hook::Note, until_all: bool) -> bool {
+    if until_all {
+        note.source == "core" && matches!(note.spec.kind.as_deref(), Some("job" | "monitor"))
+    } else {
+        note.spec.kind.as_deref() != Some("agent")
+    }
+}
+
 /// Waits for what the session should hear next: a watched child that ended,
-/// a delegation message, the user's steer, a note that asked to wake the
+/// a delegation message, the user's input, a note that asked to wake the
 /// session (a job or a monitor ended), or the timeout. Any session may
 /// wait on its own children and on what is addressed to itself; the timeout
 /// bounds every wait, so no session deadlocks in one.
+///
+/// The wait holds no list of events. It watches the session's news epoch,
+/// which every store moves when it takes news, and reads the truth from the
+/// stores each time it moves: the run table and its roster, the delegation
+/// messages, the input queue and the note queue.
 pub(crate) struct WaitTool {
     engine: Arc<Engine>,
     descriptor: ToolDescriptor,
@@ -663,7 +668,9 @@ impl Tool for WaitTool {
             );
         }
         let spawns = &self.engine.spawns;
-        let attention = self.engine.attention.of(&ctx.session_id);
+        // Watched from before the first look: news that comes while a pass
+        // reads the stores moves the epoch past what the pass marked seen.
+        let mut news = self.engine.inbox.subscribe(&ctx.session_id);
         // What this wait watches: the ids the call named, resolved among the
         // session's own children, or every background child whose end the
         // model has not heard.
@@ -697,33 +704,23 @@ impl Tool for WaitTool {
             .and_then(|value| value.as_u64())
             .unwrap_or(WAIT_DEFAULT_MS)
             .min(WAIT_MAX_MS);
+        // The roster keeps the rows of the runs this wait watches, so a run
+        // that left the table is still read here however many others end.
+        let _pinned = spawns.pin(&watched);
         let queue = self.engine.session_queue(&ctx.session_id).await;
+        let notes = self.engine.inject_queue(&ctx.session_id);
         let deadline = tokio::time::Instant::now() + Duration::from_millis(timeout_ms);
         // A zero timeout never sleeps: one look at the state, the answer.
         let mut expired = timeout_ms == 0;
+        // False once the session's news ended: it closed.
+        let mut listening = true;
         loop {
-            // Enabled before the state is read: an event that fires while
-            // this pass reads it still ends the select below, and the next
-            // pass sees what it changed.
-            let notified = attention.notified();
-            tokio::pin!(notified);
-            notified.as_mut().enable();
-            let events = attention.take();
+            news.borrow_and_update();
             let states: Vec<Watched> = watched
                 .iter()
                 .map(|id| Watched {
                     view: spawns.view(id),
                     ended: spawns.ended_elsewhere(id),
-                    event: events
-                        .iter()
-                        .find(|event| {
-                            matches!(
-                                event,
-                                crate::attention::WaitEvent::ChildFinished { spawn_id, .. }
-                                    if spawn_id == id
-                            )
-                        })
-                        .cloned(),
                 })
                 .collect();
             let children: Vec<serde_json::Value> = watched
@@ -736,10 +733,7 @@ impl Tool for WaitTool {
             let messages = spawns.actionable_messages(&ctx.session_id);
             // The end of a child has its own reason above, and `until` decides
             // when it ends the wait.
-            let wake_notes = self
-                .engine
-                .inject_queue(&ctx.session_id)
-                .has_wake_note(|note| note.spec.kind.as_deref() != Some("agent"));
+            let wake_notes = notes.has_wake_note(|note| note_ends_wait(note, until_all));
             let (reason, reply_events): (&str, Vec<serde_json::Value>) =
                 if !until_all && !children.is_empty() {
                     ("child_finished", children)
@@ -761,6 +755,9 @@ impl Tool for WaitTool {
                     )
                 } else if queue.has_steers() {
                     ("steer", vec![serde_json::json!({ "kind": "steer" })])
+                } else if queue.has_queued() {
+                    // A message waits for this turn to end.
+                    ("queued", vec![serde_json::json!({ "kind": "queued" })])
                 } else if wake_notes {
                     // A job or a monitor ended, or a note asked for a wake.
                     // The next request carries it.
@@ -775,16 +772,22 @@ impl Tool for WaitTool {
                         Vec::new(),
                     )
                 } else {
-                    // Nothing yet. Wait for the next event, the deadline, or
-                    // the turn's end.
+                    // Nothing yet. Wait for news, the deadline, or the turn's
+                    // end.
                     let cancelled = async {
                         match ctx.cancel.as_ref() {
                             Some(token) => token.cancelled().await,
                             None => std::future::pending().await,
                         }
                     };
+                    let changed = async {
+                        if !listening || news.changed().await.is_err() {
+                            listening = false;
+                            std::future::pending::<()>().await;
+                        }
+                    };
                     tokio::select! {
-                        () = &mut notified => {}
+                        () = changed => {}
                         () = tokio::time::sleep_until(deadline) => expired = true,
                         () = cancelled => {
                             return ToolOutput::error("wait: the turn was cancelled")

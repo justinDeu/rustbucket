@@ -1651,6 +1651,112 @@ async fn wait_ends_for_a_user_steer() {
     assert!(carried, "the steer rides the request after the wait");
 }
 
+/// A message queued behind the turn ends its wait too: the turn ends, and
+/// the message starts the next one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn wait_ends_for_a_queued_message() {
+    let (provider, requests) = per_agent(|who, n, _| match (who, n) {
+        ("lead", 0) => tool_calls(&[(
+            "call-spawn",
+            "spawn",
+            json!({ "agent": "scout", "task": "slow", "background": true }),
+        )]),
+        ("lead", 1) => tool_calls(&[("call-wait", "wait", json!({ "timeout_ms": 60000 }))]),
+        ("scout", 0) => tool_calls(&[("hold", "shell", json!({ "command": "sleep 2" }))]),
+        _ => text("done"),
+    });
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
+    define(&s, agent("scout", &["shell"], SpawnAllowList::None, 0)).await;
+    let submit = |text: &str, id: &str| crate::turns::Submission {
+        content: text.into(),
+        mentions: Vec::new(),
+        images: Vec::new(),
+        delivery: rb_ipc::Delivery::Queue,
+        client_msg_id: id.into(),
+    };
+    let first = s
+        .app
+        .submit_input(&s.id, "tui", submit("go", "m1"))
+        .await
+        .expect("admitted");
+    assert_eq!(rb_ipc::Admission::Started, admission_of(&first));
+    until("the wait runs", || {
+        requests_of(&requests, "lead").len() == 2
+    })
+    .await;
+    let queued = s
+        .app
+        .submit_input(&s.id, "tui", submit("next task", "m2"))
+        .await
+        .expect("admitted");
+    assert_eq!(rb_ipc::Admission::Pending, admission_of(&queued));
+
+    let (output, is_error) = s.result_of("call-wait").await;
+    assert!(!is_error, "{output}");
+    let waited: serde_json::Value = serde_json::from_str(&output).expect("json");
+    assert_eq!(waited["reason"], "queued", "{output}");
+    assert!(!output.contains("next task"), "{output}");
+    until("the queued message runs", || {
+        requests_of(&requests, "lead").len() == 4
+    })
+    .await;
+    let last = requests_of(&requests, "lead");
+    let carried = last[3].messages.iter().any(|m| {
+        m.content
+            .iter()
+            .any(|b| matches!(b, ContentBlock::Text { text } if text == "next task"))
+    });
+    assert!(carried, "the queued message starts the next turn");
+}
+
+/// With `until = all`, a note someone else injected does not end the wait:
+/// only the end of the session's own job or monitor does.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_foreign_note_does_not_end_a_wait_for_all() {
+    let (provider, requests) = per_agent(|who, n, _| match (who, n) {
+        ("lead", 0) => tool_calls(&[(
+            "call-spawn",
+            "spawn",
+            json!({ "agent": "scout", "task": "slow", "background": true }),
+        )]),
+        ("lead", 1) => tool_calls(&[(
+            "call-wait",
+            "wait",
+            json!({ "until": "all", "timeout_ms": 500 }),
+        )]),
+        ("scout", 0) => tool_calls(&[("hold", "shell", json!({ "command": "sleep 2" }))]),
+        _ => text("done"),
+    });
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
+    define(&s, agent("scout", &["shell"], SpawnAllowList::None, 0)).await;
+
+    let inject = async {
+        until("the wait runs", || {
+            requests_of(&requests, "lead").len() == 2
+        })
+        .await;
+        s.app
+            .inject(
+                &s.id,
+                &crate::inject::InjectSender {
+                    client: "tui".into(),
+                    owner: true,
+                },
+                rb_schema::hook::NoteSpec::new("ping", "unrelated news"),
+                true,
+                rb_schema::hook::Framing::Reminder,
+            )
+            .await
+            .expect("inject");
+    };
+    tokio::join!(daemon_turn(&s, "go"), inject);
+
+    let (output, is_error) = s.result_of("call-wait").await;
+    assert!(!is_error, "{output}");
+    let waited: serde_json::Value = serde_json::from_str(&output).expect("json");
+    assert_eq!(waited["reason"], "timeout", "{output}");
+}
+
 /// A steer already queued when the wait starts ends it at once: the entry
 /// race for the steer producer.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

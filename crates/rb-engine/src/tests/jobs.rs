@@ -727,6 +727,46 @@ async fn reading_the_end_of_a_job_suppresses_its_notice() {
     s.app.close_session(&s.id).await.expect("close");
 }
 
+/// A `wait` after `job_output` reported a job's end hears no notice of it:
+/// the notice is owed to nobody, and looking at its claim takes nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_wait_after_reading_a_jobs_end_hears_no_notice() {
+    let gates = TestDir::new();
+    let job_ends = gates.path().join("job-ends");
+    let command = format!(
+        "echo hi; until [ -e {} ]; do sleep 0.02; done",
+        job_ends.display()
+    );
+    let (provider, _requests) = FnProvider::new(move |n, request| match n {
+        0 => tool_calls(&[(
+            "bg",
+            "shell",
+            json!({ "command": command, "run_in_background": true }),
+        )]),
+        1 | 2 => {
+            if n == 2 {
+                std::fs::write(&job_ends, "").expect("let the job end");
+            }
+            let args = json!({ "job_id": started_job_id(request), "wait_secs": 10 });
+            tool_calls(&[(&format!("out{n}"), "job_output", args)])
+        }
+        3 => tool_calls(&[("w", "wait", json!({ "timeout_ms": 300 }))]),
+        _ => text("done"),
+    });
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
+
+    send_like_the_daemon(&s, "go").await;
+
+    let (output, is_error) = s.result_of("out2").await;
+    assert!(!is_error, "{output}");
+    assert!(output.contains("status: exited (code 0)"), "{output}");
+    let (output, is_error) = s.result_of("w").await;
+    assert!(!is_error, "{output}");
+    let waited: serde_json::Value = serde_json::from_str(&output).expect("json");
+    assert_eq!(waited["reason"], "nothing_running", "{output}");
+    s.app.close_session(&s.id).await.expect("close");
+}
+
 /// The user stopping a job from the jobs view is news to the model.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn killing_a_job_from_the_ui_wakes_the_model() {

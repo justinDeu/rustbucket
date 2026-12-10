@@ -50,7 +50,6 @@ pub use rb_script::{commands, config, export, hooks, plugins, safe_read, script}
 
 mod approvals;
 mod ask;
-mod attention;
 pub mod bus;
 mod catalog;
 mod command_run;

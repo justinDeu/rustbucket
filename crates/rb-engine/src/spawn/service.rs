@@ -63,10 +63,14 @@ pub struct SpawnService {
     /// Where each running child sits in the agent tree, by session id, for a
     /// script that spawns from a child's callback (`rb.spawn.run`).
     contexts: std::sync::Mutex<HashMap<String, rb_agent::agents::SpawnContext>>,
-    /// What a session's `wait` tool blocks on, shared with the engine.
-    pub(super) attention: crate::attention::Attentions,
+    /// Every session's news, shared with the engine: a run's end is news
+    /// for its parent.
+    pub(super) inbox: Arc<crate::turns::Inbox>,
     /// Woken whenever a run ends, for `spawn_cancel`.
     ended: Notify,
+    /// Runs a `wait` watches, with how many waits watch each: the roster
+    /// keeps their rows.
+    pinned: std::sync::Mutex<HashMap<String, usize>>,
     pub(super) messages:
         std::sync::Mutex<HashMap<(String, String), super::messaging::MessageAction>>,
     pub(super) loaded_mailboxes: std::sync::Mutex<std::collections::HashSet<String>>,
@@ -383,7 +387,7 @@ impl SpawnService {
         max_concurrent: usize,
         max_depth: u8,
         backend: Option<Arc<dyn SpawnBackend>>,
-        attention: crate::attention::Attentions,
+        inbox: Arc<crate::turns::Inbox>,
     ) -> Self {
         Self {
             permits: std::sync::Mutex::new(HashMap::new()),
@@ -395,8 +399,9 @@ impl SpawnService {
             roster: std::sync::Mutex::new(Vec::new()),
             tool_calls: std::sync::Mutex::new(HashMap::new()),
             contexts: std::sync::Mutex::new(HashMap::new()),
-            attention,
+            inbox,
             ended: Notify::new(),
+            pinned: std::sync::Mutex::new(HashMap::new()),
             messages: std::sync::Mutex::new(HashMap::new()),
             owner_stops: Default::default(),
             loaded_mailboxes: std::sync::Mutex::new(std::collections::HashSet::new()),
@@ -713,41 +718,48 @@ impl SpawnService {
             row.result = recorded.result.as_ref().and_then(display_result);
             row.changes = recorded.changes.as_ref().and_then(run_changes_of);
         }
-        // Keep a bounded display history without evicting a running child.
+        // Keep a bounded display history without evicting a running child,
+        // or one a `wait` watches.
         if let Some(owner) = roster
             .iter()
             .find(|row| row.run_id == id)
             .map(|row| row.parent_session_id.clone())
         {
-            while roster
-                .iter()
-                .filter(|row| {
-                    row.parent_session_id == owner && row.status != rb_ipc::AgentRunStatus::Running
-                })
-                .count()
-                > 100
-            {
-                if let Some(index) = roster.iter().position(|row| {
-                    row.parent_session_id == owner && row.status != rb_ipc::AgentRunStatus::Running
-                }) {
-                    roster.remove(index);
+            let pinned = self.pinned.lock().unwrap_or_else(|e| e.into_inner());
+            let evictable = |row: &rb_ipc::RunInfo| {
+                row.parent_session_id == owner
+                    && row.status != rb_ipc::AgentRunStatus::Running
+                    && !pinned.contains_key(&row.run_id)
+            };
+            while roster.iter().filter(|row| evictable(row)).count() > ROSTER_ENDED_KEPT {
+                match roster.iter().position(&evictable) {
+                    Some(index) => {
+                        roster.remove(index);
+                    }
+                    None => break,
                 }
             }
         }
         drop(roster);
         // A parent blocked in `wait` hears of the end here, whatever kind of
-        // run it was — after the roster names it, so a wait that takes the
-        // event reads an end that is already recorded somewhere durable.
-        self.attention.fire(
-            &parent,
-            crate::attention::WaitEvent::ChildFinished {
-                spawn_id: id.to_string(),
-                alias: recorded.alias.clone(),
-                status: recorded.status.label().to_string(),
-            },
-        );
+        // run it was — after the run table and the roster record it, so the
+        // wait reads an end that is recorded already.
+        self.inbox.news(&parent);
         self.ended.notify_waiters();
         Some(recorded)
+    }
+
+    /// Keep the roster rows of `ids` while the returned guard lives: a
+    /// `wait` reads a run that left the table from its row.
+    pub(crate) fn pin(self: &Arc<Self>, ids: &[String]) -> Pinned {
+        let mut pinned = self.pinned.lock().unwrap_or_else(|e| e.into_inner());
+        for id in ids {
+            *pinned.entry(id.clone()).or_default() += 1;
+        }
+        Pinned {
+            service: self.clone(),
+            ids: ids.to_vec(),
+        }
     }
 
     pub(crate) fn view(&self, id: &str) -> Option<RunView> {
@@ -1014,6 +1026,15 @@ impl SpawnService {
             }
             _ => false,
         }
+    }
+
+    /// Whether the end of generation `generation` of run `id` is still the
+    /// model's to hear: what [`SpawnService::claim_report_of`] would grant
+    /// now. Looking takes nothing.
+    pub(crate) fn report_pending(&self, id: &str, generation: u64) -> bool {
+        self.runs().get(id).is_some_and(|run| {
+            run.outcome.is_some() && !run.reported && run.generation == generation
+        })
     }
 
     /// The run generation `id` is on: 0 for the child's first run, one more
@@ -1391,6 +1412,33 @@ impl SpawnService {
             .get(sender)
             .map(|run| run.alias.clone())
             .unwrap_or_else(|| sender.to_string())
+    }
+}
+
+/// Ended runs of one parent the roster keeps, besides the pinned ones.
+const ROSTER_ENDED_KEPT: usize = 100;
+
+/// The roster rows a `wait` keeps. Dropping it lets them go.
+pub(crate) struct Pinned {
+    service: Arc<SpawnService>,
+    ids: Vec<String>,
+}
+
+impl Drop for Pinned {
+    fn drop(&mut self) {
+        let mut pinned = self
+            .service
+            .pinned
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        for id in &self.ids {
+            if let Some(count) = pinned.get_mut(id) {
+                *count -= 1;
+                if *count == 0 {
+                    pinned.remove(id);
+                }
+            }
+        }
     }
 }
 
@@ -1943,6 +1991,45 @@ mod tests {
         assert_eq!(roster.len(), 101);
         assert_eq!(roster[0].run_id, "live");
         assert_eq!(roster[1].run_id, "finished-2");
+    }
+
+    /// A run a `wait` watches keeps its roster row however many others end:
+    /// the wait reads a run that left the table from that row.
+    #[test]
+    fn a_watched_run_keeps_its_roster_row() {
+        let spawns = Arc::new(service());
+        let run = |id: &str| {
+            spawns.register(
+                id,
+                "p",
+                "p",
+                "explore",
+                "Explore task",
+                false,
+                CancellationToken::new(),
+                Default::default(),
+            );
+            spawns.finish(
+                id,
+                AgentNoticeStatus::Completed,
+                "done".into(),
+                None,
+                None,
+                Default::default(),
+            );
+        };
+        run("watched");
+        let pinned = spawns.pin(&["watched".to_string()]);
+        for i in 0..102 {
+            run(&format!("other-{i}"));
+        }
+        assert!(spawns.ended_elsewhere("watched").is_some());
+        drop(pinned);
+        run("one-more");
+        assert!(
+            spawns.ended_elsewhere("watched").is_none(),
+            "let go, it is the oldest to go"
+        );
     }
 
     #[test]
