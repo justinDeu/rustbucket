@@ -3665,16 +3665,16 @@ fn statusline_status_segment_follows_the_streaming_state() {
             true,
             false,
             "streaming",
-            "thinking",
-            "waiting state must surface 'thinking', not the literal daemon status",
+            "",
+            "the model's own work is the transcript's to show, not the line's",
         ),
         (
             3,
-            true,
             false,
-            "streaming",
-            "thinking",
-            "the parent's activity wins over its children's",
+            false,
+            "ready",
+            "agents: 3",
+            "running children are a state the line holds",
         ),
         (
             0,
@@ -3689,20 +3689,26 @@ fn statusline_status_segment_follows_the_streaming_state() {
             false,
             false,
             "approval required",
-            "approval required",
-            "non-idle daemon status messages should pass through verbatim",
+            "",
+            "a daemon event is the transcript's, not a standing state of the line",
         ),
-        // After a tool call finishes, the daemon resets the streaming buffers
-        // (no text/thinking/tool_uses, waiting=false) but `tools_executing`
-        // stays set while it re-queries the model. The status must remain
-        // "thinking", not fall through to the stale "tool ran: ..." status.
+        // After a tool call finishes `tools_executing` stays set while the
+        // model is re-queried. The stale "tool ran: ..." must not show.
         (
             0,
             false,
             true,
             "tool ran: read_file",
-            "thinking",
-            "post-tool inference (tools_executing) must keep the thinking indicator",
+            "",
+            "the last event of the daemon never stands on the line",
+        ),
+        (
+            0,
+            false,
+            false,
+            "cancelling\u{2026}",
+            "cancelling\u{2026}",
+            "a cancel under way is a standing state",
         ),
     ] {
         let render = host

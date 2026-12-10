@@ -301,13 +301,86 @@ named segments, joined with a dim ` │ ` (the groups and the separators are
 | Group | Segments |
 |---|---|
 | left | `mode` (only outside insert mode), `nav_position`, `search`, `model`, `cwd` (the folder's name), then `git` (the git plugin), `context`, `limits` and `cost` (the `usage-status` component); the `vim` plugin inserts its `vim` chip after `mode` when it is on |
-| center | `status` (what the session is doing: `paused` while a card waits, `reviewing` while the auto reviewer judges a batch), then `connection`, `config_stale`, `auto_review` (`auto review blocked`, while the reviewer's circuit is open), `dictation`, `jobs`, `mcp`, `team_status`, `pipeline_status`, `scroll`, each only when it has something to show |
+| center | `status` (what the session is in: `paused` while a card waits, `reviewing` while the auto reviewer judges a batch, `agents: N` while children run, `cancelling…` while a cancel is under way; nothing for the model's own work or for the last event), then `connection`, `config_stale`, `auto_review` (`auto review blocked`, while the reviewer's circuit is open), `dictation`, `jobs`, `mcp`, `team_status` (`teams: N`), `pipeline_status` (`pipes: N`), `scroll`, each only when it has something to show |
 | right | `shortcuts` (`? shortcuts`, while idle), `permission_mode` (colored by `ui.statusline.perm.<mode>`) |
 
 `effort`, `provider`, `cwd_path` (the whole path), `status`, `tokens` and
 `diagnostics` are segments you can add with `rb.ui.statusline.insert`. `?`
 opens the help in normal mode (press Esc first). When the line is narrow, the
 hint goes first, then the center group, then the left group from its tail.
+
+### Customizing the status line
+
+Never copy the status line into your config and register it as a panel: that
+freezes every segment at the version you copied. Each change below is a few
+lines in `init.lua` and leaves the rest of the line alone. The options are
+the [statusline surface's](surfaces.md#statusline).
+
+**Change one segment.** Set a `statusline.segment` hook keyed by the segment's
+id. Its first argument is the state. A node it returns replaces the segment,
+`nil` leaves the built-in as it is, `false` hides it. This shows only the
+share for `context`:
+
+```lua
+rb.ui.hook.set("statusline.segment", function(state)
+  local context = state.status and state.status.context
+  if not context or not context.percent then
+    return nil
+  end
+  return { text = "ctx " .. math.floor(context.percent) .. "%", style = "body.dim" }
+end, { key = "context" })
+```
+
+To edit what the built-in drew instead of building a node, take it from
+`ctx.default()`. Setting `text` on that node is enough, even for `context`
+and `limits`, which draw in parts:
+
+```lua
+rb.ui.hook.set("statusline.segment", function(state, ctx)
+  local seg = ctx.default()
+  if seg then
+    seg.text = (seg.text:gsub("^ctx ", ""))
+  end
+  return seg
+end, { key = "context" })
+```
+
+**Add a segment.** Register it, then put it into a group of the `default`
+composition:
+
+```lua
+rb.ui.statusline.segment("clock", {
+  render = function(state)
+    return { text = os.date("%H:%M"), style = "body.dim" }
+  end,
+})
+rb.ui.statusline.insert("default", "right", "clock", { before = "permission_mode" })
+```
+
+`insert` takes `{ after = id }`, `{ before = id }` or neither (the end of the
+group). A segment that a plugin registers goes in the same way: name its id.
+
+**Hide a segment.** One option, no code:
+
+```lua
+rb.opt.ui.statusline = { segments = { cost = { hide = true } } }
+```
+
+The same `segments.<id>` entry takes `style`, `prefix`, `suffix` and
+`min_width`. `left`, `center` and `right` of `rb.opt.ui.statusline` reorder or
+drop whole segments.
+
+**Which one.** Use the hook to change a segment that exists: it keeps the
+built-in's data handling, composes with the segment's options and with other
+hooks, and needs none of its code. Registering a segment under an id that a
+runtime component already registered also works, because your `init.lua` ranks
+above it, but the built-in's render is then gone and you carry its rules
+yourself. Use `rb.ui.statusline.segment` for new ids.
+
+What the line holds is steady state: the model, the folder, the usage figures,
+`paused` while a card waits, `agents: N` while children run, a link that is
+down. A thing that happened (a tool ran, the config reloaded, a title changed)
+is the transcript's or the notice layer's, and the line does not narrate it.
 
 The `agents` panel (from the `todo` component) and the team panels
 (from `teams-ui`) are building blocks. A layout of your own places them. This

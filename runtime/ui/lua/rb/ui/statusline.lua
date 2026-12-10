@@ -159,18 +159,23 @@ rb.ui.statusline.segment("auto_review", {
   end,
 })
 
+-- How many teams the session has with members in them: `teams: 2`. A calm
+-- count in the line's dim color, not an event. What a team does as it works
+-- is the transcript's to show, and the `agents: N` of the status segment
+-- counts the members that run.
 rb.ui.statusline.segment("team_status", {
   render = function(state)
     local teams = state.teams or {}
-    local by_id = teams.by_id or teams
     local count = 0
-    for _, _ in pairs(by_id) do
-      count = count + 1
+    for _, team in pairs(teams.by_id or {}) do
+      if type(team) == "table" and (tonumber(team.member_count) or 0) > 0 then
+        count = count + 1
+      end
     end
     if count == 0 then
       return nil
     end
-    return { text = "teams:" .. tostring(count), style = "team.message.agent" }
+    return { text = "teams: " .. tostring(count), style = "body.dim" }
   end,
 })
 
@@ -180,7 +185,7 @@ rb.ui.statusline.segment("pipeline_status", {
     if active == 0 then
       return nil
     end
-    return { text = "pipes:" .. tostring(active), style = "pipeline.event.label" }
+    return { text = "pipes: " .. tostring(active), style = "body.dim" }
   end,
 })
 
@@ -310,19 +315,28 @@ rb.ui.statusline.segment("config_stale", {
   end,
 })
 
--- Daemon statuses the runtime emits during normal cycling. Treat these as
--- "idle" since they don't communicate anything more useful to the user than
--- the absence of activity.
-local IDLE_DAEMON_STATUSES = {
-  ["ready"] = true,
-  ["idle"] = true,
-  [""] = true,
+-- Daemon status lines that describe a state the session is in until the
+-- user acts, not something that happened: a cancel under way, a compaction,
+-- a slash command that runs, a link that comes back, a key that waits for its
+-- second press. Everything else in `state.daemon.status` is the last event
+-- ("tool ran: read_file", "renamed: x", "2 agents"). The transcript and the
+-- notice layer show those, and a stale one on the line reads as current.
+local STANDING_DAEMON_STATUSES = {
+  "^cancelling",
+  "^interrupting",
+  "^running /",
+  "^compacting",
+  "^reconnecting",
+  "^Press Ctrl%-C again",
 }
 
--- The daemon announces a new session with "provider: x | model: y". The model
--- and provider already sit at the right of the line.
-local function is_session_banner(status)
-  return status:find("^provider: ") ~= nil and status:find(" | model: ", 1, true) ~= nil
+local function standing_status(status)
+  for _, pattern in ipairs(STANDING_DAEMON_STATUSES) do
+    if status:find(pattern) then
+      return true
+    end
+  end
+  return false
 end
 
 local function streaming_in_flight(streaming)
@@ -343,12 +357,9 @@ local function streaming_in_flight(streaming)
     return true
   end
   -- `tools_executing` is set for the entire window between an assistant
-  -- message that requested tools and the next one — i.e. while the tools run
-  -- AND while the model is inferring afterwards, before any new content
-  -- streams. During that window the daemon emits no deltas, so this flag is
-  -- the only signal that the turn is still in progress. Without it the status
-  -- segment falls through to the stale daemon status ("tool ran: …") or "idle"
-  -- and the turn looks finished while the model is still thinking.
+  -- message that requested tools and the next one, while the tools run and
+  -- while the model infers afterwards. The daemon emits no deltas then, so
+  -- this flag is the only signal that the turn is still in progress.
   if streaming.tools_executing then
     return true
   end
@@ -363,6 +374,12 @@ local function approval_pending(state)
   return type(approval.batch) == "table" and next(approval.batch) ~= nil
 end
 
+-- What the session is in, and only that: a turn waiting on the user
+-- (`paused`), the auto reviewer judging a batch (`reviewing`), children that
+-- run (`agents: N`) and the few standing daemon states above. The model's
+-- own work (thinking, a tool that runs) is not here: the transcript's
+-- spinner and tool cards show it, and the input box says a turn runs. Idle
+-- says nothing.
 rb.ui.statusline.segment("status", {
   render = function(state)
     -- While the link is down the connection segment says so.
@@ -370,8 +387,6 @@ rb.ui.statusline.segment("status", {
     if type(link) == "table" and link.phase ~= nil and link.phase ~= "connected" then
       return nil
     end
-
-    local active_runs = (state.runs and state.runs.active_count) or 0
 
     -- A pending tool approval blocks the turn on the user, not the model:
     -- the turn is paused, whatever the daemon's last status said.
@@ -386,40 +401,18 @@ rb.ui.statusline.segment("status", {
       if type(reviewing) == "table" and #reviewing > 0 then
         return { text = "reviewing", style = "status.warn" }
       end
-      if #(streaming.tool_uses or {}) > 0 then
-        return { text = "preparing tools", style = "status.warn" }
-      elseif #(streaming.pending_tools or {}) > 0 then
-        return { text = "running tools", style = "status.warn" }
-      end
-      -- A command that writes as it runs has a tail on screen: say so.
-      local live = type(streaming) == "table" and streaming.live_output
-      if type(live) == "table" and #live > 0 then
-        return { text = "running", style = "status.warn" }
-      end
-      return { text = "thinking", style = "status.warn" }
     end
 
+    local active_runs = (state.runs and state.runs.active_count) or 0
     if active_runs > 0 then
-      return { text = "agents: " .. tostring(active_runs), style = "status.warn" }
+      return { text = "agents: " .. tostring(active_runs), style = "body.dim" }
     end
 
     local daemon_status = state.daemon and state.daemon.status
-    if type(daemon_status) == "string"
-      and daemon_status ~= ""
-      and not IDLE_DAEMON_STATUSES[daemon_status]
-      and not is_session_banner(daemon_status) then
-      -- Surface meaningful daemon states (errors, cancellation, mode
-      -- changes) instead of hiding them behind a generic "idle".
-      local style = "status.dim"
-      if daemon_status == "streaming" then
-        style = "status.warn"
-      elseif daemon_status:find("^error") or daemon_status:find("^tool error") then
-        style = "status.err"
-      end
-      return { text = daemon_status, style = style }
+    if type(daemon_status) == "string" and standing_status(daemon_status) then
+      return { text = daemon_status, style = "body.dim" }
     end
 
-    -- Idle says nothing: the line stays as quiet as the owner's layout.
     return nil
   end,
 })

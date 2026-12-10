@@ -145,6 +145,7 @@ shipped_ui_specs! {
     (shipped_ui_spec_spawn_result, "spawn_result_ui_spec.lua"),
     (shipped_ui_spec_spinner_scrollbar, "spinner_scrollbar_ui_spec.lua"),
     (shipped_ui_spec_status, "status_ui_spec.lua"),
+    (shipped_ui_spec_statusline_customize, "statusline_customize_ui_spec.lua"),
     (shipped_ui_spec_statusline, "statusline_ui_spec.lua"),
     (shipped_ui_spec_surface, "surface_ui_spec.lua"),
     (shipped_ui_spec_tool_diff, "tool_diff_ui_spec.lua"),
