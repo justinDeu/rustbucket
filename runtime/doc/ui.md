@@ -139,6 +139,56 @@ short notice; `/copy <n>` copies the n-th block with no window. With no reply
 yet a notice says so. The reply and the block walk mirror the `<C-y>` key's
 path in Rust, so both copy the same text.
 
+## Live blocks
+
+`rb.ui.live` keeps keyed blocks at the bottom of the transcript, under the
+spinner and the reply that streams, above the queued messages. A block stays
+until it is removed, and setting its key again changes it where it is, so a
+status that changes never adds a line to the transcript. `init.lua` and a
+plugin's UI half use it the same way:
+
+```lua
+local live = rb.ui.live
+live.set("index", { text = "Indexing 3 of 10", style = "body.dim" })
+live.update("index", { text = "Indexing 4 of 10" })
+live.remove("index")
+```
+
+| Call | Does |
+|---|---|
+| `set(key, block, opts?)` | creates the block, or replaces the one of that key. `opts.redraw = false` asks for no frame, for a block a file declares as it loads |
+| `update(key, fields)` | changes some fields; `false` when no block has the key. A new `text`, `node` or `render` drops the other two |
+| `remove(key)` | removes the block; `false` when there was none |
+| `get(key)`, `keys()` | a copy of a block, the keys in draw order |
+
+A block holds exactly one of `text` (one line, with an optional `style`),
+`node` (any render node) or `render`, a function of `ctx` (`state`, `width`)
+called each frame that returns a node, or nil to draw nothing. A `render`
+block follows the state with no calls to `update`. `order` (default 50)
+places blocks, lower first, then by key. A `render` that fails draws nothing,
+and its error is in `rb.ui.live.failures[key]`. A block that counts down asks
+for its next frame with `rb.ui.request_redraw_after`.
+
+### Retries
+
+While a failed request waits to be sent again, the block `rb.retry`
+(`rb.ui.retry_status`) says why and when, and counts down in place:
+
+```
+! Rate limited (429) · retry 2 of 5 in 7s
+  Anthropic rate limit reached (HTTP 429): Number of request tokens…
+```
+
+It reads `state.transcript.streaming.retry` (`attempt`, `max_retries`,
+`cause` as `rate_limited`, `overloaded`, `server` or `connection`, `status`,
+`reason`, `delay_ms`, and `retry_at` in Unix milliseconds), which the next
+event of the request clears: its start, its first content, the turn's end, a
+cancel or an error. Nothing stays in the transcript once the request gets
+through. When the retries run out, the error shows as any error does. Its
+first line takes the `ui.transcript.retry` style. Replace
+`require("rb.ui.retry_status").node` to draw it another way, or remove the
+block with `rb.ui.live.remove("rb.retry")`.
+
 ## Approval card
 
 The approval card is native: its choices, scopes, grants and keys belong to

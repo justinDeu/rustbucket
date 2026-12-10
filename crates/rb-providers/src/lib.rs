@@ -6,6 +6,7 @@ mod codex_wire_tests;
 pub mod config;
 pub mod credential;
 pub mod error;
+pub mod fake;
 #[cfg(test)]
 mod image_tests;
 pub mod kinds;
@@ -323,6 +324,10 @@ pub enum ProviderEvent {
         delay: Duration,
         /// Why the previous attempt failed, in words for the user.
         reason: String,
+        /// What kind of failure it was.
+        cause: rb_schema::event::RetryCause,
+        /// The HTTP status of the failed attempt, when it had one.
+        status: Option<u16>,
     },
 }
 
@@ -508,6 +513,8 @@ mod tests {
                 max_retries: 3,
                 delay: std::time::Duration::from_secs(1),
                 reason: "busy".into(),
+                cause: rb_schema::event::RetryCause::Server,
+                status: Some(503),
             },
         ];
         assert!(!not_content.iter().any(ProviderEvent::is_content));

@@ -6,7 +6,7 @@ use crate::provider::{ModelListSource, ProviderInfo};
 use crate::request::ImagePayload;
 use crate::team::{RuntimeTeamInfo, RuntimeTeamMemberInfo, TeamMessageView};
 use rb_schema::approval::{BatchApprovalItem, HeldToolInfo};
-use rb_schema::event::TurnEvent;
+use rb_schema::event::{RetryCause, TurnEvent};
 use rb_schema::hook::PatchChange;
 use rb_schema::ipc::{
     AgentInfo, CommandInfo, HistoryOp, HistoryRefusal, PermissionModeInfo, PipelineInfo, RunInfo,
@@ -450,6 +450,22 @@ pub enum ServerEvent {
     /// starts closed.
     AutoReviewCircuit {
         open: bool,
+    },
+    /// A request failed for a transient reason before any content arrived,
+    /// and the provider layer sends it again at `retry_at` (milliseconds
+    /// since the Unix epoch). Display only: a client shows the wait until
+    /// the request's next event supersedes it.
+    ProviderRetry {
+        /// Which retry this is, counting from 1.
+        attempt: u32,
+        max_retries: u32,
+        cause: RetryCause,
+        /// The HTTP status of the failed attempt, when it had one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        status: Option<u16>,
+        reason: String,
+        delay_ms: u64,
+        retry_at: u64,
     },
 
     /// A slice of the live output of a running tool call (`shell`). Display
@@ -1224,6 +1240,23 @@ impl From<TurnEvent> for ServerEvent {
                 ServerEvent::ToolReviewStarted { tool_use_id }
             }
             TurnEvent::AutoReviewCircuit { open } => ServerEvent::AutoReviewCircuit { open },
+            TurnEvent::ProviderRetry {
+                attempt,
+                max_retries,
+                cause,
+                status,
+                reason,
+                delay_ms,
+                retry_at,
+            } => ServerEvent::ProviderRetry {
+                attempt,
+                max_retries,
+                cause,
+                status,
+                reason,
+                delay_ms,
+                retry_at,
+            },
             TurnEvent::ToolOutputDelta {
                 tool_use_id,
                 text,

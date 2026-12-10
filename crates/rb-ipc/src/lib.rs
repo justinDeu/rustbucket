@@ -57,6 +57,7 @@ pub use rb_schema::approval::{
     ApprovalChoice, ApprovalChoiceOption, ApprovalDecision, ApprovalScope, BatchApprovalItem,
     GrantBreadth, HeldToolInfo,
 };
+pub use rb_schema::event::RetryCause;
 pub use rb_schema::job::{JobInfo, JobStatus};
 pub use rb_schema::model::ReasoningEffort;
 pub use rb_schema::session::{SessionInfo, SessionOrigin, SessionSummary};

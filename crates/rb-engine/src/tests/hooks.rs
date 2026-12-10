@@ -192,6 +192,8 @@ impl Provider for Retrying {
             max_retries: 3,
             delay: std::time::Duration::from_millis(1),
             reason: "the provider is overloaded".to_string(),
+            cause: rb_schema::event::RetryCause::Overloaded,
+            status: None,
         }));
         let _ = tx.send(Ok(ProviderEvent::TextDelta {
             text: "late".to_string(),

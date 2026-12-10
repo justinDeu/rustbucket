@@ -18,6 +18,7 @@ M.defaults = {
   ["ui.transcript.gutter.cursor"] = { bg = "fg", fg = "bg" },
   ["ui.transcript.cursor.line"] = { bg = "bg_highlight" },
   ["ui.transcript.queued"] = { fg = "warn" },
+  ["ui.transcript.retry"] = { fg = "warn" },
   ["ui.transcript.scrollbar"] = "ui.scrollbar",
   ["ui.transcript.scrollbar.thumb"] = "ui.scrollbar.thumb",
 }

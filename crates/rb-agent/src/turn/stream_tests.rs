@@ -1,5 +1,5 @@
 //! Tests for how the turn loop treats what the provider layer hands it:
-//! output limits, usage accounting, retry notices, and failed streams.
+//! output limits, usage accounting, retries, and failed streams.
 //!
 //! They drive `run_turn_with_options` with a scripted provider and the real
 //! session store and permission engine, and assert on the transcript, the
@@ -11,8 +11,11 @@ use crate::session::store::SessionStore;
 use crate::turn::{RunTurnOptions, TurnInput, TurnOutcome, TurnSetup, run_turn_with_options};
 use anyhow::Result;
 use rb_providers::testing::{ScriptedProvider, stop, text, tool_call};
-use rb_providers::{OutputLimit, Provider, ProviderError, ProviderErrorKind, ProviderEvent, Usage};
-use rb_schema::event::TurnEvent;
+use rb_providers::{
+    OutputLimit, Provider, ProviderError, ProviderErrorKind, ProviderEvent, RetryPolicy,
+    RetryingProvider, Usage,
+};
+use rb_schema::event::{RetryCause, TurnEvent};
 use rb_schema::transcript::{ContentBlock, Role, TranscriptMessage};
 use rb_testing::TestDir;
 use rb_tools::permissions::PermissionEngine;
@@ -399,7 +402,7 @@ async fn response_without_usage_keeps_the_previous_context_figure() {
 // ---- retries --------------------------------------------------------------
 
 #[tokio::test]
-async fn retry_notice_is_shown_to_the_client_but_kept_out_of_the_session() {
+async fn a_retry_reaches_the_client_as_an_event_and_never_the_session() {
     let harness = Harness::new();
     let provider = ScriptedProvider::streams(vec![vec![
         Ok(ProviderEvent::Retry {
@@ -407,6 +410,8 @@ async fn retry_notice_is_shown_to_the_client_but_kept_out_of_the_session() {
             max_retries: 3,
             delay: Duration::from_secs(4),
             reason: "Anthropic is overloaded (HTTP 529): Overloaded".to_string(),
+            cause: RetryCause::Overloaded,
+            status: Some(529),
         }),
         Ok(ProviderEvent::MessageStart),
         text("here you go"),
@@ -415,32 +420,119 @@ async fn retry_notice_is_shown_to_the_client_but_kept_out_of_the_session() {
     let (result, events) = harness.run(provider, |_| {}).await;
     result.expect("turn");
 
-    let notices: Vec<String> = events
+    let retries: Vec<_> = events
         .iter()
         .filter_map(|event| match event {
-            TurnEvent::MessageAdded { message } if message.role == Role::System => {
-                message.content.iter().find_map(|block| match block {
-                    ContentBlock::Text { text } => Some(text.clone()),
-                    _ => None,
-                })
+            TurnEvent::ProviderRetry {
+                attempt,
+                max_retries,
+                cause,
+                status,
+                reason,
+                delay_ms,
+                retry_at,
+            } => {
+                // The deadline is the wait from when the event was made.
+                assert!(*retry_at >= *delay_ms, "{retry_at}");
+                Some((
+                    *attempt,
+                    *max_retries,
+                    *cause,
+                    *status,
+                    reason.clone(),
+                    *delay_ms,
+                ))
             }
             _ => None,
         })
         .collect();
     assert_eq!(
-        notices,
-        vec![
-            "note: Anthropic is overloaded (HTTP 529): Overloaded. \
-             Retrying in 4s (retry 1 of 3)."
-        ]
+        retries,
+        vec![(
+            1,
+            3,
+            RetryCause::Overloaded,
+            Some(529),
+            "Anthropic is overloaded (HTTP 529): Overloaded".to_string(),
+            4_000
+        )]
     );
+    assert_eq!(system_lines(&events), Vec::<String>::new());
 
-    // The notice is display only. The session holds the exchange and
-    // nothing else, in memory and on disk.
+    // The wait is display only. The session holds the exchange and nothing
+    // else, in memory and on disk.
     for messages in [harness.messages().await, harness.persisted().await.messages] {
         let roles: Vec<Role> = messages.iter().map(|m| m.role).collect();
         assert_eq!(roles, vec![Role::User, Role::Assistant]);
     }
+}
+
+/// The lines a client would add to its transcript for the system.
+fn system_lines(events: &[TurnEvent]) -> Vec<String> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            TurnEvent::MessageAdded { message } if message.role == Role::System => {
+                Some(format!("{:?}", message.content))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// The whole provider path: the `fake` kind answers three 429s and then the
+/// reply, the real retry layer sends the request again each time, and the
+/// turn reports each wait as an event and adds no line for any of them.
+#[tokio::test]
+async fn three_rate_limits_then_a_reply_leave_no_line_per_retry() {
+    let harness = Harness::new();
+    let mut spec = rb_providers::config::builtin_catalog()
+        .into_iter()
+        .next()
+        .expect("a catalog entry");
+    spec.name = "flaky".to_string();
+    spec.kind = rb_providers::config::ProviderKind::parse("fake").unwrap();
+    spec.options = serde_json::json!({
+        "reply": "made it",
+        "schedule": [429, 429, 429],
+        "retry_after": 0,
+    });
+    let fake = rb_providers::fake::FakeProvider::new(&spec).expect("builds");
+    let provider = Arc::new(RetryingProvider::new(Arc::new(fake), RetryPolicy::new(5)));
+    let (result, events) = harness.run(provider, |_| {}).await;
+    result.expect("turn");
+
+    let attempts: Vec<(u32, RetryCause, Option<u16>)> = events
+        .iter()
+        .filter_map(|event| match event {
+            TurnEvent::ProviderRetry {
+                attempt,
+                cause,
+                status,
+                ..
+            } => Some((*attempt, *cause, *status)),
+            _ => None,
+        })
+        .collect();
+    let limited = (RetryCause::RateLimited, Some(429));
+    assert_eq!(
+        attempts,
+        vec![
+            (1, limited.0, limited.1),
+            (2, limited.0, limited.1),
+            (3, limited.0, limited.1),
+        ]
+    );
+    assert_eq!(system_lines(&events), Vec::<String>::new());
+    let messages = harness.messages().await;
+    let reply = messages.last().expect("the reply");
+    assert_eq!(reply.role, Role::Assistant);
+    assert_eq!(
+        reply.content,
+        vec![ContentBlock::Text {
+            text: "made it".to_string()
+        }]
+    );
 }
 
 // ---- failed streams -------------------------------------------------------

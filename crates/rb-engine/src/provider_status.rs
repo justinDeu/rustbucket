@@ -94,6 +94,7 @@ mod tests {
             headers: Default::default(),
             auth_base_url: None,
             tls: Default::default(),
+            options: Default::default(),
             model_overrides: Default::default(),
             transport: Default::default(),
         };
@@ -168,6 +169,7 @@ mod tests {
             headers: Default::default(),
             auth_base_url: None,
             tls: Default::default(),
+            options: Default::default(),
             model_overrides: Default::default(),
             transport: Default::default(),
         };
@@ -223,6 +225,7 @@ mod tests {
             headers: Default::default(),
             auth_base_url: None,
             tls: Default::default(),
+            options: Default::default(),
             model_overrides: Default::default(),
             transport: Default::default(),
         };
@@ -252,6 +255,7 @@ mod tests {
             headers: Default::default(),
             auth_base_url: None,
             tls: Default::default(),
+            options: Default::default(),
             model_overrides: Default::default(),
             transport: Default::default(),
         };

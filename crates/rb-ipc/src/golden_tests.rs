@@ -216,6 +216,7 @@ fn event_file(event: &ServerEvent) -> &'static str {
         ServerEvent::ToolDenied { .. } => "ToolDenied",
         ServerEvent::ToolReviewStarted { .. } => "ToolReviewStarted",
         ServerEvent::AutoReviewCircuit { .. } => "AutoReviewCircuit",
+        ServerEvent::ProviderRetry { .. } => "ProviderRetry",
         ServerEvent::ToolOutputDelta { .. } => "ToolOutputDelta",
         ServerEvent::JobUpdated { .. } => "JobUpdated",
         ServerEvent::JobList { .. } => "JobList",
@@ -313,6 +314,7 @@ fn stream_file(event: &Event) -> &'static str {
         Event::Compaction { .. } => "compaction",
         Event::State { .. } => "state",
         Event::Notice { .. } => "notice",
+        Event::Retry { .. } => "retry",
         Event::Error { .. } => "error",
         Event::Result(_) => "result",
         Event::Rewound { .. } => "rewound",
@@ -687,7 +689,7 @@ fn every_streamed_server_event_maps_back_to_itself() {
             }
         }
     }
-    assert_eq!(streamed.len(), 27, "{streamed:?}");
+    assert_eq!(streamed.len(), 28, "{streamed:?}");
 }
 
 /// A served call that never reached a tool names why, and a plain result

@@ -1398,10 +1398,16 @@ impl SessionBus {
                 | ServerEvent::CompactionFinished { .. }
                 | ServerEvent::CompactionFailed { .. }
                 | ServerEvent::ToolOutputDelta { .. }
+                | ServerEvent::ProviderRetry { .. }
         )
     }
 
     fn project(events: &mut Vec<ServerEvent>, mut event: ServerEvent) {
+        // A wait to retry lasts until the next event of the request: an
+        // observer that joins later sees only the one in progress.
+        if matches!(events.last(), Some(ServerEvent::ProviderRetry { .. })) {
+            events.pop();
+        }
         if let ServerEvent::MessageAdded { message } = &event {
             for block in &message.content {
                 if let rb_schema::transcript::ContentBlock::ToolResult { tool_use_id, .. } = block {
@@ -1561,6 +1567,41 @@ mod tests {
             bus.attach(tx).is_input_owner,
             "observation never claimed the empty bus"
         );
+    }
+
+    /// An observer that joins while a request waits sees that wait and no
+    /// earlier one, and one that joins after the reply sees none.
+    #[test]
+    fn an_observer_sees_only_the_wait_in_progress() {
+        let retry = |attempt| ServerEvent::ProviderRetry {
+            attempt,
+            max_retries: 5,
+            cause: rb_ipc::RetryCause::RateLimited,
+            status: Some(429),
+            reason: "rate limited".into(),
+            delay_ms: 1_000,
+            retry_at: 1_000,
+        };
+        let joined = |bus: &SessionBus| {
+            let (tx, mut rx) = mpsc::unbounded_channel();
+            bus.observe(tx);
+            match rx.try_recv().unwrap().as_ref() {
+                ServerMessage::Reply { events, .. } => events
+                    .iter()
+                    .filter_map(|event| match event {
+                        ServerEvent::ProviderRetry { attempt, .. } => Some(*attempt),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>(),
+                other => panic!("{other:?}"),
+            }
+        };
+        let bus = SessionBus::for_child("child", None);
+        bus.send(retry(1));
+        bus.send(retry(2));
+        assert_eq!(joined(&bus), vec![2]);
+        bus.send(ServerEvent::AssistantMessageStart);
+        assert_eq!(joined(&bus), Vec::<u32>::new());
     }
 
     #[test]

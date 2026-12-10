@@ -285,6 +285,27 @@ pub struct StreamingSnapshot {
     /// spinner names the work instead of "Thinking".
     #[serde(default)]
     pub compacting: bool,
+    /// The request failed for a transient reason and waits to be sent
+    /// again. Set by `ProviderRetry`, cleared by the request's next event:
+    /// its start, its first content, the turn's end, a cancel or an error.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry: Option<RetryView>,
+}
+
+/// A request that waits to be sent again, as `ProviderRetry` reported it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RetryView {
+    /// Which retry is next, counting from 1.
+    pub attempt: u32,
+    pub max_retries: u32,
+    /// `rate_limited`, `overloaded`, `server` or `connection`.
+    pub cause: rb_ipc::RetryCause,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<u16>,
+    pub reason: String,
+    pub delay_ms: u64,
+    /// When the next attempt goes out, in milliseconds since the Unix epoch.
+    pub retry_at: u64,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

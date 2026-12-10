@@ -3,7 +3,7 @@
 
 use super::malformed::truncate_malformed_args;
 use super::options::EventSink;
-use super::record::{append_cancel_notice, retry_notice};
+use super::record::append_cancel_notice;
 use crate::hooks::{notify_added, notify_usage};
 use crate::session::SessionLog;
 use crate::session::SessionRecord;
@@ -97,17 +97,21 @@ pub(super) async fn read_stream(
                 max_retries,
                 delay,
                 reason,
+                cause,
+                status,
             } => {
-                // Display only: a line in the transcript of attached
-                // clients, so a late reply has a visible cause. Not part
-                // of the session, and never sent to the model.
-                sink.send(TurnEvent::MessageAdded {
-                    message: TranscriptMessage::system_text(retry_notice(
-                        &reason,
-                        delay,
-                        attempt,
-                        max_retries,
-                    )),
+                // Display only: attached clients show the wait while it
+                // lasts, so a late reply has a visible cause. Not part of
+                // the session, and never sent to the model.
+                let delay_ms = u64::try_from(delay.as_millis()).unwrap_or(u64::MAX);
+                sink.send(TurnEvent::ProviderRetry {
+                    attempt,
+                    max_retries,
+                    cause,
+                    status,
+                    reason: reason.clone(),
+                    delay_ms,
+                    retry_at: rb_schema::time::unix_ms_now().saturating_add(delay_ms),
                 });
                 sink.hooks()
                     .turn_error(&TurnErrorCtx {

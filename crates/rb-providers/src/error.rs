@@ -5,6 +5,7 @@
 //! travels as an `anyhow::Error`, so callers that only need the message are
 //! unaffected and callers that care can `downcast_ref::<ProviderError>()`.
 
+use rb_schema::event::RetryCause;
 use reqwest::StatusCode;
 use reqwest::header::HeaderMap;
 use serde_json::Value;
@@ -43,10 +44,19 @@ impl ProviderErrorKind {
     /// waited the whole timeout, so the failure is reported instead of
     /// silently spending the same wait again.
     pub fn is_transient(self) -> bool {
-        matches!(
-            self,
-            Self::RateLimited | Self::Overloaded | Self::Server | Self::Connection
-        )
+        self.retry_cause().is_some()
+    }
+
+    /// The cause a retry of this failure reports, or `None` when the
+    /// failure is never retried.
+    pub fn retry_cause(self) -> Option<RetryCause> {
+        match self {
+            Self::RateLimited => Some(RetryCause::RateLimited),
+            Self::Overloaded => Some(RetryCause::Overloaded),
+            Self::Server => Some(RetryCause::Server),
+            Self::Connection => Some(RetryCause::Connection),
+            Self::IdleTimeout | Self::Auth | Self::Fatal => None,
+        }
     }
 }
 

@@ -33,6 +33,48 @@ rb.providers.register("anthropic", {
 })
 ```
 
+## The fake provider
+
+The `fake` kind answers without a network, on a schedule you set, so you can
+watch what a throttled or flaky endpoint does to a session. Each request takes
+the next step of `options.schedule`:
+
+| Step | The request |
+|---|---|
+| `"ok"` | answers with `options.reply` |
+| an HTTP status, `429` or `"429"` (400 to 599) | fails as a response with that status. 429, 529, 5xx, 408 and 409 are retried, as from a real endpoint |
+| `"reset"` | fails as a dropped connection, which is retried |
+
+Past the end of the list every request answers, or with `cycle = true` the
+list starts over. Every attempt counts, the retries included.
+`options.retry_after` (seconds) is the `retry-after` a failing response
+carries, so it sets the wait between retries. Without it the retries back off
+from one second. An unknown key or a bad step fails the provider with its
+name.
+
+```lua
+rb.providers.setup({
+  -- Each turn waits through three 429s of 2 seconds, then gets its reply.
+  flaky = {
+    kind = "fake",
+    default_model = "fake",
+    options = { schedule = { 429, 429, 429, "ok" }, cycle = true, retry_after = 2 },
+  },
+  -- Every request is rate limited: the retries run out and the turn ends in
+  -- the error.
+  throttled = { kind = "fake", default_model = "fake", options = { schedule = { 429 }, cycle = true } },
+  -- Every third request fails as a server error, then as a reset.
+  shaky = {
+    kind = "fake",
+    default_model = "fake",
+    options = { schedule = { "ok", "ok", 503, "ok", "ok", "reset" }, cycle = true },
+  },
+})
+```
+
+Pick one with `/model` or `rustbucket run --provider flaky`. The reply is
+`options.reply`, by default a fixed sentence. The fake never calls a tool.
+
 ## Options
 
 `rb.opt.providers = { enabled = true }`.

@@ -104,20 +104,6 @@ pub(super) fn interrupted_reply_error(err: anyhow::Error) -> anyhow::Error {
     }
 }
 
-/// The transcript line shown while a failed request waits to be sent again.
-pub(super) fn retry_notice(
-    reason: &str,
-    delay: std::time::Duration,
-    attempt: u32,
-    max_retries: u32,
-) -> String {
-    let reason = reason.trim_end_matches('.');
-    format!(
-        "note: {reason}. Retrying in {} (retry {attempt} of {max_retries}).",
-        rb_providers::retry::format_wait(delay)
-    )
-}
-
 /// Record what arrived of a reply whose stream then failed, as an assistant
 /// message. Returns whether anything was kept.
 ///
