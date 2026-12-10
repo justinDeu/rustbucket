@@ -72,12 +72,42 @@ impl Inbox {
         Arc::new(move || inbox.news(&session_id))
     }
 
-    /// Drop the epoch of a session that closed. A wait still watching it
+    /// Drop the epoch of a session that is gone. A wait still watching it
     /// hears no more news.
-    pub(crate) fn forget(&self, session_id: &str) {
+    fn forget(&self, session_id: &str) {
         self.epochs
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .remove(session_id);
+    }
+
+    #[cfg(test)]
+    fn knows(&self, session_id: &str) -> bool {
+        self.epochs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains_key(session_id)
+    }
+}
+
+impl Engine {
+    /// Drop all that waits for a session that is gone, a closed one or a
+    /// child whose run ended: its input queue, its notes and wakes, its
+    /// news epoch and a decision waiting to run. The files keep what
+    /// waits on disk.
+    pub(crate) fn forget_inbox(&self, session_id: &str) {
+        self.inputs.forget(session_id);
+        self.injects.forget(session_id);
+        self.inbox.forget(session_id);
+        self.turn_slots.unmark_scheduled(session_id);
+    }
+
+    /// Whether anything of the inbox of `session_id` is kept.
+    #[cfg(test)]
+    pub(crate) fn inbox_kept(&self, session_id: &str) -> bool {
+        self.inputs.get(session_id).is_some()
+            || self.injects.knows(session_id)
+            || self.inbox.knows(session_id)
+            || self.turn_slots.is_scheduled(session_id)
     }
 }

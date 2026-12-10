@@ -184,9 +184,10 @@ guide shows is `tests/fixtures/starter/`, and two tests load it.
   ends the session once admission reopens (`Release::Fenced`). The daemon
   after a handoff ends the live sessions no client claimed in
   `RECLAIM_WINDOW` (`close_unclaimed_after`). `close_session` marks the
-  session closing (an open, attach or status waits for it), forgets its
-  queued input and wakes, cancels its turn and holds the turn slot to the
-  end.
+  session closing (an open, attach or status waits for it, and nothing
+  starts a turn in it), cancels its turn, holds the turn slot to the end
+  and, last, forgets its inbox (`forget_inbox`: queued input, notes and
+  wakes, news epoch), as the teardown of a child whose run ended does.
 
   The bus also keeps each client's record (`ClientInfo`: id, kind, name, pid,
   attach time, input ownership, focus, whether it is a return hold). A client

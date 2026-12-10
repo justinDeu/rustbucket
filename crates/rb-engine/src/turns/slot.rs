@@ -115,6 +115,14 @@ impl TurnSlots {
             .insert(session_id.to_string())
     }
 
+    #[cfg(test)]
+    pub(crate) fn is_scheduled(&self, session_id: &str) -> bool {
+        self.scheduled
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains(session_id)
+    }
+
     pub(crate) fn unmark_scheduled(&self, session_id: &str) {
         self.scheduled
             .lock()

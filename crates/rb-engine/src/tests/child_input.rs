@@ -223,6 +223,22 @@ async fn a_wake_note_for_a_child_starts_no_lead_turn() {
     run_ended(&app, &child).await;
 }
 
+/// A child whose run ended keeps nothing of its inbox: no input queue, no
+/// notes, no news epoch.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_ended_child_keeps_no_inbox() {
+    let (app, _parent, child, release) = held_child().await;
+    app.inject_queue(&child).push(
+        rb_schema::hook::Note::core(rb_schema::hook::NoteSpec::new("later", "for later")),
+        false,
+    );
+    let _news = app.inbox.subscribe(&child);
+    assert!(app.inbox_kept(&child));
+    release.notify_one();
+    run_ended(&app, &child).await;
+    until("the child's inbox goes", || !app.inbox_kept(&child)).await;
+}
+
 /// A message that comes as the child's run frees its slot is refused, not
 /// left in a queue no turn will take: no plain turn ever starts for a child.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

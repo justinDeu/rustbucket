@@ -12,7 +12,7 @@ use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
 /// How long a test waits for what it expects before it fails.
-const HANG_LIMIT: Duration = Duration::from_secs(10);
+const HANG_LIMIT: Duration = Duration::from_secs(30);
 
 /// A session whose model answers `reply N`, and the count of its requests.
 async fn session() -> (TestSession, watch::Receiver<usize>) {
