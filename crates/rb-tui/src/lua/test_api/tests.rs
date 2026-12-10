@@ -131,6 +131,7 @@ shipped_ui_specs! {
     (shipped_ui_spec_hl, "hl_ui_spec.lua"),
     (shipped_ui_spec_input_surface, "input_surface_ui_spec.lua"),
     (shipped_ui_spec_inspect, "inspect_ui_spec.lua"),
+    (shipped_ui_spec_jobs, "jobs_ui_spec.lua"),
     (shipped_ui_spec_key_hints, "key_hints_ui_spec.lua"),
     (shipped_ui_spec_keys, "keys_ui_spec.lua"),
     (shipped_ui_spec_live_blocks, "live_blocks_ui_spec.lua"),

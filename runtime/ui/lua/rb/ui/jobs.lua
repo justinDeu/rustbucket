@@ -2,6 +2,9 @@
 -- the card for a job or a background agent that ended, the status line count
 -- and /jobs.
 
+local clock = require("rb.ui.job_clock")
+local visible = require("rb.ui.visible")
+
 local LIVE_TAIL_SHOWN = 8
 
 -- Truncate to `max` display codepoints, appending an ellipsis when cut.
@@ -76,16 +79,6 @@ local function status_phrase(block)
   return tostring(status or "ended"), "body.dim"
 end
 
-local function elapsed_text(seconds)
-  seconds = tonumber(seconds) or 0
-  if seconds < 60 then
-    return string.format("%ds", seconds)
-  elseif seconds < 3600 then
-    return string.format("%dm%02ds", seconds // 60, seconds % 60)
-  end
-  return string.format("%dh%02dm", seconds // 3600, (seconds % 3600) // 60)
-end
-
 -- A background job ended and woke the model. Shown where the notice sits in
 -- the transcript: what ended, how, and the tail of its output.
 rb.ui.renderer.register("content.job_notice", {
@@ -99,7 +92,7 @@ rb.ui.renderer.register("content.job_notice", {
           { text = "● ", style = style },
           { text = "Job ", style = "body.em" },
           { text = tostring(block.id or "?"), style = "body.em" },
-          { text = " " .. phrase .. " after " .. elapsed_text(block.elapsed_seconds), style = "body.dim" },
+          { text = " " .. phrase .. " after " .. clock.format(block.elapsed_seconds), style = "body.dim" },
         },
       },
       {
@@ -153,7 +146,7 @@ rb.ui.renderer.register("content.agent_notice", {
         spans = {
           { text = "● ", style = style },
           { text = require("rb.ui.agent_focus").name(block.focus or block.agent), style = "body.em" },
-          { text = " " .. phrase .. " after " .. elapsed_text(block.elapsed_seconds), style = "body.dim" },
+          { text = " " .. phrase .. " after " .. clock.format(block.elapsed_seconds), style = "body.dim" },
         },
       },
     }
@@ -180,7 +173,10 @@ rb.ui.renderer.register("content.agent_notice", {
   end,
 })
 
--- Running background jobs, next to the status. Nothing when none run.
+
+-- Running background jobs, next to the status: how many, and how long the
+-- one that started first has run. Nothing when none run. The clock needs a
+-- frame each second while a job runs.
 rb.ui.statusline.segment("jobs", {
   render = function(state)
     local jobs = state.jobs
@@ -188,20 +184,110 @@ rb.ui.statusline.segment("jobs", {
     if running == 0 then
       return nil
     end
-    return { text = "jobs:" .. tostring(running), style = "status.warn" }
+    local text = "jobs:" .. tostring(running)
+    local oldest = clock.longest_running(state)
+    if oldest then
+      text = text .. " " .. clock.format(clock.elapsed(oldest))
+    end
+    rb.ui.request_redraw_after(1000)
+    return { text = text, style = "status.warn" }
   end,
 })
+
+local M = {}
+
+-- The window that is open, so a second /jobs brings it forward.
+local open_view
+
+-- Bytes read from the end of a log for its tail, and the most rows a tail
+-- takes in the view.
+local TAIL_BYTES = 8192
+local TAIL_ROWS = 8
+-- Rows the list keeps whatever the detail wants: its header, three jobs.
+local LIST_ROWS = 4
 
 local function size_text(bytes)
   bytes = tonumber(bytes) or 0
   if bytes == 0 then
-    return "none yet"
+    return "empty"
   elseif bytes < 1024 then
     return string.format("%d B", bytes)
   elseif bytes < 1048576 then
     return string.format("%.1f KiB", bytes / 1024)
   end
   return string.format("%.1f MiB", bytes / 1048576)
+end
+
+-- Collapse whitespace so a multi-line command takes one row.
+local function one_line(text)
+  return (tostring(text or ""):gsub("%s+", " "):gsub("^ ", ""):gsub(" $", ""))
+end
+
+-- What a job's output holds as one row of text: the last carriage return
+-- wins (a progress bar redraws itself), escape sequences and other controls
+-- are dropped, and a tab is four spaces.
+local function clean(line)
+  line = line:match("([^\r]*)\r*$") or line
+  line = line:gsub("\27%[[%d;?]*[ -/]*[@-~]", ""):gsub("\27%][^\7\27]*[\7\27]\\?", "")
+  line = line:gsub("\t", "    "):gsub("[%z\1-\8\11-\31\127]", "")
+  return visible(line)
+end
+
+---The last `count` lines of a log file and its size in bytes. Only the final
+---`TAIL_BYTES` are read, so a log of any size costs the same.
+---@param file file* open for reading
+---@param count integer
+---@return string[] lines the last `count` lines, oldest first
+---@return integer size bytes in the file
+function M.tail_of(file, count)
+  local size = file:seek("end") or 0
+  local from = math.max(0, size - TAIL_BYTES)
+  file:seek("set", from)
+  local data = file:read("a") or ""
+  if from > 0 then
+    -- The cut fell inside a line: drop what is left of it.
+    data = data:gsub("^[^\n]*\n", "", 1)
+  end
+  local lines = {}
+  for line in (data .. "\n"):gmatch("(.-)\n") do
+    lines[#lines + 1] = line
+  end
+  while #lines > 0 and lines[#lines]:match("^%s*$") do
+    lines[#lines] = nil
+  end
+  local first = math.max(1, #lines - count + 1)
+  local out = {}
+  for at = first, #lines do
+    out[#out + 1] = clean(lines[at])
+  end
+  return out, size
+end
+
+---The tail of the log at `path`, or nil when there is no such file. The
+---daemon writes the log on this machine, so the view reads it itself. A spec
+---replaces this function.
+---@param path string
+---@param count integer
+---@return string[]? lines
+---@return integer? size
+function M.read_tail(path, count)
+  local file = io.open(path, "rb")
+  if not file then
+    return nil
+  end
+  local ok, lines, size = pcall(M.tail_of, file, count)
+  file:close()
+  if not ok then
+    return nil
+  end
+  return lines, size
+end
+
+-- Whether a command sends its output somewhere of its own: a redirection or
+-- `tee`. `2>&1` and `>&2` only join the two streams.
+local function redirects(command)
+  local text = tostring(command or ""):gsub("%d*>&%d+", ""):gsub("&>%s*/dev/null", "")
+  return text:find(">", 1, true) ~= nil or text:find("%f[%w]tee%f[%W]") ~= nil
 end
 
 -- Running jobs first, then the finished ones, each group newest first.
@@ -235,9 +321,16 @@ local function job_look(job)
   return "⊘", "stopped", "ui.muted"
 end
 
--- Collapse whitespace so a multi-line command takes one row.
-local function one_line(text)
-  return (tostring(text or ""):gsub("%s+", " "):gsub("^ ", ""):gsub(" $", ""))
+-- The level of the badge that names a job's state.
+local function level_of(job)
+  if job.status == "running" then
+    return "warn"
+  elseif job.status == "exited" and job.exit_code == 0 then
+    return "ok"
+  elseif job.status == "killed" then
+    return "info"
+  end
+  return "err"
 end
 
 local function jobs_of(state)
@@ -245,19 +338,26 @@ local function jobs_of(state)
   return type(jobs) == "table" and jobs or {}
 end
 
+local function clock_of(seconds)
+  return os.date("%H:%M:%S", seconds)
+end
+
+local function stamp_of(seconds)
+  return os.date("%Y-%m-%d %H:%M:%S", seconds)
+end
+
 -- The rows of the table: one per job, running first.
-local function job_rows(state)
-  local now = os.time()
+local function job_rows(state, now)
   local rows = {}
   for _, job in ipairs(display_order(jobs_of(state).items)) do
     local glyph, label, tone = job_look(job)
-    local elapsed = (job.finished_at or now) - (job.started_at or now)
     rows[#rows + 1] = {
       id = job.id,
       glyph = glyph,
       name = tostring(job.id),
       state = label,
-      time = elapsed_text(math.max(0, elapsed)),
+      started = tonumber(job.started_at) and clock_of(job.started_at) or "",
+      time = clock.format(clock.elapsed(job, now)),
       command = one_line(job.command),
       tone = tone,
       job = job,
@@ -296,10 +396,18 @@ local function copy_path(row)
   end
 end
 
-local M = {}
-
--- The window that is open, so a second /jobs brings it forward.
-local open_view
+-- Hand the terminal to the editor on the job's log. The log is a file the
+-- daemon wrote, so it reads like any other, and a job that never wrote has
+-- no file to open.
+local function open_log(row)
+  if not row then
+    return nil
+  end
+  local path = tostring(row.job.log_path or "")
+  if not rb.ui.edit_file(path) then
+    rb.ui.notify({ text = "no log file at " .. path, level = "warn" })
+  end
+end
 
 ---The lines over the table: how many run, how many ended.
 ---@param rows table[]
@@ -325,20 +433,117 @@ function M.summary(rows)
   return line
 end
 
----The details of a job, as key and value lines `width` wide.
+---The facts of a job as key and value lines `width` wide: its state and how
+---long it took, when it started and ended, where it ran, the command, and
+---the log. A running job says it has no time limit: the daemon sets none.
+---@param job table a `JobInfo`
+---@param width integer
+---@param now integer? the wall clock, in unix seconds
+---@param size integer? bytes the log holds now, when the caller read them
+---@return rb.ui.kit.Line[]
+function M.detail(job, width, now, size)
+  local text = rb.ui.kit.text
+  now = now or clock.now()
+  local running = job.status == "running"
+  local phrase = clock.outcome(job)
+  local badge = text.badge(phrase, level_of(job))
+  local took = clock.format(clock.elapsed(job, now))
+  local fields = {
+    { "status", { badge, { text = "  " .. took .. (running and " elapsed" or " total"), style = "ui.kv.value" } } },
+  }
+  if running then
+    fields[#fields + 1] = { "limit", "none · runs until it ends or you stop it", style = "ui.muted" }
+  end
+  if tonumber(job.started_at) then
+    fields[#fields + 1] = { "started", stamp_of(job.started_at) }
+  end
+  if tonumber(job.finished_at) then
+    fields[#fields + 1] = { "ended", stamp_of(job.finished_at) }
+  end
+  if type(job.cwd) == "string" and job.cwd ~= "" then
+    fields[#fields + 1] = { "cwd", visible(job.cwd) }
+  end
+  -- A long command takes three rows at most.
+  local room = math.max(16, width - 10) * 3
+  fields[#fields + 1] = { "command", text.ellipsize(visible(one_line(job.command)), room) }
+  fields[#fields + 1] = { "log", visible(tostring(job.log_path or "")) }
+  fields[#fields + 1] = { "output", size_text(size or job.log_bytes) .. " in the log" }
+  return text.kv_lines(fields, { width = width, key_width = 7 })
+end
+
+---The rows under the list's detail: the last lines the job wrote, or why
+---there are none.
 ---@param job table
+---@param lines string[]? what `read_tail` found; nil when the file is missing
+---@param size integer? bytes in the log
 ---@param width integer
 ---@return rb.ui.kit.Line[]
-function M.detail(job, width)
-  return rb.ui.kit.text.kv_lines({
-    { "command", one_line(job.command) },
-    { "log", tostring(job.log_path or "") },
-    { "output", size_text(job.log_bytes) },
-  }, { width = width, key_width = 8 })
+function M.tail(job, lines, size, width)
+  local text = rb.ui.kit.text
+  local out = {}
+  if lines and #lines > 0 then
+    for _, line in ipairs(lines) do
+      out[#out + 1] = text.line({
+        { text = "  ", style = "ui.muted" },
+        { text = text.ellipsize(line, math.max(8, width - 2)), style = "ui.muted" },
+      })
+    end
+    return out
+  end
+  local why
+  if lines == nil then
+    why = "The log file does not exist yet."
+  elseif redirects(job.command) then
+    why = "The log is empty: the command redirects its own output (> or tee), so look at the file it writes."
+  elseif job.status == "running" then
+    why = "Nothing yet. The log holds the command's stdout and stderr."
+  else
+    why = "The command wrote nothing to stdout or stderr."
+  end
+  for _, line in ipairs(text.wrap(why, math.max(8, width - 2))) do
+    line.spans[1] = line.spans[1] or { text = "" }
+    table.insert(line.spans, 1, { text = "  " })
+    for _, span in ipairs(line.spans) do
+      span.style = span.style or "ui.muted"
+    end
+    out[#out + 1] = line
+  end
+  return out
+end
+
+---The nodes under the list for one job, sized to `height` rows: its facts, a
+---rule, and as many of its last lines as fit.
+---@param job table
+---@param width integer
+---@param height integer rows left under the list
+---@param now integer?
+---@return table[] boxes
+function M.panel(job, width, height, now)
+  local text = rb.ui.kit.text
+  local lines, size = M.read_tail(tostring(job.log_path or ""), TAIL_ROWS)
+  local facts = M.detail(job, width, now, size)
+  local boxes = {}
+  -- The rule takes a row of its own, and a tail needs one more than it shows.
+  local keep = math.max(0, height - 1)
+  while #facts > keep do
+    facts[#facts] = nil
+  end
+  boxes[#boxes + 1] = text.stack(facts)
+  local left = height - #facts - 1
+  if left >= 2 then
+    local shown = math.min(TAIL_ROWS, left)
+    local tail = M.tail(job, lines, size, width)
+    while #tail > shown do
+      table.remove(tail, 1)
+    end
+    boxes[#boxes + 1] = text.rule(nil, { text = "output" })
+    boxes[#boxes + 1] = text.stack(tail)
+  end
+  return boxes
 end
 
 ---Open the view over `state.jobs`. It renders when a job event arrives, on
----a key, and once a second for the running times.
+---a key, and once a second for the running times and the output.
 ---@return rb.ui.kit.Win
 function M.open()
   local kit = rb.ui.kit
@@ -353,6 +558,7 @@ function M.open()
       { key = "glyph", title = " ", style = tone },
       { key = "name", title = "job" },
       { key = "state", title = "state", style = tone },
+      { key = "started", title = "started" },
       { key = "time", title = "time", align = "right" },
       { key = "command", title = "command", width = { grow = 1 }, style = "ui.muted" },
     },
@@ -371,21 +577,27 @@ function M.open()
     refresh_ms = 1000,
     child = tbl,
     keys = {
-      ["<CR>"] = false,
+      ["<CR>"] = selected(open_log),
+      o = { selected(open_log), desc = "open log" },
       x = { selected(stop), desc = "stop" },
       d = selected(stop),
       ["<Del>"] = selected(stop),
       y = { selected(copy_path), desc = "copy log path" },
     },
     render = function(_, ctx)
-      local width = ctx.area and ctx.area.width or 80
-      local rows = job_rows(ctx.state)
+      local area = ctx.area or {}
+      local width = area.width or 80
+      local height = area.height or 24
+      local rows = job_rows(ctx.state, clock.now())
       tbl:set_rows(rows)
       local boxes = { M.summary(rows), { child = tbl, size = { grow = 1 } } }
       local row = tbl:selected()
       if row then
         boxes[#boxes + 1] = kit.text.rule(nil, { text = tostring(row.job.id) })
-        boxes[#boxes + 1] = kit.text.stack(M.detail(row.job, width))
+        -- The summary, the rule and the list's rows stay.
+        for _, box in ipairs(M.panel(row.job, width, math.max(0, height - 2 - LIST_ROWS), clock.now())) do
+          boxes[#boxes + 1] = box
+        end
       end
       return kit.layout.col(boxes)
     end,

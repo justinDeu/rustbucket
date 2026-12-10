@@ -86,6 +86,52 @@ and the config path are not in the UI's state and read `not reported to the
 UI`. `require("rb.ui.status").rows(state, width)` returns the lines, for a
 panel of your own.
 
+## Jobs
+
+A command the model starts with `run_in_background` (or a shell that exits
+and leaves processes behind) is a background job. The daemon lets it run
+until its command ends, the model or you stop it, its session closes or the
+daemon stops. **A job has no time limit**: the shell tool's `timeout_secs`
+bounds a foreground command only. The UI shows how long a job has run, never
+a time left.
+
+Three places show a job, and each keeps a clock that moves once a second:
+
+- The card of the call that started it: `job_dev  running 12m03s`, then the
+  log's path. When the job ends the same row reads `exit 0 after 3m10s`
+  (`exit 2`, `signal 9` and `stopped` for the other endings). The row is
+  cached with its message, so the transcript fills the clock in for the
+  rows on screen (`rb.ui.job_clock.decorate`). A job the daemon has not
+  listed shows `…`. The card's id and clock have the groups `ui.tool.job.id`
+  and `ui.tool.job.live`.
+- The `jobs` segment of the status line: `jobs:2 12m03s`, the number running
+  and how long the one that started first has run. It is empty when none
+  runs.
+- `/jobs`, a kit window (`rb.ui.jobs`). The list has a row per job, running
+  ones first, with its state, start time and time taken. Under it, the
+  selected job: its state as a badge with the time it has taken, `limit` (for
+  a running job), when it started and ended, the folder it ran in (`cwd`,
+  when the daemon reports it), the command wrapped, the log's path and size,
+  and the last lines the job wrote. The view reads the log itself, the last
+  8 KiB of it, so a running job's output is live. The lines have no escape
+  sequences and show a progress bar's last redraw.
+
+The log holds the command's stdout and stderr. A command that redirects its
+own output (`> file`, `tee`) leaves it short or empty, and the view says so
+when the log is empty. `2>&1` only joins the two streams.
+
+| Key | Does |
+|---|---|
+| `j` `k` | move between jobs |
+| `o` or `Enter` | open the log in `$VISUAL` or `$EDITOR` |
+| `x` (also `d`, `Del`) | stop the job: TERM, then KILL after a short grace |
+| `y` | copy the log's path |
+| `q` | close |
+
+`/jobs kill <id>` stops a job without opening the view. The footer lists the
+keys. `require("rb.ui.job_clock")` has `format`, `elapsed`, `describe` and
+`longest_running`, for a panel or a segment of your own.
+
 ## Context
 
 `/context` opens where the model's context window goes in a kit window
@@ -351,7 +397,7 @@ named segments, joined with a dim ` │ ` (the groups and the separators are
 | Group | Segments |
 |---|---|
 | left | `mode` (only outside insert mode), `nav_position`, `search`, `model`, `cwd` (the folder's name), then `git` (the git plugin), `context`, `limits` and `cost` (the `usage-status` component); the `vim` plugin inserts its `vim` chip after `mode` when it is on |
-| center | `status` (what the session is in: `paused` while a card waits, `reviewing` while the auto reviewer judges a batch, `agents: N` while children run, `cancelling…` while a cancel is under way; nothing for the model's own work or for the last event), then `connection`, `config_stale`, `auto_review` (`auto review blocked`, while the reviewer's circuit is open), `dictation`, `jobs`, `mcp`, `team_status` (`teams: N`), `pipeline_status` (`pipes: N`), `scroll`, each only when it has something to show |
+| center | `status` (what the session is in: `paused` while a card waits, `reviewing` while the auto reviewer judges a batch, `agents: N` while children run, `cancelling…` while a cancel is under way; nothing for the model's own work or for the last event), then `connection`, `config_stale`, `auto_review` (`auto review blocked`, while the reviewer's circuit is open), `dictation`, `jobs` (`jobs:2 12m03s`: the count and the longest-running job's time), `mcp`, `team_status` (`teams: N`), `pipeline_status` (`pipes: N`), `scroll`, each only when it has something to show |
 | right | `shortcuts` (`? shortcuts`, while idle), `permission_mode` (colored by `ui.statusline.perm.<mode>`) |
 
 `effort`, `provider`, `cwd_path` (the whole path), `status`, `tokens` and

@@ -12,7 +12,8 @@
         "started_at": 1759500100,
         "finished_at": 1759500200,
         "log_path": "/tmp/rb/jobs/job_1.log",
-        "log_bytes": 2048
+        "log_bytes": 2048,
+        "cwd": "/work/rb"
       }
     }
   }

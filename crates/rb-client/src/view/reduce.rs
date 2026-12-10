@@ -3515,6 +3515,7 @@ mod tests {
             finished_at: None,
             log_path: format!("/logs/{id}.log"),
             log_bytes: 0,
+            cwd: None,
         }
     }
 

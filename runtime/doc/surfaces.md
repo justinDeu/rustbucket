@@ -209,7 +209,8 @@ rows.
 
 **Groups** (`hl/tool.lua`, each a default link to a generic): `glyph.pending`,
 `glyph.streaming`, `glyph.ok`, `glyph.err`, `label`, `summary`, `connector`,
-`output`, `output.err`, `hint`, `notice`, `auto`, `prompt`, `cmd`. Diff
+`output`, `output.err`, `hint`, `notice`, `auto`, `prompt`, `cmd`, `job.id`,
+`job.live` (the job card's id, and its clock until the frame fills it). Diff
 rows keep the `diff.*` groups, with `ui.tool.diff.gutter` (the split's
 divider) and `ui.tool.diff.lineno` (the number columns) beside them.
 

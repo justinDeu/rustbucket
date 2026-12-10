@@ -82,6 +82,65 @@ local function parse_shell_result(text)
   }
 end
 
+-- The job a result started, as its id and log path, or nil. A call with
+-- `run_in_background` answers "Started background job <id>." and a command
+-- that left processes behind carries the id in its note.
+local function job_of(text, parsed)
+  if type(text) == "string" then
+    local id = text:match("^Started background job (%S-)%.\n")
+    if id then
+      return id, text:match("\nlog: ([^\n]+)")
+    end
+  end
+  local note = parsed and parsed.note
+  if type(note) == "string" then
+    local id, log = note:match("background job (%S+) %(log: (.-)%)%.")
+    if id then
+      return id, log
+    end
+  end
+  return nil
+end
+
+-- The rows that stand for a job: its id with a clock that runs while the job
+-- does (`rb.ui.job_clock` fills it each frame), the log, and where to look.
+-- `clock_only` keeps the first row, for a card that says the rest already.
+local function job_rows(T, ctx, id, log, first, clock_only)
+  local opts = ctx.opts or {}
+  local clock = require("rb.ui.job_clock")
+  local room = math.max(8, (ctx.width or 80) - 12)
+  local rows = {
+    {
+      kind = "line",
+      spans = {
+        { text = T.gutter(opts, first), style = "ui.tool.connector" },
+        { text = id .. "  ", style = clock.ID_STYLE },
+        clock.placeholder(),
+      },
+    },
+  }
+  if clock_only then
+    return rows
+  end
+  if type(log) == "string" and log ~= "" then
+    rows[#rows + 1] = {
+      kind = "line",
+      spans = {
+        { text = T.gutter(opts, false), style = "ui.tool.connector" },
+        { text = "log " .. rb.ui.text.ellipsize(log, room, true), style = "ui.tool.summary" },
+      },
+    }
+  end
+  rows[#rows + 1] = {
+    kind = "line",
+    spans = {
+      { text = T.gutter(opts, false), style = "ui.tool.connector" },
+      { text = "/jobs shows its output and stops it", style = "ui.tool.hint" },
+    },
+  }
+  return rows
+end
+
 -- The command of a call, whatever field carried it.
 local function command_of(input)
   if type(input) ~= "table" then
@@ -147,6 +206,10 @@ end
 -- the output — the whole of it when the fold is open, the last lines of it
 -- when it is not. The stderr joins the text it belongs to.
 local function compact_result_rows(T, vm, ctx, parsed)
+  local started, log = job_of(vm.result.text, parsed)
+  if started and not parsed then
+    return job_rows(T, ctx, started, log, true)
+  end
   local opts = ctx.opts or {}
   local open = vm.fold.open
   local failed = vm.result.is_error == true
@@ -208,12 +271,18 @@ local function compact_result_rows(T, vm, ctx, parsed)
   if open then
     row(T.hints.details(opts, false), false, "ui.tool.hint")
   end
+  if started then
+    for _, job_row in ipairs(job_rows(T, ctx, started, log, false, true)) do
+      rows[#rows + 1] = job_row
+    end
+  end
   return rows
 end
 
 -- A result card of its own: the exit line when the command failed, the
 -- stdout under the connector, then stderr and the job note.
 local function standalone_result_rows(T, vm, ctx, parsed)
+  local started, log = job_of(nil, parsed)
   local opts = ctx.opts or {}
   local open = vm.fold.open
   local is_error = vm.result.is_error == true
@@ -321,6 +390,11 @@ local function standalone_result_rows(T, vm, ctx, parsed)
       }
     end
   end
+  if started then
+    for _, job_row in ipairs(job_rows(T, ctx, started, log, false, true)) do
+      rows[#rows + 1] = job_row
+    end
+  end
 
   return rows
 end
@@ -344,7 +418,8 @@ function M.install(T, dispatch, diff)
   dispatch.header.shell = function(vm, ctx)
     -- The open card carries the directory, so the header shows the command
     -- alone, as bash tokens.
-    return T.compact_header(vm, ctx, vm.result and "Ran" or "Running", nil,
+    local background = type(vm.input) == "table" and vm.input.run_in_background == true
+    return T.compact_header(vm, ctx, vm.result and (background and "Started" or "Ran") or "Running", nil,
       command_of(vm.input))
   end
   dispatch.header.bash = dispatch.header.shell
@@ -355,12 +430,14 @@ function M.install(T, dispatch, diff)
   dispatch.card.bash = dispatch.card.shell
 
   dispatch.result.shell = function(vm, ctx)
-    local parsed = parse_shell_result(vm.result and vm.result.text or "")
+    local text = vm.result and vm.result.text or ""
+    local parsed = parse_shell_result(text)
     if vm.compact then
       return compact_result_rows(T, vm, ctx, parsed)
     end
     if not parsed then
-      return nil
+      local started, log = job_of(text, nil)
+      return started and job_rows(T, ctx, started, log, true) or nil
     end
     return standalone_result_rows(T, vm, ctx, parsed)
   end
