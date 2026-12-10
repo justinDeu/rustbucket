@@ -758,6 +758,7 @@ async fn coverage_setup(runtime: &mut TuiRuntime, case: CoverageCase, items: usi
                         finished_at: (i > 0).then_some(2),
                         log_path: format!("/synthetic/job_{i}.log"),
                         log_bytes: 128,
+                        cwd: None,
                     })
                     .collect(),
             );

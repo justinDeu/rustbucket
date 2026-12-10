@@ -20,6 +20,8 @@ M.defaults = {
   ["ui.tool.auto"] = "ui.muted",
   ["ui.tool.prompt"] = "ui.key.desc",
   ["ui.tool.cmd"] = { fg = "fg_alt" },
+  ["ui.tool.job.id"] = "ui.tool.summary",
+  ["ui.tool.job.live"] = "ui.tool.glyph.pending",
   ["ui.tool.diff.gutter"] = "ui.muted",
   ["ui.tool.diff.lineno"] = "diff.lineno",
 }

@@ -60,4 +60,8 @@ pub struct JobInfo {
     /// Bytes of output written to the log so far.
     #[serde(default)]
     pub log_bytes: u64,
+    /// Absolute directory the command started in. Absent from a job an older
+    /// daemon reported.
+    #[serde(default)]
+    pub cwd: Option<String>,
 }

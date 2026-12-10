@@ -55,6 +55,7 @@ fn job(id: &str, status: JobStatus) -> JobInfo {
         finished_at: None,
         log_path: "/tmp/j.log".into(),
         log_bytes: 0,
+        cwd: None,
     }
 }
 

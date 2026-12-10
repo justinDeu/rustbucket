@@ -13,7 +13,7 @@ rb.ui.surface.define("tool", {
   version = 1,
   groups = {
     "glyph", "label", "summary", "connector", "output", "hint", "notice",
-    "auto", "prompt", "cmd",
+    "auto", "prompt", "cmd", "job",
   },
   hooks = {
     call = "row", -- the whole card: the call and, once there is one, its result

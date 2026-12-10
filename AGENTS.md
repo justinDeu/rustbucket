@@ -354,7 +354,10 @@ guide shows is `tests/fixtures/starter/`, and two tests load it.
   `run_in_background` and a shell that exits leaving
   processes behind end as a job (`crates/rb-tools/src/jobs.rs`): its own process group,
   merged output in `<spill dir>/jobs/<id>.log` (readable with `read_file`),
-  limits on running jobs and log size. A command still running at its timeout
+  limits on running jobs and log size. `JobInfo` carries the directory the job
+  started in (`cwd`). A background job has no time limit of its own and
+  `timeout_secs` does not apply to it, so a client shows the time a job has
+  taken and never a time left. A command still running at its timeout
   is killed, jobs or not: the timeout is what bounds a hung command. A job
   runs until its whole group is gone
   and dies with its session (which ends when its last client leaves it),

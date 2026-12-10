@@ -278,6 +278,7 @@ pub(crate) async fn run_shell(
     let adopted = detach.jobs.adopt(Adopt {
         session_id: detach.session_id,
         command,
+        cwd,
         log_dir: detach.log_dir,
         handle: lingering.handle,
         stdout: Some(lingering.stdout),
@@ -1108,6 +1109,12 @@ mod tests {
         let jobs = rig.jobs.list("s1");
         assert_eq!(jobs[0].id, id);
         assert_eq!(jobs[0].status, rb_schema::job::JobStatus::Running);
+        let adopted_in = rig.dir.path().display().to_string();
+        assert_eq!(
+            jobs[0].cwd.as_deref(),
+            Some(adopted_in.as_str()),
+            "a job adopted from a foreground run knows where it started"
+        );
 
         // Stopping the job takes the background sleep with it.
         let pid: i32 = std::fs::read_to_string(&pidfile)

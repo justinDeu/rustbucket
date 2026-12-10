@@ -11,7 +11,8 @@
         "started_at": 1759500100,
         "finished_at": 1759500200,
         "log_path": "/tmp/rb/jobs/job_1.log",
-        "log_bytes": 2048
+        "log_bytes": 2048,
+        "cwd": "/work/rb"
       },
       {
         "id": "job_2",
@@ -22,7 +23,8 @@
         "started_at": 1759500300,
         "finished_at": null,
         "log_path": "/tmp/rb/jobs/job_2.log",
-        "log_bytes": 0
+        "log_bytes": 0,
+        "cwd": null
       }
     ]
   }

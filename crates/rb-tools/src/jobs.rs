@@ -177,6 +177,8 @@ pub struct StartJob<'a> {
 pub struct Adopt<'a> {
     pub session_id: &'a str,
     pub command: &'a str,
+    /// Where the command started.
+    pub cwd: &'a Path,
     pub log_dir: &'a Path,
     pub handle: Box<dyn ProcessHandle>,
     pub stdout: Option<BoxRead>,
@@ -189,6 +191,7 @@ pub struct Adopt<'a> {
 struct Launch<'a> {
     session_id: &'a str,
     command: &'a str,
+    cwd: &'a Path,
     log_dir: &'a Path,
     handle: Box<dyn ProcessHandle>,
     stdout: Option<BoxRead>,
@@ -213,6 +216,8 @@ struct Job {
     id: String,
     session_id: String,
     command: String,
+    /// Where the command started.
+    cwd: PathBuf,
     /// Signals the job's process group and asks whether it is empty.
     control: Arc<dyn ProcessControl>,
     started_at: u64,
@@ -239,6 +244,7 @@ impl Job {
             finished_at: state.finished_at,
             log_path: self.log_path.display().to_string(),
             log_bytes: self.log.written(),
+            cwd: Some(self.cwd.display().to_string()),
         }
     }
 
@@ -403,6 +409,7 @@ impl JobManager {
             Launch {
                 session_id: request.session_id,
                 command: request.command,
+                cwd: request.cwd,
                 log_dir: request.log_dir,
                 handle,
                 stdout,
@@ -432,6 +439,7 @@ impl JobManager {
             Launch {
                 session_id: adopt.session_id,
                 command: adopt.command,
+                cwd: adopt.cwd,
                 log_dir: adopt.log_dir,
                 handle: adopt.handle,
                 stdout: adopt.stdout,
@@ -484,6 +492,7 @@ impl JobManager {
         let Launch {
             session_id,
             command,
+            cwd,
             log_dir,
             handle,
             stdout,
@@ -517,6 +526,7 @@ impl JobManager {
             id,
             session_id: session_id.to_string(),
             command: command.to_string(),
+            cwd: cwd.to_path_buf(),
             control,
             started_at: now_unix(),
             started: Instant::now(),
@@ -1358,9 +1368,12 @@ mod tests {
             .expect("start");
         assert_eq!(info.status, JobStatus::Running);
         assert!(info.id.starts_with("job_"));
+        let started_in = rig.dir.path().display().to_string();
+        assert_eq!(info.cwd.as_deref(), Some(started_in.as_str()));
         let (done, _) = rig.until_ended(&info.id).await;
         assert_eq!(done.status, JobStatus::Exited);
         assert_eq!(done.exit_code, Some(3));
+        assert_eq!(done.cwd, info.cwd, "the end keeps the directory");
         let log = std::fs::read_to_string(&done.log_path).expect("log");
         assert!(log.contains("out"), "{log}");
         assert!(log.contains("err"), "{log}");
@@ -1958,6 +1971,7 @@ mod tests {
         let adopted = rig.manager.adopt(Adopt {
             session_id: "s1",
             command: "sleep 100",
+            cwd: rig.dir.path(),
             log_dir: &rig.dir.path().join("jobs"),
             handle,
             stdout,

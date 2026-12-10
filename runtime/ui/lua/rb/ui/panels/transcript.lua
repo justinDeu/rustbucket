@@ -6,6 +6,8 @@
 -- the first read, so the reads see the locals, not globals.
 local frame_roles, frame_spacing
 
+local job_clock = require("rb.ui.job_clock")
+
 local group_background_agents = false
 local group_agent_calls = false
 
@@ -2783,11 +2785,17 @@ local function prepare(ctx)
     -- per-frame copy is bounded by the viewport, not the transcript length.
     -- Decoration (cursor bar, search highlight) is applied copy-on-write so the
     -- cached pristine rows are never mutated.
+    local clock_runs = false
     for idx = vis_first + 1, vis_last + 1 do
       local row
       if idx <= prefix_len then
         row = prefix_rows[idx]
         if type(row) == "table" and row.kind == "line" and type(row.spans) == "table" then
+          -- A job card's clock reads the jobs of this frame, so the cached
+          -- row holds a blank for it (`rb.ui.job_clock`).
+          local running
+          row, running = job_clock.decorate(row, state)
+          clock_runs = clock_runs or running
           local zero = idx - 1
           local is_cursor_row = cursor_s ~= nil and zero >= cursor_s and zero < cursor_e
           local hl_style = hl_by_row and hl_by_row[zero] or nil
@@ -2816,6 +2824,9 @@ local function prepare(ctx)
         children[#children + 1] = row
       end
     end
+
+    -- A running job's clock moves on, so the card on screen needs a frame in a second.
+    if clock_runs then rb.ui.request_redraw_after(1000) end
 
     if not preview then
       -- Find the logical top message without retaining this width's frame.
