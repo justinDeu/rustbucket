@@ -261,12 +261,14 @@ pub fn render_node_collecting(
                 pos,
                 ..super::overlay::plain_label(text, style)
             };
+            let under = super::overlay::CornersUnder::of(frame.buffer_mut(), rects.outer);
             super::overlay::paint_chrome(
                 frame.buffer_mut(),
                 &rects,
                 &win_border(border),
                 fill,
                 style,
+                &under,
                 title.map(|t| label(t, title_style, c.title_pos)),
                 c.footer.map(|f| label(f, footer_style, c.footer_pos)),
                 themes,

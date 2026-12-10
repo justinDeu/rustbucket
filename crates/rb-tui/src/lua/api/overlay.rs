@@ -1040,7 +1040,7 @@ fn no_picker_notice(id: &str) -> crate::lua::Toast {
     crate::lua::Toast {
         text: format!("the {id} picker has no opener: nothing opened"),
         level: crate::lua::ToastLevel::Warn,
-        timeout_ms: crate::lua::DEFAULT_TOAST_MS,
+        timeout_ms: None,
         desktop: false,
         source: "ui.hook".to_string(),
     }
@@ -1052,7 +1052,7 @@ fn declined_notice(id: &str, source: &str) -> crate::lua::Toast {
     crate::lua::Toast {
         text: format!("the {id} picker opened nothing: its replacement in {source} returned false"),
         level: crate::lua::ToastLevel::Warn,
-        timeout_ms: crate::lua::DEFAULT_TOAST_MS,
+        timeout_ms: None,
         desktop: false,
         source: "ui.hook".to_string(),
     }
@@ -1192,7 +1192,7 @@ impl UiLuaHost {
                             answer.type_name()
                         ),
                         level: crate::lua::ToastLevel::Warn,
-                        timeout_ms: crate::lua::DEFAULT_TOAST_MS,
+                        timeout_ms: None,
                         desktop: false,
                         source: "ui.hook".to_string(),
                     }));
@@ -1303,7 +1303,7 @@ impl UiLuaHost {
                         PICKER_ROW_LOAD_BUDGET.as_millis()
                     ),
                     level: crate::lua::ToastLevel::Warn,
-                    timeout_ms: crate::lua::DEFAULT_TOAST_MS,
+                    timeout_ms: None,
                     desktop: false,
                     source: "ui.hook".to_string(),
                 }));

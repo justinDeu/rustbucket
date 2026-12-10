@@ -2,7 +2,8 @@
 -- window, in the shape of /jobs and /keys. The newest message is on top; a
 -- tab holds everything and one each the errors and the warnings, badged
 -- with their counts. `enter` reads a whole message in a popup, `y` copies
--- one, and `/messages clear` empties the ring (the command lives in
+-- one (its `detail`, the code a toast points here for, when it has one),
+-- and `/messages clear` empties the ring (the command lives in
 -- commands.lua).
 --
 -- The window renders when a message is reported (`rb.ui.msg.on`), on a key
@@ -98,6 +99,14 @@ function M.detail(rec, width)
         and { { text = "(a node body: the view that drew it renders it)", style = "ui.muted" } }
         or { { text = "(no text)", style = "ui.muted" } }
   end
+  -- What a toast was too short to hold: the code to copy, the long
+  -- explanation. `y` copies exactly this.
+  if type(rec.detail) == "string" and rec.detail ~= "" then
+    rows[#rows + 1] = text.rule(width)
+    for line in (rec.detail .. "\n"):gmatch("(.-)\n") do
+      rows[#rows + 1] = { { text = line, style = "ui.kv.value" } }
+    end
+  end
   return rows
 end
 
@@ -116,9 +125,13 @@ local function open_detail(rec)
   }):mount()
 end
 
--- Copy the message, and say what happened.
+-- Copy the message, and say what happened. A message with a `detail` copies
+-- that: it is what the toast pointed here for.
 local function copy(rec)
   local body = type(rec.text) == "string" and rec.text or tostring(rec.title or "")
+  if type(rec.detail) == "string" and rec.detail ~= "" then
+    body = rec.detail
+  end
   if body == "" then
     rb.ui.notify({ text = "nothing to copy", level = "warn" })
   elseif rb.ui.clipboard.copy(body) then

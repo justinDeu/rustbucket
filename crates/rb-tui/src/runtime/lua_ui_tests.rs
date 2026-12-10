@@ -598,10 +598,8 @@ async fn a_claimed_daemon_notice_reaches_the_claim_and_draws_no_toast() {
     assert_eq!(
         json_global(&runtime, "msgs"),
         serde_json::json!([
-            { "text": "reloaded", "level": "info", "kind": "daemon", "source": "daemon",
-              "timeout_ms": 4000 },
-            { "text": "no provider", "level": "error", "kind": "daemon", "source": "daemon",
-              "timeout_ms": 4000 },
+            { "text": "reloaded", "level": "info", "kind": "daemon", "source": "daemon" },
+            { "text": "no provider", "level": "error", "kind": "daemon", "source": "daemon" },
         ])
     );
     assert!(
@@ -681,6 +679,26 @@ async fn a_failing_claim_falls_back_to_the_native_toast() {
 }
 
 #[tokio::test]
+async fn a_claimed_notify_passes_the_time_it_names_and_only_that() {
+    let (_dir, mut runtime) = rig().await;
+    run(
+        &runtime,
+        r#"
+        msgs = {}
+        rb.ui.msg_claim(function(msg) msgs[#msgs + 1] = msg end)
+        rb.ui.notify({ text = "unset" })
+        rb.ui.notify({ text = "four", timeout_ms = 4000 })
+        rb.ui.notify({ text = "short", timeout_ms = 250 })
+        "#,
+    );
+    settle(&mut runtime).await;
+    let msgs = json_global(&runtime, "msgs");
+    assert!(msgs[0].get("timeout_ms").is_none(), "{msgs}");
+    assert_eq!(msgs[1]["timeout_ms"], 4000, "an explicit 4000 is honored");
+    assert_eq!(msgs[2]["timeout_ms"], 250);
+}
+
+#[tokio::test]
 async fn a_claimed_notify_call_and_callback_failure_reach_the_claim() {
     let (_dir, mut runtime) = rig().await;
     run(
@@ -699,7 +717,7 @@ async fn a_claimed_notify_call_and_callback_failure_reach_the_claim() {
         msgs[0],
         serde_json::json!({
             "text": "copied", "level": "warn", "kind": "notify", "source": "host",
-            "desktop": true, "timeout_ms": 4000
+            "desktop": true
         })
     );
     assert_eq!(msgs[1]["level"], "error");
@@ -742,7 +760,7 @@ async fn a_host_notice_the_transcript_shows_draws_no_fallback_toast() {
         json_global(&runtime, "msgs"),
         serde_json::json!([
             { "text": "queued until the turn ends", "level": "info", "kind": "echo",
-              "source": "ui", "timeout_ms": 4000 }
+              "source": "ui" }
         ])
     );
     assert!(

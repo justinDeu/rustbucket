@@ -2669,7 +2669,7 @@ fn deliver_notice(registries: &UiRegistries, notice: &CallNotice) {
             } else {
                 crate::lua::ToastLevel::Warn
             },
-            timeout_ms: crate::lua::DEFAULT_TOAST_MS,
+            timeout_ms: None,
             desktop: false,
             source: "ui.hook".to_string(),
         }));

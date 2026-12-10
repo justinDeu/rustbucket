@@ -195,7 +195,10 @@ fn a_window_clears_its_rect_and_draws_title_and_footer_on_the_border() {
     // `ui.border` and `ui.footer` fall back to `body.dim`, `ui.title` to
     // `body.em`; `ui.normal` fills.
     assert_eq!(buffer[(1, 1)].fg, Color::Rgb(0, 0, 255));
-    assert_eq!(buffer[(1, 1)].bg, Color::Rgb(16, 16, 16));
+    // The rounded corner leaves the background around the window, which
+    // here has none; the rest of the border takes the fill.
+    assert_eq!(buffer[(1, 1)].bg, Color::Reset);
+    assert_eq!(buffer[(2, 1)].bg, Color::Rgb(16, 16, 16));
     assert_eq!(buffer[(4, 1)].fg, Color::Rgb(255, 255, 0));
     assert_eq!(buffer[(8, 4)].fg, Color::Rgb(0, 0, 255));
     assert_eq!(buffer[(5, 2)].bg, Color::Rgb(16, 16, 16));
@@ -375,6 +378,91 @@ fn a_window_past_the_frame_paints_only_what_is_on_it() {
     );
     let buffer = window(8, 3, rects, &chrome(&border), &themes);
     assert_eq!(rows(&buffer)[1], "xxxx╭───");
+}
+
+#[test]
+fn the_corners_of_a_rounded_window_keep_the_background_around_it() {
+    let themes = themes();
+    let around = Color::Rgb(100, 100, 100);
+    let draw_with = |border: &WinBorder| {
+        let rects = chrome_rects(
+            Rect::new(1, 1, 6, 4),
+            border,
+            Padding::default(),
+            false,
+            false,
+        );
+        colored(8, 6, |frame| {
+            paint_window(frame, &rects, &chrome(border), &themes);
+        })
+    };
+    let buffer = draw_with(&WinBorder::Rounded);
+    for (x, y) in [(1, 1), (6, 1), (6, 4), (1, 4)] {
+        assert_eq!(buffer[(x, y)].bg, around, "corner {x},{y}");
+    }
+    // The rest of the box still takes the window's fill: the straight edges
+    // and the inside.
+    for (x, y) in [(3, 1), (1, 2), (6, 3), (3, 4), (3, 2)] {
+        assert_eq!(buffer[(x, y)].bg, Color::Rgb(16, 16, 16), "cell {x},{y}");
+    }
+    // A square corner has no arc to leave a gap, so it keeps the fill.
+    let buffer = draw_with(&WinBorder::Plain);
+    assert_eq!(buffer[(1, 1)].bg, Color::Rgb(16, 16, 16));
+}
+
+#[test]
+fn a_blended_window_moves_its_colors_toward_the_cells_under_it() {
+    use super::overlay::{blend_toward, cells_under};
+    let themes = themes();
+    let border = WinBorder::Rounded;
+    let rects = chrome_rects(
+        Rect::new(1, 1, 6, 4),
+        &border,
+        Padding::default(),
+        false,
+        false,
+    );
+    let blended = |percent: u8| {
+        colored(8, 6, |frame| {
+            let under = cells_under(frame.buffer_mut(), rects.outer);
+            paint_window(frame, &rects, &chrome(&border), &themes);
+            blend_toward(frame.buffer_mut(), rects.outer, &under, percent);
+        })
+    };
+    // Halfway: the window's fill (16) toward the screen's (100), and the
+    // border's blue toward the same gray.
+    let half = blended(50);
+    assert_eq!(half[(3, 2)].bg, Color::Rgb(58, 58, 58));
+    assert_eq!(half[(3, 1)].fg, Color::Rgb(50, 50, 178));
+    // Nothing outside the window moves.
+    assert_eq!(half[(0, 0)].bg, Color::Rgb(100, 100, 100));
+    // At 100 the window is gone: the cells are the ones under it.
+    let gone = blended(100);
+    for (x, y) in [(1, 1), (3, 2), (6, 4)] {
+        assert_eq!(gone[(x, y)], colored(8, 6, |_| {})[(x, y)]);
+    }
+}
+
+#[test]
+fn a_blend_leaves_colors_it_cannot_move_over_a_ground_without_rgb() {
+    use super::overlay::{blend_toward, cells_under};
+    let themes = themes();
+    let border = WinBorder::Rounded;
+    let rects = chrome_rects(
+        Rect::new(1, 1, 6, 4),
+        &border,
+        Padding::default(),
+        false,
+        false,
+    );
+    // The text under the window sits on the terminal's own background.
+    let buffer = draw(8, 6, |frame| {
+        let under = cells_under(frame.buffer_mut(), rects.outer);
+        paint_window(frame, &rects, &chrome(&border), &themes);
+        blend_toward(frame.buffer_mut(), rects.outer, &under, 50);
+    });
+    assert_eq!(buffer[(3, 2)].bg, Color::Rgb(16, 16, 16));
+    assert_eq!(buffer[(3, 1)].fg, Color::Rgb(0, 0, 255));
 }
 
 // ---- backdrop -------------------------------------------------------------

@@ -587,10 +587,7 @@ fn default_routes() -> Vec<MessageRoute> {
                 ..MessageFilter::default()
             },
             "toast",
-            MessageRouteOpts {
-                timeout_ms: Some(MessageTimeout::Ms(TOAST_ERROR_MS)),
-                ..MessageRouteOpts::default()
-            },
+            MessageRouteOpts::default(),
         ),
         route(
             MessageFilter {
@@ -637,9 +634,6 @@ fn default_routes() -> Vec<MessageRoute> {
         ),
     ]
 }
-
-/// How long the shipped error toast holds its message up.
-pub const TOAST_ERROR_MS: u64 = 8_000;
 
 impl Default for MessagesOptions {
     fn default() -> Self {
@@ -696,10 +690,9 @@ mod message_tests {
                 "toast"
             ]
         );
-        assert_eq!(
-            default.routes[1].opts.timeout_ms,
-            Some(MessageTimeout::Ms(8_000))
-        );
+        // An error toast stays as long as its length and level ask: no
+        // fixed time on the route.
+        assert_eq!(default.routes[1].opts.timeout_ms, None);
         assert_eq!(
             default.routes[5].opts.timeout_ms,
             Some(MessageTimeout::UntilDismissed(false))

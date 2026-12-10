@@ -337,6 +337,57 @@ describe("timeouts", function()
     assert.same(dismissed(u), { "short" })
   end)
 
+  it("follow the level and the length of the text when nothing sets them", function()
+    local u = ui()
+    local function auto(text, level)
+      return u:eval(string.format("return rb.ui.msg.auto_timeout({ text = %q, level = %q })", text, level))
+    end
+    -- Short text takes the level's base time.
+    assert.equal(4000, auto("saved", "info"))
+    assert.equal(4000, auto("saved", "debug"))
+    assert.equal(6000, auto("saved", "warn"))
+    assert.equal(10000, auto("saved", "error"))
+    -- Thirty characters are free, each one after that adds 70 ms.
+    assert.equal(4000, auto(("x"):rep(30), "info"))
+    assert.equal(4070, auto(("x"):rep(31), "info"))
+    assert.equal(4000 + 70 * 70, auto(("x"):rep(100), "info"))
+    assert.equal(10000 + 70 * 70, auto(("x"):rep(100), "error"))
+    -- Never past the cap.
+    assert.equal(30000, auto(("x"):rep(2000), "info"))
+    assert.equal(30000, auto(("x"):rep(2000), "error"))
+  end)
+
+  it("hold a long message for as long as its length asks, and no longer", function()
+    local u = ui([[{ routes = { { filter = {}, view = "log" } } }]])
+    spy(u, "log")
+    u:eval([[rb.ui.msg.emit({ id = "long", text = string.rep("x", 100) })]])
+    u:advance(8899)
+    assert.same(dismissed(u), {})
+    u:advance(1)
+    assert.same(dismissed(u), { "long" })
+  end)
+
+  it("tell the view how long the message stays, on show and on update", function()
+    local u = ui([[{ routes = { { filter = {}, view = "timed" } } }]])
+    u:eval([==[
+      seen = {}
+      rb.ui.msg.view.register("timed", {
+        show = function(msg, opts, timing) seen[#seen + 1] = { "show", timing.timeout_ms } end,
+        update = function(id, msg, patch, opts, timing) seen[#seen + 1] = { "update", timing.timeout_ms } end,
+      })
+      rb.ui.msg.emit({ id = "a", text = "short" })
+      rb.ui.msg.emit({ id = "b", text = "held", timeout_ms = false })
+      rb.ui.msg.emit({ id = "c", text = "bad", level = "error" })
+      rb.ui.msg.update("a", { timeout_ms = 1234 })
+    ]==])
+    assert.same(u:eval("return seen"), {
+      { "show", 4000 },
+      { "show", false },
+      { "show", 10000 },
+      { "update", 1234 },
+    })
+  end)
+
   it("let a route's timeout_ms hold a message over its own", function()
     local u = ui([[{ routes = { { filter = {}, view = "log", opts = { timeout_ms = 7000 } } } }]])
     spy(u, "log")

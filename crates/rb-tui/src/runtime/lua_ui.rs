@@ -363,8 +363,10 @@ pub(super) struct HostNotice {
     /// `rb.ui.notify`'s `desktop`: for the msg layer, which sends the
     /// terminal notification itself for a claimed notice.
     desktop: bool,
-    /// How long the fallback toast stays, when the notice has one.
-    timeout_ms: u64,
+    /// How long the notice stays, when it names a time. The msg layer picks
+    /// one for a notice that names none; the native toast uses
+    /// `DEFAULT_TOAST_MS`.
+    timeout_ms: Option<u64>,
     /// Whether the native toast shows this notice when no claim took it.
     /// Notices with a home on screen already (`self.notice`'s transcript
     /// line) stay there instead.
@@ -384,7 +386,7 @@ impl HostNotice {
             kind: NoticeKind::Daemon,
             source: "daemon".into(),
             desktop: false,
-            timeout_ms: DEFAULT_TOAST_MS,
+            timeout_ms: None,
             toast_fallback: true,
             block: None,
         }
@@ -399,7 +401,7 @@ impl HostNotice {
             kind: NoticeKind::Error,
             source,
             desktop: false,
-            timeout_ms: DEFAULT_TOAST_MS,
+            timeout_ms: None,
             toast_fallback: true,
             block: None,
         }
@@ -415,7 +417,7 @@ impl HostNotice {
             kind: NoticeKind::Echo,
             source: "ui".into(),
             desktop: false,
-            timeout_ms: DEFAULT_TOAST_MS,
+            timeout_ms: None,
             toast_fallback: false,
             block: None,
         }
@@ -431,7 +433,7 @@ impl HostNotice {
             kind: NoticeKind::Command,
             source: "ui".into(),
             desktop: false,
-            timeout_ms: DEFAULT_TOAST_MS,
+            timeout_ms: None,
             toast_fallback: false,
             block: Some(block),
         }
@@ -470,7 +472,7 @@ impl HostNotice {
             kind: NoticeKind::Error,
             source: problem.file.clone().unwrap_or_else(|| "ui config".into()),
             desktop: false,
-            timeout_ms: DEFAULT_TOAST_MS,
+            timeout_ms: None,
             toast_fallback: true,
             block: None,
         }
@@ -490,7 +492,11 @@ impl HostNotice {
         if self.desktop {
             msg["desktop"] = json!(true);
         }
-        msg["timeout_ms"] = json!(self.timeout_ms);
+        // Absent when the notice names no time: the msg layer then picks one
+        // from the level and the length of the text.
+        if let Some(timeout_ms) = self.timeout_ms {
+            msg["timeout_ms"] = json!(timeout_ms);
+        }
         if let Some(block) = &self.block
             && let Ok(node) = serde_json::to_value(block)
         {
@@ -1737,7 +1743,8 @@ impl TuiRuntime {
     }
 
     pub(super) fn add_toast(&mut self, toast: Toast) -> bool {
-        let expires = Instant::now() + Duration::from_millis(toast.timeout_ms);
+        let expires =
+            Instant::now() + Duration::from_millis(toast.timeout_ms.unwrap_or(DEFAULT_TOAST_MS));
         let desktop = toast.desktop.then(|| toast.text.clone());
         let known = self
             .lua_ui
