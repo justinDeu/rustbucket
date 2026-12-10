@@ -1,6 +1,7 @@
 //! Closing, listing, renaming, deleting and exporting sessions, and the
 //! save at shutdown.
 
+use crate::turns::TurnSlot;
 use crate::{Engine, SessionRuntime};
 use anyhow::{Result, anyhow};
 use rb_agent::host::SessionHandle;
@@ -9,7 +10,6 @@ use rb_ipc::{ServerEvent, SessionSummary};
 use rb_schema::hook::{SessionDeleteReason, SessionEndCtx, SessionEndReason};
 use rb_schema::session::ExportFormat;
 use std::sync::Arc;
-use tokio_util::sync::CancellationToken;
 
 /// How long a close waits for the session's cancelled turn to stop.
 const TURN_STOP_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
@@ -68,7 +68,7 @@ impl Engine {
         // A turn in flight stops, and ends the way a cancel ends it: its open
         // calls answered and its record saved, before the session lets go of
         // its log. The close then holds the turn slot to its end.
-        let holds_slot = self.stop_turn_for_close(session_id).await;
+        let slot = self.stop_turn_for_close(session_id).await;
         // The handlers run before the session's runtime goes. They are given
         // the time to finish: a hook that archives the session is not cut off.
         if let Some(runtime) = self.get_runtime(session_id).await {
@@ -154,9 +154,7 @@ impl Engine {
         if was_open {
             self.announce_session_closed(session_id);
         }
-        if holds_slot {
-            self.active_turns.lock().await.remove(session_id);
-        }
+        drop(slot);
         // SessionClosed is delivered via the bus broadcast above (which
         // reaches the requester too), so do not also return it here.
         Ok(vec![])
@@ -165,23 +163,23 @@ impl Engine {
     /// Cancel the turn that runs in `session_id`, as `CancelTurn` does, wait
     /// for it to free its slot, and take the slot for the close: no queued
     /// message, wake or command can start a turn the close would then tear
-    /// down. A turn a wake slipped in meanwhile is cancelled too. True when
-    /// the close holds the slot; false when a turn ignored the cancel past
+    /// down. A turn a wake slipped in meanwhile is cancelled too. The slot
+    /// when the close holds it; `None` when a turn ignored the cancel past
     /// [`TURN_STOP_WAIT`], and the close goes on without it.
-    async fn stop_turn_for_close(&self, session_id: &str) -> bool {
+    async fn stop_turn_for_close(&self, session_id: &str) -> Option<TurnSlot> {
         let taken = async {
             loop {
+                let bus = self.get_bus(session_id).await;
                 {
-                    let mut turns = self.active_turns.lock().await;
-                    match turns.get(session_id) {
+                    let mut slots = self.turn_slots.lock();
+                    match slots.token(session_id) {
                         None => {
-                            let sentinel = CancellationToken::new();
-                            sentinel.cancel();
-                            turns.insert(session_id.to_string(), sentinel);
-                            return;
+                            if let Some(slot) = slots.claim_for_close(session_id) {
+                                return slot;
+                            }
                         }
                         Some(token) if !token.is_cancelled() => {
-                            if let Some(bus) = self.get_bus(session_id).await {
+                            if let Some(bus) = &bus {
                                 bus.send(ServerEvent::TurnCancelled {
                                     session_id: session_id.to_string(),
                                 });
@@ -198,8 +196,8 @@ impl Engine {
                 }
             }
         };
-        let held = tokio::time::timeout(TURN_STOP_WAIT, taken).await.is_ok();
-        if !held {
+        let held = tokio::time::timeout(TURN_STOP_WAIT, taken).await.ok();
+        if held.is_none() {
             tracing::warn!(
                 session_id,
                 "closing a session whose turn did not stop in time"
@@ -273,9 +271,7 @@ impl Engine {
         let mut family = self.store.descendants(session_id).await?;
         family.push(session_id.to_string());
         {
-            let turns = self.active_turns();
-            let turns = turns.lock().await;
-            if family.iter().any(|id| turns.contains_key(id)) {
+            if family.iter().any(|id| self.turn_slots.is_held(id)) {
                 return Err(anyhow!(
                     "a turn is running in that session or one it spawned. \
                      Cancel it before deleting the session."

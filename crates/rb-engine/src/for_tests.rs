@@ -11,8 +11,30 @@ use rb_agent::hooks::Hooks;
 use rb_tools::exec::Exec;
 use std::path::Path;
 use std::sync::Arc;
+use tokio_util::sync::CancellationToken;
 
 impl Engine {
+    /// Hold `session_id`'s turn slot with `token`, as a turn would, with no
+    /// guard: [`Engine::free_turn_for_test`] lets go of it and starts
+    /// nothing.
+    #[doc(hidden)]
+    pub fn hold_turn_for_test(&self, session_id: &str, token: CancellationToken) {
+        self.turn_slots.hold_raw(session_id, token);
+    }
+
+    /// Take `session_id`'s turn slot from whatever holds it, scheduling
+    /// nothing. Returns its token.
+    #[doc(hidden)]
+    pub fn free_turn_for_test(&self, session_id: &str) -> Option<CancellationToken> {
+        self.turn_slots.free_raw(session_id)
+    }
+
+    /// The token of what holds `session_id`'s turn slot.
+    #[doc(hidden)]
+    pub fn turn_token_for_test(&self, session_id: &str) -> Option<CancellationToken> {
+        self.turn_slots.token(session_id)
+    }
+
     /// The engine's paths.
     #[doc(hidden)]
     pub fn paths_for_test(&self) -> &Paths {

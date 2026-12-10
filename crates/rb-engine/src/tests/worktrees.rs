@@ -2622,7 +2622,7 @@ async fn a_rewind_is_refused_while_a_shared_background_child_runs() {
     // a turn runs is waited out and the rewind tried again, not failed.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
     let events = loop {
-        while s.app.active_turns.lock().await.contains_key(&s.id) {
+        while s.app.turn_running(&s.id) {
             assert!(
                 std::time::Instant::now() < deadline,
                 "timed out waiting for the session to be idle again"

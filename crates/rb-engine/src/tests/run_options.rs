@@ -273,12 +273,9 @@ async fn a_session_reports_the_work_closing_it_would_lose() {
 
     // A turn in flight.
     s.app
-        .active_turns
-        .lock()
-        .await
-        .insert(s.id.clone(), CancellationToken::new());
+        .hold_turn_for_test(&s.id.clone(), CancellationToken::new());
     assert_eq!(busy_of(s.app.session_status(&s.id).await), (true, true));
-    s.app.active_turns.lock().await.remove(&s.id);
+    s.app.free_turn_for_test(&s.id);
     assert_eq!(busy_of(s.app.session_status(&s.id).await), (true, false));
 
     // A team the session created.

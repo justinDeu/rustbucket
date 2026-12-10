@@ -22,11 +22,7 @@ type Requests = Arc<StdMutex<Vec<ProviderRequest>>>;
 /// starting a second turn, and the wake drain runs when the slot frees.
 async fn send_like_the_daemon(s: &TestSession, message: &str) -> Vec<ServerEvent> {
     let token = CancellationToken::new();
-    s.app
-        .active_turns
-        .lock()
-        .await
-        .insert(s.id.clone(), token.clone());
+    s.app.hold_turn_for_test(&s.id.clone(), token.clone());
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
     let approval = s
         .app
@@ -41,7 +37,7 @@ async fn send_like_the_daemon(s: &TestSession, message: &str) -> Vec<ServerEvent
         )
         .await
         .expect("send_message");
-    s.app.active_turns.lock().await.remove(&s.id);
+    s.app.free_turn_for_test(&s.id);
     s.app.clone().spawn_wake_drain(s.id.clone());
     let mut rx = rx;
     let mut events = Vec::new();

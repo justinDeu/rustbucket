@@ -1,9 +1,10 @@
 //! The one lifecycle of a turn, whoever starts it: claim the session's turn
 //! slot, drain the turn's events to the session bus, run it, report its
-//! error, end it with its result, free the slot, drain the wakes that queued
-//! meanwhile, announce the approval it paused on, and send `TurnReady`.
+//! error, end it with its result, free the slot, announce the approval it
+//! paused on, send `TurnReady`, and start what queued meanwhile.
 
 use super::QueueItem;
+use super::slot::{SlotKind, TurnSlot};
 use crate::*;
 use rb_ipc::stream::{Event, FailureKind};
 use tokio::sync::{mpsc, oneshot};
@@ -48,12 +49,11 @@ impl TurnRunner {
         Self { app }
     }
 
-    /// Atomically claim `session_id`'s turn slot, returning the new turn's
-    /// cancel token, or `None` if a turn is already in flight. Merging the
-    /// "already in progress" check with the insert closes the window in which
-    /// a monitor wake could claim the slot between a client turn's check and
-    /// its insert.
-    pub async fn claim(&self, session_id: &str) -> Option<CancellationToken> {
+    /// Atomically claim `session_id`'s turn slot, or `None` if a turn is
+    /// already in flight. Merging the "already in progress" check with the
+    /// insert closes the window in which a monitor wake could claim the slot
+    /// between a client turn's check and its insert.
+    pub async fn claim(&self, session_id: &str) -> Option<TurnSlot> {
         self.claim_checked(session_id).await.ok().flatten()
     }
 
@@ -62,79 +62,52 @@ impl TurnRunner {
     pub async fn claim_checked(
         &self,
         session_id: &str,
-    ) -> Result<Option<CancellationToken>, crate::AdmissionError> {
+    ) -> Result<Option<TurnSlot>, crate::AdmissionError> {
         let operation = self.app.admit_start()?;
-        self.claim_with(session_id, operation).await
+        Ok(self.claim_with(session_id, operation))
     }
 
     /// Claim the slot for the continuation of a turn that paused for an
     /// approval. Unlike a new turn it may start while a swap's drain waits:
     /// it finishes work the drain waits for.
-    pub async fn claim_continuation(&self, session_id: &str) -> Option<CancellationToken> {
+    pub async fn claim_continuation(&self, session_id: &str) -> Option<TurnSlot> {
         let operation = self.app.admit_operation().ok()?;
-        self.claim_with(session_id, operation).await.ok().flatten()
+        self.claim_with(session_id, operation)
     }
 
-    async fn claim_with(
-        &self,
-        session_id: &str,
-        operation: crate::Operation,
-    ) -> Result<Option<CancellationToken>, crate::AdmissionError> {
+    fn claim_with(&self, session_id: &str, operation: crate::Operation) -> Option<TurnSlot> {
         self.app.note_activity();
-        let mut turns = self.app.active_turns.lock().await;
-        if turns.contains_key(session_id) {
-            return Ok(None);
-        }
-        let token = CancellationToken::new();
-        turns.insert(session_id.to_string(), token.clone());
-        self.app
-            .lifecycle
-            .turns
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(session_id.to_string(), operation);
-        Ok(Some(token))
+        self.app.turn_slots.lock().claim(
+            &self.app,
+            session_id,
+            SlotKind::Turn,
+            CancellationToken::new(),
+            Some(operation),
+        )
     }
 
     /// Free a slot that was claimed and ended with no turn, a command that
     /// asked for none. What queued meanwhile goes on: the wakes, and the
     /// next message of the input queue.
-    pub async fn release(&self, session_id: &str) {
-        self.free(session_id).await;
+    pub async fn release(&self, slot: TurnSlot) {
+        let session_id = slot.session_id().to_string();
+        slot.release();
         // What a non-turn claim left marked reloads, if nothing claims the
         // slot first. In a task: the command's reply does not wait for it.
-        self.app.spawn_apply_pending(session_id.to_string());
+        self.app.spawn_apply_pending(session_id);
     }
 
-    /// [`TurnRunner::release`] without the look at the reload mark.
-    pub(crate) async fn free(&self, session_id: &str) {
-        self.app.active_turns.lock().await.remove(session_id);
-        self.app
-            .lifecycle
-            .turns
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(session_id);
-        self.app.clone().spawn_wake_drain(session_id.to_string());
-        self.app.clone().spawn_input_drain(session_id.to_string());
-    }
-
-    /// Run `work` for `session_id` in the slot claimed with `cancel`, with its
-    /// events going to `bus`, and free the slot when it ends.
+    /// Run `work` for `session_id` in `slot`, with its events going to
+    /// `bus`, and free the slot when it ends.
     pub async fn run(
         &self,
         session_id: String,
         bus: Arc<bus::SessionBus>,
-        cancel: CancellationToken,
+        slot: TurnSlot,
         work: TurnWork,
     ) {
         let app = &self.app;
-        let _operation = app
-            .lifecycle
-            .turns
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&session_id);
+        let cancel = slot.token().clone();
         // Every event of the turn, its own and the ones announced for it
         // below, carries this id in the session's stream.
         let turn_id = uuid::Uuid::new_v4().to_string();
@@ -303,16 +276,15 @@ impl TurnRunner {
             // turn's pre-turn snapshot lands in the chain after it.
             app.snapshot_turn_end(&session_id).await;
         }
-        app.active_turns.lock().await.remove(&session_id);
+        // The slot frees now. What waits for the session starts once the
+        // turn's end is told, when `vacated` drops below.
+        let vacated = slot.vacate();
         // A turn that stopped on a park no swap will answer goes on.
         app.spawn_settle_stale_park(session_id.clone());
         if let Some(result) = &finished {
             app.announce_turn_finished(&session_id, &turn_id, result, origin)
                 .await;
         }
-        // The slot is free again — run any wake that queued while this turn
-        // was in flight (issue #94).
-        app.clone().spawn_wake_drain(session_id.clone());
         // Announced only now: a fast client answers at once, and the
         // single-turn guard refuses an answer while the slot is held.
         if let Some(event) = approval {
@@ -330,9 +302,9 @@ impl TurnRunner {
             // After `TurnReady`, in a task: the reload delays nothing.
             app.spawn_apply_pending(session_id.clone());
         }
-        // The next waiting message starts its turn only now, so a client sees
-        // this turn end before the next one begins.
-        app.clone().spawn_input_drain(session_id);
+        // The next waiting message or wake starts its turn only now, so a
+        // client sees this turn end before the next one begins.
+        drop(vacated);
     }
 }
 

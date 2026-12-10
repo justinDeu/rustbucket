@@ -68,7 +68,7 @@ impl Engine {
     /// A turn runs in the session: one that holds its slot, or one paused
     /// on an approval the user has not answered, which leaving would void.
     pub(crate) async fn turn_in_progress(&self, session_id: &str) -> bool {
-        if self.active_turns.lock().await.contains_key(session_id) {
+        if self.turn_slots.is_held(session_id) {
             return true;
         }
         self.pending_approvals
@@ -106,7 +106,7 @@ impl Engine {
     /// that quits leaves its session live with these still going, and
     /// `close_session` or a reopen would tear them down.
     async fn has_running_work(&self, session_id: &str) -> bool {
-        if self.active_turns.lock().await.contains_key(session_id) {
+        if self.turn_slots.is_held(session_id) {
             return true;
         }
         self.has_background_work(session_id).await
@@ -181,7 +181,7 @@ impl Engine {
     /// team do not count: neither is writing the files, and counting them
     /// would refuse another session's restores for as long as they stand.
     pub(crate) async fn workspace_work_running(&self, session_id: &str) -> bool {
-        if self.active_turns.lock().await.contains_key(session_id) {
+        if self.turn_slots.is_held(session_id) {
             return true;
         }
         if self

@@ -319,10 +319,7 @@ async fn a_queued_message_carries_its_pictures_and_lists_them() {
     let data = png();
     // A turn holds the session, so the message waits.
     s.app
-        .active_turns
-        .lock()
-        .await
-        .insert(s.id.clone(), CancellationToken::new());
+        .hold_turn_for_test(&s.id.clone(), CancellationToken::new());
     let event = s
         .app
         .submit_input(
@@ -351,6 +348,11 @@ async fn a_queued_message_carries_its_pictures_and_lists_them() {
         after_escape, waiting,
         "Esc must not drop images or pull input back"
     );
-    assert!(s.app.active_turns.lock().await[&s.id].is_cancelled());
-    s.app.active_turns.lock().await.remove(&s.id);
+    assert!(
+        s.app
+            .turn_token_for_test(&s.id)
+            .expect("a held slot")
+            .is_cancelled()
+    );
+    s.app.free_turn_for_test(&s.id);
 }

@@ -181,7 +181,7 @@ impl Fleet {
         wait_until("the fleet never settled", async || {
             let mut busy = false;
             for id in &ids {
-                busy |= app.active_turns.lock().await.contains_key(id);
+                busy |= app.turn_running(id);
             }
             !busy
         })
@@ -196,7 +196,7 @@ impl Fleet {
             app.get_runtime(&id)
                 .await
                 .is_some_and(|r| r.config_hash == hash)
-                && !app.active_turns.lock().await.contains_key(&id)
+                && !app.turn_running(&id)
         })
         .await;
     }
@@ -381,7 +381,7 @@ async fn a_non_turn_claim_that_releases_reloads_the_marked_session() {
     let fleet = Fleet::new(&started, &gate).await;
     let before = fleet.hash(1).await;
     let runner = TurnRunner::new(fleet.app.clone());
-    runner.claim(&fleet.ids[1]).await.expect("the slot is free");
+    let held = runner.claim(&fleet.ids[1]).await.expect("the slot is free");
     fleet.edit_init("-- edited");
     fleet
         .app
@@ -391,7 +391,7 @@ async fn a_non_turn_claim_that_releases_reloads_the_marked_session() {
     fleet.app.follow_reload(Some(&fleet.ids[0])).await;
     assert_eq!(fleet.hash(1).await, before, "the claim holds the slot");
     assert!(fleet.app.is_reload_pending(&fleet.ids[1]));
-    runner.release(&fleet.ids[1]).await;
+    runner.release(held).await;
     let after = wait_for_change(&fleet, 1, &before).await;
     assert_ne!(after, before, "release reloads it");
     fleet.settle().await;

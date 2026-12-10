@@ -199,7 +199,7 @@ async fn rewind_interleaved_with_reload(restored: &str) {
         }
     });
     tokio::time::timeout(Duration::from_secs(5), async {
-        while !s.app.active_turns.lock().await.contains_key(&s.id) {
+        while !s.app.turn_running(&s.id) {
             tokio::task::yield_now().await;
         }
     })
@@ -415,7 +415,7 @@ async fn a_rewind_is_refused_while_a_turn_runs() {
     );
     assert_eq!(s.handle.lock().await.messages.len(), 2, "nothing changed");
     // The refused rewind did not take the slot from the turn.
-    assert!(s.app.active_turns.lock().await.contains_key(&s.id));
+    assert!(s.app.turn_running(&s.id));
 }
 
 #[tokio::test]
@@ -547,7 +547,7 @@ async fn a_rewind_that_cannot_be_saved_leaves_the_live_session_alone() {
     assert_eq!(s.app.permission_mode_snapshot(&s.id).await.unwrap(), before);
     assert!(rx.try_recv().is_err(), "failed save must not publish a cut");
     // The slot is free again.
-    assert!(s.app.active_turns.lock().await.is_empty());
+    assert!(s.app.running_turns() == 0);
 }
 
 #[tokio::test]
@@ -737,7 +737,7 @@ async fn a_fork_is_refused_while_a_turn_runs_and_for_an_unknown_turn() {
         refusal(events),
         (HistoryOp::Fork, HistoryRefusal::TurnRunning)
     );
-    s.app.active_turns.lock().await.remove(&s.id);
+    s.app.free_turn_for_test(&s.id);
 
     let events = s.app.fork_session(&s.id, Some("nope"), None).await.unwrap();
     assert_eq!(

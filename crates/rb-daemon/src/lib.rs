@@ -19,15 +19,6 @@ use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{Mutex, mpsc, watch};
 use tokio_util::sync::CancellationToken;
 
-/// Map from session_id to the cooperative cancellation token for its
-/// in-flight turn. Lifted onto `Engine` (issue #94) and sourced from
-/// [`Engine::active_turns`] so the daemon's client-turn paths and the
-/// monitor wake path share one serialization point — a monitor may only
-/// inject a continuation when a session's slot is free. `CancelTurn`
-/// semantics are unchanged: setting the flag asks the agent loop to stop at
-/// the next safe checkpoint.
-use rb_engine::ActiveTurns;
-
 mod attach;
 mod connection;
 pub mod control;

@@ -13,7 +13,6 @@
 //! everything but inherited work, and [`Lifecycle::try_quiesce`] marks the
 //! point no operation remains. [`Lifecycle::reopen`] undoes either step.
 //! The scripting layer only admits.
-use std::collections::HashMap;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex as StdMutex};
 
@@ -50,8 +49,6 @@ pub struct Lifecycle {
     state: StdMutex<State>,
     changed: tokio::sync::Notify,
     drain_lock: tokio::sync::Mutex<()>,
-    /// The admission each session's running turn holds, by session id.
-    pub turns: StdMutex<HashMap<String, Operation>>,
     /// Set while the daemon shuts down: turns stop at their next safe
     /// boundary, between provider requests.
     pub boundary_stop: Arc<AtomicBool>,

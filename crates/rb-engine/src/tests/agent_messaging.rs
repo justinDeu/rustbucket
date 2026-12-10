@@ -48,7 +48,7 @@ fn request_has_reminder(request: &ProviderRequest, key: &str) -> bool {
 async fn wait_for_wake_to_settle(app: &Engine, session_id: &str, queue: &InjectQueue) {
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
-            if !app.active_turns.lock().await.contains_key(session_id) && !queue.wants_wake() {
+            if !app.turn_running(session_id) && !queue.wants_wake() {
                 break;
             }
             tokio::task::yield_now().await;

@@ -873,7 +873,12 @@ the tool result.
   turn, oldest first, when the slot frees (`Engine::try_drain_input`, after
   `TurnReady`). `Interrupt` cancels the running turn through its token and goes
   ahead of the rest. The turn slot and the queue change together under the
-  `active_turns` lock, so a message is never left with no turn to start it.
+  slot lock, so a message is never left with no turn to start it.
+- A `TurnSlot` (`turns/slot.rs`) is the only way to hold a session's turn
+  slot: a turn, a command, a rewind, a reload, a child run or a close. It
+  holds the slot's cancel token and the admission a swap's drain waits for,
+  and letting go of it, by a call or a drop, frees both and starts what
+  queued for the session meanwhile.
 - Input requests of one session run in their own ordered lane in the daemon, so
   a steer is neither reordered nor held behind an attach that waits for a turn.
 - A comment on an approval (`ApprovalDecision::reason` on an approved call

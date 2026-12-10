@@ -18,6 +18,7 @@
 //! own, as a queued message does.
 
 use super::queue::{Admitted, Edited, QueueItem, Removed, SessionQueue, publish};
+use super::slot::{SlotKind, TurnSlot};
 use crate::*;
 use rb_ipc::{Admission, Delivery, ImageInput, MentionPayload};
 use rb_schema::transcript::assemble_user_blocks;
@@ -77,7 +78,7 @@ impl Engine {
         from: &str,
         submission: Submission,
     ) -> Result<ServerEvent> {
-        let operation = self.admit_operation()?;
+        let mut operation = Some(self.admit_operation()?);
         self.note_activity();
         // A child agent that finished takes a message as any idle session
         // does: it runs again with it, under its parent's authority.
@@ -200,10 +201,10 @@ impl Engine {
         let mut after_drain = false;
         let mut run_ended = false;
         let (outcome, seq) = {
-            let mut turns = self.active_turns.lock().await;
+            let mut slots = self.turn_slots.lock();
             held.release();
             let seq = item.seq;
-            let outcome = match turns.get(session_id) {
+            let outcome = match slots.token(session_id) {
                 Some(token) => {
                     if delivery == Delivery::Interrupt {
                         // Announced before the signal: a turn that winds down
@@ -236,9 +237,15 @@ impl Engine {
                 None => match queue.claim_next(awaiting) {
                     Some(next) => {
                         let ours = next.client_msg_id == item.client_msg_id;
-                        let token = CancellationToken::new();
-                        turns.insert(session_id.to_string(), token.clone());
-                        started = Some((token, next));
+                        started = slots
+                            .claim(
+                                self,
+                                session_id,
+                                SlotKind::Turn,
+                                CancellationToken::new(),
+                                operation.take(),
+                            )
+                            .map(|slot| (slot, next));
                         if ours {
                             Admission::Started
                         } else {
@@ -265,13 +272,8 @@ impl Engine {
         if after_drain {
             self.clone().spawn_input_drain(session_id.to_string());
         }
-        if let Some((token, next)) = started {
-            self.lifecycle
-                .turns
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .insert(session_id.to_string(), operation);
-            self.clone().spawn_queued_turn(session_id, bus, token, next);
+        if let Some((slot, next)) = started {
+            self.clone().spawn_queued_turn(session_id, bus, slot, next);
         }
         Ok(admitted(seq, delivery, outcome, note))
     }
@@ -430,11 +432,11 @@ impl Engine {
             .ok_or_else(|| anyhow!("no live session: {session_id}"))?;
         let mut started = None;
         {
-            let mut turns = self.active_turns.lock().await;
+            let mut slots = self.turn_slots.lock();
             let Some(waiting) = queue.prioritize_oldest(transition_id) else {
                 return Ok(());
             };
-            if let Some(token) = turns.get(session_id) {
+            if let Some(token) = slots.token(session_id) {
                 bus.send(ServerEvent::TurnCancelled {
                     session_id: session_id.to_string(),
                 });
@@ -443,18 +445,19 @@ impl Engine {
                 && !self.spawns.is_child_session(session_id)
                 && let Some(item) = queue.claim_next(false)
             {
-                let token = CancellationToken::new();
-                turns.insert(session_id.to_string(), token.clone());
-                started = Some((token, item));
+                started = slots
+                    .claim(
+                        self,
+                        session_id,
+                        SlotKind::Turn,
+                        CancellationToken::new(),
+                        Some(operation),
+                    )
+                    .map(|slot| (slot, item));
             }
         }
-        if let Some((token, item)) = started {
-            self.lifecycle
-                .turns
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .insert(session_id.to_string(), operation);
-            self.clone().spawn_queued_turn(session_id, bus, token, item);
+        if let Some((slot, item)) = started {
+            self.clone().spawn_queued_turn(session_id, bus, slot, item);
         }
         Ok(())
     }
@@ -472,9 +475,18 @@ impl Engine {
     /// Fire and forget: start the next waiting message's turn when the
     /// session is idle. A turn calls this after it frees its slot.
     pub(crate) fn spawn_input_drain(self: Arc<Self>, session_id: String) {
+        // The task holds no strong handle until it drains: an engine its
+        // owner dropped, or one parked behind a swap's fence, is not kept
+        // alive for it, nor the session locks its store holds.
+        let engine = crate::engine_ref::WeakEngine::new(&self);
+        let lifecycle = self.lifecycle.clone();
+        drop(self);
         tokio::spawn(async move {
-            self.lifecycle.wait_open().await;
-            self.try_drain_input(&session_id).await;
+            lifecycle.wait_open().await;
+            let Some(engine) = engine.upgrade() else {
+                return;
+            };
+            engine.try_drain_input(&session_id).await;
         });
     }
 
@@ -499,26 +511,28 @@ impl Engine {
         let Some(bus) = self.get_bus(session_id).await else {
             return false;
         };
-        let (token, item) = {
-            let mut turns = self.active_turns.lock().await;
-            if turns.contains_key(session_id) {
+        let (slot, item) = {
+            let mut slots = self.turn_slots.lock();
+            if slots.token(session_id).is_some() {
                 return false;
             }
             let Some(item) = queue.claim_next(awaiting) else {
                 return false;
             };
-            let token = CancellationToken::new();
-            turns.insert(session_id.to_string(), token.clone());
-            (token, item)
+            let Some(slot) = slots.claim(
+                &self,
+                session_id,
+                SlotKind::Turn,
+                CancellationToken::new(),
+                Some(operation),
+            ) else {
+                return false;
+            };
+            (slot, item)
         };
         // Runs on a task of its own: the turn it starts ends in a drain of
         // its own, which would otherwise nest without end.
-        self.lifecycle
-            .turns
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(session_id.to_string(), operation);
-        self.spawn_queued_turn(session_id, bus, token, item);
+        self.spawn_queued_turn(session_id, bus, slot, item);
         true
     }
 
@@ -554,13 +568,13 @@ impl Engine {
         self: Arc<Self>,
         session_id: &str,
         bus: Arc<SessionBus>,
-        token: CancellationToken,
+        slot: TurnSlot,
         item: QueueItem,
     ) {
         let session_id = session_id.to_string();
         tokio::spawn(async move {
             TurnRunner::new(self)
-                .run(session_id, bus, token, TurnWork::Queued(item))
+                .run(session_id, bus, slot, TurnWork::Queued(item))
                 .await;
         });
     }

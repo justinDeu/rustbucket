@@ -32,14 +32,12 @@ impl Client {
         let (client, server) = UnixStream::pair().expect("socket pair");
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
         let app = app.clone();
-        let active_turns = app.active_turns();
         tokio::spawn(async move {
             let _ = handle_connection(
                 server,
                 app,
                 Arc::new(shutdown_tx),
                 shutdown_rx,
-                active_turns,
                 Arc::new(AtomicUsize::new(1)),
                 Arc::from("0.1.0+test"),
                 ConnLimits::default(),

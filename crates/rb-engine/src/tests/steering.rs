@@ -610,11 +610,7 @@ async fn a_pulled_back_handoff_dedups_retries_but_not_a_new_turn() {
     let app = s.app.clone();
     let id = s.id.clone();
     let cancel = CancellationToken::new();
-    s.app
-        .active_turns
-        .lock()
-        .await
-        .insert(s.id.clone(), cancel.clone());
+    s.app.hold_turn_for_test(&s.id.clone(), cancel.clone());
     let turn = tokio::spawn(async move {
         let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
         app.send_message(
@@ -861,12 +857,9 @@ async fn a_comment_on_an_approval_joins_the_turn_as_a_steer() {
     }
     // The daemon holds the turn slot while the continuation runs.
     s.app
-        .active_turns
-        .lock()
-        .await
-        .insert(s.id.clone(), CancellationToken::new());
+        .hold_turn_for_test(&s.id.clone(), CancellationToken::new());
     let (result, _) = s.answer(decisions).await;
-    s.app.active_turns.lock().await.remove(&s.id);
+    s.app.free_turn_for_test(&s.id);
     result.expect("answered");
 
     let requests = requests.lock().unwrap().clone();
@@ -1010,9 +1003,7 @@ async fn a_daemon_restart_keeps_the_queued_messages_and_a_client_starts_them() {
 
     assert!(second.run_queue(&id).await.unwrap());
     for _ in 0..1500 {
-        if second.queued_inputs(&id).is_empty()
-            && !second.active_turns.lock().await.contains_key(&id)
-        {
+        if second.queued_inputs(&id).is_empty() && !second.turn_running(&id) {
             break;
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
@@ -1120,12 +1111,9 @@ async fn a_steer_sent_while_a_call_waits_for_approval_joins_the_turn_after_the_a
     assert_eq!(s.app.queued_inputs(&s.id).len(), 1);
 
     s.app
-        .active_turns
-        .lock()
-        .await
-        .insert(s.id.clone(), CancellationToken::new());
+        .hold_turn_for_test(&s.id.clone(), CancellationToken::new());
     let (result, _) = s.answer(decisions).await;
-    s.app.active_turns.lock().await.remove(&s.id);
+    s.app.free_turn_for_test(&s.id);
     result.expect("answered");
 
     let requests = requests.lock().unwrap().clone();
@@ -1157,12 +1145,9 @@ async fn a_steer_waiting_when_the_user_denies_the_call_starts_a_turn_of_its_own(
     submit(&s, "do this instead", Delivery::Steer, "m1").await;
 
     s.app
-        .active_turns
-        .lock()
-        .await
-        .insert(s.id.clone(), CancellationToken::new());
+        .hold_turn_for_test(&s.id.clone(), CancellationToken::new());
     let (result, _) = s.answer(denials).await;
-    s.app.active_turns.lock().await.remove(&s.id);
+    s.app.free_turn_for_test(&s.id);
     result.expect("answered");
     // The denied turn is over. What waited starts the next one, as the
     // runner does once a turn frees its slot.

@@ -99,10 +99,6 @@ async fn serve(
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
     let shutdown_tx = Arc::new(shutdown_tx);
 
-    // Shared with the monitor subsystem so client turns and monitor wakes
-    // serialize on one lock (issue #94).
-    let active_turns: ActiveTurns = app.active_turns();
-
     // Open client connections, reported through `GetVersion` so tooling
     // (e.g. `serve kill`) can tell whether the daemon is in use.
     let connections = Arc::new(AtomicUsize::new(0));
@@ -182,7 +178,6 @@ async fn serve(
                 let app = app.clone();
                 let shutdown_tx = shutdown_tx.clone();
                 let shutdown_rx = shutdown_rx.clone();
-                let active_turns = active_turns.clone();
                 let connections = connections.clone();
                 let build_id = build_id.clone();
                 connections.fetch_add(1, Ordering::SeqCst);
@@ -192,7 +187,6 @@ async fn serve(
                         app,
                         shutdown_tx,
                         shutdown_rx,
-                        active_turns,
                         connections.clone(),
                         build_id,
                         ConnLimits::default(),
@@ -443,8 +437,6 @@ mod tests {
             .by_session
             .insert(session_id.clone(), obs_handle.client_id);
         let attachments = Arc::new(Mutex::new(attachments));
-        let active_turns = app.active_turns();
-
         let turn = begin_batch_approval(&app, &attachments, &session_id).await;
         let errors = refusal(turn);
         assert!(
@@ -452,7 +444,7 @@ mod tests {
             "non-owner batch approval should be rejected; got {errors:?}"
         );
         // No continuation token was registered.
-        assert!(active_turns.lock().await.is_empty());
+        assert_eq!(app.running_turns(), 0);
     }
 
     // A concurrent in-flight turn must block a batch approval: without the
@@ -477,12 +469,8 @@ mod tests {
         let attachments = Arc::new(Mutex::new(attachments));
 
         // Simulate a turn already in flight for this session.
-        let active_turns = app.active_turns();
         let in_flight = CancellationToken::new();
-        active_turns
-            .lock()
-            .await
-            .insert(session_id.clone(), in_flight.clone());
+        app.hold_turn_for_test(&session_id, in_flight.clone());
 
         let turn = begin_batch_approval(&app, &attachments, &session_id).await;
         let errors = refusal(turn);
@@ -492,7 +480,7 @@ mod tests {
         );
         // The existing turn's cancel token must be untouched (not overwritten):
         // cancelling the token in the map reaches the in-flight handle.
-        let still = active_turns.lock().await.get(&session_id).cloned();
+        let still = app.turn_token_for_test(&session_id);
         let still = still.expect("in-flight cancel token must stay registered");
         still.cancel();
         assert!(

@@ -65,7 +65,6 @@ async fn shutdown_cancels_a_silent_opening() {
             s.app.clone(),
             Arc::new(tx),
             rx,
-            s.app.active_turns(),
             Arc::new(AtomicUsize::new(1)),
             Arc::from("test"),
             ConnLimits::default(),
@@ -324,14 +323,12 @@ impl Client {
         let (client, server) = UnixStream::pair().expect("socket pair");
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
         let app = app.clone();
-        let active_turns = app.active_turns();
         let server = tokio::spawn(async move {
             let _ = handle_connection(
                 server,
                 app,
                 Arc::new(shutdown_tx),
                 shutdown_rx,
-                active_turns,
                 Arc::new(AtomicUsize::new(1)),
                 Arc::from("0.1.0+test"),
                 limits,
@@ -787,7 +784,7 @@ async fn a_child_approval_is_answered_while_its_parent_holds_the_turn_slot() {
         .await;
     assert!(item.served);
     assert!(item.reason.contains("Agent executor"));
-    assert!(s.app.active_turns().lock().await.contains_key(&s.id));
+    assert!(s.app.turn_running(&s.id));
     assert!(!s.work.join("approved-child").exists());
     client.assert_loop_reads().await;
     client
@@ -912,10 +909,7 @@ async fn cancel_stops_a_tool_that_ran_after_an_approval() {
         is_error,
         "the cancelled call is answered with an error result"
     );
-    assert!(
-        s.app.active_turns().lock().await.is_empty(),
-        "the turn slot is free again"
-    );
+    assert!(s.app.running_turns() == 0, "the turn slot is free again");
 }
 
 /// A second approval for a session whose continuation is still running gets
@@ -961,7 +955,7 @@ async fn second_approval_during_a_continuation_is_rejected() {
     };
     client.send(approve(&s)).await;
     wait_for_file(&s.work.join("ready")).await;
-    let running = s.app.active_turns().lock().await.get(&s.id).cloned();
+    let running = s.app.turn_token_for_test(&s.id);
 
     client.send(approve(&s)).await;
     client
@@ -972,7 +966,7 @@ async fn second_approval_during_a_continuation_is_rejected() {
             _ => None,
         })
         .await;
-    let still = s.app.active_turns().lock().await.get(&s.id).cloned();
+    let still = s.app.turn_token_for_test(&s.id);
 
     client
         .send(ClientRequest::CancelTurn {
@@ -1642,7 +1636,7 @@ end)
         )
         .await;
     assert!(
-        s.app.active_turns().lock().await.get(&s.id).is_none(),
+        s.app.turn_token_for_test(&s.id).is_none(),
         "the paused turn freed its slot before the request went out"
     );
 
@@ -1722,7 +1716,7 @@ async fn a_slow_usage_fetch_does_not_hold_the_turn_back() {
         })
         .await;
     assert!(
-        s.app.active_turns().lock().await.get(&s.id).is_none(),
+        s.app.turn_token_for_test(&s.id).is_none(),
         "the paused turn freed its slot"
     );
 
@@ -1746,7 +1740,7 @@ async fn a_slow_usage_fetch_does_not_hold_the_turn_back() {
         "the approval was accepted: {seen:?}"
     );
     assert!(
-        s.app.active_turns().lock().await.is_empty(),
+        s.app.running_turns() == 0,
         "the finished turn freed its slot"
     );
     let (output, is_error) = s.result_of("call-echo").await;
@@ -2082,10 +2076,7 @@ async fn delete_is_refused_while_a_turn_runs() {
     let s = saved_session("/work", "hello");
     app.store().save(&s).await.unwrap();
     app.insert_session_for_test(s.clone()).await;
-    app.active_turns()
-        .lock()
-        .await
-        .insert(s.id.clone(), CancellationToken::new());
+    app.hold_turn_for_test(&s.id.clone(), CancellationToken::new());
     let mut client = Client::connect(&app);
 
     client
@@ -3252,11 +3243,7 @@ async fn turn_cancelled_comes_before_the_cancelled_turns_turn_ready() {
     for _ in 0..200 {
         // A turn that ends the moment it is cancelled.
         let cancel = CancellationToken::new();
-        s.app
-            .active_turns()
-            .lock()
-            .await
-            .insert(s.id.clone(), cancel.clone());
+        s.app.hold_turn_for_test(&s.id.clone(), cancel.clone());
         let turn = tokio::spawn({
             let (app, bus, id) = (s.app.clone(), bus.clone(), s.id.clone());
             async move {
@@ -3264,7 +3251,7 @@ async fn turn_cancelled_comes_before_the_cancelled_turns_turn_ready() {
                 bus.send(ServerEvent::TurnReady {
                     session_id: id.clone(),
                 });
-                app.active_turns().lock().await.remove(&id);
+                app.free_turn_for_test(&id);
             }
         });
 
@@ -3380,7 +3367,7 @@ mod run_command {
         assert_eq!(reply_text(&mut client).await, "quiet done");
         // What it said arrives while it runs: the slot is freed just after.
         let deadline = Instant::now() + PROMPT;
-        while s.app.active_turns().lock().await.contains_key(&s.id) {
+        while s.app.turn_running(&s.id) {
             assert!(
                 Instant::now() < deadline,
                 "a command that asks for no turn leaves no slot held"
@@ -3409,7 +3396,7 @@ mod run_command {
             _ => None,
         });
         assert_eq!(user_text.as_deref(), Some("asked: something"), "{seen:?}");
-        assert!(!s.app.active_turns().lock().await.contains_key(&s.id));
+        assert!(!s.app.turn_running(&s.id));
     }
 
     /// Regression: the `TurnCancelled` of a cancelled command stayed in the
@@ -4530,7 +4517,7 @@ async fn child_steering_socket_next_request_without_owner_switch_or_parent_turn(
         &parent_runtime,
         &s.app.get_runtime(&s.id).await.unwrap()
     ));
-    assert!(!s.app.active_turns().lock().await.contains_key(&s.id));
+    assert!(!s.app.turn_running(&s.id));
     assert!(!s.app.get_bus(&child_id).await.unwrap().has_input_owner());
     release.notify_one();
     tokio::time::timeout(PROMPT, child)
@@ -4796,10 +4783,7 @@ async fn child_steering_parent_keeps_running_and_tool_batch_finishes_first() {
         .unwrap()
         .unwrap()
         .unwrap();
-    assert!(
-        s.app.active_turns().lock().await.contains_key(&s.id),
-        "the parent never stopped"
-    );
+    assert!(s.app.turn_running(&s.id), "the parent never stopped");
     assert!(Arc::ptr_eq(
         &parent_runtime,
         &s.app.get_runtime(&s.id).await.unwrap()
@@ -5035,7 +5019,7 @@ async fn child_steering_watcher_owner_transfer(revoke_while_connected: bool) {
             .then_some(())
         })
         .await;
-    assert!(!s.app.active_turns().lock().await.contains_key(&s.id));
+    assert!(!s.app.turn_running(&s.id));
     if let Some(observer) = observer {
         drop(observer.writer);
         observer.server.await.unwrap();
@@ -5100,11 +5084,7 @@ async fn a_fenced_handoff_still_cancels_and_reads_and_says_why_it_refuses() {
     let (provider, _) = FnProvider::new(|_, _| text("unused"));
     let s = test_session(fake_config(), provider, "dangerous", "").await;
     let cancel = CancellationToken::new();
-    s.app
-        .active_turns()
-        .lock()
-        .await
-        .insert(s.id.clone(), cancel.clone());
+    s.app.hold_turn_for_test(&s.id.clone(), cancel.clone());
     let epoch = s.app.begin_handoff().unwrap();
     let mut client = Client::connect(&s.app);
 
@@ -5138,7 +5118,7 @@ async fn a_fenced_handoff_still_cancels_and_reads_and_says_why_it_refuses() {
     // Read-only requests pass too; by their answer the cancel was handled.
     client.assert_loop_reads().await;
     assert!(cancel.is_cancelled(), "CancelTurn reached the fenced turn");
-    s.app.active_turns().lock().await.remove(&s.id);
+    s.app.free_turn_for_test(&s.id);
     s.app.reopen_handoff(epoch).unwrap();
 }
 
