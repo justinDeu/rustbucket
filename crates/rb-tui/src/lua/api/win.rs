@@ -117,6 +117,8 @@ pub struct WinSpec {
     pub footer: Option<WinFooter>,
     pub footer_pos: LineAlign,
     pub backdrop: WinBackdrop,
+    /// Percent the window's cells blend toward what is under them, 0 to 100.
+    pub blend: u8,
     pub zindex: u16,
     pub focusable: bool,
     enter: Option<bool>,
@@ -237,6 +239,7 @@ const WIN_KEYS: &[&str] = &[
     "footer_pos",
     "padding",
     "backdrop",
+    "blend",
     "zindex",
     "focusable",
     "enter",
@@ -266,6 +269,7 @@ const RESETTABLE: &[&str] = &[
     "min_height",
     "max_height",
     "refresh_ms",
+    "blend",
     "name",
     "keys",
     "styles",
@@ -311,6 +315,7 @@ fn new_spec(id: WinId, owner: String) -> WinSpec {
         footer: None,
         footer_pos: LineAlign::Left,
         backdrop: WinBackdrop::None,
+        blend: 0,
         zindex: 50,
         focusable: true,
         enter: None,
@@ -813,6 +818,7 @@ fn apply(
                 "min_height" => s.geometry.min_height = None,
                 "max_height" => s.geometry.max_height = None,
                 "refresh_ms" => s.refresh_ms = None,
+                "blend" => s.blend = 0,
                 "name" => s.name = None,
                 "keys" => s.keys.clear(),
                 "styles" => s.styles = fresh.styles.clone(),
@@ -928,6 +934,10 @@ fn apply(
                     }
                 }
             }
+            "blend" => match spec::integer(table, who, key)? {
+                Some(n) if (0..=100).contains(&n) => spec_out.blend = n as u8,
+                _ => return Err(spec::error(who, "field 'blend' must be 0..100")),
+            },
             "zindex" => match spec::integer(table, who, key)? {
                 Some(z) if (1..=1000).contains(&z) => spec_out.zindex = z as u16,
                 _ => return Err(spec::error(who, "field 'zindex' must be 1..1000")),
@@ -1155,6 +1165,7 @@ fn info_table(lua: &Lua, spec_in: &WinSpec, frame: Option<&WinFrame>) -> mlua::R
     t.set("card", spec_in.card)?;
     t.set("focusable", spec_in.focusable)?;
     t.set("z", spec_in.zindex)?;
+    t.set("blend", spec_in.blend)?;
     t.set("owner", spec_in.owner.as_str())?;
     Ok(t)
 }
@@ -1173,7 +1184,7 @@ pub(in crate::lua) fn register(
         ui_doc(
             "rb.ui.win.open",
             "fun(opts: table): integer",
-            "Mount a window and return its id. `render(ctx)` returns its node. Geometry: `relative` (editor, cursor, { panel = id }, { win = id }), `anchor` (the window's point, NW..SE, default C) placed on the target's `at` point (default = anchor), `row`/`col` offsets, `width`/`height` (outer cells, \"N%\" or \"fit\", default \"60%\"/\"fit\"), `min_*`/`max_*`, or `dock` (top, bottom, left, right) to take space from the layout. Chrome: `border` (none, plain, rounded, double, thick, horizontal or 8 chars in nvim order, default rounded), `title`/`footer` (string or line node; footer \"keys\" lists keys that have a desc) with `*_pos`, `padding` (n, {v, h} or {t, r, b, l}), `backdrop` (false, dim percent 1..100 or a style name), `styles` (normal, border, title, footer, backdrop). Stacking and input: `zindex` (1..1000, default 50), `focusable` (default true), `enter` (take focus, default = focusable), `modal` (swallow unbound keys, default = enter), `hidden`, `card` (the window answers an approval card: it takes no key while the approval quiet gap runs), `name` (keymap context `win:<name>`), `keys` (key or sequence to \"close\", a UI action name, a function, false, or { action, desc }), `on_key(ctx, key, char)` for unbound keys, `on_input(ctx, ev)` for the events of its `input` nodes (ev = { id, kind = change|submit|cancel, value, cursor }), `on_scroll(ctx, ev)` for the wheel when no `scroll` node is under it and `on_click(ctx, ev)` for a left click (ev = { node_id?, row, col, dir|button }, row and col relative to the node under the pointer; mouse capture must be on). `redraw` is frame, state (default) or manual; `refresh_ms` 50..60000. Callbacks `on_close` (once, however it closes), `on_resize`, `on_focus`, `on_blur`. Ctrl-c always closes a focused window; Esc closes it unless bound. A native approval parks focusable windows and nothing draws over the card. At most 64 windows.",
+            "Mount a window and return its id. `render(ctx)` returns its node. Geometry: `relative` (editor, cursor, { panel = id }, { win = id }), `anchor` (the window's point, NW..SE, default C) placed on the target's `at` point (default = anchor), `row`/`col` offsets, `width`/`height` (outer cells, \"N%\" or \"fit\", default \"60%\"/\"fit\"), `min_*`/`max_*`, or `dock` (top, bottom, left, right) to take space from the layout. Chrome: `border` (none, plain, rounded, double, thick, horizontal or 8 chars in nvim order, default rounded), `title`/`footer` (string or line node; footer \"keys\" lists keys that have a desc) with `*_pos`, `padding` (n, {v, h} or {t, r, b, l}), `backdrop` (false, dim percent 1..100 or a style name), `blend` (0..100, default 0: how far the window's colors move toward what is under it, so a window can fade out; needs RGB colors under and in it, and at 100 the window shows what is under it), `styles` (normal, border, title, footer, backdrop). Stacking and input: `zindex` (1..1000, default 50), `focusable` (default true), `enter` (take focus, default = focusable), `modal` (swallow unbound keys, default = enter), `hidden`, `card` (the window answers an approval card: it takes no key while the approval quiet gap runs), `name` (keymap context `win:<name>`), `keys` (key or sequence to \"close\", a UI action name, a function, false, or { action, desc }), `on_key(ctx, key, char)` for unbound keys, `on_input(ctx, ev)` for the events of its `input` nodes (ev = { id, kind = change|submit|cancel, value, cursor }), `on_scroll(ctx, ev)` for the wheel when no `scroll` node is under it and `on_click(ctx, ev)` for a left click (ev = { node_id?, row, col, dir|button }, row and col relative to the node under the pointer; mouse capture must be on). `redraw` is frame, state (default) or manual; `refresh_ms` 50..60000. Callbacks `on_close` (once, however it closes), `on_resize`, `on_focus`, `on_blur`. Ctrl-c always closes a focused window; Esc closes it unless bound. A native approval parks focusable windows and nothing draws over the card. At most 64 windows.",
         ),
         move |lua, table: Table| open(lua, &regs, table),
     )?;
@@ -1185,7 +1196,7 @@ pub(in crate::lua) fn register(
         ui_doc(
             "rb.ui.win.update",
             "fun(id: integer, patch: table)",
-            "Merge `patch` into a window's spec. A field given replaces the old one; `keys` and `styles` replace the whole table. `false` resets title, footer, min_*/max_*, refresh_ms, name, keys, styles and each on_* to its default. The next frame renders it again. An unknown id is an error.",
+            "Merge `patch` into a window's spec. A field given replaces the old one; `keys` and `styles` replace the whole table. `false` resets title, footer, min_*/max_*, refresh_ms, blend, name, keys, styles and each on_* to its default. The next frame renders it again. An unknown id is an error.",
         ),
         move |lua, (id, patch): (i64, Table)| update(lua, &regs, id, patch),
     )?;

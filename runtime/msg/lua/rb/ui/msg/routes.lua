@@ -5,14 +5,14 @@
 --     history = 500,
 --     routes = {
 --       { filter = { kind = "progress" }, view = "none" },
---       { filter = { level = "error" }, view = "toast", opts = { timeout_ms = 8000 } },
+--       { filter = { level = "error" }, view = "toast" },
 --       { filter = { find = "^steer" }, opts = { skip = true } },
 --       { filter = {}, view = "toast" },
 --     },
 --   }
 --
 -- The shipped defaults are `M.DEFAULT_ROUTES`: progress as one line, errors
--- as toasts that hold, a command's answer in the transcript, an echo nowhere
+-- as toasts that stay longer, a command's answer in the transcript, an echo nowhere
 -- (the transcript already shows it), a steer notice nowhere, a long message
 -- in a window, and everything else as a toast.
 --
@@ -35,7 +35,7 @@ M.LEVELS = { "debug", "info", "warn", "error" }
 ---they are what `rb.opt.ui.messages.routes` replaces.
 M.DEFAULT_ROUTES = {
   { filter = { kind = "progress" }, view = "mini" },
-  { filter = { level = "error" }, view = "toast", opts = { timeout_ms = 8000 } },
+  { filter = { level = "error" }, view = "toast" },
   { filter = { kind = "command" }, view = "transcript" },
   { filter = { kind = "echo" }, view = "none" },
   { filter = { find = "^steer" }, view = "none", opts = { skip = true } },

@@ -7,7 +7,7 @@
 
 use ratatui::Frame;
 use ratatui::layout::{Margin, Position, Rect};
-use ratatui::style::{Modifier, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 use unicode_width::UnicodeWidthStr;
@@ -120,6 +120,7 @@ pub(crate) fn paint_window(
     if outer.is_empty() {
         return;
     }
+    let under = CornersUnder::of(frame.buffer_mut(), rects.outer);
     frame.render_widget(Clear, outer);
     let normal = themes.to_ratatui_style(chrome.normal);
     let border = if chrome.focused {
@@ -159,6 +160,7 @@ pub(crate) fn paint_window(
         chrome.border,
         normal,
         border,
+        &under,
         label(
             chrome.title,
             chrome.title_pos,
@@ -356,6 +358,54 @@ fn blend(from: (u8, u8, u8), to: (u8, u8, u8), percent: u16) -> ratatui::style::
     ratatui::style::Color::Rgb(mix(from.0, to.0), mix(from.1, to.1), mix(from.2, to.2))
 }
 
+/// The cells of `rect` as they stand, row by row, for [`blend_toward`].
+pub(crate) fn cells_under(buf: &ratatui::buffer::Buffer, rect: Rect) -> Vec<ratatui::buffer::Cell> {
+    let rect = rect.intersection(buf.area);
+    let mut cells = Vec::with_capacity(usize::from(rect.width) * usize::from(rect.height));
+    for y in rect.top()..rect.bottom() {
+        for x in rect.left()..rect.right() {
+            cells.push(buf[(x, y)].clone());
+        }
+    }
+    cells
+}
+
+/// Move the colors of `rect` `percent` of the way to what `under` held there
+/// (`cells_under` of the same rect, taken before the window painted): a
+/// window fading out. Each color goes toward the background it sat on, so
+/// text and box both sink into it. At 100 the cells are the old ones. A color
+/// that is not RGB, or over a background that is not, has no value to move
+/// and stays: that window disappears when it closes, without a fade.
+pub(crate) fn blend_toward(
+    buf: &mut ratatui::buffer::Buffer,
+    rect: Rect,
+    under: &[ratatui::buffer::Cell],
+    percent: u8,
+) {
+    let rect = rect.intersection(buf.area);
+    let mut at = under.iter();
+    for y in rect.top()..rect.bottom() {
+        for x in rect.left()..rect.right() {
+            let Some(old) = at.next() else {
+                return;
+            };
+            let cell = &mut buf[(x, y)];
+            if percent >= 100 {
+                *cell = old.clone();
+                continue;
+            }
+            let Color::Rgb(r, g, b) = old.bg else {
+                continue;
+            };
+            for color in [&mut cell.fg, &mut cell.bg] {
+                if let Color::Rgb(fr, fg, fb) = *color {
+                    *color = blend((fr, fg, fb), (r, g, b), u16::from(percent));
+                }
+            }
+        }
+    }
+}
+
 /// A title or footer: spans placed in their row at `pos`, on `style`.
 pub(crate) struct ChromeLabel {
     pub line: crate::render_tree::LineNode,
@@ -363,6 +413,56 @@ pub(crate) struct ChromeLabel {
     pub style: Style,
     /// Cut with a `…` when too wide, else cut plainly.
     pub ellipsis: bool,
+}
+
+/// The background of the four cells under a box's corners, taken before the
+/// box clears or fills them. A rounded corner glyph is an arc that leaves the
+/// rest of its cell outside the box, and that part must show what is around
+/// the box, not the box's own fill.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct CornersUnder {
+    /// Top left, top right, bottom right, bottom left: the cell and its
+    /// background, `None` for a corner off the buffer.
+    cells: [Option<(u16, u16, Color)>; 4],
+}
+
+impl CornersUnder {
+    pub(crate) fn of(buf: &ratatui::buffer::Buffer, rect: Rect) -> Self {
+        if rect.is_empty() {
+            return Self::default();
+        }
+        let (left, right) = (rect.left(), rect.right() - 1);
+        let (top, bottom) = (rect.top(), rect.bottom() - 1);
+        let at = |x: u16, y: u16| buf.cell((x, y)).map(|cell| (x, y, cell.bg));
+        Self {
+            cells: [
+                at(left, top),
+                at(right, top),
+                at(right, bottom),
+                at(left, bottom),
+            ],
+        }
+    }
+
+    /// Give each corner cell that holds a rounded arc its old background.
+    fn restore_arcs(&self, buf: &mut ratatui::buffer::Buffer, border: &WinBorder) {
+        let edges = border.edges();
+        let glyphs = border.glyphs();
+        let shown = [
+            edges.top && edges.left,
+            edges.top && edges.right,
+            edges.bottom && edges.right,
+            edges.bottom && edges.left,
+        ];
+        for (index, glyph_index) in [0usize, 2, 4, 6].into_iter().enumerate() {
+            let arc = matches!(glyphs[glyph_index], "╭" | "╮" | "╯" | "╰");
+            if let (true, true, Some((x, y, bg))) = (shown[index], arc, self.cells[index])
+                && let Some(cell) = buf.cell_mut((x, y))
+            {
+                cell.bg = bg;
+            }
+        }
+    }
 }
 
 /// Paint the chrome of `rects`: `fill` over the outer rect, the border's
@@ -375,6 +475,7 @@ pub(crate) fn paint_chrome(
     border: &WinBorder,
     fill: Style,
     border_style: Style,
+    under: &CornersUnder,
     title: Option<ChromeLabel>,
     footer: Option<ChromeLabel>,
     themes: &ThemeRegistry,
@@ -388,6 +489,7 @@ pub(crate) fn paint_chrome(
         buf.set_style(outer, fill);
     }
     paint_border(buf, rects.outer, border, border_style);
+    under.restore_arcs(buf, border);
     for (label, rect) in [(title, rects.title), (footer, rects.footer)] {
         if let (Some(label), Some(rect)) = (label, rect) {
             paint_label(buf, rect.intersection(outer), &label, themes);
@@ -654,6 +756,7 @@ pub(super) fn centered(area: Rect, width: u16, height: u16) -> Rect {
 pub(super) fn open(frame: &mut Frame, rect: Rect, title: &str, styles: &OverlayStyles) -> Rect {
     super::inspection::region("overlay", title, rect);
     let rect = rect.intersection(frame.area());
+    let under = CornersUnder::of(frame.buffer_mut(), rect);
     frame.render_widget(Clear, rect);
     let padding = Padding {
         left: 1,
@@ -667,6 +770,7 @@ pub(super) fn open(frame: &mut Frame, rect: Rect, title: &str, styles: &OverlayS
         &WinBorder::Rounded,
         Style::default(),
         styles.border,
+        &under,
         Some(plain_label(format!(" {title} "), styles.title)),
         None,
         &ThemeRegistry::default(),
@@ -742,6 +846,7 @@ pub(super) fn presentation_open(
     }
     super::inspection::region("overlay", title, rect);
     let rect = rect.intersection(area);
+    let under = CornersUnder::of(frame.buffer_mut(), rect);
     frame.render_widget(Clear, rect);
     let border = match policy.border.as_str() {
         "none" => WinBorder::None,
@@ -762,6 +867,7 @@ pub(super) fn presentation_open(
         &border,
         styles.background,
         styles.border,
+        &under,
         on_border.then(|| plain_label(format!(" {title} "), styles.title)),
         None,
         &ThemeRegistry::default(),

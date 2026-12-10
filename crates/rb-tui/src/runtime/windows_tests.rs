@@ -162,6 +162,10 @@ async fn open_refuses_bad_specs_by_field() {
             "rb.ui.win.open({ render = function() end, refresh_ms = 10 })",
             "field 'refresh_ms'",
         ),
+        (
+            "rb.ui.win.open({ render = function() end, blend = 101 })",
+            "field 'blend'",
+        ),
     ] {
         let message = fails(&runtime, source);
         assert!(message.contains("rb.ui.win.open"), "{source}: {message}");

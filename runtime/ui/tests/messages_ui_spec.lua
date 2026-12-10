@@ -82,6 +82,31 @@ describe("/messages", function()
       "the popup is gone")
   end)
 
+  it("reads a message's detail in the popup and copies it with y", function()
+    local u = ui()
+    u:eval("copied = nil\nrb.ui.clipboard.copy = function(t) copied = t; return true end")
+    messages(u, {
+      [[{ text = "Theme set to nord", detail = "-- keep it:\nrb.opt.themes.default = 'nord'" }]],
+    })
+    u:command("/messages")
+    assert.falsy(joined(u:text()):find("rb.opt.themes", 1, true), "the row carries the text only")
+    u:press("y")
+    assert.equal("-- keep it:\nrb.opt.themes.default = 'nord'", u:eval("return copied"))
+    u:press("<Enter>")
+    local text = joined(u:text())
+    assert.truthy(text:find("Theme set to nord", 1, true), "the popup keeps the sentence")
+    assert.truthy(text:find("rb.opt.themes.default = 'nord'", 1, true), "and the code below it")
+  end)
+
+  it("copies the text of a message with no detail", function()
+    local u = ui()
+    u:eval("copied = nil\nrb.ui.clipboard.copy = function(t) copied = t; return true end")
+    messages(u, { [[{ text = "plain words" }]] })
+    u:command("/messages")
+    u:press("y")
+    assert.equal("plain words", u:eval("return copied"))
+  end)
+
   it("empties the ring with /messages clear", function()
     -- The confirmation is a toast, so that message routes to one.
     local u = ui([[{ { filter = { find = "history cleared" }, view = "toast" }, { filter = {}, view = "none" } }]])

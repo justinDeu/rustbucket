@@ -15,8 +15,15 @@ end
 -- with title, status (ok, warn, err, info), lines, table (rows of key, desc,
 -- current) and sections. A change that only the UI shows, such as a theme,
 -- is a toast instead. See rb.ui.renderers.command.
+-- A toast stays short: the msg layer holds it as long as its length asks.
 local function toast(text, level)
-  rb.ui.notify({ text = text, level = level, timeout_ms = 8000 })
+  rb.ui.notify({ text = text, level = level })
+end
+
+-- A toast with something to read or copy later: `detail` stays in the
+-- message history (`/messages`), and the toast points there.
+local function toast_with_detail(text, detail)
+  rb.ui.msg.notify({ text = text, detail = detail })
 end
 
 -- Items for a picker over `ids`, the one in use marked and chosen at open.
@@ -452,7 +459,8 @@ rb.ui.command.register("prompt", {
 rb.ui.command.register("theme", {
   group       = "View",
   -- The program never writes the user's Lua, so a switch lasts until the
-  -- client exits. The toast names the line that keeps it.
+  -- client exits. The toast says so, and `/messages` holds the line that
+  -- keeps it.
   description = "Pick a theme (live preview) or switch to a named theme",
   palette     = true,
   during_turn = "run",
@@ -462,8 +470,10 @@ rb.ui.command.register("theme", {
     local name = ctx.args[1]
     local ids = rb.ui.theme.list()
     local function switched(id)
-      toast("theme: " .. id)
-      toast(string.format('keep it: rb.opt.themes.default = "%s"', id))
+      toast_with_detail(
+        string.format("Theme set to %s for this session", id),
+        string.format('-- To keep it, put this in init.lua:\nrb.opt.themes.default = "%s"', id)
+      )
     end
     if name and name ~= "" then
       if pcall(rb.ui.theme.set_theme, name) then

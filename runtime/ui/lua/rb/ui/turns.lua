@@ -244,10 +244,9 @@ rb.ui.on("server.event", function(ctx)
   -- show zero files changed and no rewind could restore any, so say why
   -- before the picker misleads.
   if payload.snapshot_refusal then
-    rb.ui.notify({
-      text = "No file snapshots for this workspace ("
-        .. tostring(payload.snapshot_refusal)
-        .. "), so a rewind cuts the conversation only.",
+    rb.ui.msg.notify({
+      text = "No file snapshots for this workspace: a rewind cuts the conversation only.",
+      detail = tostring(payload.snapshot_refusal),
       level = "warn",
     })
   end

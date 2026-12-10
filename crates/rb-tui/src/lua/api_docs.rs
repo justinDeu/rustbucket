@@ -428,6 +428,11 @@ fn descriptors() -> Vec<FnDoc> {
         "`vim.notify` parity: emit with `kind = \"notify\"`, whatever kind the table names.",
     ));
     add(FnDoc::sig(
+        "rb.ui.msg.auto_timeout",
+        "fun(msg: rb.ui.Msg): integer",
+        "How long a message with no `timeout_ms` of its own stays: the level's base time (4 s info, 6 s warn, 10 s error) and 70 ms for each character past the first 30, at most 30 s.",
+    ));
+    add(FnDoc::sig(
         "rb.ui.msg.update",
         "fun(id: string|integer, patch: table)",
         "Patch the message `id`: `progress` merges field by field, everything else replaces. A shown message's view hears of it and its timer starts again.",

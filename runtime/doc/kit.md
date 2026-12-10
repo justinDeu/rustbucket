@@ -110,6 +110,13 @@ event of the components inside it.
 | `dropdown` | Under the input cursor, as large as its content, at most 60 by 12. |
 | `notification` | Top right, 48 wide, takes no keys, over other windows. |
 
+A window takes `blend` (0 to 100, 0 by default) from `rb.ui.win.open`, and
+`update({ blend = n })` changes it while the window is open: its colors move
+that far toward what is under it, and at 100 it shows what is under it. The
+toast view fades a toast out with it. It needs RGB colors in the window and
+under it: a screen on the terminal's own background has nothing to move
+toward, and the window stays as it is until it closes.
+
 ### `rb.opt.ui.kit`
 
 How kit windows look unless a window or its preset says otherwise:

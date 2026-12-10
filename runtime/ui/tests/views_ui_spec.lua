@@ -242,7 +242,8 @@ describe("/undo", function()
       },
     })
     assert.matches(joined(u:text()), "No file snapshots")
-    assert.matches(joined(u:text()), "max_files")
+    -- The reason is the message's detail, for `/messages`, not the toast.
+    assert.equal("the workspace is over rb.opt.snapshots.max_files", u:eval([[return rb.ui.msg.history({ find = "No file snapshots" })[1].detail]]))
   end)
 end)
 

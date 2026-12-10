@@ -2445,10 +2445,10 @@ async fn theme_command_confirms_a_switch_and_names_the_themes_for_a_typo() {
     // A switch is a toast, not a transcript entry.
     runtime.pump_ui_effects().await.unwrap();
     let msgs = msg_texts(&runtime);
-    assert!(msgs.contains(&"theme: one-light".to_string()), "{msgs:?}");
-    assert!(
-        msgs.contains(&"keep it: rb.opt.themes.default = \"one-light\"".to_string()),
-        "{msgs:?}"
+    assert_eq!(
+        msgs,
+        vec!["Theme set to one-light for this session".to_string()],
+        "one short sentence, with no code in it"
     );
 
     runtime

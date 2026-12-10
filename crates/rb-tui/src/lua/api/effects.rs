@@ -37,7 +37,8 @@ impl ToastLevel {
 pub struct Toast {
     pub text: String,
     pub level: ToastLevel,
-    pub timeout_ms: u64,
+    /// `None` when the call named no time.
+    pub timeout_ms: Option<u64>,
     pub desktop: bool,
     /// Who called, as the notice's `source`.
     pub source: String,
@@ -762,7 +763,7 @@ fn register_notify(lua: &Lua, ui: &Table, registries: &UiRegistries) -> mlua::Re
         ui_doc(
             "rb.ui.notify",
             "fun(n: { text: string, level: string?, timeout_ms: integer?, desktop: boolean? })",
-            "Show a notice. `level` is info (default), warn or error. `timeout_ms` defaults to 4000. Without a msg layer's claim (rb.ui.msg_claim) it draws a toast at the top right. `desktop = true` also sends the terminal notification the notify plugin is set to, by OSC 9, OSC 777 or the bell.",
+            "Show a notice. `level` is info (default), warn or error. Without `timeout_ms` the msg layer, when it claims the notice, picks a time from the level and the length of the text; the native toast stays 4000. Without a msg layer's claim (rb.ui.msg_claim) it draws a toast at the top right. To pass long or code content (`detail`) put it in `rb.ui.msg.notify`: a toast stays short. `desktop = true` also sends the terminal notification the notify plugin is set to, by OSC 9, OSC 777 or the bell.",
         ),
         move |lua, n: Table| {
             let who = "rb.ui.notify";
@@ -790,8 +791,8 @@ fn register_notify(lua: &Lua, ui: &Table, registries: &UiRegistries) -> mlua::Re
                 }
             };
             let timeout_ms = match spec::integer(&n, who, "timeout_ms")? {
-                None => DEFAULT_TOAST_MS,
-                Some(ms) if (1..=MAX_TOAST_MS as i64).contains(&ms) => ms as u64,
+                None => None,
+                Some(ms) if (1..=MAX_TOAST_MS as i64).contains(&ms) => Some(ms as u64),
                 Some(ms) => {
                     return Err(spec::error(
                         who,

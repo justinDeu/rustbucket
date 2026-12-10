@@ -187,7 +187,7 @@ impl TuiRuntime {
                    restart"
                 .to_string(),
             level: crate::lua::ToastLevel::Info,
-            timeout_ms: 8000,
+            timeout_ms: Some(8000),
             desktop: false,
             source: "ui".into(),
         }));

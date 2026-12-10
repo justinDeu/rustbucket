@@ -1426,8 +1426,17 @@ impl TuiRuntime {
         };
         let label = spec.name.clone().unwrap_or_else(|| spec.id.to_string());
         super::inspection::region("window", &label, rects.outer);
+        // A blended window paints as usual, then moves toward these cells.
+        let under =
+            (spec.blend > 0).then(|| super::overlay::cells_under(frame.buffer_mut(), rects.outer));
         paint_window(frame, rects, &chrome, &themes);
+        let fade = |frame: &mut ratatui::Frame| {
+            if let Some(under) = &under {
+                super::overlay::blend_toward(frame.buffer_mut(), rects.outer, under, spec.blend);
+            }
+        };
         let Some(node) = win.node.as_ref().filter(|_| !rects.inner.is_empty()) else {
+            fade(frame);
             return (None, Vec::new());
         };
         let owner = FieldOwner::Win(spec.id);
@@ -1447,6 +1456,7 @@ impl TuiRuntime {
                     })
                 })
             });
+        fade(frame);
         (cursor, hits)
     }
 

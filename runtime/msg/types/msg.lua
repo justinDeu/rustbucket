@@ -7,13 +7,14 @@
 -- times it changed) and `dismissed`.
 ---@class rb.ui.Msg
 ---@field id? string|integer The same id again replaces the message where it sits.
----@field text? string
+---@field text? string A short sentence: a toast shows all of it.
+---@field detail? string What a toast is too short to hold, code to copy or a longer explanation. The history keeps it, `/messages` shows it and `y` copies it, and a toast points there.
 ---@field node? table A rich body instead of text: whatever the view's renderer draws, a kit line or component.
 ---@field title? string
 ---@field level? "debug"|"info"|"warn"|"error" Default "info".
 ---@field kind? "notify"|"progress"|"command"|"daemon"|"echo"|"error" Default "notify".
 ---@field source? string Who emitted it: "plugin:x", "user", "daemon".
----@field timeout_ms? integer|false How long the message stays shown; false holds it until dismissed.
+---@field timeout_ms? integer|false How long the message stays shown; false holds it until dismissed. Without it the time follows the level and the length of the text (`rb.ui.msg.auto_timeout`).
 ---@field progress? { pct?: number, message?: string, done?: boolean }
 ---@field desktop? boolean Also send the terminal notification.
 ---@field history? boolean Keep it in the history ring (default true).
@@ -66,11 +67,16 @@
 ---@field not? rb.ui.msg.Filter
 ---@field limit? integer
 
+---What a view is told of how long its message stays, counted from the call:
+---`timeout_ms` is false when it stays until dismissed.
+---@class rb.ui.msg.Timing
+---@field timeout_ms integer|false
+
 ---A view: how one kind of message is shown. `update` and `dismiss` are
 ---optional. The options are the route's.
 ---@class rb.ui.msg.View
----@field show fun(msg: rb.ui.Msg, opts: rb.ui.msg.RouteOpts)
----@field update? fun(id: string|integer, msg: rb.ui.Msg, patch: table, opts: rb.ui.msg.RouteOpts)
+---@field show fun(msg: rb.ui.Msg, opts: rb.ui.msg.RouteOpts, timing: rb.ui.msg.Timing)
+---@field update? fun(id: string|integer, msg: rb.ui.Msg, patch: table, opts: rb.ui.msg.RouteOpts, timing: rb.ui.msg.Timing)
 ---@field dismiss? fun(id: string|integer)
 
 ---@class rb.ui.msg.view
@@ -95,6 +101,13 @@ function msg.emit(message) end
 ---@param message rb.ui.Msg
 ---@return string|integer id
 function msg.notify(message) end
+
+---How long a message with no `timeout_ms` of its own stays: the level's base
+---time (4 s info, 6 s warn, 10 s error) and 70 ms for each character past the
+---first 30, at most 30 s.
+---@param message rb.ui.Msg
+---@return integer
+function msg.auto_timeout(message) end
 
 ---Patch the message `id`: `progress` merges field by field, everything else
 ---replaces. A shown message's view hears of it and its timer starts again.

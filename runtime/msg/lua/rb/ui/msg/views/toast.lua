@@ -4,10 +4,22 @@
 -- window is known before it draws and the stack never overlaps.
 --
 -- Options a route may set: `max` (how many show at once, default 5, 1..20),
--- `width` (outer cells, default 48), `max_lines` (text rows per message,
--- default 6) and `top_down` (default true: the newest at the top, the rest
--- pushed down; false stacks the newest under the older ones). The last
--- shown message's `top_down` orders the whole stack.
+-- `width` (outer cells; the default is 45% of the screen, 48 to 90 cells),
+-- `max_lines` (text rows per message, default 6), `top_down` (default true:
+-- the newest at the top, the rest pushed down; false stacks the newest
+-- under the older ones) and `fade_ms` (how long the last stretch of a
+-- toast's time is spent fading into the screen, default 600, 0 for none).
+-- The last shown message's `top_down` orders the whole stack.
+--
+-- A toast is for a short, readable sentence. A message that has a `detail`
+-- (code to copy, a long explanation) keeps it in the history: the toast
+-- draws a muted hint line that points to `/messages`, where the whole
+-- message reads and `y` copies it.
+--
+-- The last `fade_ms` of the time the core gives a message (`timing`), the
+-- window blends toward the screen under it in a few steps (the window's
+-- `blend`), then the core takes it down. A screen with no RGB colors under
+-- the window cannot blend: the window then stays as it is until it goes.
 --
 -- A message body the view cannot measure (a `node`) does not draw: the
 -- title or the first line stands in. Route node messages to `popup`.
@@ -24,6 +36,20 @@ local STYLE = { debug = "ui.muted", info = "ui.info", warn = "ui.warn", error = 
 -- draws around the text.
 local CHROME = 4
 
+-- The hint a toast with a `detail` ends in.
+local DETAIL_HINT = "details: /messages"
+
+-- The fade: the share of a toast's time spent on it is at most a third; it
+-- goes in `FADE_STEPS` equal steps of the window's `blend`.
+local FADE_MS = 600
+local FADE_STEPS = 6
+local MIN_STEP_MS = 40
+
+-- The auto width: this share of the screen, between these cells.
+local WIDTH_SHARE = 0.45
+local MIN_AUTO_WIDTH = 48
+local MAX_AUTO_WIDTH = 90
+
 -- id -> { win = rb.ui.kit.Win, rows = rb.ui.kit.Line[], height = integer, settings = table }
 local shown = {}
 -- The ids in arrival order, oldest first.
@@ -38,11 +64,25 @@ local function opts_of(opts)
     end
     return math.min(value, high)
   end
+  local width = clamp(opts.width, 20, 120, nil)
+  if width == nil then
+    -- A share of the screen, so a wide terminal reads comfortably, kept off
+    -- the screen's own edges.
+    local cols = rb.ui.screen().width
+    if cols < 1 then
+      -- Before the first frame the screen has no size yet.
+      cols = 120
+    end
+    width = math.floor(cols * WIDTH_SHARE)
+    width = math.max(MIN_AUTO_WIDTH, math.min(MAX_AUTO_WIDTH, width))
+    width = math.max(20, math.min(width, cols - 4))
+  end
   return {
     max = clamp(opts.max, 1, 20, 5),
-    width = clamp(opts.width, 20, 120, 48),
+    width = width,
     max_lines = clamp(opts.max_lines, 1, 40, 6),
     top_down = opts.top_down ~= false,
+    fade_ms = clamp(opts.fade_ms, 0, 5000, FADE_MS),
   }
 end
 
@@ -91,6 +131,9 @@ local function rows_of(msg, width, max_lines)
       })
     end
   end
+  if type(msg.detail) == "string" and msg.detail ~= "" then
+    rows[#rows + 1] = text.line({ { text = text.ellipsize(DETAIL_HINT, inner), style = "ui.muted" } })
+  end
   return rows
 end
 
@@ -106,7 +149,57 @@ local function title_of(msg)
   return nil
 end
 
+-- Stop the fade of a toast, and clear what it has done to the window.
+local function stop_fade(entry, reset)
+  if entry.fade ~= nil then
+    entry.fade:cancel()
+    entry.fade = nil
+  end
+  if reset and entry.blended then
+    entry.blended = false
+    if entry.win:is_mounted() then
+      entry.win:update({ blend = 0 })
+    end
+  end
+end
+
+-- Fade the toast over the last stretch of `timeout` ms (counted from now):
+-- `FADE_STEPS` steps of the window's blend, the last one short of gone. The
+-- core takes the window down at `timeout`. Nothing for a toast that is held
+-- (`timeout` false) or whose time is too short for steps of `MIN_STEP_MS`.
+local function schedule_fade(entry, timeout, fade_ms)
+  stop_fade(entry, true)
+  if type(timeout) ~= "number" or fade_ms <= 0 then
+    return
+  end
+  local span = math.min(fade_ms, timeout // 3)
+  local step_ms = span // FADE_STEPS
+  if step_ms < MIN_STEP_MS then
+    return
+  end
+  local function step(index)
+    entry.fade = nil
+    if not entry.win:is_mounted() then
+      return
+    end
+    entry.blended = true
+    entry.win:update({ blend = math.floor(index * 100 / (FADE_STEPS + 1)) })
+    if index < FADE_STEPS then
+      entry.fade = rb.ui.defer(step_ms, function()
+        step(index + 1)
+      end)
+    end
+  end
+  entry.fade = rb.ui.defer(timeout - step_ms * FADE_STEPS, function()
+    step(1)
+  end)
+end
+
 local function drop(id)
+  local entry = shown[id]
+  if entry ~= nil then
+    stop_fade(entry, false)
+  end
   shown[id] = nil
   for index, one in ipairs(order) do
     if one == id then
@@ -148,7 +241,7 @@ end
 ---`max` is closed; the message itself stays in the history until its own
 ---timer or `dismiss` takes it down, and its later `dismiss` finds no window
 ---here and does nothing.
-function M.show(msg, opts)
+function M.show(msg, opts, timing)
   settings = opts_of(opts or {})
   local rows = rows_of(msg, settings.width, settings.max_lines)
   local entry = shown[msg.id]
@@ -181,6 +274,7 @@ function M.show(msg, opts)
   entry.height = #rows + 2
   entry.win:update({ height = entry.height, title = title_of(msg) or false })
   entry.win:redraw()
+  schedule_fade(entry, timing and timing.timeout_ms, settings.fade_ms)
   while #order > settings.max do
     local oldest = order[1]
     local gone = shown[oldest]
@@ -194,11 +288,8 @@ end
 
 ---The message changed: redraw its window in place. An id the stack no
 ---longer holds (dropped by `max`) shows again as new.
-function M.update(id, msg, _, opts)
-  if shown[id] == nil then
-    return M.show(msg, opts)
-  end
-  M.show(msg, opts)
+function M.update(id, msg, _, opts, timing)
+  M.show(msg, opts, timing)
 end
 
 ---Take the message's window down and close the gap.

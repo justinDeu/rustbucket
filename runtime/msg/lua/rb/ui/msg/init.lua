@@ -14,7 +14,7 @@
 --     history = 500,
 --     routes = {
 --       { filter = { kind = "progress" }, view = "mini" },
---       { filter = { level = "error" }, view = "toast", opts = { timeout_ms = 8000 } },
+--       { filter = { level = "error" }, view = "toast" },
 --       { filter = { kind = "command" }, view = "transcript" },
 --       { filter = { kind = "echo" }, view = "none" },
 --       { filter = { find = "^steer" }, opts = { skip = true } },
@@ -45,10 +45,11 @@ local KINDS = {
 }
 
 local PROGRESS_FIELDS = { pct = "number", message = "string", done = "boolean" }
-local EMIT_NAMES = "id, text, node, title, level, kind, source, timeout_ms, progress, desktop, history"
+local EMIT_NAMES = "id, text, detail, node, title, level, kind, source, timeout_ms, progress, desktop, history"
 local EMIT_FIELDS = {
   id = true,
   text = "string",
+  detail = "string",
   node = "table",
   title = "string",
   level = "string",
@@ -59,9 +60,10 @@ local EMIT_FIELDS = {
   desktop = "boolean",
   history = "boolean",
 }
-local UPDATE_NAMES = "text, node, title, level, kind, source, timeout_ms, progress, desktop"
+local UPDATE_NAMES = "text, detail, node, title, level, kind, source, timeout_ms, progress, desktop"
 local UPDATE_FIELDS = {
   text = "string",
+  detail = "string",
   node = "table",
   title = "string",
   level = "string",
@@ -74,8 +76,15 @@ local UPDATE_FIELDS = {
 
 ---The longest a message may hold itself up, `rb.ui.notify`'s own ceiling.
 local MAX_TIMEOUT_MS = 600000
----How long a shown message stays when nothing says otherwise.
-local DEFAULT_TIMEOUT_MS = 4000
+---How long a short message stays when nothing says otherwise, by level: an
+---error holds longer than an info.
+local BASE_TIMEOUT_MS = { debug = 4000, info = 4000, warn = 6000, error = 10000 }
+---Text up to this many characters needs no extra reading time.
+local READ_FREE_CHARS = 30
+---Reading time added for each character past `READ_FREE_CHARS`.
+local READ_MS_PER_CHAR = 70
+---The longest a message holds itself up on the strength of its length.
+local MAX_AUTO_TIMEOUT_MS = 30000
 
 local views = {}
 -- id -> { view = name, opts = the route's options, msg = the record, timeout = ms|false }
@@ -252,6 +261,19 @@ local function arm_timer(id, timeout_ms)
   end)
 end
 
+---How long a message stays when no route and no field says: the level's
+---base time and a reading allowance for the characters past the first
+---`READ_FREE_CHARS`, up to `MAX_AUTO_TIMEOUT_MS`.
+---@param rec table
+---@return integer
+function M.auto_timeout(rec)
+  local base = BASE_TIMEOUT_MS[rec.level or "info"] or BASE_TIMEOUT_MS.info
+  local words = type(rec.text) == "string" and rec.text or (type(rec.title) == "string" and rec.title or "")
+  local chars = utf8.len(words) or #words
+  local extra = math.max(0, chars - READ_FREE_CHARS) * READ_MS_PER_CHAR
+  return math.max(base, math.min(MAX_AUTO_TIMEOUT_MS, base + extra))
+end
+
 local function effective_timeout(msg, opts)
   if opts.timeout_ms ~= nil then
     return opts.timeout_ms
@@ -259,7 +281,13 @@ local function effective_timeout(msg, opts)
   if msg.timeout_ms ~= nil then
     return msg.timeout_ms
   end
-  return DEFAULT_TIMEOUT_MS
+  return M.auto_timeout(msg)
+end
+
+-- What a view is told of when its message goes: the whole time it stays,
+-- from now (`false` when it stays until dismissed).
+local function timing_of(timeout)
+  return { timeout_ms = timeout }
 end
 
 -- Listeners ---------------------------------------------------------------
@@ -320,6 +348,7 @@ function M.emit(msg)
   local rec = {
     id = id,
     text = msg.text,
+    detail = msg.detail,
     node = msg.node,
     title = msg.title,
     level = msg.level or "info",
@@ -361,7 +390,7 @@ function M.emit(msg)
   if entry ~= nil then
     entry.msg = rec
     entry.timeout = effective_timeout(rec, entry.opts)
-    views[entry.view].update(id, rec, changed, entry.opts)
+    views[entry.view].update(id, rec, changed, entry.opts, timing_of(entry.timeout))
     arm_timer(id, entry.timeout)
     report()
     return id
@@ -382,7 +411,7 @@ function M.emit(msg)
     timeout = effective_timeout(rec, decision.opts),
   }
   shown[id] = entry
-  view.show(rec, entry.opts)
+  view.show(rec, entry.opts, timing_of(entry.timeout))
   arm_timer(id, entry.timeout)
   report()
   return id
@@ -440,7 +469,7 @@ function M.update(id, patch)
     if patch.timeout_ms ~= nil then
       entry.timeout = patch.timeout_ms
     end
-    views[entry.view].update(id, rec, patch, entry.opts)
+    views[entry.view].update(id, rec, patch, entry.opts, timing_of(entry.timeout))
     arm_timer(id, entry.timeout)
   end
   report()

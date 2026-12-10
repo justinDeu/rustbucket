@@ -30,11 +30,12 @@ toast stands again.
 |---|---|
 | `id` | A string or a number. The same id again replaces that message where it sits: one history entry, and a shown message is updated in place rather than shown twice. Without one, a number is assigned. |
 | `text`, `node` | The body. `node` is a `rb.ui.Node`, for a view that renders one. |
+| `detail` | What a toast is too short to hold: code to copy, a longer explanation. The history keeps it, `/messages` shows it under the text and `y` copies it. A toast with a `detail` ends in a muted `details: /messages` line. |
 | `title` | A heading, for views that draw one. |
 | `level` | `debug`, `info` (the default), `warn` or `error`. |
 | `kind` | What sort of thing the message is: `notify` (the default), `progress`, `command`, `daemon`, `echo` or `error`. Routes read it. |
 | `source` | Who emitted it: `plugin:x`, `user` or `daemon`. Nothing fills it in for you. |
-| `timeout_ms` | How long a shown message stays up: a whole number of milliseconds, or `false` to hold it until it is dismissed. |
+| `timeout_ms` | How long a shown message stays up: a whole number of milliseconds, or `false` to hold it until it is dismissed. Without one the time follows the level and the length of the text (see [Timing](#timing)). |
 | `progress` | `{ pct = 0..100, message = ..., done = ... }`, for a view that draws a bar. |
 | `desktop` | Also send the terminal notification. |
 | `history` | Keep the message in the ring (the default). `false` keeps it out: a progress tick nobody will read again. |
@@ -50,6 +51,54 @@ the history keeps what it holds, marked dismissed. `clear()` empties the
 ring; what a view shows stays shown. `notify(msg)` is `vim.notify` parity:
 emit with `kind = "notify"`, whatever kind the table names.
 
+## Toasts from your own code
+
+A toast is for a transient event: something happened, say so in one short
+sentence, and let it go.
+
+```lua
+rb.ui.msg.notify({ text = "Config reloaded" })
+rb.ui.msg.notify({ text = "Build failed", level = "error" })
+rb.ui.msg.notify({
+  text = "Theme set to nord for this session",
+  detail = '-- To keep it, put this in init.lua:\nrb.opt.themes.default = "nord"',
+})
+```
+
+`rb.ui.notify({ text, level, timeout_ms, desktop })` shows the same toast
+when the message layer holds the claim, and is the call that still works
+with `rb.opt.ui.messages.enabled = false`. It has no `detail`: reach for
+`rb.ui.msg.notify` when the message has one.
+
+The rule for what goes in a toast:
+
+- One sentence a person reads in a glance. No code, no key chords to copy,
+  no list.
+- Anything longer, or anything to copy, goes in `detail`. The toast points
+  to `/messages`, which opens the whole message, and `y` there copies the
+  `detail`.
+- `level = "error"` for a failure, `"warn"` for something the user should
+  look at. Both stay longer.
+- A repeated `id` replaces its toast instead of stacking another.
+
+## Timing
+
+A message with no `timeout_ms` of its own, and no route that sets one, stays
+for a time that follows what it says:
+
+| Level | Base | Plus |
+|---|---|---|
+| `debug`, `info` | 4 s | 70 ms for each character past the first 30 |
+| `warn` | 6 s | the same |
+| `error` | 10 s | the same |
+
+The most the length adds up to is 30 s in all. `rb.ui.msg.auto_timeout(msg)`
+answers it for a message table. A `timeout_ms` on the message or on a route
+wins and is kept as given, and `false` holds the message until
+`rb.ui.msg.dismiss`. A toast fades during the last stretch (see
+[Views](#views)); the timer of a toast that is updated or emitted again with
+its id starts over.
+
 ## Routes
 
 `rb.opt.ui.messages` holds the layer's on/off, the ring's size and the
@@ -61,7 +110,7 @@ rb.opt.ui.messages = {
   history = 500,
   routes = {
     { filter = { kind = "progress" }, view = "mini" },
-    { filter = { level = "error" }, view = "toast", opts = { timeout_ms = 8000 } },
+    { filter = { level = "error" }, view = "toast" },
     { filter = { kind = "command" }, view = "transcript" },
     { filter = { kind = "echo" }, view = "none" },
     { filter = { find = "^steer" }, opts = { skip = true } },
@@ -112,8 +161,8 @@ and returns a handle with a `remove`. A listener runs inside the core and
 must not emit; `/messages` is built on it.
 
 `/messages` opens a window over the ring: a tab per band (All, Errors,
-Warnings), `<CR>` the whole of the one under the cursor, `y` its text to
-the clipboard, `<Esc>` back to the list, `C` the ring emptied. The list is
+Warnings), `<CR>` the whole of the one under the cursor, `y` its `detail`
+(or its text, when it has none) to the clipboard, `<Esc>` back to the list, `C` the ring emptied. The list is
 read when the window opens; nothing there watches the ring.
 `/messages clear` empties it without the window.
 
@@ -121,9 +170,11 @@ read when the window opens; nothing there watches the ring.
 
 A view is how one kind of message is shown. `rb.ui.msg.view.register(name,
 { show, update, dismiss })` registers one; registering a name again replaces
-it. `show(msg, opts)` displays a message (the record, with `id` and `at`;
-treat it as read-only), `update(id, msg, patch, opts)` is told the message
-changed, and `dismiss(id)` takes it down. `update` and `dismiss` are
+it. `show(msg, opts, timing)` displays a message (the record, with `id` and
+`at`; treat it as read-only), `update(id, msg, patch, opts, timing)` is told
+the message changed, and `dismiss(id)` takes it down. `timing.timeout_ms` is
+how long the message stays from this call, or `false` when it stays until
+dismissed: a view that fades its message plans its steps by it. `update` and `dismiss` are
 optional. The `opts` are the route's: `timeout_ms` and every key the route
 passed through. The views the component ships use the kit (`rb.ui.kit`)
 alone — a view of your own should too.
@@ -145,11 +196,17 @@ when the first message reaches it.
   the newest at the top, the level's glyph in front of the first line and
   the text wrapped to the width. The oldest window beyond `max` closes; the
   messages themselves stay in the history. A `node` body does not draw (the
-  title or the first line stands in): route node messages to `popup`.
-  Options: `max` (shown at once, default 5), `width` (outer cells, default
-  48), `max_lines` (text rows per message, default 6, the rest as `+N
-  more`), `top_down` (default `true`; `false` stacks the newest under the
-  older ones).
+  title or the first line stands in): route node messages to `popup`. A
+  message with a `detail` ends in a `details: /messages` line. During the
+  last `fade_ms` of its time a toast blends into the screen under it in six
+  steps (the window's `blend`); a held toast (`timeout_ms = false`) does not
+  fade, and neither does one on a screen without RGB colors, which
+  disappears when its time is up. Options: `max` (shown at once, default
+  5), `width` (outer cells; the default is 45% of the screen, between 48 and
+  90, never wider than the screen less 4), `max_lines` (text rows per
+  message, default 6, the rest as `+N more`), `top_down` (default `true`;
+  `false` stacks the newest under the older ones), `fade_ms` (default 600,
+  `0` for no fade).
 - **mini** — the live messages in one line: the newest's glyph (a spinner
   while it reports progress, `✓` when done, the level's dot otherwise), its
   text or progress message, the percent, and `+N` for the others. The line
@@ -202,6 +259,6 @@ keep the native toast from the first notice.
 
 Every field of a message, a patch, a filter, a route and a view is checked,
 and an error names the field: `rb.ui.msg.emit: tone is not a message field
-(id, text, node, title, level, kind, source, timeout_ms, progress, desktop,
-history)`. A `find` pattern is tried once when the routes are built, so a
+(id, text, detail, node, title, level, kind, source, timeout_ms, progress,
+desktop, history)`. A `find` pattern is tried once when the routes are built, so a
 malformed one raises then, not on the first message it sees.

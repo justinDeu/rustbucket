@@ -73,7 +73,7 @@ describe("the shipped routes", function()
     ]==])
     assert.same(u:eval("return picked"), {
       { "mini", "p", "indexing", nil },
-      { "toast", "e", "it broke", 8000 },
+      { "toast", "e", "it broke", nil },
       { "transcript", "c", "ran /model", nil },
       { "none", "h", "attached", nil },
       { "popup", "l", "one\ntwo\nthree\nfour\nfive\nsix\nseven", false },
@@ -96,6 +96,159 @@ describe("the toast view", function()
     assert.equal(u:eval("return #rb.ui.win.list()"), 5)
     assert.equal(u:eval("return #rb.ui.msg.history()"), 100)
     assert.truthy(has(u, "storm 100"))
+  end)
+end)
+
+-- The toast windows, oldest first: { width, blend } of each.
+local function toasts(u)
+  return u:eval([==[
+    local out = {}
+    for _, w in ipairs(rb.ui.win.list()) do
+      if w.z == 200 then
+        out[#out + 1] = { w.rect and w.rect.width, w.blend }
+      end
+    end
+    return out
+  ]==])
+end
+
+-- The blend of the one toast on screen.
+local function blend(u)
+  return toasts(u)[1][2]
+end
+
+describe("the toast view's width", function()
+  it("is a share of the screen, kept between 48 and 90 cells", function()
+    for _, case in ipairs({ { 200, 90 }, { 120, 54 }, { 100, 48 }, { 60, 48 } }) do
+      local u = ui({ size = { width = case[1], height = 30 } })
+      u:eval([[rb.ui.msg.emit({ text = "hello", timeout_ms = false })]])
+      u:text()
+      assert.equal(case[2], toasts(u)[1][1], "a screen " .. case[1] .. " wide")
+    end
+  end)
+
+  it("never passes the screen, and a width option wins", function()
+    local u = ui({ size = { width = 30, height = 20 } })
+    u:eval([[rb.ui.msg.emit({ text = "hello", timeout_ms = false })]])
+    u:text()
+    assert.equal(26, toasts(u)[1][1])
+    local fixed = ui({
+      size = { width = 200, height = 30 },
+      config = "{ routes = { { filter = {}, view = 'toast', opts = { width = 30 } } } }",
+    })
+    fixed:eval([[rb.ui.msg.emit({ text = "hello", timeout_ms = false })]])
+    fixed:text()
+    assert.equal(30, toasts(fixed)[1][1])
+  end)
+
+  it("wraps a sentence a narrow toast would cut, without a note of what is left out", function()
+    local u = ui({ size = { width = 120, height = 30 } })
+    local words = "Model set to anthropic/claude-opus-5-5 for this session and every turn that follows it"
+    u:eval(string.format("rb.ui.msg.emit({ text = %q, timeout_ms = false })", words))
+    local text = screen(u)
+    -- 54 cells wide: the sentence is one or two rows, never `+N more`.
+    assert.truthy(text:find("Model set to anthropic/claude-opus-5-5", 1, true))
+    assert.falsy(text:find("more", 1, true))
+  end)
+end)
+
+describe("the toast view's fade", function()
+  it("blends the window toward the screen in six steps before the core takes it down", function()
+    local u = ui()
+    u:eval([[rb.ui.msg.emit({ id = "a", text = "going away", timeout_ms = 2000 })]])
+    u:text()
+    assert.equal(0, blend(u))
+    -- The last 600 ms: a step every 100 ms, the first at 1400.
+    u:advance(1399)
+    assert.equal(0, blend(u))
+    local seen = {}
+    for step = 1, 6 do
+      u:advance(step == 1 and 1 or 100)
+      seen[#seen + 1] = blend(u)
+    end
+    assert.same({ 14, 28, 42, 57, 71, 85 }, seen)
+    -- At the deadline the window goes; nothing is left half-faded.
+    u:advance(99)
+    assert.equal(1, #toasts(u))
+    u:advance(1)
+    assert.equal(0, #toasts(u))
+  end)
+
+  it("takes the fade from a short time: a third of it at most", function()
+    local u = ui()
+    u:eval([[rb.ui.msg.emit({ text = "quick", timeout_ms = 300 })]])
+    u:text()
+    -- A third of 300 ms is 100: steps of 16 ms are too short to draw.
+    u:advance(250)
+    assert.equal(0, blend(u))
+    u:advance(50)
+    assert.equal(0, #toasts(u))
+  end)
+
+  it("does not fade a toast that is held, and a fade option of 0 turns it off", function()
+    local u = ui()
+    u:eval([[rb.ui.msg.emit({ text = "held", timeout_ms = false })]])
+    u:text()
+    u:advance(60000)
+    assert.equal(0, blend(u))
+    local plain = ui([=[{ routes = { { filter = {}, view = "toast", opts = { fade_ms = 0 } } } }]=])
+    plain:eval([[rb.ui.msg.emit({ text = "plain", timeout_ms = 1000 })]])
+    plain:text()
+    plain:advance(999)
+    assert.equal(0, blend(plain))
+    plain:advance(1)
+    assert.equal(0, #toasts(plain))
+  end)
+
+  it("starts again when the same message is emitted again", function()
+    local u = ui()
+    u:eval([[rb.ui.msg.emit({ id = "a", text = "again", timeout_ms = 2000 })]])
+    u:text()
+    u:advance(1700)
+    assert.truthy(blend(u) > 0)
+    u:eval([[rb.ui.msg.emit({ id = "a", text = "again", timeout_ms = 2000 })]])
+    u:text()
+    assert.equal(0, blend(u))
+    u:advance(1399)
+    assert.equal(0, blend(u))
+    u:advance(2)
+    assert.truthy(blend(u) > 0)
+  end)
+
+  it("fades an error as long after its level's own time", function()
+    local u = ui()
+    u:eval([[rb.ui.msg.emit({ id = "e", text = "it broke", level = "error" })]])
+    u:text()
+    u:advance(9399)
+    assert.equal(0, blend(u))
+    u:advance(1)
+    assert.equal(14, blend(u))
+    u:advance(600)
+    assert.equal(0, #toasts(u))
+  end)
+end)
+
+describe("a toast with a detail", function()
+  it("shows the sentence and a pointer, keeps the detail for the history", function()
+    local u = ui()
+    u:eval([==[
+      rb.ui.msg.notify({
+        text = "Theme set to nord for this session",
+        detail = "-- keep it:\nrb.opt.themes.default = 'nord'",
+        timeout_ms = false,
+      })
+    ]==])
+    local text = screen(u)
+    assert.truthy(text:find("Theme set to nord for this session", 1, true))
+    assert.truthy(text:find("details: /messages", 1, true))
+    assert.falsy(text:find("rb.opt.themes", 1, true), "no code in the toast")
+    assert.equal("-- keep it:\nrb.opt.themes.default = 'nord'", u:eval("return rb.ui.msg.history()[1].detail"))
+  end)
+
+  it("has no pointer without a detail", function()
+    local u = ui()
+    u:eval([[rb.ui.msg.notify({ text = "plain", timeout_ms = false })]])
+    assert.falsy(screen(u):find("/messages", 1, true))
   end)
 end)
 
