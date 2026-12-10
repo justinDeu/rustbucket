@@ -259,13 +259,7 @@ impl Engine {
             Resumed::Done(receipt) => return Ok(receipt),
             Resumed::Not { live_id } => live_id,
         };
-        let (receipt, admitted) = self.spawns.send_message(self, sender, request, route)?;
-        if admitted
-            && receipt.status == AgentMessageStatus::Queued
-            && self.inject_queue(&receipt.target_session_id).wants_wake()
-        {
-            self.schedule(&receipt.target_session_id);
-        }
+        let (receipt, _) = self.spawns.send_message(self, sender, request, route)?;
         Ok(receipt)
     }
 }

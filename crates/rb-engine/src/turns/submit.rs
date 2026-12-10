@@ -192,8 +192,6 @@ impl Engine {
             }
         };
         let held = Held {
-            engine: self,
-            session_id,
             queue: &queue,
             message_id: Some(item.message_id.clone()),
         };
@@ -202,7 +200,6 @@ impl Engine {
         // that ends in between would free the slot, look at the queue and
         // find nothing, and leave the message with nobody to start it.
         let mut started = None;
-        let mut after_drain = false;
         let mut run_ended = false;
         let (outcome, seq) = {
             let mut slots = self.turn_slots.lock();
@@ -221,10 +218,10 @@ impl Engine {
                     }
                     Admission::Pending
                 }
-                None if draining => {
-                    after_drain = true;
-                    Admission::Pending
-                }
+                // Held for a swap's drain: it runs once admission reopens here
+                // (the swap was cancelled or rolled back), or on the daemon
+                // that comes next, which gets it with the checkpoint.
+                None if draining => Admission::Pending,
                 // The child's run freed its slot as it ended, between the
                 // check above and here: nothing would take the message.
                 None if child => {
@@ -262,12 +259,6 @@ impl Engine {
         }
         if outcome != Admission::Started {
             publish(&bus, session_id, &queue);
-        }
-        // Held for a swap's drain: it runs once admission reopens here (the
-        // swap was cancelled or rolled back), or on the daemon that comes
-        // next, which gets it with the checkpoint.
-        if after_drain {
-            self.schedule(session_id);
         }
         if let Some((slot, next)) = started {
             self.clone().spawn_queued_turn(session_id, bus, slot, next);
@@ -548,11 +539,9 @@ impl Engine {
 
 /// A message admitted but held from turns until its admission holds the turn
 /// lock. Dropped before that (the request was cancelled), it lets turns take
-/// the message and schedules the session, so the message is not left
+/// the message, which the queue tells as news, so the message is not left
 /// unstarted.
 pub(super) struct Held<'a> {
-    pub(super) engine: &'a Arc<Engine>,
-    pub(super) session_id: &'a str,
     pub(super) queue: &'a SessionQueue,
     pub(super) message_id: Option<String>,
 }
@@ -572,7 +561,6 @@ impl Drop for Held<'_> {
             return;
         };
         self.queue.release(&id);
-        self.engine.schedule(self.session_id);
     }
 }
 

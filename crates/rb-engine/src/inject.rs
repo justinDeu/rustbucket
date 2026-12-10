@@ -246,14 +246,8 @@ impl Engine {
         wake: bool,
         claim: Option<Claim>,
     ) {
-        let queued = self
-            .inject_queue(&session_id)
+        self.inject_queue(&session_id)
             .push_once(Note::core(spec), wake, claim);
-        if queued && wake {
-            // A turn blocked in `wait` ends for it and takes the note with
-            // its next request. An idle session is woken below.
-            self.schedule(&session_id);
-        }
     }
 
     /// Queue a note a command of a script asked for, as the owner that
@@ -321,9 +315,6 @@ impl Engine {
         let source = format!("client:{}", client_name(&sender.client));
         self.inject_queue(session_id)
             .push(Note::from_source(&source, note), wake);
-        if wake {
-            self.schedule(session_id);
-        }
         Ok(())
     }
 
