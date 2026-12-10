@@ -2388,7 +2388,6 @@ dependencies = [
  "markup5ever_rcdom",
  "proptest",
  "pulldown-cmark",
- "rand 0.8.6",
  "rb-schema",
  "rb-testing",
  "reqwest 0.12.28",

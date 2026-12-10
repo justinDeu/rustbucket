@@ -284,6 +284,15 @@ impl Engine {
             state.insert(helper.clone());
         }
         state.insert(self.session_exec(runtime).await);
+        match self
+            .cancel_grace_ms
+            .load(std::sync::atomic::Ordering::Relaxed)
+        {
+            0 => {}
+            ms => state.insert(rb_agent::executor::CancelGrace(
+                std::time::Duration::from_millis(ms),
+            )),
+        }
         // The read deny list as compiled for this turn, for the walks of the
         // file tools.
         state.insert(runtime.engine.read_deny());

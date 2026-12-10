@@ -8,31 +8,43 @@ use rb_providers::testing::{ScriptedProvider, stop, text};
 async fn modular_models_default_consumers() {
     const CHILD: &str = "RB_TEST_MODEL_SELECTION_CHILD";
     if std::env::var_os(CHILD).is_none() {
-        for case in ["lua", "provider", "model", "both"] {
-            let dir = TestDir::new();
-            let mut command = std::process::Command::new(std::env::current_exe().unwrap());
-            command
-                .args([
-                    "--exact",
-                    "tests::config_models::modular_models_default_consumers",
-                    "--nocapture",
-                ])
-                .env(CHILD, case)
-                .env("RUSTBUCKET_CONFIG_DIR", dir.path())
-                .env("RUSTBUCKET_DATA_DIR", dir.path())
-                .env("RUSTBUCKET_CACHE_DIR", dir.path().join("cache"))
-                .env("RUSTBUCKET_DISABLE_MODELS_FETCH", "1")
-                .env_remove("RUSTBUCKET_PROVIDER")
-                .env_remove("RUSTBUCKET_MODEL")
-                .env_remove("ANTHROPIC_API_KEY")
-                .env_remove("ZAI_API_KEY");
-            if matches!(case, "provider" | "both") {
-                command.env("RUSTBUCKET_PROVIDER", "zai");
-            }
-            if matches!(case, "model" | "both") {
-                command.env("RUSTBUCKET_MODEL", "environment");
-            }
-            let output = command.output().unwrap();
+        // The four cases run at once: each starts an engine of its own.
+        let dirs: Vec<(&str, TestDir)> = ["lua", "provider", "model", "both"]
+            .into_iter()
+            .map(|case| (case, TestDir::new()))
+            .collect();
+        let children: Vec<_> = dirs
+            .iter()
+            .map(|(case, dir)| {
+                let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+                command
+                    .args([
+                        "--exact",
+                        "tests::config_models::modular_models_default_consumers",
+                        "--nocapture",
+                    ])
+                    .env(CHILD, case)
+                    .env("RUSTBUCKET_CONFIG_DIR", dir.path())
+                    .env("RUSTBUCKET_DATA_DIR", dir.path())
+                    .env("RUSTBUCKET_CACHE_DIR", dir.path().join("cache"))
+                    .env("RUSTBUCKET_DISABLE_MODELS_FETCH", "1")
+                    .env_remove("RUSTBUCKET_PROVIDER")
+                    .env_remove("RUSTBUCKET_MODEL")
+                    .env_remove("ANTHROPIC_API_KEY")
+                    .env_remove("ZAI_API_KEY")
+                    .stdout(std::process::Stdio::piped())
+                    .stderr(std::process::Stdio::piped());
+                if matches!(*case, "provider" | "both") {
+                    command.env("RUSTBUCKET_PROVIDER", "zai");
+                }
+                if matches!(*case, "model" | "both") {
+                    command.env("RUSTBUCKET_MODEL", "environment");
+                }
+                command.spawn().unwrap()
+            })
+            .collect();
+        for ((case, _), child) in dirs.iter().zip(children) {
+            let output = child.wait_with_output().unwrap();
             assert!(
                 output.status.success(),
                 "{case}: {}\n{}",

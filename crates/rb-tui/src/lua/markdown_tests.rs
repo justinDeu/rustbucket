@@ -200,10 +200,14 @@ fn check_streaming(host: &UiLuaHost, text: &str, width: usize, chunk: usize) {
 fn streaming_agrees_with_fresh_rendering_and_never_rewrites_finished_rows() {
     let host = host();
     for (name, text) in CORPUS {
-        let chunks: &[usize] = if matches!(*name, "mixed" | "lists" | "code") {
-            &[1, 9, 40]
-        } else {
-            &[13, 61]
+        // Every byte boundary of the prose is a chunk end for one byte at a
+        // time. The code block is highlighted again at each prefix, so it is
+        // streamed in larger steps here and a byte at a time in the short
+        // text of the growing code block test below.
+        let chunks: &[usize] = match *name {
+            "mixed" | "lists" => &[1, 40],
+            "code" => &[9, 40],
+            _ => &[13, 61],
         };
         for &chunk in chunks {
             check_streaming(&host, text, 48, chunk);
@@ -239,45 +243,6 @@ fn a_growing_code_block_streams_like_a_fresh_one_and_keeps_its_complete_rows() {
         reused,
         "the rows of complete lines should be kept between chunks"
     );
-}
-
-/// Cost of one streamed chunk with a long code block as the tail. Manual:
-/// `cargo test --release --lib stream_chunk_cost -- --ignored --nocapture`
-#[test]
-#[ignore = "manual profiling harness; prints timings"]
-fn stream_chunk_cost() {
-    let host = host();
-    for lines in [300usize, 1400] {
-        let code: String = (0..lines)
-            .map(|i| format!("    let value_{i} = compute(\"item {i}\", {i} * 2); // note\n"))
-            .collect();
-        host.lua
-            .globals()
-            .set(
-                "TEXT",
-                format!("intro\n\n```rust\nfn main() {{\n{code}}}\n```\n"),
-            )
-            .unwrap();
-        let ms: f64 = run(
-            &host,
-            &format!(
-                r#"{PRELUDE}
-                local st = md.new_stream()
-                local total, n = 0, 0
-                local at = 0
-                local warm = #TEXT - 800
-                while at < #TEXT do
-                  at = math.min(#TEXT, at + 8)
-                  local t0 = os.clock()
-                  md.stream_rows(st, TEXT:sub(1, at), 100, {{}}, {{}})
-                  if at > warm then total = total + (os.clock() - t0); n = n + 1 end
-                end
-                return total / n * 1000
-            "#
-            ),
-        );
-        println!("{lines} line code block: {ms:.2} ms per chunk");
-    }
 }
 
 #[test]

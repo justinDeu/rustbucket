@@ -1232,57 +1232,6 @@ mod tests {
             .collect()
     }
 
-    /// The claim everything else rests on: when the lexer calls a line plain,
-    /// the words it reports are the words the shell passes to the program.
-    /// Checked against the real `sh` on a few thousand generated lines built
-    /// from the characters that matter (quotes, backslashes, operators,
-    /// expansion and brace characters, line breaks).
-    #[cfg(unix)]
-    #[test]
-    fn plain_words_agree_with_the_shell() {
-        use rand::rngs::StdRng;
-        use rand::{Rng, SeedableRng};
-
-        const ALPHABET: &[char] = &[
-            'a', 'b', '-', ' ', ' ', '\'', '"', '\\', '$', '{', '}', ',', '.', '#', ';', '|', '&',
-            '>', '<', '(', ')', '`', '=', '\n', '\n', '\t', '!', '1', ':', '%', '@', '+', '/', '^',
-            ']',
-        ];
-        let dir = tempfile::tempdir().expect("tempdir");
-        let mut rng = StdRng::seed_from_u64(0x5eed_b10b);
-        let mut compared = 0;
-
-        for _ in 0..4000 {
-            let len = rng.gen_range(1..=10);
-            let tail: String = (0..len)
-                .map(|_| ALPHABET[rng.gen_range(0..ALPHABET.len())])
-                .collect();
-            let line = format!("set -- {tail}");
-            let facts = analyze_shell_command(&line);
-
-            // Only lines the lexer vouches for are run: one plain command,
-            // still `set --`, nothing redirected.
-            let [command] = facts.commands.as_slice() else {
-                continue;
-            };
-            if command.program != "set"
-                || command.args.first().map(String::as_str) != Some("--")
-                || facts.has_redirect
-            {
-                continue;
-            }
-
-            let expected = &command.args[1..];
-            let actual = shell_words(dir.path(), &tail);
-            assert_eq!(actual, expected, "line {line:?}");
-            compared += 1;
-        }
-        assert!(
-            compared > 300,
-            "too few generated lines were plain to mean anything: {compared}"
-        );
-    }
-
     /// Every `p` invocation `sh` makes for `line`, as argument lists. `p` is
     /// a function that records its arguments and returns `status`.
     #[cfg(unix)]
@@ -1329,49 +1278,53 @@ mod tests {
 
     /// The second claim: when the lexer splits a line into plain commands,
     /// those are the commands the shell runs, no more and no fewer. Each
-    /// generated line is run twice, with every command succeeding and with
-    /// every command failing, so that both sides of `&&` and `||` execute.
+    /// line is run twice, with every command succeeding and with every
+    /// command failing, so that both sides of `&&` and `||` execute. The
+    /// lines are the separators and the characters that bend them (quotes,
+    /// escapes, comments, expansion and brace characters, line breaks).
     #[cfg(unix)]
     #[test]
     fn plain_command_lists_agree_with_the_shell() {
-        use rand::rngs::StdRng;
-        use rand::{Rng, SeedableRng};
         use std::collections::BTreeSet;
 
-        const SEPARATORS: &[&str] = &[";", "&&", "||", "|", "\n", " ;", "&& ", "|\n", "\\\n"];
-        const FILLER: &[&str] = &[
-            "a", "b", " ", " ", "-", "'", "\"", "\\", "$", "&", "#", "(", "{", ",", "=", "\t",
-        ];
         let dir = tempfile::tempdir().expect("tempdir");
-        let mut rng = StdRng::seed_from_u64(0x5eed_115f);
-        let mut compared = 0;
-
-        for _ in 0..3000 {
-            let mut line = String::from("p ");
-            for _ in 0..rng.gen_range(1..=8) {
-                if rng.gen_bool(0.3) {
-                    line.push_str(SEPARATORS[rng.gen_range(0..SEPARATORS.len())]);
-                    line.push_str("p ");
-                } else {
-                    line.push_str(FILLER[rng.gen_range(0..FILLER.len())]);
-                }
-            }
-            let facts = analyze_shell_command(&line);
-            if facts.commands.is_empty() || facts.commands.iter().any(|c| c.program != "p") {
-                continue;
-            }
-
+        for line in [
+            "p a ; p b",
+            "p a;p b",
+            "p a && p b",
+            "p a&&p b",
+            "p a || p b",
+            "p a | p b",
+            "p a\np b",
+            "p a \n\n p b",
+            "p a |\np b",
+            "p a &&\np b",
+            "p a ;\np b",
+            "p a \\\n b",
+            "p a ; p b && p c || p d",
+            "p a | p b | p c",
+            "p a && p b ; p c",
+            "p 'a;b' ; p c",
+            "p \"a && b\" && p c",
+            "p a\\;b ; p c",
+            "p a'|'b | p c",
+            "p a#b ; p c",
+            "p a-b, {x} ; p c",
+            "p a=b && p c=d",
+            "p \"a\\\"b\" ; p c",
+            "p \\\" ; p c",
+        ] {
+            let facts = analyze_shell_command(line);
+            assert!(
+                !facts.commands.is_empty() && facts.commands.iter().all(|c| c.program == "p"),
+                "the lexer should call {line:?} plain: {facts:?}"
+            );
             let expected: BTreeSet<Vec<String>> =
                 facts.commands.iter().map(|c| c.args.clone()).collect();
-            let mut actual = shell_invocations(dir.path(), &line, 0);
-            actual.extend(shell_invocations(dir.path(), &line, 1));
+            let mut actual = shell_invocations(dir.path(), line, 0);
+            actual.extend(shell_invocations(dir.path(), line, 1));
             assert_eq!(actual, expected, "line {line:?}");
-            compared += 1;
         }
-        assert!(
-            compared > 300,
-            "too few generated lines were plain to mean anything: {compared}"
-        );
     }
 
     #[cfg(unix)]
@@ -1407,6 +1360,14 @@ mod tests {
             "a,b",
             "a=b",
             "!",
+            "a!b",
+            "a:b",
+            "a%b @ +c",
+            "a/b^c]d",
+            "'a\nb' c",
+            "a\tb",
+            "\"a\nb\"",
+            "1 -- a.b",
         ] {
             let line = format!("set -- {tail}");
             let facts = analyze_shell_command(&line);

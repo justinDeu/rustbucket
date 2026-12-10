@@ -641,9 +641,8 @@ describe("the off switch", function()
 end)
 
 describe("motions over a long input", function()
-  -- The time budget lives in perf/motion_perf_ui_spec.lua, run on demand:
-  -- a wall-clock bound flakes under load. This keeps the 10k-character
-  -- input covered on what the motions return.
+  -- A time budget would flake under load, so this covers the 10k-character
+  -- input on what the motions return.
   it("moves over a 10k-character input as on a short one", function()
     local u = ui()
     local out = u:eval([[

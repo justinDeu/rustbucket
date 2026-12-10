@@ -43,6 +43,12 @@ use tokio_util::sync::CancellationToken;
 /// that does not watch it.
 const CANCEL_GRACE: Duration = Duration::from_secs(2);
 
+/// A tool state entry that replaces [`CANCEL_GRACE`] for the session's calls.
+/// The host puts it in only to test an abandoned call without waiting out the
+/// grace.
+#[derive(Clone, Copy)]
+pub struct CancelGrace(pub Duration);
+
 /// Result body for a call abandoned because the tool was still running when
 /// [`CANCEL_GRACE`] ran out.
 const ABANDONED_TOOL_RESULT: &str = "Tool call interrupted: the turn was cancelled while this \
@@ -1261,7 +1267,11 @@ impl ToolExecutor<'_> {
             () = cancel.cancelled() => {
                 // The tool has the same token. One that watches it stops and
                 // reports what it had; prefer that result to a bare notice.
-                match tokio::time::timeout(CANCEL_GRACE, &mut run).await {
+                let grace = self
+                    .state
+                    .get::<CancelGrace>()
+                    .map_or(CANCEL_GRACE, |grace| grace.0);
+                match tokio::time::timeout(grace, &mut run).await {
                     Ok(result) => result,
                     Err(_) => ToolOutput::error(ABANDONED_TOOL_RESULT),
                 }

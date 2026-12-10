@@ -5,7 +5,7 @@ use crate::*;
 
 /// Observation is recoverable: overflow ends this watch and the client may
 /// resubscribe without cutting the connection that owns the parent.
-const CHILD_OBSERVATION_RELAY_LIMIT: usize = 4096;
+pub(crate) const CHILD_OBSERVATION_RELAY_LIMIT: usize = 4096;
 
 #[cfg(test)]
 pub(crate) const CHILD_OBSERVATION_RELAY_TEST_ID: &str = "__bounded-relay-test__";

@@ -41,6 +41,16 @@ impl Engine {
         &self.paths
     }
 
+    /// Give a cancelled tool call `grace` to wind down, in place of the
+    /// executor's two seconds.
+    #[doc(hidden)]
+    pub fn set_cancel_grace_for_test(&self, grace: std::time::Duration) {
+        self.cancel_grace_ms.store(
+            grace.as_millis() as u64,
+            std::sync::atomic::Ordering::Relaxed,
+        );
+    }
+
     /// The `Exec` the engine starts its programs through.
     #[doc(hidden)]
     pub fn exec_for_test(&self) -> Exec {

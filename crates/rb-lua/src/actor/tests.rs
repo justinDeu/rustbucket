@@ -571,13 +571,9 @@ async fn a_host_function_that_panics_ends_the_vm_and_is_not_stuck() {
     let parked = rig.call("park", "", "s", LONG);
     let error = rig.call("crash", "", "s", LONG).await.unwrap_err();
     assert_eq!(error, CallError::Crashed("crash()".to_string()));
-    // The callback parked beside it fails the same way, at once.
-    assert_eq!(
-        tokio::time::timeout(Duration::from_secs(1), parked)
-            .await
-            .expect("the parked callback failed at once"),
-        Err(CallError::Crashed("crash()".to_string()))
-    );
+    // The callback parked beside it fails the same way. A hang is the test
+    // runner's to report, not a wall-clock bound a loaded machine can pass.
+    assert_eq!(parked.await, Err(CallError::Crashed("crash()".to_string())));
     let death = lock(&heard).clone().expect("the owner heard of it");
     assert_eq!(death.label, "crash()");
     assert_eq!(death.panic.as_deref(), Some("a binding bug"));

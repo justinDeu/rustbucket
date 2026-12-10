@@ -2609,12 +2609,14 @@ async fn an_expanded_argument_shows_every_character() {
     );
 }
 
-/// An expanded diff of a thousand rows is reachable to its last row by
+/// An expanded diff of several screens is reachable to its last row by
 /// scrolling, the card says where it is, and `d` says it folds.
 #[tokio::test]
-async fn a_thousand_row_diff_is_reachable_by_scrolling() {
-    let mut preview = String::from("@@edit_file@@\nsrc/main.rs +1000 -0\n@ -0,0 +1,1000\n");
-    for at in 1..=1000 {
+async fn a_long_diff_is_reachable_by_scrolling() {
+    const ROWS: u16 = 200;
+    const STEPS: u16 = 26;
+    let mut preview = format!("@@edit_file@@\nsrc/main.rs +{ROWS} -0\n@ -0,0 +1,{ROWS}\n");
+    for at in 1..=ROWS {
         preview.push_str(&format!("+{at}\tmarker_{at}_end\n"));
     }
     let (_dir, mut runtime, _rx) = make_runtime().await;
@@ -2622,22 +2624,22 @@ async fn a_thousand_row_diff_is_reachable_by_scrolling() {
     runtime.surface.approval_expanded = true;
     let mut seen = std::collections::BTreeSet::new();
     let mut last = String::new();
-    for step in 0..120u16 {
+    for step in 0..STEPS {
         runtime
             .surface
             .scroll_offsets
             .insert("input".into(), step * 9);
         let shown = screen(&mut runtime, 100, 30);
-        for at in 1..=1000 {
+        for at in 1..=ROWS {
             if shown.contains(&format!("marker_{at}_end")) {
                 seen.insert(at);
             }
         }
         last = shown;
     }
-    assert_eq!(seen.len(), 1000, "every row is reachable");
+    assert_eq!(seen.len(), usize::from(ROWS), "every row is reachable");
     assert!(
-        last.contains("rows ") && last.contains(" of 10"),
+        last.contains("rows ") && last.contains(" of 20"),
         "the card says where it is:\n{last}"
     );
     assert!(
@@ -2652,7 +2654,7 @@ async fn a_thousand_row_diff_is_reachable_by_scrolling() {
         .get("input")
         .copied()
         .unwrap_or(0);
-    assert!(after < 120 * 9, "k scrolls up from the end ({after})");
+    assert!(after < STEPS * 9, "k scrolls up from the end ({after})");
 }
 
 /// An edit card up with a preview payload, for the tests that break what

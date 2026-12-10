@@ -1393,9 +1393,19 @@ mod tests {
     /// every existing link it would carry somewhere new. Nothing
     /// protected, no extra roots.
     fn judge_change(trees: &Trees, rel: &str, changed: &[&str]) -> Option<String> {
+        judge_change_scanning(trees, rel, changed, MAX_LINK_SCAN)
+    }
+
+    /// [`judge_change`] with the walk for existing links bounded at `limit`.
+    fn judge_change_scanning(
+        trees: &Trees,
+        rel: &str,
+        changed: &[&str],
+        limit: usize,
+    ) -> Option<String> {
         let changed: Vec<String> = changed.iter().map(|path| path.to_string()).collect();
         let world = LinkWorld::new(&trees.ws, &trees.copy, &changed);
-        let existing = rb_tools::snapshots::symlinks_under(&world.workspace, MAX_LINK_SCAN);
+        let existing = rb_tools::snapshots::symlinks_under(&world.workspace, limit);
         symlink_refused(&trees.copy.join(rel), rel, &world, &[], &|_: &Path| false)
             .or_else(|| existing_link_moved(rel, &world, &existing, &[], &|_: &Path| false))
     }
@@ -1458,12 +1468,15 @@ mod tests {
         std::fs::create_dir_all(trees.ws.join("other")).unwrap();
         symlink("other", trees.copy.join("tools")).unwrap();
         std::fs::create_dir_all(trees.ws.join("many")).unwrap();
-        for n in 0..=MAX_LINK_SCAN {
+        // The bound is a parameter of the walk, so the tree is a few links
+        // past a small one, not 50,000 files past `MAX_LINK_SCAN`.
+        const LIMIT: usize = 20;
+        for n in 0..=LIMIT {
             std::fs::write(trees.ws.join("many").join(format!("f{n}")), "x\n").unwrap();
         }
-        let refused = judge_change(&trees, "tools", &["tools"]).expect("refused");
+        let refused = judge_change_scanning(&trees, "tools", &["tools"], LIMIT).expect("refused");
         assert!(
-            refused.contains("cannot be judged") && refused.contains("50000"),
+            refused.contains("cannot be judged") && refused.contains("20"),
             "{refused}"
         );
     }

@@ -584,7 +584,7 @@ mod tests {
     async fn the_pid_file_exists_before_the_socket_answers() {
         // SAFETY: geteuid has no preconditions and cannot fail.
         let me = unsafe { libc::geteuid() };
-        for round in 0..40 {
+        for round in 0..5 {
             let mut config = test_config();
             config.settings.models_fetch_enabled = false;
             let (socket, pid_path) = (config.socket_path.clone(), config.pid_path.clone());

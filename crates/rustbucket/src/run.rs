@@ -50,6 +50,11 @@ pub fn main() -> Result<()> {
     {
         return rb_agent::images::run_converter(*max_edge, *max_bytes);
     }
+    // The server the end-to-end tests start as an MCP server.
+    if let Some(cli::Command::McpTestServer) = &cli.command {
+        rb_mcp::test_server::run();
+        return Ok(());
+    }
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?
@@ -312,6 +317,7 @@ async fn run(cli: cli::Cli) -> Result<()> {
         }
         Some(cli::Command::ConvertHtml { .. })
         | Some(cli::Command::ConvertImage { .. })
+        | Some(cli::Command::McpTestServer)
         | Some(cli::Command::ExecSupervisor { .. }) => {
             unreachable!("handled before the runtime starts")
         }
