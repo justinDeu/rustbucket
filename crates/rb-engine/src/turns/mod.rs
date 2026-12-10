@@ -21,7 +21,7 @@ use tokio::sync::mpsc::UnboundedSender;
 use tokio_util::sync::CancellationToken;
 
 mod backends;
-mod queue;
+pub(crate) mod queue;
 mod runner;
 mod submit;
 

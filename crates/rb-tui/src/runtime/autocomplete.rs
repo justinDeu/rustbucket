@@ -127,6 +127,8 @@ impl TuiRuntime {
                 during_turn: crate::commands::DuringTurn::Queue,
                 group: None,
                 offline_only: false,
+                // It runs in the attached session, and may start a turn there.
+                session: true,
             });
         }
     }
@@ -386,10 +388,6 @@ impl TuiRuntime {
     /// argument values when past the first space. Ranked by fuzzy score.
     pub(crate) fn compute_autocomplete_items(&self) -> Vec<AcItem> {
         use crate::file_picker::fuzzy_match;
-        // A child's view takes plain text for the child: no commands there.
-        if self.snapshot.observation.is_some() {
-            return Vec::new();
-        }
         if self.surface.autocomplete_dismissed.as_deref() == Some(self.surface.input.text.as_str())
         {
             return Vec::new();

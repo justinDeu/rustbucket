@@ -234,6 +234,69 @@ impl SteerQueue for Mailbox {
     }
 }
 
+/// Where a child's run takes the messages that join it: the parent's
+/// `ChildSteer` mailbox, then the steers the tree's owner sent the child's
+/// own session as any session takes them (`SubmitInput`, delivery steer).
+#[derive(Debug)]
+pub(crate) struct ChildSteers {
+    pub(crate) mailbox: Arc<Mailbox>,
+    pub(crate) owner: Arc<crate::turns::queue::SteerView>,
+}
+
+#[async_trait::async_trait]
+impl SteerQueue for ChildSteers {
+    fn pending(&self) -> Vec<SteerMessage> {
+        Vec::new()
+    }
+    fn delivered(&self, _: &[String]) {}
+    fn has_pending(&self) -> bool {
+        self.mailbox.has_pending() || self.owner.has_pending()
+    }
+
+    async fn commit_context(
+        &self,
+        session: &mut SessionRecord,
+        store: &dyn SessionLog,
+    ) -> Result<Option<Vec<TranscriptMessage>>> {
+        let mut added = self
+            .mailbox
+            .commit_context(session, store)
+            .await?
+            .unwrap_or_default();
+        // The owner's steers, as the delivery point takes any session's:
+        // the user's own words after the pending tail, forgotten by the
+        // queue only once the saved transcript holds them.
+        let pending = self.owner.pending();
+        if pending.is_empty() {
+            return Ok(Some(added));
+        }
+        let mut ids = Vec::with_capacity(pending.len());
+        let mut owned = Vec::new();
+        for steer in pending {
+            ids.push(steer.message_id.clone());
+            if session.messages.iter().any(|m| m.id == steer.message_id) {
+                continue;
+            }
+            if let Some(text) = &steer.owner_text {
+                session.owner_inputs.push(rb_schema::session::OwnerInput {
+                    message_id: steer.message_id.clone(),
+                    text: text.clone(),
+                });
+            }
+            let message = steer.into_transcript();
+            session.messages.push(message.clone());
+            owned.push(message);
+        }
+        if !owned.is_empty() {
+            session.touch();
+            store.save(session).await?;
+        }
+        self.owner.delivered(&ids);
+        added.extend(owned);
+        Ok(Some(added))
+    }
+}
+
 impl Engine {
     pub(crate) async fn child_mailbox(
         self: &Arc<Self>,

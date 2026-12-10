@@ -509,9 +509,10 @@ impl TuiRuntime {
     fn search_matches_for(&mut self, query: &str) -> Vec<usize> {
         use rb_client::view::search::{extend_search_matches, find_search_matches};
         if self.snapshot.observation.is_some() {
-            // The serialized transcript is not the one searched here.
+            // The child's transcript is on screen, and the cache follows the
+            // serialization, which a child's stream does not mark.
             self.search_cache = SearchCache::default();
-            return find_search_matches(&self.snapshot.transcript.messages, query);
+            return find_search_matches(&self.snapshot.displayed_transcript().messages, query);
         }
         self.snapshot.serialized();
         let generation = self.snapshot.generation();
@@ -547,7 +548,7 @@ impl TuiRuntime {
         // A search is over the whole conversation: the messages before the
         // ones the transcript holds are asked for, and searched when they
         // come.
-        if !query.is_empty() && self.snapshot.transcript.earlier > 0 {
+        if !query.is_empty() && self.snapshot.displayed_transcript().earlier > 0 {
             self.lua
                 .registries
                 .effects
@@ -619,7 +620,7 @@ impl TuiRuntime {
         else {
             return;
         };
-        let Some(msg) = self.snapshot.transcript.messages.get(msg_idx) else {
+        let Some(msg) = self.snapshot.displayed_transcript().messages.get(msg_idx) else {
             return;
         };
         self.surface.transcript_cursor = Some(msg.id.clone());

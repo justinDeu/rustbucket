@@ -674,6 +674,57 @@ mod tests {
         assert_eq!(view.transcript.streaming.text, "parent update");
     }
 
+    /// A child's view keeps the child's own queue, apart from the parent's:
+    /// what waits for the child's turn, and what it delivered.
+    #[test]
+    fn child_observation_keeps_the_childs_queue_apart_from_the_parents() {
+        let mut view = SessionView {
+            session_id: Some("parent".into()),
+            ..Default::default()
+        };
+        view.begin_observation("watch".into(), "child".into());
+        let waiting = rb_ipc::QueuedInput {
+            client_msg_id: "m-1".into(),
+            seq: 1,
+            delivery: rb_ipc::Delivery::Queue,
+            text: "and then this".into(),
+            images: Vec::new(),
+            from: "tui".into(),
+        };
+        let scoped = |events| ServerEvent::ChildObservation {
+            observer_id: "watch".into(),
+            parent_session_id: "parent".into(),
+            child_session_id: "child".into(),
+            snapshot: true,
+            ended: false,
+            earlier: 0,
+            events,
+        };
+        reduce(
+            &mut view,
+            scoped(vec![ServerEvent::InputQueue {
+                session_id: "child".into(),
+                items: vec![waiting.clone()],
+            }]),
+        )
+        .unwrap();
+        let child = |view: &SessionView| view.observation.as_ref().unwrap().view.queue.clone();
+        assert_eq!(child(&view), vec![waiting]);
+        assert!(view.queue.is_empty(), "the parent's queue is its own");
+        let mut delivered = scoped(vec![ServerEvent::InputDelivered {
+            session_id: "child".into(),
+            client_msg_id: "m-1".into(),
+            seq: 1,
+            delivery: rb_ipc::Delivery::Queue,
+            starts_turn: true,
+        }]);
+        if let ServerEvent::ChildObservation { snapshot, .. } = &mut delivered {
+            *snapshot = false;
+        }
+        reduce(&mut view, delivered).unwrap();
+        assert!(child(&view).is_empty());
+    }
+
     fn stream(seq: u64, event: Event) -> Incoming {
         Incoming::Session(SessionEvent {
             v: rb_ipc::EVENT_VERSION,

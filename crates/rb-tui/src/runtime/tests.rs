@@ -8374,37 +8374,30 @@ async fn stale_agent_observe_never_switches_or_claims_ownership() {
 }
 
 #[tokio::test]
-async fn agent_observe_retains_live_parent_renders_final_and_blocks_controls() {
-    check_child_observation(true).await;
+async fn agent_observe_switches_to_the_childs_session_and_leaves_the_parents_turn_alone() {
+    check_child_view(true).await;
 }
 
 #[tokio::test]
-async fn child_observation_retains_live_parent_renders_final_and_blocks_controls() {
-    check_child_observation(false).await;
+async fn agent_open_switches_to_the_childs_session_and_leaves_the_parents_turn_alone() {
+    check_child_view(false).await;
 }
 
+/// The view recurses: from a child's view its own children open the same
+/// way, and Esc or `agent.back` goes up one level at a time, to main last.
+/// Every binding runs in a child's view as in the main one.
 #[tokio::test]
-async fn observation_keymaps_navigate_live_children_without_running_other_actions() {
+async fn views_go_down_the_tree_and_back_up_a_level_at_a_time() {
     let (_dir, mut runtime, log) = make_runtime_logging().await;
     let cfg_dir = tempfile::tempdir().unwrap();
     let cfg = cfg_dir.path().join("test.lua");
     std::fs::write(
         &cfg,
         r#"
-        for _, mode in ipairs({'insert', 'observation'}) do
-            rb.ui.keymap.set(mode, '<C-x><Right>', 'observation.next')
-            rb.ui.keymap.set(mode, '<C-x><Left>', 'observation.previous')
-            rb.ui.keymap.set(mode, '<C-x><Up>', 'observation.parent')
-        end
-        rb.ui.action.register('test.forbidden', function()
-            error('observation callback must never run')
-        end)
-        rb.ui.keymap.set('observation', '<F1>', 'test.forbidden')
-        rb.ui.keymap.set('observation', '<F2>', 'input.clear')
-        rb.ui.keymap.set('observation', '<F3>', 'input.submit')
-        rb.ui.keymap.set('observation', '<F4>', 'approval.respond')
-        rb.ui.keymap.set('observation', '<F5>', '/compact')
-        rb.ui.keymap.set('observation', '<F6>', 'edit_input')
+        rb.ui.keymap.set('insert', '<C-x><Up>', 'agent.back')
+        rb.ui.action.register('test.ran', function() _G.ran = true end)
+        rb.ui.keymap.set('insert', '<F1>', 'test.ran')
+        rb.ui.keymap.set('insert', '<F2>', 'input.clear')
     "#,
     )
     .unwrap();
@@ -8412,61 +8405,55 @@ async fn observation_keymaps_navigate_live_children_without_running_other_action
     runtime.surface.mode = "insert".into();
     runtime.surface.input.text = "parent draft".into();
     runtime.surface.input.cursor = 3;
-    for id in ["a", "b"] {
+    runtime
+        .handle_server_event(ServerEvent::RunList {
+            runs: vec![
+                child_run("mid", rb_ipc::AgentRunStatus::Running, 0),
+                child_run("deep", rb_ipc::AgentRunStatus::Running, 1),
+            ],
+        })
+        .await
+        .unwrap();
+    let viewed = |runtime: &TuiRuntime| {
         runtime
             .snapshot
-            .runs
-            .by_id
-            .insert(id.into(), serde_json::json!({"status":"running"}));
-    }
+            .observation
+            .as_ref()
+            .map(|o| o.child_session_id.clone())
+    };
     runtime
-        .snapshot
-        .runs
-        .by_id
-        .insert("done".into(), serde_json::json!({"status":"done"}));
-    for (key, expected) in [
-        (KeyCode::Right, "a"),
-        (KeyCode::Right, "b"),
-        (KeyCode::Left, "a"),
-    ] {
-        runtime
-            .handle_key(make_key(KeyCode::Char('x'), KeyModifiers::CONTROL))
-            .await
-            .unwrap();
-        runtime
-            .handle_key(make_key(key, KeyModifiers::NONE))
-            .await
-            .unwrap();
-        assert_eq!(
-            runtime
-                .snapshot
-                .observation
-                .as_ref()
-                .unwrap()
-                .child_session_id,
-            expected
-        );
-    }
-    for n in 1..=6 {
-        runtime
-            .handle_key(make_key(KeyCode::F(n), KeyModifiers::NONE))
-            .await
-            .unwrap();
-    }
-    // Even structured actions cannot smuggle mutations past the native guard.
-    for action in [
-        UiAction::Sequence {
-            actions: vec![UiAction::Input(InputAction::Clear)],
-        },
-        UiAction::Ipc {
-            request: ClientRequest::CancelTurn {
-                session_id: "s-1".into(),
-            },
-        },
-        UiAction::EditInput,
-    ] {
-        runtime.dispatch_action(action).await.unwrap();
-    }
+        .apply_command_result(CommandResult::UiAction("agent.open.mid".into()))
+        .await
+        .unwrap();
+    runtime
+        .apply_command_result(CommandResult::UiAction("agent.open.deep".into()))
+        .await
+        .unwrap();
+    assert_eq!(viewed(&runtime).as_deref(), Some("deep"));
+
+    // Every binding runs here: a Lua action, an input action on this draft.
+    type_on_card(&mut runtime, "abc").await;
+    runtime
+        .handle_key(make_key(KeyCode::F(1), KeyModifiers::NONE))
+        .await
+        .unwrap();
+    assert_eq!(
+        runtime.lua.eval_json("return _G.ran == true").unwrap(),
+        serde_json::json!(true)
+    );
+    runtime
+        .handle_key(make_key(KeyCode::F(2), KeyModifiers::NONE))
+        .await
+        .unwrap();
+    assert!(runtime.surface.input.text.is_empty());
+
+    // Up a level: Esc to the agent that started this one, then the bound
+    // `agent.back` to main.
+    runtime
+        .handle_key(make_key(KeyCode::Esc, KeyModifiers::NONE))
+        .await
+        .unwrap();
+    assert_eq!(viewed(&runtime).as_deref(), Some("mid"));
     runtime
         .handle_key(make_key(KeyCode::Char('x'), KeyModifiers::CONTROL))
         .await
@@ -8475,48 +8462,54 @@ async fn observation_keymaps_navigate_live_children_without_running_other_action
         .handle_key(make_key(KeyCode::Up, KeyModifiers::NONE))
         .await
         .unwrap();
-    assert!(runtime.snapshot.observation.is_none());
+    assert_eq!(viewed(&runtime), None);
     assert_eq!(runtime.surface.input.text, "parent draft");
     assert_eq!(runtime.surface.input.cursor, 3);
-    assert_eq!(runtime.surface.mode, "insert");
     let requests = sent(&log).await;
-    assert_eq!(requests.len(), 6);
-    assert!(requests.iter().all(|r| matches!(
-        r,
-        ClientRequest::WatchChild { .. } | ClientRequest::UnwatchChild { .. }
-    )));
+    assert!(
+        requests.iter().all(|r| matches!(
+            r,
+            ClientRequest::WatchChild { .. } | ClientRequest::UnwatchChild { .. }
+        )),
+        "{requests:?}"
+    );
+    assert_eq!(requests.len(), 6, "{requests:?}");
 }
 
-async fn check_child_observation(observe_only: bool) {
+/// A child's view is the child's session on screen: its transcript fills
+/// the view, what is typed is the child's draft and goes to it, and the
+/// parent's draft waits apart. Enter steers the child's turn and Ctrl-C
+/// interrupts it, as on the main session; Esc returns to the parent.
+/// Nothing touches the parent's turn, which runs on behind the view.
+async fn check_child_view(observe_only: bool) {
     use rb_ipc::TranscriptMessage;
     let (_dir, mut runtime, log) = make_runtime_logging().await;
     runtime.surface.mode = "insert".into();
     runtime.surface.input.text = "retained parent draft".into();
     runtime.surface.input.cursor = 7;
     simulate_turn_in_progress(&mut runtime);
-    runtime
-        .snapshot
-        .runs
-        .by_id
-        .insert("child".into(), serde_json::json!({"status":"running"}));
-    if observe_only {
-        runtime
-            .apply_command_result(CommandResult::UiAction("agent.observe.child".into()))
-            .await
-            .unwrap();
+    runtime.snapshot.runs.by_id.insert(
+        "child".into(),
+        serde_json::json!({"status":"running","alias":"scout"}),
+    );
+    let open = if observe_only {
+        "agent.observe.child"
     } else {
-        runtime
-            .apply_command_result(CommandResult::UiAction("agent.open.child".into()))
-            .await
-            .unwrap();
-    }
+        "agent.open.child"
+    };
+    runtime
+        .apply_command_result(CommandResult::UiAction(open.into()))
+        .await
+        .unwrap();
     let observation = runtime
         .snapshot
         .observation
         .as_ref()
-        .expect("live child observation")
+        .expect("the child's view")
         .clone();
     assert_eq!(runtime.snapshot.session_id.as_deref(), Some("s-1"));
+    let state = runtime.snapshot.to_json().unwrap();
+    assert_eq!(state["observation"]["alias"], "scout");
     let scoped = |initial, events, ended| ServerEvent::ChildObservation {
         observer_id: observation.observer_id.clone(),
         parent_session_id: "s-1".into(),
@@ -8548,99 +8541,48 @@ async fn check_child_observation(observe_only: bool) {
         })
         .await
         .unwrap();
-    runtime
-        .handle_server_event(ServerEvent::BatchApprovalRequested {
-            session_id: "s-1".into(),
-            items: vec![plan_item()],
-            held_allow: vec![],
-        })
-        .await
-        .unwrap();
-    runtime.surface.approval_quiet = Default::default();
-    runtime
-        .handle_key(make_key(KeyCode::Char('y'), KeyModifiers::NONE))
-        .await
-        .unwrap();
-    runtime
-        .handle_key(make_key(KeyCode::Char('c'), KeyModifiers::CONTROL))
-        .await
-        .unwrap();
-    runtime.handle_paste("not a parent edit").await.unwrap();
-    // The input is the child's now: what was typed went to its draft, and
-    // the main session's draft waits apart.
-    assert_eq!(runtime.surface.input.text, "ynot a parent edit");
+    runtime.handle_paste("pasted ").await.unwrap();
+    type_on_card(&mut runtime, "words").await;
+    assert_eq!(runtime.surface.input.text, "pasted words");
     assert_eq!(
         runtime.surface.parent_draft.as_ref().unwrap().text,
         "retained parent draft"
     );
-    for command in ["", "/agent-steer child forbidden", "ordinary submit"] {
-        type_on_card(&mut runtime, command).await;
-        runtime
-            .handle_key(make_key(KeyCode::Enter, KeyModifiers::NONE))
-            .await
-            .unwrap();
-    }
     runtime
-        .dispatch_action(UiAction::Input(InputAction::Submit))
-        .await
-        .unwrap();
-    runtime
-        .dispatch_action(UiAction::ApprovalRespond { approved: true })
+        .handle_key(make_key(KeyCode::Enter, KeyModifiers::NONE))
         .await
         .unwrap();
     assert!(runtime.surface.input.text.is_empty());
-    let parent_draft = runtime.surface.parent_draft.clone().unwrap();
-    assert_eq!(parent_draft.text, "retained parent draft");
-    assert_eq!(parent_draft.cursor, 7);
+
     let parent_messages = runtime.snapshot.transcript.messages.clone();
     let mut terminal = ratatui::Terminal::new(TestBackend::new(120, 36)).unwrap();
     terminal.draw(|frame| runtime.draw(frame).unwrap()).unwrap();
     let rendered = screen_rows(&terminal).join("\n");
     assert!(rendered.contains("child live tail"), "{rendered}");
+    assert!(rendered.contains("scout"), "the child is named: {rendered}");
     assert!(
         !rendered.contains("parent updated while watching"),
         "{rendered}"
     );
-    let message = TranscriptMessage::new(
-        rb_ipc::Role::Assistant,
-        vec![rb_ipc::ContentBlock::Text {
-            text: "child final answer".into(),
-        }],
-    );
+    assert!(!rendered.contains("read-only"), "{rendered}");
+
+    // Ctrl-C with an empty box interrupts the child's turn, not the
+    // parent's, and the view stays.
     runtime
-        .handle_server_event(scoped(
-            false,
-            vec![ServerEvent::AssistantMessageFinished { message }],
-            true,
-        ))
+        .handle_key(make_key(KeyCode::Char('c'), KeyModifiers::CONTROL))
         .await
         .unwrap();
-    terminal.draw(|frame| runtime.draw(frame).unwrap()).unwrap();
-    let rendered = screen_rows(&terminal).join("\n");
-    assert!(rendered.contains("child final answer"), "{rendered}");
-    assert!(runtime.snapshot.observation.as_ref().unwrap().ended);
-    assert_eq!(runtime.snapshot.transcript.messages, parent_messages);
-    let requests = sent(&log).await;
-    assert!(
-        matches!(&requests[0], ClientRequest::WatchChild { .. }),
-        "{requests:?}"
-    );
-    assert!(
-        requests[1..].iter().all(|request| matches!(
-            request,
-            ClientRequest::ChildSteer { child_id, .. } if child_id == "child"
-        )),
-        "the child gets its steers; no attach/resume/approval/submit/cancel: {requests:?}"
-    );
-    assert_eq!(requests.len(), 4);
-    // A child that ended is read-only again.
-    runtime.handle_paste("late words").await.unwrap();
-    assert!(runtime.surface.input.text.is_empty());
+    assert!(runtime.snapshot.observation.is_some());
+    // Esc returns to the parent, from normal mode too, and interrupts nothing.
+    runtime.surface.mode = "normal".into();
     runtime
         .handle_key(make_key(KeyCode::Esc, KeyModifiers::NONE))
         .await
         .unwrap();
     assert!(runtime.snapshot.observation.is_none());
+    assert_eq!(runtime.surface.input.text, "retained parent draft");
+    assert_eq!(runtime.surface.input.cursor, 7);
+    assert!(runtime.is_agent_running(), "the parent's turn still runs");
     runtime
         .handle_server_event(scoped(
             false,
@@ -8652,36 +8594,22 @@ async fn check_child_observation(observe_only: bool) {
         .await
         .unwrap();
     assert!(runtime.snapshot.transcript.streaming.text.is_empty());
-    assert_eq!(runtime.surface.input.text, "retained parent draft");
-    assert_eq!(runtime.surface.mode, "approval");
-    assert_eq!(runtime.snapshot.approval.batch[0].session_id, "s-1");
-    runtime.surface.approval_quiet = Default::default();
-    runtime
-        .handle_key(make_key(KeyCode::Char('y'), KeyModifiers::NONE))
-        .await
-        .unwrap();
-    assert_eq!(
-        sent(&log).await.len(),
-        5,
-        "unpainted parent card cannot authorize"
-    );
-    terminal.draw(|frame| runtime.draw(frame).unwrap()).unwrap();
-    let restored = screen_rows(&terminal).join("\n");
-    assert!(restored.contains("1. Add the flag."), "{restored}");
-    assert!(!restored.contains("read-only child"), "{restored}");
-    runtime.surface.approval_quiet = Default::default();
-    runtime
-        .handle_key(make_key(KeyCode::Char('y'), KeyModifiers::NONE))
-        .await
-        .unwrap();
+    assert_eq!(runtime.snapshot.transcript.messages, parent_messages);
     let requests = sent(&log).await;
-    assert_eq!(requests.len(), 6, "reviewed parent card can authorize");
     assert!(
-        matches!(&requests[0], ClientRequest::WatchChild { child_session_id, .. } if child_session_id == "child")
-    );
-    assert!(matches!(&requests[4], ClientRequest::UnwatchChild { .. }));
-    assert!(
-        matches!(&requests[5], ClientRequest::BatchApprovalResponse { session_id, .. } if session_id == "s-1")
+        matches!(
+            requests.as_slice(),
+            [
+                ClientRequest::WatchChild { child_session_id, .. },
+                ClientRequest::SubmitInput { session_id: to, content, delivery: Delivery::Steer, .. },
+                ClientRequest::CancelTurn { session_id: cancelled },
+                ClientRequest::UnwatchChild { .. },
+            ] if child_session_id == "child"
+                && to == "child"
+                && content == "pasted words"
+                && cancelled == "child"
+        ),
+        "the child gets the message and the interrupt: {requests:?}"
     );
 }
 
@@ -10157,7 +10085,7 @@ async fn child_edit_approval_renders_proposed_diff_in_buffer_before_accept() {
 }
 
 #[tokio::test]
-async fn child_observation_back_preserves_draft_and_explicit_parent_steering() {
+async fn leaving_a_childs_view_restores_the_draft_and_explicit_parent_steering() {
     let (_dir, mut runtime, log) = make_runtime_logging().await;
     runtime.surface.mode = "insert".into();
     runtime.surface.input.text = "retained parent draft".into();
@@ -10172,9 +10100,8 @@ async fn child_observation_back_preserves_draft_and_explicit_parent_steering() {
         .apply_command_result(CommandResult::UiAction("agent.open.child".into()))
         .await
         .unwrap();
-    // The words go to the child as they are. A slash command typed here is
-    // not run: the view grants no authority beyond steering this child.
-    type_on_card(&mut runtime, "/agent-steer other forbidden").await;
+    // The words go to the child as they are.
+    type_on_card(&mut runtime, "check the parser").await;
     runtime
         .handle_key(make_key(KeyCode::Enter, KeyModifiers::NONE))
         .await
@@ -10182,9 +10109,10 @@ async fn child_observation_back_preserves_draft_and_explicit_parent_steering() {
     let requests = sent(&log).await;
     assert_eq!(requests.len(), 2, "{requests:?}");
     assert!(
-        matches!(&requests[1], ClientRequest::ChildSteer { child_id, message, .. }
-        if child_id == "child" && message == "/agent-steer other forbidden")
+        matches!(&requests[1], ClientRequest::SubmitInput { session_id, content, .. }
+        if session_id == "child" && content == "check the parser")
     );
+    // Esc returns to the parent, and never interrupts the parent's turn.
     runtime
         .handle_key(make_key(KeyCode::Esc, KeyModifiers::NONE))
         .await
@@ -10236,7 +10164,7 @@ async fn a_running_childs_view_is_a_live_editor_that_steers_it() {
     assert_eq!(state["observation"]["running"], true);
     assert!(state["observation"].get("view").is_none());
 
-    // Normal editing keys, with no history to walk into.
+    // The normal editing keys.
     runtime.surface.history.push("older message".into());
     type_on_card(&mut runtime, "ab").await;
     runtime
@@ -10267,8 +10195,11 @@ async fn a_running_childs_view_is_a_live_editor_that_steers_it() {
     let requests = sent(&log).await;
     assert_eq!(requests.len(), 2);
     assert!(
-        matches!(&requests[1], ClientRequest::ChildSteer { parent_id, child_id, action_id, message }
-        if parent_id == "s-1" && child_id == "child" && !action_id.is_empty() && message == "aX\n!b")
+        matches!(&requests[1], ClientRequest::SubmitInput { session_id, content, delivery, client_msg_id, .. }
+        if session_id == "child"
+            && content == "aX\n!b"
+            && *delivery == Delivery::Steer
+            && !client_msg_id.is_empty())
     );
     assert!(runtime.surface.input.text.is_empty(), "the box is cleared");
     // Nothing to send, nothing sent.
@@ -10477,8 +10408,12 @@ async fn a_function_bound_after_load_fires_in_a_capturing_panel() {
     assert_eq!(fired, 1, "the unset key no longer fires");
 }
 
+/// The approvals of the session tree come to the top-level session, a
+/// child's included, and the card names the agent that asks. A child's view
+/// shows the card and answers it as the main view does, once it is on
+/// screen.
 #[tokio::test]
-async fn an_approval_for_the_parent_never_takes_a_key_typed_in_a_childs_view() {
+async fn a_childs_view_shows_the_approval_card_and_answers_it() {
     let (_dir, mut runtime, log) = make_runtime_logging().await;
     runtime.surface.mode = "insert".into();
     runtime.snapshot.runs.by_id.insert(
@@ -10497,25 +10432,35 @@ async fn an_approval_for_the_parent_never_takes_a_key_typed_in_a_childs_view() {
         })
         .await
         .unwrap();
+    assert!(runtime.snapshot.observation.is_some());
+    assert_eq!(runtime.surface.mode, "approval");
+    assert!(
+        !runtime.snapshot.to_json().unwrap()["approval"]["batch"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    let mut terminal = ratatui::Terminal::new(TestBackend::new(120, 36)).unwrap();
+    terminal.draw(|frame| runtime.draw(frame).unwrap()).unwrap();
+    let rendered = screen_rows(&terminal).join("\n");
+    assert!(rendered.contains("1. Add the flag."), "{rendered}");
     runtime.surface.approval_quiet = Default::default();
-    type_on_card(&mut runtime, "y1").await;
     runtime
-        .handle_key(make_key(KeyCode::Enter, KeyModifiers::NONE))
+        .handle_key(make_key(KeyCode::Char('y'), KeyModifiers::NONE))
         .await
         .unwrap();
     let requests = sent(&log).await;
     assert!(
-        requests.iter().all(|r| matches!(
-            r,
-            ClientRequest::WatchChild { .. } | ClientRequest::ChildSteer { .. }
-        )),
+        matches!(
+            requests.as_slice(),
+            [
+                ClientRequest::WatchChild { .. },
+                ClientRequest::BatchApprovalResponse { session_id, .. },
+            ] if session_id == "s-1"
+        ),
         "{requests:?}"
     );
-    assert!(
-        matches!(requests.last(), Some(ClientRequest::ChildSteer { message, .. }) if message == "y1")
-    );
-    // The card waits for the parent.
-    assert!(!runtime.snapshot.approval.batch.is_empty());
+    assert!(runtime.snapshot.observation.is_some(), "still on the child");
 }
 
 #[tokio::test]
@@ -10575,33 +10520,194 @@ async fn clearing_a_childs_box_keeps_the_parents_pictures() {
     assert_eq!(runtime.surface.attachments.len(), 1);
 }
 
+/// A roster row the tests can hand the daemon's way: `RunList` carries
+/// these.
+fn child_run(id: &str, status: rb_ipc::AgentRunStatus, depth: u32) -> rb_ipc::RunInfo {
+    serde_json::from_value(serde_json::json!({
+        "run_id": id,
+        "parent_session_id": if depth == 0 { "s-1" } else { "mid" },
+        "agent": "explore",
+        "status": status,
+        "message": null,
+        "alias": id,
+        "depth": depth,
+    }))
+    .unwrap()
+}
+
+/// A message typed to a child that finished resumes it, and the view
+/// follows the new run once the roster says it runs again. The draft typed
+/// meanwhile stays.
 #[tokio::test]
-async fn a_child_that_is_not_running_keeps_the_read_only_view() {
+async fn a_message_to_a_finished_child_resumes_it_and_the_view_follows() {
     let (_dir, mut runtime, log) = make_runtime_logging().await;
     runtime.surface.mode = "insert".into();
-    runtime.snapshot.runs.by_id.insert(
-        "child".into(),
-        serde_json::json!({"status":"running","alias":"c"}),
-    );
+    runtime
+        .handle_server_event(ServerEvent::RunList {
+            runs: vec![child_run("child", rb_ipc::AgentRunStatus::Succeeded, 0)],
+        })
+        .await
+        .unwrap();
     runtime
         .apply_command_result(CommandResult::UiAction("agent.open.child".into()))
         .await
         .unwrap();
-    runtime.snapshot.runs.by_id.insert(
-        "child".into(),
-        serde_json::json!({"status":"succeeded","alias":"c"}),
+    let first = runtime
+        .snapshot
+        .observation
+        .as_ref()
+        .unwrap()
+        .observer_id
+        .clone();
+    runtime
+        .handle_server_event(ServerEvent::ChildObservation {
+            observer_id: first.clone(),
+            parent_session_id: "s-1".into(),
+            child_session_id: "child".into(),
+            snapshot: true,
+            events: Vec::new(),
+            ended: true,
+            earlier: 0,
+        })
+        .await
+        .unwrap();
+    type_on_card(&mut runtime, "also cover crlf").await;
+    runtime
+        .handle_key(make_key(KeyCode::Enter, KeyModifiers::NONE))
+        .await
+        .unwrap();
+    assert!(runtime.surface.input.text.is_empty());
+    type_on_card(&mut runtime, "next").await;
+
+    // The daemon started the run: the roster says it runs.
+    runtime
+        .handle_server_event(ServerEvent::RunList {
+            runs: vec![child_run("child", rb_ipc::AgentRunStatus::Running, 0)],
+        })
+        .await
+        .unwrap();
+    let observation = runtime.snapshot.observation.as_ref().expect("still on it");
+    assert_ne!(observation.observer_id, first, "a new watch");
+    assert!(!observation.ended);
+    assert_eq!(runtime.surface.input.text, "next", "the draft stays");
+    let requests = sent(&log).await;
+    assert!(
+        matches!(
+            requests.as_slice(),
+            [
+                ClientRequest::WatchChild { .. },
+                ClientRequest::SubmitInput { session_id: child_session_id, content: message, .. },
+                ClientRequest::UnwatchChild { observer_id },
+                ClientRequest::WatchChild { child_session_id: again, .. },
+            ] if child_session_id == "child"
+                && message == "also cover crlf"
+                && *observer_id == first
+                && again == "child"
+        ),
+        "{requests:?}"
     );
-    assert_eq!(
-        runtime.snapshot.to_json().unwrap()["observation"]["running"],
-        false
-    );
+}
+
+/// A child of a child takes input as any session does: the message goes to
+/// its own session, and Ctrl-C interrupts its own turn.
+#[tokio::test]
+async fn a_nested_child_takes_input_as_any_session() {
+    let (_dir, mut runtime, log) = make_runtime_logging().await;
+    runtime.surface.mode = "insert".into();
+    runtime
+        .handle_server_event(ServerEvent::RunList {
+            runs: vec![
+                child_run("mid", rb_ipc::AgentRunStatus::Running, 0),
+                child_run("deep", rb_ipc::AgentRunStatus::Running, 1),
+            ],
+        })
+        .await
+        .unwrap();
+    runtime
+        .apply_command_result(CommandResult::UiAction("agent.open.deep".into()))
+        .await
+        .unwrap();
     type_on_card(&mut runtime, "hello").await;
     runtime
         .handle_key(make_key(KeyCode::Enter, KeyModifiers::NONE))
         .await
         .unwrap();
     assert!(runtime.surface.input.text.is_empty());
-    assert_eq!(sent(&log).await.len(), 1, "only the watch");
+    runtime
+        .handle_key(make_key(KeyCode::Char('c'), KeyModifiers::CONTROL))
+        .await
+        .unwrap();
+    let requests = sent(&log).await;
+    assert!(
+        matches!(
+            requests.as_slice(),
+            [
+                ClientRequest::WatchChild { .. },
+                ClientRequest::SubmitInput { session_id: to, content, .. },
+                ClientRequest::CancelTurn { session_id: cancelled },
+            ] if to == "deep" && content == "hello" && cancelled == "deep"
+        ),
+        "{requests:?}"
+    );
+}
+
+/// A command that acts on the attached session would act on the main
+/// session from a child's view: a daemon command (it may start a turn there)
+/// and a UI command marked `session`. The view refuses both and names the
+/// way back. A UI-only command still runs.
+#[tokio::test]
+async fn session_commands_are_refused_in_a_childs_view() {
+    let (_dir, mut runtime, log) = make_runtime_logging().await;
+    runtime.surface.mode = "insert".into();
+    runtime.surface.input.text = "parent draft".into();
+    runtime.surface.input.cursor = 6;
+    runtime.snapshot.runs.by_id.insert(
+        "child".into(),
+        serde_json::json!({"status":"running","alias":"c"}),
+    );
+    register_compact(&mut runtime).await;
+    runtime
+        .apply_command_result(CommandResult::UiAction("agent.open.child".into()))
+        .await
+        .unwrap();
+    runtime.surface.input.text = "/compact".into();
+    runtime.surface.input.cursor = runtime.surface.input.text.len();
+    runtime
+        .dispatch_action(UiAction::Input(InputAction::Submit))
+        .await
+        .unwrap();
+    assert!(last_notice(&runtime).contains("acts on the main session"));
+    assert!(runtime.snapshot.observation.is_some());
+    for line in ["/mode plan", "/rewind", "/model other"] {
+        runtime.surface.input.text = line.into();
+        runtime.surface.input.cursor = line.len();
+        runtime
+            .dispatch_action(UiAction::Input(InputAction::Submit))
+            .await
+            .unwrap();
+        assert!(
+            last_notice(&runtime).contains("acts on the main session"),
+            "{line}"
+        );
+    }
+
+    runtime
+        .handle_key(make_key(KeyCode::Esc, KeyModifiers::NONE))
+        .await
+        .unwrap();
+    assert!(runtime.snapshot.observation.is_none());
+    assert_eq!(runtime.surface.input.text, "parent draft");
+    let requests = sent(&log).await;
+    assert!(
+        matches!(
+            requests.as_slice(),
+            [
+                ClientRequest::WatchChild { .. },
+                ClientRequest::UnwatchChild { .. }
+            ]
+        ),
+        "no RunCommand, SetPermissionMode, SetModel or rewind: {requests:?}"
+    );
 }
 
 // -----------------------------------------------------------------------
@@ -11748,11 +11854,12 @@ async fn a_plan_handoff_is_not_held_by_the_planning_turn() {
 }
 
 /// A child that finishes while its view is up keeps the view: its final
-/// messages stay on screen, the parent's own events go on reducing behind it,
-/// and typing there says the agent finished, once, and sends nothing. A run
-/// of it that starts again (a resume) or is cancelled does not change that.
+/// messages stay on screen and the parent's own events go on reducing
+/// behind it. The keys stay the user's: typing edits the box, Enter sends
+/// the message as a resume, a double Ctrl-C leads back instead of quitting,
+/// and so does Esc. A finished child never traps the user in its view.
 #[tokio::test]
-async fn a_finished_childs_view_stays_and_says_it_finished() {
+async fn a_child_that_finishes_in_its_view_never_traps_the_keys() {
     use rb_ipc::TranscriptMessage;
     let (_dir, mut runtime, log) = make_runtime_logging().await;
     runtime.surface.mode = "insert".into();
@@ -11842,51 +11949,51 @@ async fn a_finished_childs_view_stays_and_says_it_finished() {
     let rendered = screen_rows(&terminal).join("\n");
     assert!(rendered.contains("child final answer"), "{rendered}");
 
-    for key in [KeyCode::Char('h'), KeyCode::Char('i'), KeyCode::Enter] {
-        runtime
-            .handle_key(make_key(key, KeyModifiers::NONE))
-            .await
-            .unwrap();
-    }
-    let told = runtime
-        .snapshot
-        .transcript
-        .messages
-        .iter()
-        .filter(|m| {
-            m.content.iter().any(|block| {
-                matches!(block, rb_ipc::ContentBlock::Text { text } if text.contains("This agent has finished"))
-            })
-        })
-        .count();
-    assert_eq!(told, 1, "said once");
-    assert!(runtime.snapshot.observation.is_some(), "still on the child");
-
-    // A resumed run, or a cancel, of the child changes nothing on screen.
+    // The box takes what is typed, and Enter sends it: the child finished,
+    // so the message resumes it.
+    type_on_card(&mut runtime, "hi").await;
+    assert_eq!(runtime.surface.input.text, "hi");
     runtime
-        .snapshot
-        .runs
-        .by_id
-        .insert("child".into(), serde_json::json!({"status":"running"}));
-    runtime
-        .handle_key(make_key(KeyCode::Char('x'), KeyModifiers::NONE))
+        .handle_key(make_key(KeyCode::Enter, KeyModifiers::NONE))
         .await
         .unwrap();
+    assert!(runtime.surface.input.text.is_empty());
+    assert!(runtime.snapshot.observation.is_some(), "still on the child");
+    let requests = sent(&log).await;
+    assert!(
+        matches!(
+            requests.as_slice(),
+            [
+                ClientRequest::WatchChild { .. },
+                ClientRequest::SubmitInput { session_id, content, .. },
+            ] if session_id == "child" && content == "hi"
+        ),
+        "{requests:?}"
+    );
+
+    // Ctrl-C on a child that does not run never quits: a double press goes
+    // up a level, here to the parent.
+    let ctrl_c = make_key(KeyCode::Char('c'), KeyModifiers::CONTROL);
+    let control = runtime.handle_key(ctrl_c).await.unwrap();
+    assert_eq!(control, LoopControl::Continue);
+    assert!(runtime.snapshot.observation.is_some());
+    let control = runtime.handle_key(ctrl_c).await.unwrap();
+    assert_eq!(
+        control,
+        LoopControl::Continue,
+        "never quits from a child's view"
+    );
+    assert!(runtime.snapshot.observation.is_none());
     runtime
         .snapshot
         .runs
         .by_id
-        .insert("child".into(), serde_json::json!({"status":"cancelled"}));
-    terminal.draw(|frame| runtime.draw(frame).unwrap()).unwrap();
+        .insert("child".into(), serde_json::json!({"status":"succeeded"}));
+    runtime
+        .apply_command_result(CommandResult::UiAction("agent.open.child".into()))
+        .await
+        .unwrap();
     assert!(runtime.snapshot.observation.is_some());
-
-    let requests = sent(&log).await;
-    assert!(
-        requests
-            .iter()
-            .all(|request| matches!(request, ClientRequest::WatchChild { .. })),
-        "nothing goes to the finished child: {requests:?}"
-    );
 
     // Esc is the way back, to the parent and all it heard meanwhile.
     runtime
@@ -11982,11 +12089,12 @@ async fn a_finished_child_opens_as_a_view_while_the_parents_turn_runs() {
     assert_eq!(view.earlier, 0);
     assert_eq!(view.messages.len(), 2);
     assert_eq!(runtime.snapshot.transcript.messages, parent_messages);
+    // Typing edits the box and sends nothing until Enter.
     runtime
         .handle_key(make_key(KeyCode::Char('a'), KeyModifiers::NONE))
         .await
         .unwrap();
-    assert!(last_notice(&runtime).contains("This agent has finished"));
+    assert_eq!(runtime.surface.input.text, "a");
 
     runtime
         .apply_command_result(CommandResult::UiAction("agent.back".into()))

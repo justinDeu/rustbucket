@@ -469,7 +469,7 @@ input. The panel renders the component again only on a key it handled,
 `captures_keys` (the default) holds the keys nothing binds on the panel: the
 input's editing keys do nothing, and a printable key returns the focus to the
 input and is typed there (`false` leaves every unresolved key to the input).
-Other options: `default_keys`, `observation`, `on_input`, and the
+Other options: `default_keys`, `on_input`, and the
 `rb.ui.panel.register` fields `label`, `description`, `group`, `focusable`,
 `min_width`, `min_height`, `input_context`. Returns the panel; `panel.child`
 is the component.

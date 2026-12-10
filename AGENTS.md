@@ -878,6 +878,15 @@ the tool result.
   a steer is neither reordered nor held behind an attach that waits for a turn.
 - A comment on an approval (`ApprovalDecision::reason` on an approved call
   without a `choice`) is admitted as a steer.
+- A child agent takes input as any session does. Its run holds the child's
+  turn slot from start to end, with a token per turn under the run's, and
+  its steers come from the child's own queue beside the `ChildSteer`
+  mailbox (`ChildSteers`). When a turn ends the run starts the next one
+  with a waiting message (`next_child_turn`); with none the slot frees
+  under the same lock and the run ends. No plain turn ever starts for a
+  child. A message to a finished child runs it again under its parent's
+  authority (`submit_to_finished_child`). The input owner of the root owns
+  the input of every agent below it (`require_input_authority`).
 
 ### Images
 

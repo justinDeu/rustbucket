@@ -404,7 +404,7 @@ text rows and the hints its state carries. Version 1.
 |---|---|
 | `dictation` | dictation records or transcribes |
 | `search` | the transcript search is open |
-| `observe` | the input steers a spawned child |
+| `observe` | a child's view is open: the input talks to the child |
 | `queued` | a turn runs and messages wait behind it |
 | `busy` | a turn runs |
 | `idle` | nothing runs |

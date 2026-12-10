@@ -64,7 +64,9 @@ impl std::ops::DerefMut for TuiSnapshot {
 }
 
 impl TuiSnapshot {
-    fn displayed_transcript(&self) -> &TranscriptSnapshot {
+    /// The transcript on screen: the child's while its view is open, else
+    /// the session's.
+    pub(crate) fn displayed_transcript(&self) -> &TranscriptSnapshot {
         self.observation
             .as_ref()
             .map(|o| &o.view.transcript)
@@ -79,29 +81,45 @@ impl TuiSnapshot {
         }
     }
 
-    /// Whether the child on screen takes steering: it is a direct child
-    /// that still runs. A child that ended keeps the read-only view.
-    pub fn observation_steerable(&self) -> bool {
-        self.observation.as_ref().is_some_and(|observation| {
-            !observation.ended
-                && self
-                    .runs
-                    .by_id
-                    .get(&observation.child_session_id)
-                    .is_some_and(|run| run["status"] == "running")
-        })
+    /// The roster row of the child on screen.
+    fn viewed_run(&self) -> Option<&serde_json::Value> {
+        let observation = self.observation.as_ref()?;
+        self.runs.by_id.get(&observation.child_session_id)
     }
 
-    /// What Lua sees of the child view: who it is and whether the user can
-    /// steer it. Never the child's own history, which `transcript` shows.
+    /// Whether the child on screen runs now, by the roster.
+    pub fn viewed_child_running(&self) -> bool {
+        self.viewed_run()
+            .is_some_and(|run| run["status"] == "running")
+    }
+
+    /// The session the input talks to: the child on screen, else the
+    /// attached one.
+    pub fn input_session_id(&self) -> Option<&str> {
+        self.observation
+            .as_ref()
+            .map(|observation| observation.child_session_id.as_str())
+            .or(self.session_id.as_deref())
+    }
+
+    /// The session above the child on screen, when that is a child too:
+    /// where Esc goes from here. `None` with no child on screen or one the
+    /// attached session started.
+    pub fn viewed_parent_child(&self) -> Option<String> {
+        let observation = self.observation.as_ref()?;
+        let parent = self.viewed_run()?["parent_session_id"].as_str()?;
+        (parent != observation.parent_session_id && self.runs.by_id.contains_key(parent))
+            .then(|| parent.to_string())
+    }
+
+    /// What Lua sees of the child view: who it is and whether it runs.
+    /// Never the child's own history, which `transcript` shows.
     fn observation_json(
         &self,
         observation: &rb_client::view::ChildObservation,
     ) -> serde_json::Value {
         let alias = self
-            .runs
-            .by_id
-            .get(&observation.child_session_id)
+            .viewed_run()
             .and_then(|run| run["alias"].as_str())
             .unwrap_or_default();
         serde_json::json!({
@@ -109,7 +127,7 @@ impl TuiSnapshot {
             "child_session_id": observation.child_session_id,
             "parent_session_id": observation.parent_session_id,
             "alias": alias,
-            "running": self.observation_steerable(),
+            "running": self.viewed_child_running(),
             "ended": observation.ended,
         })
     }
@@ -118,18 +136,20 @@ impl TuiSnapshot {
     /// fields put where the panels look for them.
     pub fn to_json(&self) -> serde_json::Result<serde_json::Value> {
         let mut json = serde_json::to_value(&self.view)?;
+        // A child's view shows the child's transcript. The approvals stay:
+        // a child's ask comes to its top-level session, and the card names
+        // the agent that asks.
         if let Some(observation) = &self.observation {
             json["observation"] = self.observation_json(observation);
             json["transcript"] = serde_json::to_value(self.displayed_transcript())?;
-            json["approval"] = serde_json::to_value(ApprovalSnapshot::default())?;
             json["transcript"]["streaming"]["live_output"] =
                 serde_json::to_value(&self.observation_live_output)?;
-        }
-        if self.observation.is_none() {
-            json["transcript"]["queued_messages"] = serde_json::to_value(&self.queued_messages)?;
+        } else {
             json["transcript"]["streaming"]["live_output"] =
                 serde_json::to_value(&self.live_output)?;
         }
+        // The cards of what waits, the shown session's (`draw` fills them).
+        json["transcript"]["queued_messages"] = serde_json::to_value(&self.queued_messages)?;
         json["daemon"]["connection"] = serde_json::to_value(&self.connection)?;
         json["dictation"] = serde_json::to_value(&self.dictation)?;
         Ok(json)

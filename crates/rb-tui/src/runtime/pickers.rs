@@ -5,9 +5,6 @@ use super::*;
 pub(crate) struct LeaveState {
     /// The switch the user is asked to confirm.
     pub(crate) pending: Option<PendingLeave>,
-    /// The child view whose finish the user was told of, by observer id: one
-    /// notice per view, not one per key.
-    pub(crate) told_finished: Option<String>,
 }
 
 /// A switch waiting for the user's yes.

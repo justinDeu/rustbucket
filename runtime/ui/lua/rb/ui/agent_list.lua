@@ -135,35 +135,70 @@ function M.roster(state, all)
   return out
 end
 
--- The children to list: the running ones, those that finished within the
--- window, and the one on screen. Also when the list should be drawn again.
+-- The agents to list, as a tree under main: main's children, and the
+-- children of each agent on the way from main to the one on screen, so the
+-- list always shows where the screen is and what can be entered from it. Of
+-- those, the running ones, the ones that finished within the window, and the
+-- ones on the way. Also when the list should be drawn again.
 function M.children(state)
   local now = M.now()
   local observation = type(state) == "table" and state.observation or nil
   local viewed = type(observation) == "table" and observation.child_id or nil
-  local out, wake = {}, nil
+  local rows = M.roster(state, true)
+  local by_id = {}
+  for _, run in ipairs(rows) do by_id[run.id] = run end
+  local path = {}
+  local at = viewed and by_id[viewed]
+  while at and not path[at.id] do
+    path[at.id] = true
+    at = by_id[at.parent_session_id]
+  end
+  local kept, wake = {}, nil
   local alive = {}
-  for _, run in ipairs(M.roster(state)) do
+  for _, run in ipairs(rows) do
     alive[run.id] = true
-    if run.status == "running" then
-      out[#out + 1] = run
+    local listed = (tonumber(run.depth) or 0) == 0 or path[run.parent_session_id]
+    if path[run.id] then
+      kept[#kept + 1] = run
+      if run.status == "running" then wake = math.min(wake or 1000, 1000) end
+    elseif listed and run.status == "running" then
+      kept[#kept + 1] = run
       wake = math.min(wake or 1000, 1000)
-    else
+    elseif listed then
       local left = expires_at(run, now) - now
       if left > 0 then
-        out[#out + 1] = run
+        kept[#kept + 1] = run
         -- `elapsed_ms / 1000` leaves a fraction, and the redraw takes whole
         -- milliseconds only.
         wake = math.min(wake or math.huge, math.ceil(left * 1000) + 100)
-      elseif run.id == viewed then
-        out[#out + 1] = run
       end
     end
   end
   for id in pairs(seen) do
     if not alive[id] then seen[id] = nil end
   end
-  return sorted(out), wake
+  -- Tree order: each agent right after its parent, siblings by start.
+  local is_kept, under = {}, {}
+  for _, run in ipairs(kept) do is_kept[run.id] = true end
+  local tops = {}
+  for _, run in ipairs(sorted(kept)) do
+    local parent = run.parent_session_id
+    if parent and is_kept[parent] then
+      under[parent] = under[parent] or {}
+      table.insert(under[parent], run)
+    else
+      tops[#tops + 1] = run
+    end
+  end
+  local out = {}
+  local function walk(list)
+    for _, run in ipairs(list) do
+      out[#out + 1] = run
+      if under[run.id] then walk(under[run.id]) end
+    end
+  end
+  walk(tops)
+  return out, wake
 end
 
 -- Rows in selection order: "main", then the children.
@@ -261,8 +296,10 @@ function M.rows(children, cells, ctx)
   end
 
   local rows = {}
+  -- The agent on screen is marked: ● main, or ▸ on the child whose view
+  -- is open (main then reads ○).
   local main_spans = {
-    { text = "  " .. (viewed and "○" or "●") .. " ", style = "agents.main" },
+    { text = "  " .. (viewed and "○" or "●") .. " ", style = viewed and "agents.main" or "agents.current" },
     { text = "main", style = "agents.main" },
   }
   if not focus and ctx.mode ~= "normal" then
@@ -291,7 +328,8 @@ function M.rows(children, cells, ctx)
     local run, c = children[index], cells_of[M.top + slot - 1]
     local glyph, glyph_style = glyph_of(run, c.seconds)
     local spans = {
-      { text = (run.id == viewed and "▸ " or "  ") .. "  ", style = "agents.main" },
+      { text = (run.id == viewed and "▸ " or "  ") .. "  " .. string.rep("  ", tonumber(run.depth) or 0),
+        style = run.id == viewed and "agents.current" or "agents.main" },
       { text = glyph .. " ", style = glyph_style },
       { text = pad(c.alias, alias_w) .. "  ", style = "agents.alias" },
     }
@@ -395,19 +433,17 @@ rb.ui.panel.register(M.PANEL, {
   render = M.render,
 })
 
--- `observation`: these run while a child's view is open as well.
 rb.ui.action.register("agents.down", down_from_input, {
   description = "Down: the next input row, or into the agent list from the last one",
-  observation = true,
 })
 rb.ui.action.register("agents.next", function(ctx) move(ctx, 1) end,
-  { description = "Select the next agent", observation = true })
+  { description = "Select the next agent" })
 rb.ui.action.register("agents.prev", function(ctx) move(ctx, -1) end,
-  { description = "Select the previous agent, or return to the input", observation = true })
+  { description = "Select the previous agent, or return to the input" })
 rb.ui.action.register("agents.open", open_selected,
-  { description = "Open the selected agent, or return to the main view", observation = true })
+  { description = "Open the selected agent, or return to the main view" })
 rb.ui.action.register("agents.leave", leave,
-  { description = "Return to the main view and the input", observation = true })
+  { description = "Return to the main view and the input" })
 
 rb.ui.keymap.set("insert", "<Down>", "agents.down", { desc = "Move down, or into the agent list" })
 local function bind(key, action, desc)

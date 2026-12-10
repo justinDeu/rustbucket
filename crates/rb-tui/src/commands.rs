@@ -64,6 +64,10 @@ pub struct CommandSpec {
     /// the link to the daemon is down (Lua: `offline_only = true`). Typed
     /// out, it runs either way.
     pub offline_only: bool,
+    /// The command acts on the attached session (Lua: `session = true`): a
+    /// child's view refuses it rather than change the main session from
+    /// there. Every daemon command is one.
+    pub session: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -334,6 +338,7 @@ mod tests {
             during_turn: DuringTurn::default(),
             group: None,
             offline_only: false,
+            session: false,
         }
     }
 

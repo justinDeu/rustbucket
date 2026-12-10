@@ -34,8 +34,8 @@ pub(in crate::lua) fn register(
         &action,
         ui_doc(
             "rb.ui.action.register",
-            "fun(name: string, fn: fun(ctx: table), opts: { description: string?, observation: boolean? }?)",
-            "Add a named action. A keymap, a command or a modal key names it as a string, and `rb.ui.action.run` runs it. The name is lowercase letters, digits and `_ . - :`, up to 64 bytes, and may not be a built-in action. The function gets `ctx` with the session id and the UI state. `observation = true` lets the action run while a child's view is open, where other Lua actions are held back.",
+            "fun(name: string, fn: fun(ctx: table), opts: { description: string? }?)",
+            "Add a named action. A keymap, a command or a modal key names it as a string, and `rb.ui.action.run` runs it. The name is lowercase letters, digits and `_ . - :`, up to 64 bytes, and may not be a built-in action. The function gets `ctx` with the session id and the UI state.",
         )
         .phase(Phase::Reg),
         move |lua, (name, func, opts): (String, mlua::Function, Option<Table>)| {
@@ -50,11 +50,9 @@ pub(in crate::lua) fn register(
                 return Err(spec::error(who, format!("'{name}' is a built-in action")));
             }
             let mut description = String::new();
-            let mut observation = false;
             if let Some(opts) = &opts {
-                spec::only_keys(opts, who, &["description", "observation"])?;
+                spec::only_keys(opts, who, &["description"])?;
                 description = spec::string(opts, who, "description")?.unwrap_or_default();
-                observation = opts.get::<Option<bool>>("observation")?.unwrap_or(false);
             }
             let owner = rb_lua::attribution::check_registration(lua, who)?
                 .owner
@@ -79,7 +77,6 @@ pub(in crate::lua) fn register(
                     },
                     palette: false,
                     source: owner,
-                    observation,
                 });
                 Ok(())
             })

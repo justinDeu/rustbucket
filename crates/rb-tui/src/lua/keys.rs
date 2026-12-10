@@ -187,9 +187,7 @@ pub(crate) fn resolve_action(name: &str) -> UiAction {
 
 pub(super) fn action_from_string(s: &str) -> UiAction {
     match s {
-        "observation.next" => UiAction::ObservationNext,
-        "observation.previous" => UiAction::ObservationPrevious,
-        "observation.parent" => UiAction::ObservationParent,
+        "agent.back" => UiAction::AgentBack,
         "quit" | "exit" => UiAction::Quit,
         "cancel_or_exit" | "input.cancel" => UiAction::CancelOrExit,
         "input.clear_or_cancel" => UiAction::ClearOrCancel,

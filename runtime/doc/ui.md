@@ -244,7 +244,7 @@ and nothing breaks when the `todo` component is off.
 The input box has a rounded border, in the `ui.input.border` style stacked
 with its state's variant (`ui.input.border.busy` while a turn runs,
 `ui.input.border.queued` while messages wait, `.search`, `.dictation`,
-`.observe` steering a child, `.idle`, and `ui.input.border.plan` on top of
+`.observe` in a child's view, `.idle`, and `ui.input.border.plan` on top of
 any of them in plan mode). The prompt `❯` takes `ui.input.prompt`, stacked
 the same way. An empty box shows the dim `placeholder` option (style
 `ui.input.placeholder`; the search and dictation states default it to empty).
@@ -255,6 +255,41 @@ one of these is an option of the `input` surface
 (`rb.opt.ui.input` and its `states`), decorated by the `input.decorate` hook
 ([surfaces.md](surfaces.md#input)). A pending
 approval or menu takes the box over as before, down to the status line's row.
+
+A child agent's view (Enter on it in the agent list, `/agents`,
+`rb.ui.agent.open`) switches the screen to that agent, at any depth, inside
+the main session's attachment. Its transcript fills the view, live while it
+runs, and the box talks to it as to any session. The agent list under the
+box is the tree along the way to the agent on screen: main's children, and
+the children of each agent on the way, indented. It marks the agent on
+screen (`●` on main, `▸` on a child, in `agents.current`), and the box's
+title names it. Enter on a row of the list enters that agent, so the same
+steps lead down the tree.
+
+A message to a child goes as `SubmitInput` to the child's session: Enter
+steers its running turn, `input.queue` waits for the turn to end, and
+`input.send_now` interrupts it, as on the main session. A child that
+finished runs again with the message, under its parent's authority, and the
+view follows the new run. Every binding, the search and the slash commands
+work as in the main view, but a command that acts on the attached session (a
+skill, `/compact`, `/model`, `/mode`, `/rewind`, `/fork` and the others a
+command marks `session = true`) is refused in a child's view, since it would
+act on the main session. The approvals of the tree, a child's among them,
+show and are answered there.
+
+The default keys mean this in a child's view:
+
+- Esc (`input.interrupt_queue`, bound in insert, normal and approval mode)
+  goes up a level: to the agent that started this one, or to the main
+  session, whose draft comes back. It interrupts no turn. Search and
+  code-block mode keep their own Esc.
+- Ctrl-C (`input.clear_or_cancel`) clears a non-empty box. With an empty
+  box it interrupts the child's running turn (`CancelTurn` of the child),
+  which ends its run as cancelled, not stopped for good: a message runs it
+  again. With the child idle a double press goes up a level. It never
+  cancels the main session's turn and never quits from a child's view.
+- `agent.back` and `rb.ui.agent.back` go up a level as Esc does.
+
 A selection a script or the vim plugin sets (`rb.ui.input.select`) draws with
 the `ui.input.selection` style, which falls back to `ui.input.cursor` when a
 theme names no such style.

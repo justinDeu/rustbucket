@@ -82,7 +82,7 @@ function M.setup()
   for _, key in ipairs({ '<S-Tab>', '<S-BackTab>', '<BackTab>' }) do
     rb.ui.keymap.set('insert', key, 'quiet.mode_cycle', { desc = 'Cycle reported permission modes (picker until loaded)' })
   end
-  rb.ui.keymap.set('insert', '<M-g>', 'quiet.agents', { desc = 'Select a running agent to observe read-only' })
+  rb.ui.keymap.set('insert', '<M-g>', 'quiet.agents', { desc = 'Select a running agent and switch to it' })
   rb.ui.keymap.set('insert', '<C-l>', 'mouse.toggle', { desc = 'Toggle terminal selection / mouse capture' })
   rb.ui.keymap.set('insert', '<C-a>', 'input.move_start', { desc = 'Start of input line' })
   rb.ui.keymap.set('insert', '<C-e>', 'input.move_end', { desc = 'End of input line' })

@@ -375,44 +375,6 @@ fn keymap_set_binds_a_function_after_load_and_unset_releases_it() {
             .resolve("insert", Some("rebind_panel"), &[chord]),
         KeyResolution::Match(_)
     ));
-
-    // An observation binding tells the child-view gate, and its unset
-    // takes that out too.
-    run(r#"rb.ui.keymap.set("insert", "<F8>", function(ctx) end, {
-        context = "rebind_panel", observation = true })"#);
-    let observation_id = match host.registries.keymaps.lock().unwrap().resolve(
-        "insert",
-        Some("rebind_panel"),
-        &[KeyChord {
-            key: "f8".to_string(),
-            ctrl: false,
-            alt: false,
-            shift: false,
-        }],
-    ) {
-        KeyResolution::Match(binding) => match binding.action {
-            UiAction::LuaCallback { callback_id } => callback_id,
-            other => panic!("expected a Lua callback, got {other:?}"),
-        },
-        other => panic!("<F8> did not resolve: {other:?}"),
-    };
-    {
-        let actions = host.registries.actions.lock().unwrap();
-        let spec = actions
-            .get(&observation_id)
-            .expect("the observation binding is in the action registry");
-        assert!(spec.observation);
-    }
-    run(r#"rb.ui.keymap.unset("insert", "<F8>", { context = "rebind_panel" })"#);
-    assert!(
-        host.registries
-            .actions
-            .lock()
-            .unwrap()
-            .get(&observation_id)
-            .is_none(),
-        "the unset takes the observation entry out"
-    );
 }
 
 #[test]

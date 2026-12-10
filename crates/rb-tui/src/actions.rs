@@ -9,10 +9,9 @@ use std::collections::BTreeMap;
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum UiAction {
     Noop,
-    /// Read-only navigation over the parent's running children.
-    ObservationNext,
-    ObservationPrevious,
-    ObservationParent,
+    /// From a child's view, the view of the agent above it (`agent.back`),
+    /// as Esc does there.
+    AgentBack,
     Quit,
     CancelOrExit,
     /// The default of Ctrl+C: clear a non-empty input, else cancel the turn
@@ -226,10 +225,6 @@ pub struct ActionSpec {
     pub action: UiAction,
     pub palette: bool,
     pub source: String,
-    /// The action may run while a child's view is open (`observation = true`
-    /// at registration). Any other Lua action is held back there: the view
-    /// grants no authority a key binding could reach.
-    pub observation: bool,
 }
 
 #[derive(Debug)]
@@ -293,7 +288,6 @@ mod tests {
             action: UiAction::Noop,
             palette: false,
             source: "test".to_string(),
-            observation: false,
         }
     }
 
@@ -322,7 +316,6 @@ mod tests {
             action: UiAction::Quit,
             palette: true,
             source: "test2".to_string(),
-            observation: false,
         };
         reg.replace(s2);
         assert_eq!(reg.get("x").unwrap().description, "new description");

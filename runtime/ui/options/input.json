@@ -92,12 +92,12 @@
         "placeholder": { "type": "string", "description": "The dim text of an empty input while dictation runs.", "default": "" }
       }, "description": "The box while dictation records or transcribes." },
       "observe": { "type": "table", "fields": {
-        "border": {"type": "enum", "values": ["rounded", "plain", "horizontal", "none", "custom"], "description": "The border kind while steering a child." },
-        "prompt": { "type": "string", "description": "The prompt glyph while steering a child." },
-        "title": { "type": "string", "description": "The box's title while steering a child. The shipped builtin names the child's alias; a fixed title here replaces it." },
-        "footer": { "type": "string", "description": "The box's footer while steering a child.", "default": " enter steers · shift-enter newline · esc returns" },
-        "placeholder": { "type": "string", "description": "The dim text of an empty input while steering a child." }
-      }, "description": "The box while the input steers a spawned child." }
+        "border": {"type": "enum", "values": ["rounded", "plain", "horizontal", "none", "custom"], "description": "The border kind in a child's view." },
+        "prompt": { "type": "string", "description": "The prompt glyph in a child's view." },
+        "title": { "type": "string", "description": "The box's title in a child's view. The shipped builtin names the child's alias; a fixed title here replaces it." },
+        "footer": { "type": "string", "description": "The box's footer in a child's view." },
+        "placeholder": { "type": "string", "description": "The dim text of an empty input in a child's view." }
+      }, "description": "The box while a child's view is open: the input talks to the child." }
     },
     "description": "What the box looks like per state, merged over the base options. The state is the first that holds: dictation, search, observe, queued (busy with queued messages), busy, idle."
   },

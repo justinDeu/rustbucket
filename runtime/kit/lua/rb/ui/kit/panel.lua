@@ -32,7 +32,6 @@ local keys_mod = require("rb.ui.kit.keys")
 ---@field min_width? integer
 ---@field min_height? integer
 ---@field input_context? string
----@field observation? boolean The keys work in a child's view as well.
 ---@field on_input? fun(ctx: table, ev: rb.ui.InputEvent): table? Events of the panel's input fields, after the Input they belong to.
 
 ---@class rb.ui.kit.Panel: rb.ui.kit.Component
@@ -172,7 +171,6 @@ function Panel:_set_key(mode, key, spec)
   rb.ui.keymap.set(mode, key, action, {
     context = self.id,
     desc = desc,
-    observation = self.opts.observation,
   })
 end
 
