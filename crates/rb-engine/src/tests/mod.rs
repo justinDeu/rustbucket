@@ -259,6 +259,9 @@ pub(super) fn held_config() -> (tempfile::TempDir, AppConfig) {
 /// by tests that bypass `open_session` (which would otherwise be
 /// the only thing that creates a runtime).
 pub(super) async fn install_test_runtime(app: &Arc<Engine>, session_id: &str) {
+    // As `open_session` does: the engine schedules the sessions whose
+    // stores take news.
+    app.adopt_vm_watch();
     // Point at a global init.lua that does not exist so the runtime carries
     // only the bundled plugins' modes — hermetic, no env reads.
     let no_global_init = scratch_dir().join("init.lua");

@@ -902,8 +902,6 @@ async fn a_cancelled_held_admission_unblocks_the_queue_behind_it_in_order() {
     assert!(queue.claim_next(false).is_none());
     let mut ends = TurnEnds::on(&s).await;
     drop(super::super::submit::Held {
-        engine: &s.app,
-        session_id: &s.id,
         queue: &queue,
         message_id: Some(older.message_id.clone()),
     });

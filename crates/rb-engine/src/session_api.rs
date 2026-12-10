@@ -333,22 +333,10 @@ impl SessionHost for EngineSessions {
         wake: bool,
     ) -> Result<(), String> {
         let engine = self.engine()?;
-        let operation = engine.admit_operation().map_err(|e| e.to_string())?;
+        let _operation = engine.admit_operation().map_err(|e| e.to_string())?;
         engine
             .inject_queue(session)
             .push(Note::from_source(source, note), wake);
-        if wake {
-            let Some(runtime) = &self.runtime else {
-                return Err("the daemon has no runtime to wake the session on".to_string());
-            };
-            let session = session.to_string();
-            // Queue persistence belongs to this operation; waking is a new
-            // turn and must still respect the fence.
-            runtime.spawn(async move {
-                let _operation = operation;
-                engine.schedule(&session);
-            });
-        }
         Ok(())
     }
 
