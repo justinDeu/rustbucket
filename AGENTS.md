@@ -365,7 +365,9 @@ guide shows is `tests/fixtures/starter/`, and two tests load it.
   it.
   Its end queues a `JobNotice` on the monitor wake queue. The running turn
   takes it with its next provider request, an idle session is woken with it, and
-  `JobManager::claim_notice` lets exactly one of them deliver it. A tool result
+  `JobManager::claim_notice` lets exactly one of them deliver it. A turn
+  blocked in `wait` ends for it too (`WaitEvent::Notice`), so a job's end
+  never waits out the wait's timeout. A tool result
   that already reported the end (`job_output`, `job_kill`) acknowledges the
   notice instead. The permission engine judges a background command as the
   shell command it is: `run_in_background` is not one of its facts. The job

@@ -241,6 +241,10 @@ impl Engine {
             .inject_queue(&session_id)
             .push_once(Note::core(spec), wake, claim);
         if queued && wake {
+            // A turn blocked in `wait` ends for it and takes the note with
+            // its next request. An idle session is woken below.
+            self.attention
+                .fire(&session_id, crate::attention::WaitEvent::Notice);
             self.try_drain_wakes(&session_id).await;
         }
     }
@@ -311,6 +315,8 @@ impl Engine {
         self.inject_queue(session_id)
             .push(Note::from_source(&source, note), wake);
         if wake {
+            self.attention
+                .fire(session_id, crate::attention::WaitEvent::Notice);
             self.clone().spawn_wake_drain(session_id.to_string());
         }
         Ok(())
