@@ -25,7 +25,9 @@ use crate::script::provider_load::ProviderLoad;
 use anyhow::{Result, anyhow};
 use hub::ProviderHub;
 use rb_agent::host::ProviderHandle;
-use rb_ipc::{KeyCheck, ModelListSource, ProviderInfo, RegisterAuthChoice, ServerEvent};
+use rb_ipc::{
+    KeyCheck, ModelDetail, ModelListSource, ProviderInfo, RegisterAuthChoice, ServerEvent,
+};
 use rb_providers::ProviderKinds;
 use rb_providers::credential::CredentialCache;
 use rb_providers::models::merge::{ModelCatalog, ModelSelection};
@@ -1071,13 +1073,44 @@ impl Providers {
         };
 
         let context_window = self.catalog().context_window(&provider_name, &current);
+        let details = self.model_details(&provider_name, &models, "");
         Ok(ModelListing {
             provider: provider_name,
             models,
             current,
             source,
             context_window,
+            details,
         })
+    }
+
+    /// What the catalog knows of each of `models` of `provider`, keyed by
+    /// `prefix` and the model's name (`""` for a bare list, `"zai/"` for the
+    /// aggregate). A model the catalog knows nothing of has no entry.
+    fn model_details(
+        &self,
+        provider: &str,
+        models: &[String],
+        prefix: &str,
+    ) -> BTreeMap<String, ModelDetail> {
+        let catalog = self.catalog();
+        models
+            .iter()
+            .filter_map(|model| {
+                let info = catalog.effective_info(provider, model);
+                let context_window = catalog.context_window(provider, model);
+                let detail = ModelDetail {
+                    context_window,
+                    input_per_mtok: info.as_ref().and_then(|i| i.input_price_per_mtok),
+                    output_per_mtok: info.as_ref().and_then(|i| i.output_price_per_mtok),
+                    reasoning: info.as_ref().is_some_and(|i| i.supports_reasoning),
+                    vision: info
+                        .as_ref()
+                        .is_some_and(|i| i.vision_known && i.supports_vision),
+                };
+                (detail != ModelDetail::default()).then(|| (format!("{prefix}{model}"), detail))
+            })
+            .collect()
     }
 
     /// Aggregate the model lists of *every* registered provider into a single
@@ -1102,6 +1135,7 @@ impl Providers {
         let (active_provider, active_model) = self.listing_selection(session_id).await;
 
         let mut all_models = Vec::new();
+        let mut all_details = BTreeMap::new();
         let providers = self.registry().await;
         for cfg in providers.iter() {
             if !cfg.registered {
@@ -1113,11 +1147,19 @@ impl Providers {
             }
             match self.list_models(Some(&cfg.name), session_id).await {
                 Ok(ModelListing {
-                    provider, models, ..
+                    provider,
+                    models,
+                    details,
+                    ..
                 }) => {
                     for m in models {
                         all_models.push(format!("{provider}/{m}"));
                     }
+                    all_details.extend(
+                        details
+                            .into_iter()
+                            .map(|(model, detail)| (format!("{provider}/{model}"), detail)),
+                    );
                 }
                 Err(e) => {
                     tracing::debug!(
@@ -1138,6 +1180,7 @@ impl Providers {
             current: active_model,
             source: ModelListSource::Configured,
             context_window,
+            details: all_details,
         }
     }
 

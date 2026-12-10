@@ -19,6 +19,7 @@ pub(crate) fn model_list(listing: ModelListing) -> ServerEvent {
         current,
         source,
         context_window,
+        details,
     } = listing;
     ServerEvent::ModelList {
         provider,
@@ -26,6 +27,7 @@ pub(crate) fn model_list(listing: ModelListing) -> ServerEvent {
         current,
         source,
         context_window,
+        details,
     }
 }
 

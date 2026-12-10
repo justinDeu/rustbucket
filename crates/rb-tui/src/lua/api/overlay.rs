@@ -69,6 +69,11 @@ pub struct PickerColumn {
     /// what is left.
     pub width: Option<u16>,
     pub align: PickerAlign,
+    /// Where this column's text begins in the item's `label`, counted in
+    /// characters. The query is matched against the label, so a column that
+    /// shows part of it draws the matched characters of its stretch. The
+    /// first column that shows the whole label needs none.
+    pub label_from: Option<u16>,
 }
 
 /// How a column's text sits in its width.
@@ -426,7 +431,11 @@ fn columns_from_lua(list: Table, who_item: &str) -> mlua::Result<Vec<PickerColum
         let column = entry
             .map_err(|e| spec::error(&who, format!("column {} must be a table: {e}", i + 1)))?;
         let who_col = format!("{who}[{}]", i + 1);
-        spec::only_keys(&column, &who_col, &["text", "style", "width", "align"])?;
+        spec::only_keys(
+            &column,
+            &who_col,
+            &["text", "style", "width", "align", "label_from"],
+        )?;
         let text = spec::string(&column, &who_col, "text")?
             .ok_or_else(|| spec::error(&who_col, "field 'text' is required"))?;
         if text.contains('\n') {
@@ -450,11 +459,22 @@ fn columns_from_lua(list: Table, who_item: &str) -> mlua::Result<Vec<PickerColum
             None => PickerAlign::Left,
             Some(word) => PickerAlign::parse(word).map_err(|e| spec::error(&who_col, e))?,
         };
+        let label_from = match spec::integer(&column, &who_col, "label_from")? {
+            None => None,
+            Some(at) if (0..=4096).contains(&at) => Some(at as u16),
+            Some(_) => {
+                return Err(spec::error(
+                    &who_col,
+                    "field 'label_from' must be 0..4096 characters",
+                ));
+            }
+        };
         out.push(PickerColumn {
             text,
             style,
             width,
             align,
+            label_from,
         });
     }
     Ok(out)
@@ -1463,6 +1483,9 @@ impl UiLuaHost {
                     col.set("width", width).map_err(lua_err)?;
                 }
                 col.set("align", column.align.as_str()).map_err(lua_err)?;
+                if let Some(at) = column.label_from {
+                    col.set("label_from", at).map_err(lua_err)?;
+                }
                 list.set(i + 1, col).map_err(lua_err)?;
             }
             table.set("columns", list).map_err(lua_err)?;

@@ -1,6 +1,8 @@
 -- The model picker built-in (`/model` with no argument): every model of
--- every registered provider, each row under its provider's heading, the
--- session's current model marked and chosen first. `rb.ui.pickers.open`
+-- every registered provider as one aligned table, the provider dimmed
+-- before the model, then the context window, the price and what the model
+-- can do, as far as the daemon's catalog states them. The session's model
+-- carries the current mark and is chosen first. `rb.ui.pickers.open`
 -- ("model") reaches this through the `picker.model` surface, whose
 -- replacement (rb.ui.replace) takes the picker over; this file registers
 -- the shipped one as the chain's built-in.
@@ -11,6 +13,10 @@
 -- in place through `rb.ui.picker.refresh`, keeping the query and the
 -- highlight. Enter sends `SetModel` with the provider-qualified id, so
 -- choosing a model of another provider switches the provider with it.
+--
+-- The query is matched against the qualified id (`zai/glm-5`), so the
+-- provider and the model cells each say where in that label they start
+-- (`label_from`) and the matched characters are drawn in both.
 
 local Pick = require("rb.ui.kit.pick")
 local shared = require("rb.ui.pickers.shared")
@@ -34,73 +40,192 @@ local function short_cost(in_price, out_price)
   return ("$%g/$%g"):format(in_price, out_price)
 end
 
+-- `reasoning, vision`: what the catalog says the model can do. Nil when
+-- it says nothing.
+local function features_of(value)
+  local named = {}
+  if value.reasoning then
+    named[#named + 1] = "reasoning"
+  end
+  if value.vision then
+    named[#named + 1] = "vision"
+  end
+  if #named == 0 then
+    return nil
+  end
+  return table.concat(named, ", ")
+end
+
+local function text_width(text)
+  return utf8.len(text) or #text
+end
+
+-- The columns a row may draw, by the name `rb.opt.ui.picker.columns.model`
+-- gives them: the highlight group each draws in, how it aligns, and the
+-- widest it grows.
+local KNOWN = {
+  provider = { style = "ui.picker.col.provider", cap = 20 },
+  model = { cap = 48 },
+  context = { style = "ui.picker.col.context", align = "right", cap = 6 },
+  cost = { style = "ui.picker.col.cost", align = "right", cap = 14 },
+  features = { style = "ui.picker.col.features", cap = 24 },
+}
+
+-- The text of one cell of `value`, nil when the row has none.
+local function cell_text(name, value)
+  if name == "provider" then
+    return value.provider
+  elseif name == "model" then
+    return value.name
+  elseif name == "context" then
+    return short_context(value.context)
+  elseif name == "cost" then
+    return short_cost(value.cost_in, value.cost_out)
+  elseif name == "features" then
+    return features_of(value)
+  end
+  return nil
+end
+
 -- The rows of a model list. Per-item data lives in the item's `value`, so
 -- a `picker.row` hook reads `vm.value.id` and its kin; the columns come
 -- from the column names the option names, in that order, and a name the
--- builder does not know draws an empty cell.
-local function build_items(models, current, context_window, columns, glyphs)
-  local items, at_current = {}, 1
-  local last_provider = nil
-  local mark = glyphs.current or "●"
+-- builder does not know draws no cell. Every cell gets the width of the
+-- widest cell of its column, so the rows line up, and a column that is
+-- empty in every row (a price the catalog does not hold) costs no width.
+--
+-- `state` holds what the list is read from: `current` (the session's model,
+-- bare or qualified), `current_provider`, `context_window` (of the current
+-- model), `details` (the catalog's figures by qualified id), `columns` and
+-- `glyphs`.
+local function build_items(models, state)
+  local details = state.details or {}
+  local mark = state.glyphs.current or "●"
+  local rows, at_current = {}, 1
   for i, id in ipairs(models) do
     local provider, name = id:match("^([^/]+)/(.+)$")
     provider = provider or ""
     name = name or id
     -- The daemon reports `current` as the bare model name (the qualified
-    -- form is what `SetModel` takes), so either spelling marks the entry.
-    local is_current = id == current or name == current
+    -- form is what `SetModel` takes), so the session's provider settles
+    -- which provider's entry of that name is the current one. Without it,
+    -- the name alone marks every entry that has it.
+    local is_current
+    if state.current_provider ~= nil and state.current_provider ~= "" then
+      is_current = id == state.current
+        or (provider == state.current_provider and name == state.current)
+    else
+      is_current = id == state.current or name == state.current
+    end
+    local detail = details[id] or {}
     local value = {
       id = id,
       provider = provider,
       name = name,
       current = is_current,
+      context = detail.context_window,
+      cost_in = detail.input_per_mtok,
+      cost_out = detail.output_per_mtok,
+      reasoning = detail.reasoning or false,
+      vision = detail.vision or false,
     }
-    -- The context window is known for the session's model only, from the
-    -- snapshot the opts table carried. Costs and reasoning effort are not
-    -- in the client's state; a later wave fills them in.
-    if is_current and context_window ~= nil then
-      value.context = context_window
-    end
-    local cells = {}
-    for _, cname in ipairs(columns) do
-      local text = ""
-      if cname == "model" then
-        text = name
-        if is_current then
-          text = mark .. " " .. text
-        end
-      elseif cname == "provider" then
-        text = provider
-      elseif cname == "context" then
-        text = short_context(value.context)
-      elseif cname == "cost" then
-        text = short_cost(value.cost_in, value.cost_out)
-      end
-      cells[#cells + 1] = { text = text or "" }
+    -- The window of the session's own model is in the snapshot even when
+    -- the catalog list names none.
+    if is_current and value.context == nil then
+      value.context = state.context_window
     end
     if is_current then
       at_current = i
     end
+    rows[#rows + 1] = { id = id, value = value, current = is_current }
+  end
+
+  -- The columns that have a cell somewhere, with the width each needs.
+  local used = {}
+  for _, cname in ipairs(state.columns) do
+    local known = KNOWN[cname]
+    if known then
+      local widest = 0
+      for _, row in ipairs(rows) do
+        local text = cell_text(cname, row.value)
+        if text and text ~= "" then
+          widest = math.max(widest, text_width(text))
+        end
+      end
+      if widest > 0 then
+        used[#used + 1] = { name = cname, known = known, width = math.min(widest, known.cap) }
+      end
+    end
+  end
+
+  local items = {}
+  for _, row in ipairs(rows) do
+    local value = row.value
+    local cells = {}
+    local after_right = false
+    for at, column in ipairs(used) do
+      local text = cell_text(column.name, value) or ""
+      -- Right after a right-aligned column the Kit's one space is not a
+      -- gap: a left-aligned cell brings the second. The cells that show the
+      -- label's own text keep their text, so the match lands where it was.
+      local of_label = column.name == "provider" or column.name == "model"
+      local pad_left = after_right and column.known.align ~= "right" and not of_label
+      if pad_left then
+        text = " " .. text
+      end
+      local cell = { text = text, style = column.known.style }
+      -- A gap of two between the columns: the Kit adds one, the cell the
+      -- other, on the side that faces its neighbour.
+      local width = column.width
+      if column.known.align == "right" then
+        cell.align = "right"
+        if at > 1 then
+          width = width + 1
+        end
+      elseif at < #used then
+        width = width + 1
+      end
+      if pad_left then
+        width = width + 1
+      end
+      after_right = column.known.align == "right"
+      cell.width = width
+      if column.name == "provider" then
+        cell.label_from = 0
+      elseif column.name == "model" then
+        cell.label_from = text_width(value.provider) + 1
+        if value.current then
+          cell.style = "ui.picker.current"
+        end
+      end
+      cells[#cells + 1] = cell
+    end
     items[#items + 1] = {
-      label = id,
-      section = (provider ~= last_provider and provider ~= "") and provider or nil,
-      style = is_current and "ui.picker.current" or nil,
+      label = value.id,
+      icon = row.current and mark or " ",
       value = value,
       columns = cells,
     }
-    last_provider = provider
   end
   return items, at_current
 end
 
--- A column that is empty in every row is left out, so an unknown figure
--- (a cost the client does not hold) costs no width: `shared.drop_empty_columns`.
-
 -- The signature of a model list answer: refresh skips when nothing
--- changed, so an answer that repeats the cache leaves the list alone.
-local function signature(models, current, context_window)
-  return table.concat(models, "\n") .. "\n@" .. tostring(current)
-    .. ":" .. tostring(context_window)
+-- changed, so an answer that repeats the cache leaves the list alone. The
+-- figures count: a catalog that learned a price redraws the rows.
+local function signature(models, state)
+  local figures = {}
+  for id, detail in pairs(state.details or {}) do
+    figures[#figures + 1] = table.concat({
+      id, tostring(detail.context_window), tostring(detail.input_per_mtok),
+      tostring(detail.output_per_mtok), tostring(detail.reasoning), tostring(detail.vision),
+    }, ",")
+  end
+  table.sort(figures)
+  return table.concat(models, "\n") .. "\n@" .. tostring(state.current)
+    .. ":" .. tostring(state.current_provider)
+    .. ":" .. tostring(state.context_window)
+    .. "\n" .. table.concat(figures, "\n")
 end
 
 -- One `rb.opt.ui.picker` option for this picker (`shared.opt`).
@@ -111,19 +236,28 @@ end
 -- Open the picker. `opts` is what `rb.ui.pickers.open` carried, its
 -- session and model context filled by the host: `session_id`, `models`
 -- (provider-qualified ids, the cached aggregate), `current` and
--- `context_window` (of the current model).
+-- `context_window` (of the current model), `current_provider` (the
+-- session's provider, so a model name two providers share marks one row)
+-- and `details` (the catalog's figures by qualified id).
 local function open(opts)
   opts = opts or {}
-  local columns = picker_opt("columns") or { "model", "provider", "context", "cost" }
+  local columns = picker_opt("columns")
+    or { "provider", "model", "context", "cost", "features" }
   local glyphs = rb.ui.surface.opt("picker", "glyphs", {}).model or {}
   local title = picker_opt("titles") or "Models"
   local hints = picker_opt("hints")
   local models = opts.models or {}
-  local items, at_current =
-    build_items(models, opts.current, opts.context_window, columns, glyphs)
-  shared.drop_empty_columns(items, #columns)
+  local source = {
+    current = opts.current,
+    current_provider = opts.current_provider,
+    context_window = opts.context_window,
+    details = opts.details,
+    columns = columns,
+    glyphs = glyphs,
+  }
+  local items, at_current = build_items(models, source)
 
-  local state = { done = false, seen = signature(models, opts.current, opts.context_window) }
+  local state = { done = false, seen = signature(models, source) }
 
   local function stop_listening()
     if state.handle then
@@ -177,7 +311,15 @@ local function open(opts)
     end
     local payload = ctx.payload or {}
     local fresh = payload.models or {}
-    local seen = signature(fresh, payload.current, payload.context_window)
+    local fresh_source = {
+      current = payload.current,
+      current_provider = opts.current_provider,
+      context_window = payload.context_window,
+      details = payload.details,
+      columns = columns,
+      glyphs = glyphs,
+    }
+    local seen = signature(fresh, fresh_source)
     if seen == state.seen then
       return
     end
@@ -190,9 +332,7 @@ local function open(opts)
       })
       return
     end
-    local rebuilt =
-      build_items(fresh, payload.current, payload.context_window, columns, glyphs)
-    shared.drop_empty_columns(rebuilt, #columns)
+    local rebuilt = build_items(fresh, fresh_source)
     rb.ui.picker.refresh("model", rebuilt)
   end, { types = { "ModelList" } })
 

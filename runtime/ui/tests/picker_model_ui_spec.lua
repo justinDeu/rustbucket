@@ -16,21 +16,57 @@ local MODELS = { "zai/glm-5", "zai/glm-5-air", "openai/gpt-6" }
 
 -- Feed the picker a `ModelList` answer, as the daemon sends it: the
 -- aggregate list (provider "all"), `current` the bare model name.
-local function answer(u, models, current, context_window)
+local function answer(u, models, current, context_window, details)
   u:receive({
     ModelList = {
       provider = "all",
       models = models or MODELS,
       current = current or "glm-5",
       context_window = context_window,
+      details = details,
     },
   })
 end
 
 -- Open the picker and let one answer land, so the list has drawn.
-local function open(u, models, current, context_window)
+local function open(u, models, current, context_window, details)
   u:eval([[rb.ui.pickers.open("model")]])
-  answer(u, models or MODELS, current, context_window)
+  answer(u, models or MODELS, current, context_window, details)
+end
+
+-- What the daemon's catalog states of a few models, as a `ModelList` carries
+-- it: the window, the price per million tokens and the capabilities.
+local DETAILS = {
+  ["zai/glm-5"] = {
+    context_window = 200000, input_per_mtok = 0.6, output_per_mtok = 2.2, reasoning = true,
+  },
+  ["openai/gpt-6"] = {
+    context_window = 1000000, input_per_mtok = 3, output_per_mtok = 15,
+    reasoning = true, vision = true,
+  },
+}
+
+-- A row as a list of characters: the frame's cells are characters, and a
+-- byte offset into a row with `●` or `›` in it is not a column.
+local function chars_of(row)
+  local out = {}
+  for _, code in utf8.codes(row) do
+    out[#out + 1] = utf8.char(code)
+  end
+  return out
+end
+
+-- The column a piece of text starts at in the row that holds `anchor`.
+local function column_of(u, anchor, text)
+  for _, row in ipairs(u:text()) do
+    if row:find(anchor, 1, true) then
+      local at = row:find(text, 1, true)
+      if at then
+        return utf8.len(row:sub(1, at - 1)) + 1, row
+      end
+    end
+  end
+  return nil, joined(u)
 end
 
 local function set_model(u)
@@ -79,17 +115,16 @@ describe("the model picker", function()
     end
   end)
 
-  it("lists every model under its provider, the current one marked and chosen", function()
+  it("lists every model as a table, the current one marked and chosen", function()
     local u = ui()
     open(u, MODELS, "glm-5", 200000)
     local text = joined(u)
-    assert.truthy(text:find("zai", 1, true), "the zai heading shows:\n" .. text)
-    assert.truthy(text:find("openai", 1, true), "the openai heading shows")
-    assert.truthy(text:find("\u{25cf} glm-5", 1, true), "the current model is marked:\n" .. text)
+    assert.truthy(text:find("\u{25cf} zai", 1, true), "the current model is marked:\n" .. text)
     assert.truthy(text:find("glm-5-air", 1, true))
+    assert.truthy(text:find("openai", 1, true), "the provider shows on every row")
     assert.truthy(text:find("gpt-6", 1, true))
     assert.truthy(text:find("200k", 1, true), "the context window shows")
-    -- No costs are held client-side, so the cost column costs no width.
+    -- No catalog figures were sent, so the price column costs no width.
     assert.falsy(text:find("$", 1, true), "no unknown figures are drawn")
     -- The highlight starts on the session's model: Enter picks it.
     u:press("<CR>")
@@ -97,6 +132,85 @@ describe("the model picker", function()
     assert.truthy(set, "SetModel went out")
     assert.equal("s-1", set.session_id)
     assert.equal("zai/glm-5", set.model, "the id is provider-qualified")
+  end)
+
+  it("aligns the provider, model, window and price columns", function()
+    local u = ui()
+    open(u, { "zai/glm-5", "openai/gpt-6", "anthropic/claude-sonnet-5-5" }, "glm-5", 200000, {
+      ["zai/glm-5"] = DETAILS["zai/glm-5"],
+      ["openai/gpt-6"] = DETAILS["openai/gpt-6"],
+      ["anthropic/claude-sonnet-5-5"] = {
+        context_window = 1000000, input_per_mtok = 3, output_per_mtok = 15,
+      },
+    })
+    local zai_model = column_of(u, "zai", "glm-5")
+    local openai_model = column_of(u, "openai", "gpt-6")
+    local anthropic_model = column_of(u, "anthropic", "claude-sonnet-5-5")
+    assert.truthy(zai_model and openai_model and anthropic_model, joined(u))
+    assert.equal(zai_model, openai_model, "the model column starts at one place:\n" .. joined(u))
+    assert.equal(zai_model, anthropic_model, "the model column starts at one place")
+    -- The right-aligned figures end where the other rows' do.
+    local zai_cost = column_of(u, "zai", "$0.6/$2.2")
+    local openai_cost = column_of(u, "openai", "$3/$15")
+    assert.truthy(zai_cost and openai_cost, "the prices show:\n" .. joined(u))
+    assert.equal(
+      zai_cost + #"$0.6/$2.2",
+      openai_cost + #"$3/$15",
+      "the price column is right-aligned:\n" .. joined(u)
+    )
+  end)
+
+  it("shows the window, the price and the capabilities the catalog states", function()
+    local u = ui()
+    open(u, MODELS, "glm-5", 200000, DETAILS)
+    local text = joined(u)
+    assert.truthy(text:find("1m", 1, true), "the window of a model that is not current:\n" .. text)
+    assert.truthy(text:find("$0.6/$2.2", 1, true), "the price of the current model")
+    assert.truthy(text:find("$3/$15", 1, true), "the price of another")
+    assert.truthy(text:find("reasoning, vision", 1, true), "the capabilities")
+    -- A model the catalog says nothing of keeps empty cells, not a gap in
+    -- the row's other columns.
+    local air = column_of(u, "glm-5-air", "glm-5-air")
+    assert.truthy(air, "the unknown model still draws")
+  end)
+
+  it("marks only the session's provider when two share a model name", function()
+    local u = ui()
+    u:eval([[rb.ui.pickers.open("model", {
+      models = { "zai/glm-5", "other/glm-5" },
+      current = "glm-5",
+      current_provider = "other",
+    })]])
+    local marked = 0
+    for _, row in ipairs(u:text()) do
+      if row:find("\u{25cf} other", 1, true) then
+        marked = marked + 1
+      end
+      assert.falsy(row:find("\u{25cf} zai", 1, true), "the other provider's row is not marked")
+    end
+    assert.equal(1, marked, joined(u))
+    u:press("<CR>")
+    assert.equal("other/glm-5", set_model(u).model, "the highlight started on the marked row")
+  end)
+
+  it("draws the matched characters in both the provider and the model cell", function()
+    local u = ui([[rb.ui.hl.set("ui.picker.match", { fg = "#ff00ff" })]])
+    open(u, { "zai/glm-5", "openai/gpt-6" }, "none")
+    u:press("z")
+    u:press("g")
+    u:press("l")
+    local rows, fgs = frame_rows(u)
+    local matched = {}
+    for y, row in ipairs(rows) do
+      if row:find("zai", 1, true) and row:find("glm-5", 1, true) then
+        for x, char in ipairs(chars_of(row)) do
+          if fgs[y][x] == "Rgb(255, 0, 255)" then
+            matched[#matched + 1] = char
+          end
+        end
+      end
+    end
+    assert.equal("zgl", table.concat(matched), "z of the provider, g and l of the model")
   end)
 
   it("filters across the provider and the model", function()
@@ -218,14 +332,14 @@ end)
 describe("the model picker's columns", function()
   it("take their order from rb.opt.ui.picker.columns.model", function()
     local u = ui([[
-      rb.opt.ui.picker = { columns = { model = { "provider", "model", "context" } } }
+      rb.opt.ui.picker = { columns = { model = { "model", "provider", "context" } } }
     ]])
     open(u, MODELS, "glm-5", 200000)
     for _, row in ipairs(u:text()) do
       -- The marked row, not the status line's spelling of the model name.
       if row:find("\u{25cf} glm%-5", 1, false) then
-        assert.truthy(row:find("zai", 1, true) < row:find("\u{25cf}", 1, true),
-          "the provider column sits left of the model:\n" .. row)
+        assert.truthy(row:find("zai", 1, true) > row:find("glm-5", 1, true),
+          "the provider column sits right of the model:\n" .. row)
         return
       end
     end
@@ -234,7 +348,8 @@ describe("the model picker's columns", function()
 
   it("style the model column from ui.picker.col.model", function()
     -- The group maps by position: the option has to name the columns for a
-    -- theme's `ui.picker.col.model` to find the model's cells.
+    -- theme's `ui.picker.col.model` to find the model's cells. The current
+    -- model's name draws in `ui.picker.current` instead.
     local styled = ui([[
       rb.opt.ui.picker = { columns = { model = { "model", "provider", "context", "cost" } } }
       rb.ui.hl.set("ui.picker.col.model", { fg = "#123456" })
@@ -243,7 +358,7 @@ describe("the model picker's columns", function()
     local rows, fgs = frame_rows(styled)
     local found = false
     for y, row in ipairs(rows) do
-      if row:find("glm%-5", 1, false) and not row:find("glm%-5%-air", 1, false) then
+      if row:find("gpt%-6", 1, false) then
         for x = 1, #row do
           if row:sub(x, x) ~= " " and fgs[y][x] == "Rgb(18, 52, 86)" then
             found = true
@@ -258,7 +373,7 @@ describe("the model picker's columns", function()
     local _fgs
     rows, _fgs = frame_rows(plain)
     for y, row in ipairs(rows) do
-      if row:find("glm%-5", 1, false) then
+      if row:find("gpt%-6", 1, false) then
         for x = 1, #row do
           assert.falsy(
             _fgs[y][x] == "Rgb(18, 52, 86)",
@@ -267,6 +382,30 @@ describe("the model picker's columns", function()
         end
       end
     end
+  end)
+
+  it("draw the provider, window and price dimmed, the current model's name in the current group", function()
+    local u = ui([[
+      rb.ui.hl.set("ui.picker.dim", { fg = "#445566" })
+      rb.ui.hl.set("ui.picker.current", { fg = "#00ff00" })
+    ]])
+    open(u, MODELS, "glm-5", 200000, DETAILS)
+    local rows, fgs = frame_rows(u)
+    local dim_provider, current_name = false, false
+    for y, row in ipairs(rows) do
+      local openai = row:find("openai", 1, true)
+      if openai and fgs[y][openai] == "Rgb(68, 85, 102)" then
+        dim_provider = true
+      end
+      local name = row:find("glm-5", 1, true)
+      local zai = row:find("zai", 1, true)
+      if zai and name and not row:find("glm-5-air", 1, true)
+        and fgs[y][name] == "Rgb(0, 255, 0)" then
+        current_name = true
+      end
+    end
+    assert.truthy(dim_provider, "the provider draws dimmed")
+    assert.truthy(current_name, "the current model's name draws in ui.picker.current")
   end)
 
   it("a picker.row hook keyed to the model rewrites a row, ctx.default keeps the rest", function()
@@ -280,7 +419,8 @@ describe("the model picker's columns", function()
     open(u)
     local text = joined(u)
     assert.truthy(text:find("MARKED", 1, true), "the hook's cell shows:\n" .. text)
-    assert.truthy(text:find("zai", 1, true), "the built-in provider cell stands in")
+    assert.truthy(text:find("glm-5", 1, true), "the built-in model cell stands in")
+    assert.truthy(text:find("zai", 1, true), "an untouched row keeps its provider")
     assert.truthy(text:find("gpt-6", 1, true), "an untouched row keeps its own columns")
   end)
 
@@ -289,7 +429,7 @@ describe("the model picker's columns", function()
       rb.ui.hook.set("picker.row", function() error("no rows today") end, { key = "model" })
     ]])
     open(u)
-    assert.truthy(joined(u):find("\u{25cf} glm-5", 1, true), "the built-in columns drew")
+    assert.truthy(joined(u):find("\u{25cf} zai", 1, true), "the built-in columns drew")
   end)
 end)
 

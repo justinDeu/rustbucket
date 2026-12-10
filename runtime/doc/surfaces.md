@@ -692,8 +692,11 @@ The shared machinery is one surface, `picker`, version 1:
 - **hooks**: `picker.row` (class `row`, key the picker's id or `*`).
 
 `picker.row` answers a row's columns, a list of at most eight
-`{ text, style?, width?, align? }` tables (`text` one line, `style` a
-highlight group, `width` 1..64 cells, `align` `left`/`right`/`center`):
+`{ text, style?, width?, align?, label_from? }` tables (`text` one line,
+`style` a highlight group, `width` 1..64 cells, `align`
+`left`/`right`/`center`, `label_from` the character of the item's `label`
+where the cell's text begins, so the characters the query matched there are
+drawn matched; the first cell that shows the whole label needs none):
 
 ```lua
 rb.ui.hook.set("picker.row", function(vm, ctx)
@@ -718,8 +721,9 @@ left, ellipsized.
 the vm. Before the chain runs, the host fills the opts table's absent keys
 from the session on screen — `session_id`, `working_dir` — and from the
 picker's own context under its id (`model`: `models`, the cached
-provider-qualified list; `current`; `context_window`, of the current
-model). A key the caller passed wins. The chain bottoms out at
+provider-qualified list; `details`, the catalog's figures of each model by
+its qualified id; `current`; `current_provider`; `context_window`, of the
+current model). A key the caller passed wins. The chain bottoms out at
 the built-in: the shipped opener each of the three registers in
 `rb.ui.pickers.shipped` (`runtime/ui/lua/rb/ui/pickers/` — `model.lua`,
 `provider.lua` and `session.lua`). It is the built-in under
@@ -741,19 +745,47 @@ see its answer through `ctx.default`), whatever opened the picker in the
 end, with the shipped opener at the bottom of their chain.
 
 The shipped model picker is the contract's example: every model of every
-registered provider under its provider's heading, the session's model
-marked (`ui.picker.current`) and chosen first, its context window shown,
-columns from `rb.opt.ui.picker.columns.model`, per-item data in the item's
-`value` (`id`, `provider`, `name`, `current`, `context?`), so a
-`picker.row` hook keyed `model` reads `vm.value.<field>`. A column that is
-empty in every row is dropped, so a figure the client does not hold (costs,
-reasoning effort) costs no width. It opens on the cached list and asks for
-a fresh one (`rb.ui.ipc.send("ListModels")`), and the answer's arrival
+registered provider as one table, in the order the daemon lists them. The
+session's model is marked in the lead (`rb.opt.ui.picker.glyphs.model.current`,
+`●`), its name drawn in `ui.picker.current`, and chosen first.
+
+```
+ Models
+ › ● anthropic  claude-sonnet-5-5   200k  $3/$15   reasoning, vision
+     anthropic  claude-haiku-5-5    200k  $1/$5    reasoning, vision
+     zai        glm-5               200k  $0.6/$2.2  reasoning
+```
+
+Columns come from `rb.opt.ui.picker.columns.model`, default `provider`
+(dimmed), `model`, `context`, `cost` (USD per million tokens, input then
+output) and `features` (`reasoning`, `vision`). Each cell has the width of
+the widest cell of its column and a column empty in every row is dropped, so
+a figure the catalog does not state costs no width. The figures come from
+the daemon's model catalog: the `ModelList` event carries a `details` map by
+qualified id (`context_window`, `input_per_mtok`, `output_per_mtok`,
+`reasoning`, `vision`), and the opts table carries the same map. The query
+matches the qualified id (`zai/glm`, `son`, `gpt`) and the matched
+characters are drawn in both the provider and the model cell. Per-item data
+is in the item's `value` (`id`, `provider`, `name`, `current`, `context?`,
+`cost_in?`, `cost_out?`, `reasoning`, `vision`), so a `picker.row` hook
+keyed `model` reads `vm.value.<field>`. The cells draw in
+`ui.picker.col.provider`, `.context`, `.cost` and `.features`, all
+linked to `ui.picker.dim`. It opens on the cached list and asks for a fresh
+one (`rb.ui.ipc.send("ListModels")`), and the answer's arrival
 (`rb.ui.on("server.event", ..., { types = { "ModelList" } })`) rebuilds the
 rows in place through `rb.ui.picker.refresh`, keeping the query and
 following the highlighted item's value; an empty list closes the picker
 with a hint at `/providers`. Enter sends
 `rb.ui.ipc.send("SetModel", { session_id = ..., model = <provider/name> })`.
+
+`/model provider/model` in the input box completes inline: the popup lists
+`provider/model` of every registered provider, fuzzy matched over the whole
+id, the session's model marked `● current`, then its window, price and
+features as far as the catalog states them. Tab or Enter on a highlighted
+entry fills `/model provider/model `, and Enter on a line that already names
+a listed model runs it. Enter on `/model` or `/model ` alone opens the
+picker above. A bare `/model name` still switches within the active
+provider.
 
 The shipped provider picker (`/providers`) lists every provider the daemon
 reports, the session's provider marked and chosen first. Per-item data is

@@ -32,7 +32,7 @@ pub use event::{
 pub use input::{Admission, ChildSteerStatus, Delivery, QueuedInput};
 pub use live::{ClientInfo, ClientRef, LiveChild, LiveSession, NoSuchChild, resolve_child};
 pub use provider::{
-    KeyCheck, ModelListSource, ProviderAuthStatus, ProviderInfo, RegisterAuthChoice,
+    KeyCheck, ModelDetail, ModelListSource, ProviderAuthStatus, ProviderInfo, RegisterAuthChoice,
 };
 pub use rb_schema::ipc::{
     AgentInfo, AgentRunStatus, ChildFileChange, CommandArgInfo, CommandComplete, CommandInfo,

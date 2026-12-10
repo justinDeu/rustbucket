@@ -191,3 +191,76 @@ describe("the completion popup", function()
     assert.truthy(pong and pong:find("Say pong", 1, true), "the built-in rows draw again")
   end)
 end)
+
+describe("the model argument popup", function()
+  -- The aggregate the daemon answers `ListModels` with: the catalog's
+  -- figures for two models, the session on `zai/glm-5`.
+  local function models(u)
+    u:receive({
+      ProviderChanged = { provider = "zai", model = "glm-5", context_window = 200000 },
+    })
+    u:receive({
+      ModelList = {
+        provider = "all",
+        models = { "anthropic/claude-sonnet-5-5", "openai/gpt-6", "zai/glm-5", "zai/glm-pro" },
+        current = "glm-5",
+        context_window = 200000,
+        details = {
+          ["zai/glm-5"] = {
+            context_window = 200000, input_per_mtok = 0.6, output_per_mtok = 2.2, reasoning = true,
+          },
+        },
+      },
+    })
+  end
+
+  -- The popup's row of one model: the one that carries the `arg` icon, not
+  -- the notices in the transcript that name the same model.
+  local function model_row(u, name)
+    for _, row in ipairs(u:text()) do
+      if row:find(name, 1, true) and row:find("\u{2502}\u{b7}", 1, true) then
+        return row
+      end
+    end
+    return nil, table.concat(u:text(), "\n")
+  end
+
+  it("lists provider/model with the current one marked and what the catalog says of it", function()
+    local u = ui()
+    models(u)
+    type_text(u, "/model ")
+    local row, screen = model_row(u, "zai/glm-5")
+    assert.truthy(row, "the popup lists zai/glm-5:\n" .. tostring(screen))
+    assert.truthy(row:find("\u{25cf} current", 1, true), row)
+    assert.truthy(row:find("200k", 1, true), row)
+    assert.truthy(row:find("$0.6/$2.2", 1, true), row)
+    assert.truthy(row:find("reasoning", 1, true), row)
+    assert.truthy(model_row(u, "openai/gpt-6"), "every provider's models list")
+  end)
+
+  it("fuzzy matches both parts and fills the input on Tab", function()
+    local u = ui()
+    models(u)
+    type_text(u, "/model pro")
+    local text = table.concat(u:text(), "\n")
+    assert.truthy(model_row(u, "zai/glm-pro"), text)
+    assert.falsy(model_row(u, "openai/gpt-6"), "the other models are filtered out")
+    u:press("<Tab>")
+    assert.equal("/model zai/glm-pro ", u:eval("return rb.ui.input.get().text"))
+  end)
+
+  it("sends SetModel when a listed model is typed in full and Enter pressed", function()
+    local u = ui()
+    models(u)
+    type_text(u, "/model openai/gpt-6")
+    u:press("<CR>")
+    local set
+    for _, request in ipairs(u:sent()) do
+      if type(request) == "table" and request.SetModel ~= nil then
+        set = request.SetModel
+      end
+    end
+    assert.truthy(set, "SetModel went out")
+    assert.equal("openai/gpt-6", set.model)
+  end)
+end)

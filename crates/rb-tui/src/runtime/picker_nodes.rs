@@ -305,21 +305,28 @@ impl PickerRows<'_> {
                 }
                 let style = self.column_style(column, at, base, themes);
                 // The match was made against the label: its highlights land
-                // on the first column only while that column is the label.
-                if at == 0 && column.text == item.label {
+                // on the column that shows the label, or on the stretch of it
+                // the column says it shows (`label_from`).
+                let from = column
+                    .label_from
+                    .map(usize::from)
+                    .or((at == 0 && column.text == item.label).then_some(0));
+                if let Some(from) = from {
                     let cut = cell < column.text.width();
-                    for (i, ch) in crate::text::ellipsize(&column.text, cell)
-                        .chars()
-                        .enumerate()
-                    {
+                    let text = crate::text::ellipsize(&column.text, cell);
+                    let pad = cell.saturating_sub(text.width());
+                    for (i, ch) in text.chars().enumerate() {
                         spans.push(Span::styled(
                             ch.to_string(),
-                            if !cut && shown.positions.contains(&i) {
+                            if !cut && shown.positions.contains(&(from + i)) {
                                 styles.matched
                             } else {
                                 style
                             },
                         ));
+                    }
+                    if pad > 0 {
+                        spans.push(Span::styled(" ".repeat(pad), style));
                     }
                 } else {
                     let text = crate::text::ellipsize(&column.text, cell);

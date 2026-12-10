@@ -374,7 +374,7 @@ describe("function-valued picker options", function()
   -- The marked row of the current model, for column-order assertions.
   local function current_row(u)
     for _, row in ipairs(u:text()) do
-      if row:find("\u{25cf} glm%-5", 1, false) then
+      if row:find("\u{25cf} ", 1, true) and row:find("glm%-5") then
         return row
       end
     end
@@ -385,7 +385,7 @@ describe("function-valued picker options", function()
     local u = ui([[
       rb.opt.ui.picker = {
         titles = { model = function(vm) return "Mine:" .. vm.id end },
-        columns = { model = function(vm) return { "provider", "model" } end },
+        columns = { model = function(vm) return { "model", "provider" } end },
       }
     ]])
     u:eval([[rb.ui.pickers.open("model")]])
@@ -393,7 +393,7 @@ describe("function-valued picker options", function()
     assert.matches(joined(u), "Mine:model", "the nested title function took effect")
     local row = current_row(u)
     assert.truthy(row, "the current model's row drew")
-    assert.truthy(row:find("zai", 1, true) < row:find("\u{25cf}", 1, true),
+    assert.truthy(row:find("glm-5", 1, true) < row:find("zai", 1, true),
       "the nested columns function took effect:\n" .. row)
   end)
 
@@ -401,7 +401,7 @@ describe("function-valued picker options", function()
     local u = ui([[
       rb.opt.ui.picker = {
         titles = { model = function() error("no title today") end },
-        columns = { model = function(vm) return { "provider", "model" } end },
+        columns = { model = function(vm) return { "model", "provider" } end },
       }
     ]])
     u:eval([[rb.ui.pickers.open("model")]])
@@ -409,7 +409,7 @@ describe("function-valued picker options", function()
     assert.matches(joined(u), "Models", "the file's default stands for the failing entry")
     local row = current_row(u)
     assert.truthy(row, "the draw went on: the failure never raised")
-    assert.truthy(row:find("zai", 1, true) < row:find("\u{25cf}", 1, true),
+    assert.truthy(row:find("glm-5", 1, true) < row:find("zai", 1, true),
       "the healthy entry of the other table applies:\n" .. row)
     assert.same({}, u:diagnostics())
   end)

@@ -1,7 +1,8 @@
 //! What the engine's queries return when one value type does not say it
 //! all. The daemon turns each into its `ServerEvent`.
 
-use rb_ipc::{ModelListSource, PermissionModeInfo, ProviderInfo, WorkspaceRootInfo};
+use rb_ipc::{ModelDetail, ModelListSource, PermissionModeInfo, ProviderInfo, WorkspaceRootInfo};
+use std::collections::BTreeMap;
 
 /// Every provider the engine knows, and the one a session talks to.
 #[derive(Clone, Debug)]
@@ -21,6 +22,8 @@ pub struct ModelListing {
     pub source: ModelListSource,
     /// The context window of `current`.
     pub context_window: Option<u32>,
+    /// What the catalog knows of each model, keyed as `models` names it.
+    pub details: BTreeMap<String, ModelDetail>,
 }
 
 /// A session's permission modes and the one it is in.

@@ -861,6 +861,7 @@ pub fn reduce(snapshot: &mut SessionView, event: ServerEvent) -> anyhow::Result<
             models,
             current,
             context_window,
+            details,
             ..
         } => {
             // An empty aggregated ("all") list means no providers are
@@ -873,6 +874,7 @@ pub fn reduce(snapshot: &mut SessionView, event: ServerEvent) -> anyhow::Result<
             // Cache only; the list surfaces via inline autocomplete, not chat.
             snapshot.model.provider = Some(provider);
             snapshot.model.models = models;
+            snapshot.model.details = details;
             snapshot.model.current = Some(current);
             snapshot.model.context_window = context_window;
         }
@@ -2934,6 +2936,48 @@ mod tests {
         .unwrap();
         assert_eq!(snap.model.current, Some("claude-4".into()));
         assert_eq!(snap.model.context_window, Some(1_000_000));
+    }
+
+    #[test]
+    fn model_list_keeps_the_catalog_details_of_each_model() {
+        let mut snap = SessionView::default();
+        let detail = rb_ipc::ModelDetail {
+            context_window: Some(200_000),
+            input_per_mtok: Some(3.0),
+            output_per_mtok: Some(15.0),
+            reasoning: true,
+            vision: false,
+        };
+        reduce(
+            &mut snap,
+            ServerEvent::ModelList {
+                provider: "all".into(),
+                models: vec!["anthropic/claude-sonnet".into(), "zai/glm-5".into()],
+                current: "glm-5".into(),
+                source: rb_ipc::ModelListSource::Configured,
+                context_window: None,
+                details: [("anthropic/claude-sonnet".to_string(), detail.clone())].into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(snap.model.details.len(), 1);
+        assert_eq!(snap.model.details["anthropic/claude-sonnet"], detail);
+
+        // A later list replaces the details with its own: a model that left
+        // the list leaves no stale figure behind.
+        reduce(
+            &mut snap,
+            ServerEvent::ModelList {
+                provider: "all".into(),
+                models: vec!["zai/glm-5".into()],
+                current: "glm-5".into(),
+                source: rb_ipc::ModelListSource::Configured,
+                context_window: None,
+                details: Default::default(),
+            },
+        )
+        .unwrap();
+        assert!(snap.model.details.is_empty());
     }
 
     #[test]
