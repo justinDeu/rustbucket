@@ -150,7 +150,7 @@ fn wait_descriptor() -> ToolDescriptor {
              the user sends input or a job or monitor ends; returns why. `ids`: run ids \
              or aliases (default: all running). `until`: \"any\" or \"all\" (a message, \
              the user's input or the end of a job or monitor you started ends it either \
-             way). `timeout_ms`: 0 looks once, default 600000."
+             way; a message queued for after this turn also ends the turn). `timeout_ms`: 0 looks once, default 600000."
             .to_string(),
         input_schema: serde_json::json!({
             "type": "object",
@@ -756,7 +756,9 @@ impl Tool for WaitTool {
                 } else if queue.has_steers() {
                     ("steer", vec![serde_json::json!({ "kind": "steer" })])
                 } else if queue.has_queued() {
-                    // A message waits for this turn to end.
+                    // A message waits for this turn to end, and stays queued
+                    // until it does: the reply ends the turn (below), so the
+                    // message runs next and no later wait can answer it again.
                     ("queued", vec![serde_json::json!({ "kind": "queued" })])
                 } else if wake_notes {
                     // A job or a monitor ended, or a note asked for a wake.
@@ -809,7 +811,7 @@ impl Tool for WaitTool {
                     spawns.claim_report(id);
                 }
             }
-            return ToolOutput::ok(
+            let output = ToolOutput::ok(
                 serde_json::json!({
                     "reason": reason,
                     "events": reply_events,
@@ -818,6 +820,13 @@ impl Tool for WaitTool {
                 })
                 .to_string(),
             );
+            // The turn ends on a queued message whatever the model would do
+            // next. A run still going wakes the session when it ends.
+            return if reason == "queued" {
+                output.stopping_turn()
+            } else {
+                output
+            };
         }
     }
 }

@@ -1651,8 +1651,9 @@ async fn wait_ends_for_a_user_steer() {
     assert!(carried, "the steer rides the request after the wait");
 }
 
-/// A message queued behind the turn ends its wait too: the turn ends, and
-/// the message starts the next one.
+/// A message queued behind the turn ends its wait and the turn with it: the
+/// request after the wait is the queued message's, so no model can wait
+/// again on a message that stays queued until its turn ends.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn wait_ends_for_a_queued_message() {
     let (provider, requests) = per_agent(|who, n, _| match (who, n) {
@@ -1697,16 +1698,19 @@ async fn wait_ends_for_a_queued_message() {
     assert_eq!(waited["reason"], "queued", "{output}");
     assert!(!output.contains("next task"), "{output}");
     until("the queued message runs", || {
-        requests_of(&requests, "lead").len() == 4
+        requests_of(&requests, "lead").len() == 3
     })
     .await;
     let last = requests_of(&requests, "lead");
-    let carried = last[3].messages.iter().any(|m| {
+    let carried = last[2].messages.iter().any(|m| {
         m.content
             .iter()
             .any(|b| matches!(b, ContentBlock::Text { text } if text == "next task"))
     });
-    assert!(carried, "the queued message starts the next turn");
+    assert!(
+        carried,
+        "the request after the wait is the queued message's"
+    );
 }
 
 /// With `until = all`, a note someone else injected does not end the wait:
