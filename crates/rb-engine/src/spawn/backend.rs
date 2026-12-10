@@ -502,6 +502,7 @@ impl Engine {
             .remove_runtime_and(id, |runtime| runtime.host.forget_session_dirs(id))
             .await;
         self.questions.forget(id);
+        self.forget_inbox(id);
         self.providers.forget(id).await;
         self.pending_approvals
             .lock()
@@ -1108,7 +1109,6 @@ impl Engine {
             }
             drop(tx);
             let _ = drain.await;
-            engine.injects.forget(&child_id);
 
             let record = handle.lock().await;
             let reply = last_reply(&record);

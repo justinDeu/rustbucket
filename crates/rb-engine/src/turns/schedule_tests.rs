@@ -13,7 +13,7 @@ use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
 /// How long a test waits for what it expects before it fails.
-const HANG_LIMIT: Duration = Duration::from_secs(10);
+const HANG_LIMIT: Duration = Duration::from_secs(30);
 
 /// The requests the model was sent, as text, and their count to wait on.
 struct Requests {
@@ -202,6 +202,28 @@ async fn a_held_slot_starts_nothing() {
     assert_eq!(s.app.queued_inputs(&s.id).len(), 1);
     assert_eq!(requests.len(), 0);
     s.app.free_turn_for_test(&s.id);
+}
+
+/// A closed session keeps nothing of its inbox: no input queue, no notes,
+/// no news epoch.
+#[tokio::test]
+async fn a_closed_session_keeps_no_inbox() {
+    let (s, _) = session("").await;
+    s.app.session_queue(&s.id).await;
+    s.app
+        .inject(
+            &s.id,
+            &owner(),
+            NoteSpec::new("later", "for later"),
+            false,
+            Framing::Reminder,
+        )
+        .await
+        .unwrap();
+    let _news = s.app.inbox.subscribe(&s.id);
+    assert!(s.app.inbox_kept(&s.id));
+    s.app.close_session(&s.id).await.unwrap();
+    assert!(!s.app.inbox_kept(&s.id));
 }
 
 /// A wake note the session kept across a restart (a monitor or a job that

@@ -61,10 +61,8 @@ impl Engine {
             return Ok(vec![]);
         };
         let was_open = self.get_session(session_id).await.is_some();
-        // What waits to start a turn goes first, so nothing starts one behind
-        // the close.
-        self.inputs.forget(session_id);
-        self.injects.forget(session_id);
+        // Nothing waiting starts a turn behind the close: the schedule
+        // starts nothing in a session that closes.
         // A turn in flight stops, and ends the way a cancel ends it: its open
         // calls answered and its record saved, before the session lets go of
         // its log. The close then holds the turn slot to its end.
@@ -94,7 +92,6 @@ impl Engine {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .remove(session_id);
-        self.inbox.forget(session_id);
         // Drop the bus only after announcing the close, so any attached
         // clients see SessionClosed before their writers go silent.
         //
@@ -154,6 +151,9 @@ impl Engine {
         if was_open {
             self.announce_session_closed(session_id);
         }
+        // Last, so nothing the teardown queued for the session (the notice
+        // of a child it stopped) stays behind it.
+        self.forget_inbox(session_id);
         drop(slot);
         // SessionClosed is delivered via the bus broadcast above (which
         // reaches the requester too), so do not also return it here.

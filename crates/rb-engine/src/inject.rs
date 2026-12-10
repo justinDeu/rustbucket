@@ -118,7 +118,15 @@ impl Injects {
             .remove(session_id)
     }
 
-    /// Drop what is queued for a session that closed.
+    #[cfg(test)]
+    pub(crate) fn knows(&self, session_id: &str) -> bool {
+        self.queues
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains_key(session_id)
+    }
+
+    /// Drop what is queued for a session that is gone.
     pub(crate) fn forget(&self, session_id: &str) {
         self.take_resumed(session_id);
         self.queues
