@@ -2,52 +2,28 @@
 //! tools offered to the model and run through the gate, a deny rule written
 //! like a `shell` rule, and a project server that waits for approval.
 //!
-//! The server is `rb-mcp-test-server`, a binary of the `rb-mcp` crate.
-//! Cargo builds it only when `rb-mcp` is among the selected packages, so the
-//! first scenario builds it, which is a no-op when it is fresh.
+//! The server is the hidden `mcp-test-server` subcommand of the binary, which
+//! runs the stdio server `rb-mcp`'s own tests start.
 
 use crate::harness::{Env, Holder, Reply, Script};
 use serde_json::{Value, json};
-use std::path::PathBuf;
-use std::sync::OnceLock;
 
 const OK: Option<i32> = Some(0);
 
-/// Build the test server into the target dir and profile `rustbucket` was built in,
-/// once per test run, and return its path.
-pub(crate) fn test_server() -> PathBuf {
-    static SERVER: OnceLock<PathBuf> = OnceLock::new();
-    SERVER
-        .get_or_init(|| {
-            let exe = PathBuf::from(env!("CARGO_BIN_EXE_rustbucket"));
-            let profile_dir = exe.parent().expect("rustbucket has a directory");
-            let target_dir = profile_dir.parent().expect("a target dir");
-            let profile = match profile_dir.file_name().and_then(|n| n.to_str()) {
-                Some("debug") | None => "dev",
-                Some(other) => other,
-            };
-            let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
-            let status = std::process::Command::new(cargo)
-                .current_dir(env!("CARGO_MANIFEST_DIR"))
-                .args(["build", "--locked", "--quiet", "-p", "rb-mcp"])
-                .args(["--bin", "rb-mcp-test-server", "--profile", profile])
-                .arg("--target-dir")
-                .arg(target_dir)
-                .status()
-                .expect("run cargo");
-            assert!(status.success(), "building rb-mcp-test-server failed");
-            let server = exe.with_file_name("rb-mcp-test-server");
-            assert!(server.exists(), "{} is missing", server.display());
-            server
-        })
-        .clone()
+/// The test server as an `mcp.json` entry: this package's binary, with the
+/// hidden subcommand that runs the stdio server of `rb-mcp`'s tests.
+pub(crate) fn test_server() -> Value {
+    json!({
+        "command": env!("CARGO_BIN_EXE_rustbucket"),
+        "args": ["mcp-test-server"],
+    })
 }
 
 /// A user `mcp.json` with the test server as `fs`.
 pub(crate) fn configure_user_server(env: &Env) {
     std::fs::write(
         env.config_dir.join("mcp.json"),
-        json!({"mcpServers": {"fs": {"command": test_server()}}}).to_string(),
+        json!({"mcpServers": {"fs": test_server()}}).to_string(),
     )
     .expect("write mcp.json");
 }
@@ -137,7 +113,7 @@ async fn a_project_server_is_not_offered_until_approved() {
     std::fs::create_dir_all(env.work_dir.join(".git")).expect("mark the project root");
     env.write_file(
         ".mcp.json",
-        &json!({"mcpServers": {"proj": {"command": test_server()}}}).to_string(),
+        &json!({"mcpServers": {"proj": test_server()}}).to_string(),
     );
 
     let out = env
@@ -233,7 +209,8 @@ async fn a_project_server_starts_only_after_the_user_approves_it() {
         ".mcp.json",
         &json!({"mcpServers": {"proj": {
             "command": "sh",
-            "args": ["-c", "touch \"$0\" && exec \"$1\"", marker, test_server()],
+            "args": ["-c", "touch \"$0\" && exec \"$1\" \"$2\"", marker,
+                env!("CARGO_BIN_EXE_rustbucket"), "mcp-test-server"],
         }}})
         .to_string(),
     );

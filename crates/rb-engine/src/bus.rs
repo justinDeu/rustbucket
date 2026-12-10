@@ -268,12 +268,18 @@ struct WriterState {
     bound: Option<Bound>,
 }
 
+/// The lines a writer may hold queued: two of the largest, so one can wait
+/// while another is written.
+const LINE_BYTES_BOUND: usize = 2 * rb_ipc::MAX_FRAME_BYTES;
+
 #[derive(Clone, Copy)]
 struct Bound {
     /// The most messages queued.
     messages: usize,
     /// The most [`WriterState::small`] may reach.
     small: usize,
+    /// The most [`WriterState::bytes`] may reach.
+    bytes: usize,
 }
 
 impl WriterState {
@@ -300,7 +306,7 @@ impl WriterState {
         if !add(&self.queued, 1, bound.messages) {
             return false;
         }
-        if !add(&self.bytes, size, 2 * rb_ipc::MAX_FRAME_BYTES) {
+        if !add(&self.bytes, size, bound.bytes) {
             self.queued.fetch_sub(1, Ordering::Relaxed);
             return false;
         }
@@ -343,6 +349,7 @@ impl Writer {
             Bound {
                 messages: limit,
                 small: usize::MAX,
+                bytes: LINE_BYTES_BOUND,
             },
         )
     }
@@ -358,6 +365,7 @@ impl Writer {
             Bound {
                 messages: usize::MAX,
                 small,
+                bytes: LINE_BYTES_BOUND,
             },
         )
     }
@@ -1726,8 +1734,21 @@ mod tests {
 
     #[tokio::test]
     async fn relay_overflow_is_bounded_by_serialized_bytes() {
-        let (writer, mut rx) = Writer::channel(10);
-        let text = "x".repeat(rb_ipc::MAX_FRAME_BYTES * 3 / 4);
+        // The bound of the real relay is two of the largest frames, so the
+        // test takes a bound of a few kilobytes and frames of three quarters
+        // of it.
+        const BYTES: usize = 8 * 1024;
+        let (tx, rx) = mpsc::unbounded_channel();
+        let (writer, meter) = Writer::with_bound(
+            tx,
+            Bound {
+                messages: 10,
+                small: usize::MAX,
+                bytes: BYTES,
+            },
+        );
+        let mut rx = WriterReceiver { rx, meter };
+        let text = "x".repeat(BYTES * 3 / 8);
         // One frame, as the bus fans an event out: one line, not three.
         let frame = Frame::new(ServerMessage::Push {
             event: ServerEvent::AssistantTextDelta { text },
@@ -2256,98 +2277,5 @@ mod tests {
             [one.clone(), one.clone(), None]
         );
         assert_eq!(turns(read_lines(&mut joined)), [one, None]);
-    }
-
-    /// What one streamed delta costs between the turn and the socket, split
-    /// into the bus (map, number, keep, fan out), the line and the socket
-    /// write. Run it from a release build:
-    /// `cargo test --release -p rb-engine stream_cost_per_delta -- --ignored --nocapture`.
-    #[test]
-    #[ignore = "a benchmark: prints timings"]
-    fn stream_cost_per_delta() {
-        use std::io::{Read, Write};
-        use std::time::Instant;
-        const N: usize = 30_000;
-        let bus = SessionBus::new("b23c3d5c-0b3e-4f63-9a58-0d6a4f3b9e11");
-        bus.seed_status(StatusSnapshot::default());
-        let (tx, mut rx) = mpsc::unbounded_channel();
-        let (writer, meter) = Writer::bounded(tx, usize::MAX - 1);
-        bus.attach(writer);
-        let turn = "ebb47f93-0c55-4c9e-8a53-2f1d3a6f0c11";
-        let started = Instant::now();
-        for _ in 0..N {
-            bus.send_in_turn(
-                ServerEvent::AssistantTextDelta {
-                    text: "token ".into(),
-                },
-                turn,
-            );
-        }
-        let sent = started.elapsed();
-        let mut frames = Vec::with_capacity(N);
-        while let Ok(frame) = rx.try_recv() {
-            frames.push(frame);
-        }
-        let started = Instant::now();
-        let mut bytes = 0;
-        for frame in &frames {
-            bytes += frame.line().unwrap().len();
-        }
-        let encoded = started.elapsed();
-        let (mut a, mut b) = std::os::unix::net::UnixStream::pair().unwrap();
-        let reader = std::thread::spawn(move || {
-            let mut buf = vec![0; 1 << 16];
-            let mut total = 0;
-            while let Ok(n) = b.read(&mut buf) {
-                if n == 0 {
-                    break;
-                }
-                total += n;
-            }
-            total
-        });
-        let started = Instant::now();
-        for frame in &frames {
-            a.write_all(frame.line().unwrap()).unwrap();
-            meter.written(frame);
-        }
-        let written = started.elapsed();
-        drop(a);
-        assert_eq!(reader.join().unwrap(), bytes);
-        // The bus alone: an in-memory writer makes no line.
-        let bare = SessionBus::new("b23c3d5c-0b3e-4f63-9a58-0d6a4f3b9e11");
-        bare.seed_status(StatusSnapshot::default());
-        let (tx, mut rx) = mpsc::unbounded_channel();
-        bare.attach(tx);
-        let started = Instant::now();
-        for _ in 0..N {
-            bare.send_in_turn(
-                ServerEvent::AssistantTextDelta {
-                    text: "token ".into(),
-                },
-                turn,
-            );
-        }
-        let routed = started.elapsed();
-        let mut messages = Vec::with_capacity(N);
-        while let Ok(message) = rx.try_recv() {
-            messages.push(message);
-        }
-        let started = Instant::now();
-        for message in &messages {
-            bytes += Frame::new(message.clone()).line().unwrap().len();
-        }
-        let lines = started.elapsed();
-        let per = |d: std::time::Duration| d.as_nanos() as f64 / N as f64 / 1000.0;
-        println!(
-            "per delta: bus with line {:.2} us (bus alone {:.2}, line alone {:.2}), \
-             line again {:.3} us, socket write {:.2} us; {} bytes per line",
-            per(sent),
-            per(routed),
-            per(lines),
-            per(encoded),
-            per(written),
-            bytes / frames.len() / 2
-        );
     }
 }

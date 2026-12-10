@@ -19,7 +19,17 @@ fn make_host_untimed() -> UiLuaHost {
         })
 }
 
+/// The renderer of the transcript panel, and the transcript built whole in
+/// the first render. The product builds a cold history in wall-clock slices
+/// of 20 ms, so a test that renders once and reads the result would read the
+/// loading placeholder whenever its first render is slow (a cold process
+/// before another test warmed the highlighter). The tests of the slicing
+/// itself run on a clock of their own (`history_loading_tests`).
 fn transcript_renderer_id(host: &UiLuaHost) -> String {
+    host.lua
+        .load("rb.ui.history_slice_ms = rb.ui.history_slice_ms or math.huge")
+        .exec()
+        .expect("transcript built in one render");
     let panels = host.registries.panels.lock().unwrap();
     panels
         .get("transcript")

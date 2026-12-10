@@ -21,6 +21,8 @@ pub mod names;
 #[cfg(feature = "server")]
 pub mod server;
 mod session;
+#[doc(hidden)]
+pub mod test_server;
 mod tool;
 
 pub use client::elicit::{ElicitationAnswer, ElicitationRequest, Elicitor, form_fields};

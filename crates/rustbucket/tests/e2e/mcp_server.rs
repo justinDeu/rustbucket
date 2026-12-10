@@ -383,20 +383,16 @@ async fn ask_for_shell(
     (id, handle)
 }
 
-/// Approve `approval_id` and return what the daemon says back to the holder
-/// in the next second: the approval of a call that is gone is refused.
-async fn approve_late(
-    holder: &mut Holder,
-    session_id: &str,
-    approval_id: &str,
-) -> Vec<(String, Value)> {
+/// Approve `approval_id` and return the error the daemon answers with: the
+/// approval of a call that is gone is refused.
+async fn approve_late(holder: &mut Holder, session_id: &str, approval_id: &str) -> Value {
     holder
         .send(json!({"BatchApprovalResponse": {
             "session_id": session_id,
             "decisions": {approval_id: {"approved": true}},
         }}))
         .await;
-    holder.drain(Duration::from_secs(1)).await
+    holder.until("Error").await
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -408,14 +404,15 @@ async fn a_client_that_goes_away_takes_its_waiting_call_with_it() {
     let (approval_id, _handle) = ask_for_shell(&mcp, &mut holder, "touch ran.marker").await;
 
     assert!(mcp.finish().await.success());
-    let events = approve_late(&mut holder, &id, &approval_id).await;
+    // The daemon withdraws the approval of a call whose client is gone.
+    holder.until("BatchApprovalResolved").await;
+    let error = approve_late(&mut holder, &id, &approval_id).await;
 
     assert!(
-        events.iter().any(|(name, body)| name == "Error"
-            && body["message"]
-                .as_str()
-                .is_some_and(|m| m.contains("no tool approval is pending"))),
-        "the approval has nothing to answer: {events:?}"
+        error["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("no tool approval is pending")),
+        "the approval has nothing to answer: {error}"
     );
     assert!(
         !env.work_dir.join("ran.marker").exists(),
@@ -435,14 +432,11 @@ async fn cancelling_a_call_that_waits_withdraws_its_approval() {
         .cancel(Some("not needed".to_string()))
         .await
         .expect("cancel");
-    // The cancel crosses the shim and the daemon.
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    let events = approve_late(&mut holder, &id, &approval_id).await;
+    // The cancel crosses the shim and the daemon, which withdraws the
+    // approval.
+    holder.until("BatchApprovalResolved").await;
+    approve_late(&mut holder, &id, &approval_id).await;
 
-    assert!(
-        events.iter().any(|(name, _)| name == "Error"),
-        "the approval has nothing to answer: {events:?}"
-    );
     assert!(!env.work_dir.join("ran.marker").exists());
     assert!(mcp.finish().await.success());
 }
@@ -626,20 +620,12 @@ async fn a_headless_session_goes_when_its_process_is_killed() {
 
     // A client that kills the server gives it no time to close anything.
     mcp.child.kill().await.expect("kill rustbucket mcp serve");
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
-    loop {
-        holder
-            .send(json!({"GetSessionStatus": {"session_id": id}}))
-            .await;
-        if holder.until("SessionStatus").await["live"] == false {
-            break;
-        }
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "the daemon kept the session of a process that is gone"
-        );
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
+    let ended = holder.until("SessionEnded").await;
+    assert_eq!(ended["session_id"], id.as_str());
+    holder
+        .send(json!({"GetSessionStatus": {"session_id": id}}))
+        .await;
+    assert_eq!(holder.until("SessionStatus").await["live"], false);
 }
 
 async fn a_reload_tells_the_client_that_the_tools_may_have_changed(era: Era) {

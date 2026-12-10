@@ -94,21 +94,28 @@ plugin_specs! {
     teams_ui_specs_pass: "runtime" / "teams-ui",
     themes_specs_pass: "runtime" / "themes",
     todo_specs_pass: "runtime" / "todo",
-    ui_specs_pass: "runtime" / "ui",
     update_ui_specs_pass: "runtime" / "update-ui",
     usage_status_specs_pass: "runtime" / "usage-status",
     util_specs_pass: "runtime" / "util",
 }
 
+/// The directories whose specs another test runs, a test of the crate that
+/// owns them. The UI component's 43 spec files are each a test of
+/// `rb-tui` (`shipped_ui_specs!`, which pins that list to the directory), so
+/// running them again here would run them twice.
+const RUN_IN_THE_CRATE_THAT_OWNS_THEM: &[(&str, &str)] = &[("runtime", "ui")];
+
 #[test]
 fn every_component_and_plugin_directory_has_a_test_above_and_specs_below() {
     for dir in ["runtime", "plugins"] {
         let root = repo_dir(dir);
-        let listed: Vec<&str> = DIRS
+        let mut listed: Vec<&str> = DIRS
             .iter()
+            .chain(RUN_IN_THE_CRATE_THAT_OWNS_THEM)
             .filter(|(of, _)| *of == dir)
             .map(|(_, name)| *name)
             .collect();
+        listed.sort_unstable();
         assert_eq!(
             plugin_names(&root),
             listed,
@@ -296,44 +303,4 @@ async fn a_directory_that_is_no_plugin_or_has_no_specs_exits_2_with_a_reason() {
     let out = env.rb(&["plugin", "test", &bare.to_string_lossy()]).await;
     assert_eq!(out.code, Some(2));
     assert!(out.stderr.contains("has no tests/"), "{}", out.stderr);
-}
-
-fn copy_tree(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).unwrap();
-    for entry in std::fs::read_dir(from).unwrap().flatten() {
-        let target = to.join(entry.file_name());
-        if entry.path().is_dir() {
-            copy_tree(&entry.path(), &target);
-        } else {
-            std::fs::copy(entry.path(), target).unwrap();
-        }
-    }
-}
-
-/// The vim plugin's motion time budget, kept out of the default run because a
-/// wall-clock bound flakes under load. Run it on an idle machine with
-/// `just test -p rustbucket --test e2e -- --ignored a_motion_stays_under`.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "a wall-clock budget; run on an idle machine"]
-async fn a_motion_stays_under_a_millisecond_on_a_long_input() {
-    let scratch = rb_testing::TestDir::new();
-    let dir = scratch.join("vim");
-    copy_tree(&repo_dir("plugins").join("vim"), &dir);
-    std::fs::remove_dir_all(dir.join("tests")).unwrap();
-    std::fs::create_dir_all(dir.join("tests")).unwrap();
-    std::fs::copy(
-        dir.join("perf/motion_perf_ui_spec.lua"),
-        dir.join("tests/motion_perf_ui_spec.lua"),
-    )
-    .unwrap();
-    let report = rustbucket::run_specs(&dir, None)
-        .await
-        .unwrap_or_else(|e| panic!("{e:#}"));
-    assert!(
-        report.ok(),
-        "{}\n{}",
-        report.summary(),
-        report.failure_lines().join("\n")
-    );
-    assert!(report.passed() > 0, "the perf spec ran");
 }

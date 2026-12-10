@@ -5257,13 +5257,26 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn restores_fifty_thousand_paths_at_once() {
+    async fn restores_a_path_list_longer_than_the_kernels_argument_limit() {
         let dir = TestDir::new();
         let ws = dir.path().join("ws");
-        // Names long enough that the list is past the kernel's argument
-        // limit: only a `--stdin` list can carry it.
-        let name = |n: u32| format!("dir{:02}/file-with-a-long-name-{n:06}.txt", n % 100);
-        for n in 0..50_000u32 {
+        // Names of 250 bytes in three levels of directories: a list of this
+        // many paths is past the kernel's argument limit (2 MiB at the usual
+        // 8 MiB stack, never more than 6 MiB), so only a `--stdin` list can
+        // carry it.
+        const FILES: u32 = 3_000;
+        let name = |n: u32| {
+            let part = |kind: &str, id: u32| format!("{kind}{id:03}{}", "x".repeat(246));
+            format!(
+                "{}/{}/{}",
+                part("a", n % 10),
+                part("b", n % 10),
+                part("file", n)
+            )
+        };
+        let listed: usize = (0..FILES).map(|n| name(n).len() + 1).sum();
+        assert!(listed > 2 * 1024 * 1024, "{listed}");
+        for n in 0..FILES {
             let path = ws.join(name(n));
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(&path, format!("{n}\n")).unwrap();
@@ -5276,7 +5289,7 @@ mod tests {
 
         // Every file changed after the snapshot: all of them go back in one
         // checkout whose path list came by stdin.
-        for n in 0..50_000u32 {
+        for n in 0..FILES {
             let path = ws.join(name(n));
             if n % 7 == 0 {
                 std::fs::write(&path, "changed\n").unwrap();
@@ -5290,14 +5303,14 @@ mod tests {
             .restored_report();
         assert_eq!(
             report.restored.len(),
-            50_000,
+            FILES as usize,
             "{:?}",
             report.skipped.first()
         );
         assert_eq!(std::fs::read_to_string(ws.join(name(7))).unwrap(), "7\n");
         assert_eq!(
-            std::fs::read_to_string(ws.join(name(49_999))).unwrap(),
-            "49999\n"
+            std::fs::read_to_string(ws.join(name(FILES - 1))).unwrap(),
+            format!("{}\n", FILES - 1)
         );
     }
 
@@ -6628,9 +6641,10 @@ mod tests {
     /// An apply writes the paths it was asked for and no other: the restore
     /// is restricted to them, so a concurrent edit of an unasked path —
     /// which the apply's own snapshot judged a moment earlier — survives
-    /// a hundred applies with a writer thread running against it. Before
-    /// the restriction each apply wrote the whole target tree back and
-    /// took such an edit away.
+    /// ten applies with a writer thread running against it. Before the
+    /// restriction each apply wrote the whole target tree back, replaced the
+    /// file the writer held open and took such an edit away: one apply is
+    /// enough to show it, the rest make the window certain.
     #[tokio::test]
     async fn an_apply_never_takes_back_a_concurrent_edit_of_an_unasked_path() {
         let dir = TestDir::new();
@@ -6641,7 +6655,7 @@ mod tests {
         // place: a truncating write is a torn read for the snapshot's
         // `git add`, which would fail the apply for reasons not under test.
         std::fs::write(ws.join("b.txt"), format!("b{:058}\n", 0)).unwrap();
-        const COUNT: usize = 100;
+        const COUNT: usize = 10;
         let names: Vec<String> = (1..=COUNT).map(|i| format!("c{i:03}.txt")).collect();
         for name in &names {
             std::fs::write(ws.join(name), "base\n").unwrap();
@@ -7553,108 +7567,6 @@ mod tests {
 
         child.kill().unwrap();
         child.wait().unwrap();
-    }
-
-    /// A measurement, never part of the suite: on a workspace of 50,000
-    /// files, what the sweep walk costs, and what a rewind and an apply
-    /// cost with no interrupted restore to clean after (they must walk
-    /// nothing). Run with
-    /// `cargo test -p rb-tools --lib sweep_measurement -- --ignored --nocapture`.
-    #[tokio::test]
-    #[ignore = "a measurement that builds 50,000 files, not a test"]
-    async fn sweep_measurement_on_a_fifty_thousand_file_workspace() {
-        let dir = TestDir::new();
-        let root = dir.path().join("root");
-        let ws = dir.path().join("ws");
-        const DIRS: usize = 500;
-        const FILES: usize = 100;
-        for d in 0..DIRS {
-            let d = ws.join(format!("d{d:03}"));
-            std::fs::create_dir_all(&d).unwrap();
-            for f in 0..FILES {
-                std::fs::write(d.join(format!("f{f:03}.txt")), "base\n").unwrap();
-            }
-        }
-        // Above the default file limit, so the tree can be snapshotted.
-        let wide = || SnapshotOptions {
-            max_files: 100_000,
-            ..options()
-        };
-        std::fs::create_dir_all(&root).unwrap();
-        no_gc(&root, &ws);
-        let snapshots = store(&root, None);
-        snapshots.snapshot("s1", &ws, &wide(), Some("m1")).await;
-
-        // The walk itself, as it ran before the journal took it off the
-        // interactive path.
-        let started = std::time::Instant::now();
-        sweep_restore_temps(&ws);
-        let walk = started.elapsed();
-
-        // A rewind: every file of one directory changed, so the restore
-        // writes 100 of them back.
-        for f in 0..FILES {
-            std::fs::write(ws.join("d000").join(format!("f{f:03}.txt")), "changed\n").unwrap();
-        }
-        let before = sweep_read_dirs();
-        let started = std::time::Instant::now();
-        match snapshots.restore("s1", &ws, &wide(), "m1").await {
-            RestoreOutcome::Restored(report) => assert_eq!(report.restored.len(), FILES),
-            other => panic!("restore did not happen: {other:?}"),
-        }
-        let rewind = started.elapsed();
-        let rewind_walks = sweep_read_dirs() - before;
-
-        // An apply: a child's copy that edits one file of every
-        // directory, applied whole.
-        let base = snapshots
-            .agent_base("parent", "child", &ws, &wide())
-            .await
-            .expect("the base commit")
-            .commit;
-        require_worktrees(&snapshots).await;
-        let wt = dir.path().join("child-ws");
-        snapshots.worktree_add(&ws, &wt, &base).await.expect("add");
-        let asked: Vec<String> = (0..DIRS).map(|d| format!("d{d:03}/f000.txt")).collect();
-        for path in &asked {
-            std::fs::write(wt.join(path), "the child's edit\n").unwrap();
-        }
-        let before = sweep_read_dirs();
-        let started = std::time::Instant::now();
-        match snapshots
-            .worktree_apply(
-                "parent",
-                &ws,
-                &wide(),
-                &WorktreeChild {
-                    shadow: shadow_of(&root, &ws),
-                    dir: wt.clone(),
-                    base: base.clone(),
-                },
-                &asked,
-                &HashMap::new(),
-            )
-            .await
-        {
-            ApplyOutcome::Applied { restored, .. } => assert_eq!(restored.len(), DIRS),
-            other => panic!("apply did not happen: {other:?}"),
-        }
-        let apply = started.elapsed();
-        let apply_walks = sweep_read_dirs() - before;
-
-        println!(
-            "sweep walk of {DIRS}x{FILES} files: {walk:?}; rewind: {rewind:?} \
-             ({} directory reads); apply: {apply:?} ({} directory reads)",
-            rewind_walks, apply_walks
-        );
-        assert_eq!(
-            rewind_walks, 0,
-            "a rewind with nothing to sweep walks nothing"
-        );
-        assert_eq!(
-            apply_walks, 0,
-            "an apply with nothing to sweep walks nothing"
-        );
     }
 
     /// The child's change list drops a restore temp even when the exclude

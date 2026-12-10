@@ -521,15 +521,22 @@ pub fn opt_source(component: &Component, opts: &Json) -> String {
 /// The options of `component` with nothing set: what a set resolved with no
 /// files gives its code.
 pub fn default_options(component: &Component) -> Map<String, Json> {
-    let mut collector = ConfigCollector::default();
-    let registered = register_runtime_options(&mut collector)
-        .and_then(|()| crate::config_extensions::register_permission_options(&mut collector))
-        .and_then(|()| crate::config_ui::register_ui_options(&mut collector))
-        .and_then(|()| crate::config_prompt::register_prompt_options(&mut collector));
-    if registered.is_err() {
-        return Map::new();
+    // Every component asks, and the registrations are the same for each.
+    static DEFAULTS: std::sync::OnceLock<Option<BTreeMap<String, Json>>> =
+        std::sync::OnceLock::new();
+    let defaults = DEFAULTS.get_or_init(|| {
+        let mut collector = ConfigCollector::default();
+        register_runtime_options(&mut collector)
+            .and_then(|()| crate::config_extensions::register_permission_options(&mut collector))
+            .and_then(|()| crate::config_ui::register_ui_options(&mut collector))
+            .and_then(|()| crate::config_prompt::register_prompt_options(&mut collector))
+            .ok()
+            .map(|()| collector.defaults())
+    });
+    match defaults {
+        Some(defaults) => options_of(component, defaults).1,
+        None => Map::new(),
     }
-    options_of(component, &collector.defaults()).1
 }
 
 /// Whether runtime component `component` is on, and the options its code

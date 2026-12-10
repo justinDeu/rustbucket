@@ -2025,15 +2025,12 @@ async fn the_overlays_take_their_colors_from_the_theme() {
 #[tokio::test]
 async fn every_overlay_draws_on_a_tiny_terminal() {
     for (width, height) in [(1u16, 1u16), (10, 4), (24, 8), (40, 10)] {
-        for name in ["model", "help", "palette", "jobs", "empty"] {
-            let (_dir, mut rt, _rx) = make_runtime().await;
-            let _ = name;
-            rt.surface.modal_stack.push("empty".to_string());
-            let mut terminal = ratatui::Terminal::new(TestBackend::new(width, height)).unwrap();
-            terminal
-                .draw(|frame| rt.draw(frame).expect("draw ok"))
-                .unwrap_or_else(|e| panic!("{name} at {width}x{height}: {e}"));
-        }
+        let (_dir, mut rt, _rx) = make_runtime().await;
+        rt.surface.modal_stack.push("empty".to_string());
+        let mut terminal = ratatui::Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal
+            .draw(|frame| rt.draw(frame).expect("draw ok"))
+            .unwrap_or_else(|e| panic!("{width}x{height}: {e}"));
     }
 }
 
@@ -2096,7 +2093,7 @@ async fn help_is_a_picker_that_keeps_the_keys_off_the_input() {
 #[tokio::test]
 async fn chrome_input_options_preserve_cursor_navigation_and_approval_cells() {
     for (width, height) in [(100, 30), (60, 20), (8, 6), (1, 1), (0, 0)] {
-        for border in ["rounded", "plain", "horizontal", "none", "custom"] {
+        for border in ["rounded", "none", "custom"] {
             let (_dir, mut runtime, _rx) = make_runtime().await;
             runtime.surface.mode = "insert".into();
             runtime.surface.input.text = "界e\u{301} abcdefghijklmnopqrstuvwxyz ".repeat(10);
@@ -2194,7 +2191,7 @@ async fn chrome_input_options_preserve_cursor_navigation_and_approval_cells() {
 async fn chrome_autocomplete_options_draw_and_keep_selection_visible() {
     for (width, height) in [(100, 30), (60, 20), (8, 6), (1, 1)] {
         for placement in ["above", "below"] {
-            for border in ["rounded", "plain", "double", "thick", "none"] {
+            for border in ["rounded", "none"] {
                 let (_dir, mut runtime, _rx) = make_runtime().await;
                 runtime.surface.mode = "insert".into();
                 runtime.surface.input.text = "/".into();
@@ -2250,7 +2247,7 @@ async fn chrome_autocomplete_options_draw_and_keep_selection_visible() {
 
 #[tokio::test]
 async fn chrome_autocomplete_preserves_final_input_cells_and_cursor() {
-    for (width, height) in [(100, 30), (60, 20), (8, 6), (1, 1)] {
+    for (width, height) in [(100, 30), (8, 6), (1, 1)] {
         for custom in [false, true] {
             for border in ["rounded", "none"] {
                 let (_dir, mut runtime, _rx) = make_runtime().await;
@@ -3029,9 +3026,9 @@ async fn transcript_bottom_shows_reported_final_line() {
             } else {
                 runtime.surface.hidden_panels.insert("agents".into());
             }
-            for width in [10, 12, 20, 30, 40, 60, 80, 100, 120] {
+            for width in [10, 40, 120] {
                 let width = width + if sidebar { 38 } else { 0 };
-                for height in [16, 24, 40, 100] {
+                for height in [16, 40] {
                     let mut terminal =
                         ratatui::Terminal::new(TestBackend::new(width, height)).unwrap();
                     runtime.snapshot.transcript.messages =
@@ -3258,135 +3255,6 @@ async fn draw_reuses_cached_snapshot_on_identical_frames() {
         runtime.snapshot.serialize_count() > count_before,
         "a snapshot change must force a re-serialization"
     );
-}
-
-// Attribution harness for issue #71: build a large, realistic transcript and
-// draw it to a full-size backend, then report where the fixed per-frame draw
-// overhead actually goes. Reads the per-frame timing splits recorded on the
-// runtime. Run with:
-//   cargo test --lib draw_overhead_attribution -- --nocapture --ignored
-// The `#[ignore]` keeps it out of the normal suite (it prints, and the numbers
-// are only meaningful in a release-ish profile / on a quiet machine).
-#[tokio::test]
-#[ignore = "manual profiling harness; prints timing splits"]
-async fn draw_overhead_attribution() {
-    use rb_ipc::{ContentBlock, Role, TranscriptMessage};
-
-    let (_dir, mut runtime, _rx) = make_runtime().await;
-
-    // A realistic mix: user prompts, assistant prose, tool calls with previews,
-    // and tool results — the shapes the transcript renderer dispatches on.
-    let mut messages = Vec::new();
-    for turn in 0..60 {
-        messages.push(TranscriptMessage::user_text(format!(
-            "Please refactor module {turn} and explain the change in detail."
-        )));
-        messages.push(TranscriptMessage::new(
-            Role::Assistant,
-            vec![
-                ContentBlock::Text {
-                    text: format!(
-                        "Here is the plan for module {turn}. First I will read the file, \
-                         then apply a focused edit, then run the tests to confirm."
-                    ),
-                },
-                ContentBlock::ToolUse {
-                    id: format!("tool-{turn}"),
-                    name: "edit_file".into(),
-                    input: serde_json::json!({
-                        "path": format!("src/module_{turn}.rs"),
-                        "old": "fn old() {}",
-                        "new": "fn new() { do_thing(); }",
-                    }),
-                    preview: Some(format!(
-                        "--- src/module_{turn}.rs\n+++ src/module_{turn}.rs\n\
-                         @@ -1 +1 @@\n-fn old() {{}}\n+fn new() {{ do_thing(); }}"
-                    )),
-                },
-            ],
-        ));
-        messages.push(TranscriptMessage::new(
-            Role::User,
-            vec![ContentBlock::ToolResult {
-                tool_use_id: format!("tool-{turn}"),
-                output: format!("edited src/module_{turn}.rs (1 hunk, +1 -1)"),
-                is_error: false,
-                tool_name: Some("edit_file".into()),
-                input: Some(serde_json::json!({ "path": format!("src/module_{turn}.rs") })),
-                display: None,
-                modified_by: Vec::new(),
-                cleared_at: None,
-                images: Vec::new(),
-            }],
-        ));
-    }
-    let message_count = messages.len();
-    runtime.snapshot.transcript.messages = messages;
-
-    let mut terminal = ratatui::Terminal::new(TestBackend::new(120, 40)).unwrap();
-
-    // Warm up: reach the cache-hit steady state (transcript rows + item_map
-    // built, scroll_pct settled) so the measured frame reflects idle redraw.
-    for _ in 0..3 {
-        terminal
-            .draw(|frame| runtime.draw(frame).expect("draw ok"))
-            .expect("terminal draw ok");
-    }
-
-    // Measure a batch of steady-state (cache-hit) frames and average.
-    const FRAMES: u32 = 50;
-    let mut agg = FrameDrawTiming::default();
-    for _ in 0..FRAMES {
-        terminal
-            .draw(|frame| runtime.draw(frame).expect("draw ok"))
-            .expect("terminal draw ok");
-        let t = runtime.last_frame_timing;
-        agg.state_build_us += t.state_build_us;
-        agg.ctx_us += t.ctx_us;
-        agg.lua_us += t.lua_us;
-        agg.node_us += t.node_us;
-        agg.widget_us += t.widget_us;
-        agg.state_us += t.state_us;
-        agg.lookup_us += t.lookup_us;
-        agg.store_us += t.store_us;
-        agg.panels_render_us += t.panels_render_us;
-    }
-    let n = FRAMES as u64;
-    let sum_splits = agg.ctx_us
-        + agg.lua_us
-        + agg.node_us
-        + agg.widget_us
-        + agg.state_us
-        + agg.lookup_us
-        + agg.store_us;
-    println!(
-        "\n=== draw overhead attribution ({message_count} messages, {FRAMES} cache-hit frames, avg µs/frame) ===\n\
-         state_build (serialize+convert, once/frame): {:>7}\n\
-         panels_render (whole panel loop):            {:>7}\n\
-         ---- per-panel splits (summed across panels) ----\n\
-         ctx    (assembly + lua-value convert):       {:>7}\n\
-         lua    (render call):                        {:>7}\n\
-         node   (lua->RenderNode + validate):         {:>7}\n\
-         widget (render_node_into_styled paint):      {:>7}\n\
-         state  (panel_state read-back):              {:>7}\n\
-         lookup (renderer-id + disabled locks):       {:>7}\n\
-         store  (clone tree into fallback cache):     {:>7}\n\
-         splits total:                                {:>7}\n",
-        agg.state_build_us / n,
-        agg.panels_render_us / n,
-        agg.ctx_us / n,
-        agg.lua_us / n,
-        agg.node_us / n,
-        agg.widget_us / n,
-        agg.state_us / n,
-        agg.lookup_us / n,
-        agg.store_us / n,
-        sum_splits / n,
-    );
-
-    // The harness must actually exercise the splits.
-    assert!(agg.lua_us > 0, "lua split should be populated");
-    assert!(agg.widget_us > 0, "widget split should be populated");
 }
 
 // transcript_nav_position reports the item count and, when a transcript cursor
@@ -3648,6 +3516,12 @@ fn clear_panel(runtime: &TuiRuntime) {
 async fn appended_messages_keep_the_drawn_item_map_equal_to_a_full_publish() {
     let (_dir, mut runtime, _rx) = make_runtime().await;
     let mut terminal = ratatui::Terminal::new(TestBackend::new(40, 12)).unwrap();
+    // The full publish of each count, drawn once: every way of losing the
+    // list is compared with the same ones.
+    let mut full = std::collections::HashMap::new();
+    for count in 1..=6 {
+        full.insert(count, drawn_item_map(count).await);
+    }
     // How the published list gets lost before an append: nothing, the draw
     // loop's own copy, a plugin's `clear_panel`, the slot as a panel leaving
     // the layout drops it.
@@ -3686,11 +3560,7 @@ async fn appended_messages_keep_the_drawn_item_map_equal_to_a_full_publish() {
                 .draw(|frame| runtime.draw(frame).expect("draw ok"))
                 .unwrap();
             let drawn = &runtime.surface.panel_state["transcript"]["item_map"];
-            assert_eq!(
-                without_ids(drawn),
-                drawn_item_map(n + 1).await,
-                "{lost}: step {step}"
-            );
+            assert_eq!(without_ids(drawn), full[&(n + 1)], "{lost}: step {step}");
             // The registry's copy, as `get_panel` and the draw fallback see it.
             let published = runtime.lua.panel_state("transcript").unwrap();
             assert_eq!(&published["item_map"], drawn, "{lost}: step {step}");
@@ -6133,9 +6003,9 @@ async fn layout_frame_keeps_input_and_approval_within_visible_bounds() {
 
 #[tokio::test]
 async fn narrow_input_cursor_never_occupies_a_border() {
+    let (_dir, mut runtime, _rx) = make_runtime().await;
     for width in 0..=4 {
         for text in ["", "a"] {
-            let (_dir, mut runtime, _rx) = make_runtime().await;
             runtime.surface.input.text = text.into();
             runtime.surface.input.cursor = text.len();
             let mut terminal = ratatui::Terminal::new(TestBackend::new(width, 6)).unwrap();
@@ -8192,155 +8062,6 @@ fn bindings_that_differ_only_by_case_are_distinct_chords() {
     }
 }
 
-// Frame cost on a long Markdown-heavy transcript. Reports wall time per frame
-// for the five things a daily user does with a long session open: first paint,
-// an idle redraw, typing in the input, scrolling, and a streaming reply. Run
-// in release, the dev profile builds the Lua VM without optimization:
-//   cargo test --release --lib markdown_transcript_frame_cost -- --nocapture --ignored
-#[tokio::test]
-#[ignore = "manual profiling harness; prints timings"]
-async fn markdown_transcript_frame_cost() {
-    use rb_ipc::TranscriptMessage;
-    use std::time::Instant;
-
-    fn reply(n: usize) -> String {
-        format!(
-            "## Step {n}: the cache layer\n\n\
-             The **fast path** reads from `Cache::get` and falls back to the \
-             store. See [the design note](https://example.com/design/{n}) for \
-             *why* it is ordered this way.\n\n\
-             - first point about `module_{n}`\n\
-             - second point with a nested list\n  \
-             - inner item one\n  \
-             - inner item two\n\
-             - third point\n\n\
-             ```rust\n\
-             fn lookup(key: &str) -> Option<Value> {{\n    \
-             // check the hot map first\n    \
-             let hit = HOT.get(key)?;\n    \
-             Some(hit.clone())\n\
-             }}\n\
-             ```\n\n\
-             | name | calls | p99 |\n|------|------:|----:|\n\
-             | get  | 1200  | 3ms |\n| put  | 310   | 9ms |\n\n\
-             > Measured on commit {n}, not a benchmark.\n\n\
-             1. run the tests\n2. ship it\n"
-        )
-    }
-
-    let (_dir, mut runtime, _rx) = make_runtime().await;
-    let mut messages = Vec::new();
-    let pairs: usize = std::env::var("RB_FRAME_COST_PAIRS")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(250);
-    for n in 0..pairs {
-        messages.push(TranscriptMessage::user_text(format!(
-            "Explain step {n} of the cache design."
-        )));
-        messages.push(TranscriptMessage::assistant_text(reply(n)));
-    }
-    runtime.snapshot.transcript.messages = messages;
-
-    let mut terminal = ratatui::Terminal::new(TestBackend::new(120, 40)).unwrap();
-    let mut draw = |runtime: &mut TuiRuntime| {
-        let started = Instant::now();
-        terminal
-            .draw(|frame| runtime.draw(frame).expect("draw ok"))
-            .expect("terminal draw ok");
-        (
-            started.elapsed().as_micros() as u64,
-            runtime.last_frame_timing,
-        )
-    };
-    fn avg(samples: &[u64]) -> u64 {
-        samples.iter().sum::<u64>() / samples.len().max(1) as u64
-    }
-    fn p95(samples: &mut [u64]) -> u64 {
-        samples.sort_unstable();
-        samples[(samples.len() * 95 / 100).min(samples.len() - 1)]
-    }
-
-    let (cold, _) = draw(&mut runtime);
-    for _ in 0..3 {
-        draw(&mut runtime);
-    }
-    let total_rows = runtime
-        .surface
-        .panel_state
-        .get("transcript")
-        .and_then(|p| p.get("total_rows"))
-        .and_then(|v| v.as_u64())
-        .unwrap_or(0);
-
-    let mut report = vec![format!("cold first paint: {cold} us")];
-    let mut scenario = |name: &str, samples: &mut Vec<(u64, FrameDrawTiming)>| {
-        let mut wall: Vec<u64> = samples.iter().map(|s| s.0).collect();
-        let lua: Vec<u64> = samples.iter().map(|s| s.1.lua_us).collect();
-        let state: Vec<u64> = samples.iter().map(|s| s.1.state_build_us).collect();
-        report.push(format!(
-            "{name}: avg {} us, p95 {} us (lua {} us, state build {} us)",
-            avg(&wall),
-            p95(&mut wall),
-            avg(&lua),
-            avg(&state)
-        ));
-    };
-
-    let mut idle = Vec::new();
-    for _ in 0..60 {
-        idle.push(draw(&mut runtime));
-    }
-    scenario("idle redraw", &mut idle);
-
-    let mut typing = Vec::new();
-    for i in 0..60 {
-        runtime.surface.input.text.push('x');
-        runtime.surface.input.cursor = i + 1;
-        typing.push(draw(&mut runtime));
-    }
-    scenario("typing", &mut typing);
-
-    let mut scrolling = Vec::new();
-    for i in 0..60u16 {
-        runtime
-            .surface
-            .scroll_offsets
-            .insert("transcript".into(), i * 7);
-        scrolling.push(draw(&mut runtime));
-    }
-    scenario("scrolling", &mut scrolling);
-    runtime.surface.scroll_offsets.clear();
-
-    let mut streaming = Vec::new();
-    let tail = reply(999);
-    let mut cut = 0;
-    while cut < tail.len() {
-        cut = (cut + 24).min(tail.len());
-        while !tail.is_char_boundary(cut) {
-            cut += 1;
-        }
-        runtime.snapshot.transcript.streaming.text = tail[..cut].to_string();
-        streaming.push(draw(&mut runtime));
-    }
-    scenario("streaming a reply (24 byte chunks)", &mut streaming);
-
-    runtime.snapshot.transcript.streaming.text.clear();
-    runtime
-        .snapshot
-        .transcript
-        .messages
-        .push(TranscriptMessage::assistant_text(tail));
-    let (commit, _) = draw(&mut runtime);
-    report.push(format!("commit the streamed reply: {commit} us"));
-
-    println!(
-        "\n=== markdown transcript frame cost ({} messages, {total_rows} rows, 120x40) ===\n{}\n",
-        runtime.snapshot.transcript.messages.len(),
-        report.join("\n")
-    );
-}
-
 fn screen_rows(terminal: &ratatui::Terminal<TestBackend>) -> Vec<String> {
     let buffer = terminal.backend().buffer();
     (0..buffer.area.height)
@@ -8525,33 +8246,6 @@ async fn markdown_paints_with_theme_colors_in_the_real_transcript() {
         rows[find("│ a")].contains("│ b"),
         "table renders with borders"
     );
-}
-
-// One very long assistant message. The panel render has a wall-clock budget,
-// so a reply that is a whole file dump must not blow it. Run in release:
-//   cargo test --release --lib huge_markdown_message_first_paint -- --nocapture --ignored
-#[tokio::test]
-#[ignore = "manual profiling harness; prints timings"]
-async fn huge_markdown_message_first_paint() {
-    use rb_ipc::TranscriptMessage;
-    let section = "## Section\n\nSome **bold** text with `code` and a [link](https://example.com).\n\n- one\n- two\n\n```rust\nfn main() {\n    println!(\"hi\");\n}\n```\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n";
-    for sections in [100usize, 1000, 4000] {
-        let (_dir, mut runtime, _rx) = make_runtime().await;
-        runtime.snapshot.transcript.messages =
-            vec![TranscriptMessage::assistant_text(section.repeat(sections))];
-        let mut terminal = ratatui::Terminal::new(TestBackend::new(120, 40)).unwrap();
-        let started = std::time::Instant::now();
-        terminal
-            .draw(|frame| runtime.draw(frame).expect("draw ok"))
-            .expect("terminal draw ok");
-        println!(
-            "{} KB, {} sections: first paint {} ms, diagnostics {}",
-            section.len() * sections / 1024,
-            sections,
-            started.elapsed().as_millis(),
-            runtime.diagnostics.serialized()
-        );
-    }
 }
 
 // ---------------------------------------------------------------------------

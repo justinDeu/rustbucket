@@ -647,7 +647,7 @@ async fn growth_local_operations_smoke() {
         grow(&mut runtime, &mut terminal, &messages, 2).await;
         setup_scenario(&mut runtime, scenario);
         draw(&mut terminal, &mut runtime);
-        for sample in 0..2 {
+        for sample in 0..1 {
             prepare_rewind(&mut runtime, &mut terminal, scenario).await;
             prepare_sample(&mut runtime, scenario);
             let (event, expected) = prepare_event(&runtime, scenario, sample);

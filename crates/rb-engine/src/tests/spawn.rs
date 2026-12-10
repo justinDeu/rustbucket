@@ -4678,16 +4678,34 @@ async fn until_child_texts_besides(
 /// A turn cancelled while its resume tool call was still preparing the run
 /// — here parked in an `agent.spawn` command hook that outlasts the
 /// executor's cancel grace — does not strand the child. The executor gives
-/// a cancelled tool call two seconds, then drops its future; the child's
+/// a cancelled tool call its grace, then drops its future; the child's
 /// claim goes with the future, so the child can be resumed again instead of
 /// holding "already running" until the daemon restarts.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_cancelled_resume_does_not_strand_the_child() {
     // A command hook that parks the prepare in a process: a turn's cancel
     // cannot cut it short the way it interrupts a Lua handler, and the
-    // abandoned wait kills its process group.
-    let slow_hook = "rb.hooks.register_command({ id = 'slow-spawn', \
-                     event = 'agent.spawn', command = 'sleep 3' })";
+    // abandoned wait kills its process group. It tells the test it is
+    // running through a fifo, then waits for nothing but that kill.
+    let fifo = scratch_dir().join("hook-running");
+    let made = std::ffi::CString::new(fifo.to_string_lossy().as_bytes()).unwrap();
+    // SAFETY: `made` is a NUL-terminated path that outlives the call.
+    assert_eq!(unsafe { libc::mkfifo(made.as_ptr(), 0o600) }, 0);
+    // The first spawn goes through, the resume's parks, and the resume after
+    // the cancel goes through again.
+    let (seen, parked) = (
+        scratch_dir().join("hook-seen"),
+        scratch_dir().join("hook-parked"),
+    );
+    let slow_hook = format!(
+        "rb.hooks.register_command({{ id = 'slow-spawn', event = 'agent.spawn', \
+         command = 'if [ ! -e {seen} ]; then touch {seen}; \
+         elif [ ! -e {parked} ]; then touch {parked}; echo up > {fifo}; exec sleep 86400; fi' }})",
+        seen = seen.display(),
+        parked = parked.display(),
+        fifo = fifo.display()
+    );
+    let slow_hook = slow_hook.as_str();
     let (provider, _requests) = per_agent(|who, n, request| match (who, n) {
         ("lead", 0) => tool_calls(&[(
             "call-spawn",
@@ -4716,10 +4734,9 @@ async fn a_cancelled_resume_does_not_strand_the_child() {
         .to_string();
     until_forgotten(&s.app, &child).await;
 
-    // The resume's tool round reaches the hook well inside a second (the
-    // provider is scripted), so the cancel lands while the prepare is still
-    // parked in it, and the hook's three seconds outlast the executor's
-    // two-second grace.
+    // The cancel lands while the prepare is parked in the hook, which never
+    // ends on its own, so it outlasts any grace.
+    s.app.set_cancel_grace_for_test(Duration::from_millis(50));
     let runner = TurnRunner::new(s.app.clone());
     let cancel = runner.claim(&s.id).await.expect("the slot is free");
     let app = s.app.clone();
@@ -4738,7 +4755,15 @@ async fn a_cancelled_resume_does_not_strand_the_child() {
             )
             .await;
     });
-    tokio::time::sleep(Duration::from_millis(750)).await;
+    // Open the fifo: the hook writes to it once it is running.
+    tokio::time::timeout(
+        Duration::from_secs(60),
+        tokio::task::spawn_blocking(move || std::fs::read(fifo)),
+    )
+    .await
+    .expect("the hook started")
+    .unwrap()
+    .unwrap();
     cancel.cancel();
     turn.await.expect("the cancelled turn ends");
     let (output, is_error) = s.result_of("call-resume").await;

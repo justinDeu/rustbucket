@@ -350,7 +350,7 @@ fn append(message: Json) -> Step {
 // before its results, and one message replaced in place.
 fn growing_transcript() -> Vec<Step> {
     let mut steps = Vec::new();
-    for t in 0..24 {
+    for t in 0..14 {
         steps.push(append(text_message(
             &format!("u{t}"),
             "User",
@@ -436,9 +436,9 @@ fn growing_transcript() -> Vec<Step> {
             "Assistant",
             &format!("Module {t} parses input.\n\n- it reads\n- it writes\n\n`done {t}`"),
         )));
-        if t == 15 {
+        if t == 13 {
             steps.push(Step {
-                message: text_message("e15", "Assistant", "Module 15 was replaced in place."),
+                message: text_message("e13", "Assistant", "Module 13 was replaced in place."),
                 notice: None,
                 replace_last: true,
             });
@@ -468,7 +468,7 @@ fn appending_one_message_at_a_time_matches_a_full_rebuild_at_every_step() {
         let rebuilding = grouped_host(grouped);
         let mut ctx = json!({
             "panel_id": "transcript", "area": {"width": 90, "height": 30000},
-            "scroll_offset": 0, "mode": "normal", "folds": {"edit": false, "sh20": true},
+            "scroll_offset": 0, "mode": "normal", "folds": {"edit": false, "sh12": true},
             "state": {"session_id": "s", "transcript": {
                 "messages": [], "child_start_notices": {},
                 "streaming": {"text": "", "thinking": "", "tool_uses": [], "waiting": false}
@@ -558,9 +558,9 @@ fn appending_one_message_at_a_time_matches_a_full_rebuild_at_every_step() {
             !text.contains("child agent said line 29"),
             "agent output collapsed"
         );
-        assert!(text.contains("out 20 line 5"), "opened shell output shown");
+        assert!(text.contains("out 12 line 5"), "opened shell output shown");
         assert!(
-            !text.contains("out 21 line 5"),
+            !text.contains("out 13 line 5"),
             "default shell output collapsed"
         );
         assert!(text.contains("late.txt"));
@@ -598,7 +598,7 @@ fn appends_publish_a_tail_that_stitches_to_the_full_map() {
             .unwrap();
         let mut ctx = json!({
             "panel_id": "transcript", "area": {"width": 90, "height": 30000},
-            "scroll_offset": 0, "mode": "normal", "folds": {"edit": false, "sh20": true},
+            "scroll_offset": 0, "mode": "normal", "folds": {"edit": false, "sh12": true},
             "state": {"session_id": "s", "transcript": {
                 "messages": [], "child_start_notices": {},
                 "streaming": {"text": "", "thinking": "", "tool_uses": [], "waiting": false}

@@ -4036,7 +4036,7 @@ async fn child_steer_spawn_holds_admission_until_its_mutation_finishes() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn child_observation_relay_byte_overflow_ends_only_the_watch() {
+async fn child_observation_relay_overflow_ends_only_the_watch() {
     let gate = Arc::new(tokio::sync::Notify::new());
     let s = team_session(&gate).await;
     let mut owner = Client::connect(&s.app);
@@ -4091,10 +4091,12 @@ async fn child_observation_relay_byte_overflow_ends_only_the_watch() {
         .await
         .expect("observation relay reached deterministic gate");
 
-    let text = "x".repeat(rb_ipc::MAX_FRAME_BYTES * 3 / 4);
-    for _ in 0..3 {
+    // The relay holds so many messages. The bytes it holds have a bound too,
+    // which `relay_overflow_is_bounded_by_serialized_bytes` covers: the
+    // response to either is this one.
+    for _ in 0..crate::attach::CHILD_OBSERVATION_RELAY_LIMIT {
         child_bus.send(ServerEvent::AssistantMessageStart);
-        child_bus.send(ServerEvent::AssistantTextDelta { text: text.clone() });
+        child_bus.send(ServerEvent::AssistantTextDelta { text: "x".into() });
     }
     assert_eq!(child_bus.observer_count(), 0, "overflow prunes observer");
     release.notify_one();

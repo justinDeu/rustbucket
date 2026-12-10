@@ -119,6 +119,9 @@ pub struct Engine {
     /// How tools start the process that converts web pages, when the host
     /// named one. Put in every call's tool state. See [`Engine::with_host_values`].
     pub(crate) html_helper: Option<HtmlHelper>,
+    /// Milliseconds a cancelled tool call gets to wind down, when a test set
+    /// it; zero is the executor's own grace.
+    pub(crate) cancel_grace_ms: std::sync::atomic::AtomicU64,
     /// What turns the images a session takes in into what its provider takes.
     /// None when the host named no helper: every image is refused.
     pub(crate) image_converter: Option<Arc<dyn rb_agent::images::ImageConverter>>,
@@ -209,6 +212,7 @@ fn engine_fields_are_send_sync(engine: &Engine) {
         served_approvals,
         served_changes,
         html_helper,
+        cancel_grace_ms,
         image_converter,
         exec,
         snapshots,
@@ -258,6 +262,7 @@ fn engine_fields_are_send_sync(engine: &Engine) {
     send_sync(served_approvals);
     send_sync(served_changes);
     send_sync(html_helper);
+    send_sync(cancel_grace_ms);
     send_sync(image_converter);
     send_sync(exec);
     send_sync(snapshots);
@@ -595,6 +600,7 @@ impl Engine {
             served_approvals: Default::default(),
             served_changes: Default::default(),
             html_helper,
+            cancel_grace_ms: Default::default(),
             image_converter,
             exec,
             snapshots,

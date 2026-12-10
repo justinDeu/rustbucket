@@ -243,14 +243,61 @@ async fn plain_after(helper: HtmlHelper, convert_timeout: Duration) -> String {
 
 #[tokio::test]
 async fn a_helper_that_dies_leaves_the_page_as_plain_text_and_says_why() {
-    let text = plain_after(script("kill -s ABRT $$"), Duration::from_secs(10)).await;
-    assert!(
-        text.starts_with(
-            "[The page was converted as plain text because the page converter ran out of memory."
-        ),
-        "{text}"
+    // How the kernel ends a helper that passes its memory or CPU limit.
+    for (body, reason) in [
+        ("kill -s ABRT $$", "ran out of memory"),
+        ("kill -s XCPU $$", "ran out of CPU time"),
+    ] {
+        let text = plain_after(script(body), Duration::from_secs(10)).await;
+        assert!(
+            text.starts_with(&format!(
+                "[The page was converted as plain text because the page converter {reason}."
+            )),
+            "{body}: {text}"
+        );
+        assert!(
+            text.contains("Run make install, then read more."),
+            "{body}: {text}"
+        );
+    }
+}
+
+/// A page that makes the converter hit its CPU limit comes back as plain
+/// text, cut to the limit, whatever its size. The helper here dies the way
+/// the kernel ends one at its limit, at once.
+#[tokio::test]
+async fn a_big_page_the_converter_dies_on_comes_back_bounded() {
+    let lines = "a\n".repeat(convert::MAX_HTML_BYTES);
+    let page = format!(
+        "<html><body>{}<pre>{lines}</pre>{}<p>needle</p></body></html>",
+        "<blockquote>".repeat(120),
+        "</blockquote>".repeat(120)
     );
-    assert!(text.contains("Run make install, then read more."), "{text}");
+    let server = TestServer::start(vec![("/", Reply::html(&page))]).await;
+    let tool = WebFetchTool::with_options(FetchOptions::default());
+    for format in ["markdown", "text"] {
+        let out = fetch(
+            &tool,
+            &ctx_converting(script("kill -s XCPU $$")),
+            json!({"url": server.url("/"), "format": format}),
+        )
+        .await;
+        assert!(!out.is_error, "{format}: {:.200}", out.text);
+        assert!(
+            out.text.len() <= 1024 * 1024,
+            "{format}: {}",
+            out.text.len()
+        );
+        assert!(
+            out.text.starts_with(
+                "[The page was converted as plain text because the page converter ran out of \
+                 CPU time."
+            ),
+            "{format}: {:.200}",
+            out.text
+        );
+        assert!(out.text.contains("Only the start is shown"), "{format}");
+    }
 }
 
 #[tokio::test]

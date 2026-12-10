@@ -266,7 +266,7 @@ fn numeric(name: &str) -> Option<char> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     const BIG: usize = 1 << 30;
 
@@ -390,25 +390,25 @@ mod tests {
     }
 
     #[test]
-    fn a_ten_megabyte_page_takes_time_in_proportion_to_its_size() {
-        // A pass that rescans takes hours at this size, so the scan runs
-        // on a thread the test stops waiting for. The deadline is far above
-        // what a linear pass takes, in a debug build too.
-        const SIZE: usize = 10 * 1024 * 1024;
+    fn hostile_markup_is_scanned_without_rescanning() {
+        // A pass that rescans takes minutes at this size and hours at the
+        // size of the largest page the tool reads, so the scan runs on a
+        // thread the test stops waiting for. The deadline is far above what
+        // a linear pass takes, in a debug build too.
+        const SIZE: usize = 1024 * 1024;
+        const MAX: usize = 256 * 1024;
         const DEADLINE: Duration = Duration::from_secs(30);
         for (name, html) in hostile(SIZE) {
             let len = html.len();
             let (done, result) = std::sync::mpsc::channel();
-            let started = Instant::now();
             std::thread::spawn(move || {
-                let _ = done.send(extract(&html, 1024 * 1024));
+                let _ = done.send(extract(&html, MAX));
             });
             let out = result
                 .recv_timeout(DEADLINE)
                 .unwrap_or_else(|_| panic!("{name}: no result in {DEADLINE:?}"));
             assert!(out.len() <= len, "{name}");
-            assert!(out.len() <= 1024 * 1024, "{name}");
-            eprintln!("{name}: {:?}, {} bytes", started.elapsed(), out.len());
+            assert!(out.len() <= MAX, "{name}");
         }
     }
 }

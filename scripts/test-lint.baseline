@@ -6,8 +6,6 @@ crates/rb-agent/src/executor.rs tokio-sleep 1
 crates/rb-agent/src/session/store.rs thread-sleep 1
 crates/rb-agent/src/session/store/lock.rs elapsed-lt 1
 crates/rb-agent/src/session/store/lock.rs thread-sleep 1
-crates/rb-agent/tests/it/session_bench.rs ignore 1
-crates/rb-agent/tests/it/session_bench.rs instant-now 7
 crates/rb-client/src/daemon.rs thread-sleep 1
 crates/rb-client/src/daemon.rs tokio-sleep 1
 crates/rb-client/src/reconnect.rs tokio-sleep 2
@@ -19,8 +17,7 @@ crates/rb-daemon/src/job_connection_tests.rs instant-now 3
 crates/rb-daemon/src/job_connection_tests.rs tokio-sleep 1
 crates/rb-daemon/src/server.rs tokio-sleep 1
 crates/rb-engine-testing/src/lib.rs tokio-sleep 1
-crates/rb-engine/src/bus.rs ignore 1
-crates/rb-engine/src/bus.rs instant-now 8
+crates/rb-engine/src/bus.rs instant-now 3
 crates/rb-engine/src/development/tests.rs tokio-sleep 5
 crates/rb-engine/src/handoff/tests.rs tokio-sleep 3
 crates/rb-engine/src/inject_tests.rs instant-now 1
@@ -54,8 +51,6 @@ crates/rb-engine/src/tests/mod.rs instant-now 2
 crates/rb-engine/src/tests/mod.rs tokio-sleep 1
 crates/rb-engine/src/tests/model_overrides.rs tokio-sleep 1
 crates/rb-engine/src/tests/monitors.rs tokio-sleep 6
-crates/rb-engine/src/tests/prompt/golden.rs ignore 1
-crates/rb-engine/src/tests/prompt/golden.rs instant-now 1
 crates/rb-engine/src/tests/provider_wiring.rs instant-now 2
 crates/rb-engine/src/tests/provider_wiring.rs tokio-sleep 1
 crates/rb-engine/src/tests/providers.rs instant-now 2
@@ -69,7 +64,7 @@ crates/rb-engine/src/tests/small_model.rs tokio-sleep 1
 crates/rb-engine/src/tests/spawn.rs instant-now 8
 crates/rb-engine/src/tests/spawn.rs pgrep 1
 crates/rb-engine/src/tests/spawn.rs systemtime-now 1
-crates/rb-engine/src/tests/spawn.rs tokio-sleep 13
+crates/rb-engine/src/tests/spawn.rs tokio-sleep 12
 crates/rb-engine/src/tests/steering.rs tokio-sleep 6
 crates/rb-engine/src/tests/tool_exec.rs instant-now 2
 crates/rb-engine/src/tests/trust.rs tokio-sleep 4
@@ -91,8 +86,6 @@ crates/rb-mcp/tests/it/support.rs tokio-sleep 4
 crates/rb-providers/src/auth.rs tokio-sleep 1
 crates/rb-providers/src/error.rs systemtime-now 1
 crates/rb-providers/src/models/mod.rs systemtime-now 1
-crates/rb-providers/src/models/types.rs ignore 1
-crates/rb-providers/src/models/types.rs instant-now 3
 crates/rb-providers/src/retry.rs instant-now 1
 crates/rb-providers/src/retry.rs tokio-sleep 2
 crates/rb-providers/src/sse.rs instant-now 1
@@ -118,13 +111,10 @@ crates/rb-tools/src/jobs.rs instant-now 1
 crates/rb-tools/src/jobs.rs tokio-sleep 13
 crates/rb-tools/src/reflink.rs mode-0o0-0o4 1
 crates/rb-tools/src/shell.rs tokio-sleep 7
-crates/rb-tools/src/snapshots.rs ignore 1
-crates/rb-tools/src/snapshots.rs instant-now 3
 crates/rb-tools/src/snapshots.rs systemtime-now 1
 crates/rb-tools/src/snapshots.rs thread-sleep 1
 crates/rb-tools/src/web_fetch/cache.rs instant-now 6
 crates/rb-tools/src/web_fetch/helper.rs tokio-sleep 2
-crates/rb-tools/src/web_fetch/plain.rs instant-now 1
 crates/rb-tools/src/web_fetch/tests.rs instant-now 1
 crates/rb-tools/src/web_fetch/tests.rs tokio-sleep 1
 crates/rb-tools/src/write_file.rs thread-sleep 1
@@ -133,7 +123,6 @@ crates/rb-tui/src/lua/config.rs instant-now 1
 crates/rb-tui/src/lua/config.rs tokio-sleep 2
 crates/rb-tui/src/lua/host.rs instant-now 4
 crates/rb-tui/src/lua/markdown_proptests.rs ignore 1
-crates/rb-tui/src/lua/markdown_tests.rs ignore 1
 crates/rb-tui/src/lua/measure.rs instant-now 3
 crates/rb-tui/src/lua/stale.rs systemtime-now 2
 crates/rb-tui/src/lua/tests.rs instant-now 4
@@ -150,8 +139,7 @@ crates/rb-tui/src/runtime/picker_nodes_tests.rs instant-now 1
 crates/rb-tui/src/runtime/preview.rs instant-now 4
 crates/rb-tui/src/runtime/questions.rs instant-now 3
 crates/rb-tui/src/runtime/status.rs instant-now 2
-crates/rb-tui/src/runtime/tests.rs ignore 3
-crates/rb-tui/src/runtime/tests.rs instant-now 20
+crates/rb-tui/src/runtime/tests.rs instant-now 18
 crates/rb-tui/src/runtime/tests.rs tokio-sleep 1
 crates/rb-tui/src/state.rs instant-now 1
 crates/rb-tui/src/surface.rs instant-now 3
@@ -169,9 +157,7 @@ crates/rustbucket/tests/e2e/headless.rs tokio-sleep 4
 crates/rustbucket/tests/e2e/image_input.rs tokio-sleep 1
 crates/rustbucket/tests/e2e/inject_seam.rs tokio-sleep 2
 crates/rustbucket/tests/e2e/jobs.rs tokio-sleep 2
-crates/rustbucket/tests/e2e/mcp_server.rs tokio-sleep 2
 crates/rustbucket/tests/e2e/observer.rs tokio-sleep 1
-crates/rustbucket/tests/e2e/plugin_specs.rs ignore 1
 crates/rustbucket/tests/e2e/provider_kinds.rs instant-now 3
 crates/rustbucket/tests/e2e/provider_kinds.rs tokio-sleep 1
 crates/rustbucket/tests/e2e/run.rs tokio-sleep 1
@@ -182,5 +168,4 @@ crates/rustbucket/tests/e2e/spawn.rs tokio-sleep 1
 crates/rustbucket/tests/e2e/steering.rs tokio-sleep 1
 crates/rustbucket/tests/e2e/stubs.rs instant-now 4
 crates/rustbucket/tests/e2e/stubs.rs tokio-sleep 2
-crates/rustbucket/tests/e2e/web_fetch.rs instant-now 1
 crates/rustbucket/tests/e2e/web_fetch.rs tokio-sleep 1

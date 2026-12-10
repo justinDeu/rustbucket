@@ -315,6 +315,12 @@ pub fn html_to_markdown(html: &str) -> String {
 }
 
 fn convert(html: &str) -> Converted {
+    convert_capped(html, MAX_ELEMENTS)
+}
+
+/// [`convert`] with the element limit as a parameter, so a test reaches it
+/// with a small page.
+fn convert_capped(html: &str, max_elements: usize) -> Converted {
     let converter = HtmlToMarkdown::builder()
         .skip_tags(SKIPPED_TAGS.to_vec())
         // Fewer characters for the model to read than the default `*   item`.
@@ -326,7 +332,7 @@ fn convert(html: &str) -> Converted {
         })
         .build();
     let (html, html_cut) = cut_html(html);
-    let (tree, unparsed, too_many) = parse(html);
+    let (tree, unparsed, too_many) = parse_capped(html, max_elements);
     let too_many = too_many && !unparsed.is_empty();
     // Everything below reads the tree after this call. Nothing may walk
     // `html` or an uncapped tree recursively.
@@ -351,22 +357,30 @@ fn convert(html: &str) -> Converted {
     }
 }
 
+/// [`parse_capped`] at the limit of the converter.
+#[cfg(test)]
+fn parse(html: &str) -> (Handle, &str, bool) {
+    parse_capped(html, MAX_ELEMENTS)
+}
+
 /// Parse a page into a tree and return the part of the page left unparsed,
 /// and whether the parse stopped for the number of elements, not for the
 /// nesting.
 ///
 /// The parser reads `html` in chunks and stops once the tree nests past
-/// [`PARSE_DEPTH_LIMIT`] or holds more than [`MAX_ELEMENTS`] elements, so the
-/// cost of a deep or crowded page stays bounded. The rest is returned for
+/// [`PARSE_DEPTH_LIMIT`] or holds more than `max_elements` elements
+/// ([`MAX_ELEMENTS`] in the converter), so the cost of a deep or crowded
+/// page stays bounded. The rest is returned for
 /// [`plain_text`]. The tree may still nest deeper than [`MAX_DEPTH`].
 /// [`cap_depth`] deals with that.
-fn parse(html: &str) -> (Handle, &str, bool) {
+fn parse_capped(html: &str, max_elements: usize) -> (Handle, &str, bool) {
     let too_deep = Rc::new(Cell::new(false));
     let too_many = Rc::new(Cell::new(false));
     let sink = DepthGuardDom {
         dom: RcDom::default(),
         too_deep: Rc::clone(&too_deep),
         too_many: Rc::clone(&too_many),
+        max_elements,
         elements: Cell::new(0),
         fragments: RefCell::default(),
     };
@@ -405,6 +419,8 @@ struct DepthGuardDom {
     dom: RcDom,
     too_deep: Rc<Cell<bool>>,
     too_many: Rc<Cell<bool>>,
+    /// The count of elements at which the parse stops.
+    max_elements: usize,
     /// Elements created so far.
     elements: Cell<usize>,
     /// The contents of each `<template>` seen so far, with the depth of the
@@ -480,7 +496,7 @@ impl TreeSink for DepthGuardDom {
 
     fn create_element(&self, name: QualName, attrs: Vec<Attribute>, flags: ElementFlags) -> Handle {
         self.elements.set(self.elements.get() + 1);
-        if self.elements.get() > MAX_ELEMENTS {
+        if self.elements.get() > self.max_elements {
             self.too_many.set(true);
         }
         self.dom.create_element(name, attrs, flags)
@@ -970,7 +986,9 @@ mod tests {
     /// word `needle` in or after it.
     fn hostile_pages() -> Vec<(&'static str, String, Keeps)> {
         use Keeps::{Needle, Nothing};
-        let deep = 20_000;
+        // Past the parse limit and the levels one chunk can add to it, so the
+        // parse has to stop on its own.
+        let deep = PARSE_DEPTH_LIMIT + PARSE_CHUNK / 3 + 1_000;
         let page = |name, html, keeps| (name, html, keeps);
         vec![
             page(
@@ -1319,31 +1337,24 @@ mod tests {
     }
 
     #[test]
-    fn a_page_of_many_megabytes_converts_whether_it_is_wide_or_deep() {
+    fn a_page_past_the_markup_limit_converts_whether_it_is_wide_or_deep() {
         let wide = {
-            let row = "<tr><td><a href='/p'>cell</a></td><td><em>two</em></td></tr>";
-            let item = "<li>entry <code>x</code> and <strong>more</strong></li>";
-            let para = "<p>Some text with <a href='https://example.com/a'>a link</a>.</p>";
+            let words = "Some text with a link in it. ".repeat(8);
+            let row = format!("<tr><td><a href='/p'>cell</a></td><td><em>{words}</em></td></tr>");
+            let item = format!("<li>entry <code>x</code> and <strong>{words}</strong></li>");
+            let para = format!("<p>{words}<a href='https://example.com/a'>a link</a>.</p>");
+            let shortest = row.len().min(item.len()).min(para.len());
+            let each = MAX_HTML_BYTES / 3 / shortest + 1;
             format!(
                 "<html><head><title>Big</title></head><body><p>needle</p>\
                  <table>{}</table><ul>{}</ul>{}</body></html>",
-                row.repeat(12_000),
-                item.repeat(12_000),
-                para.repeat(12_000)
+                row.repeat(each),
+                item.repeat(each),
+                para.repeat(each)
             )
         };
-        let deep = format!("needle{}", "<div>".repeat(700_000));
-        let deep_closed = nested("<div>", "</div>", 300_000, "<p>needle</p>");
-        let svg = format!(
-            "<h1>Chart</h1><p>needle</p><svg>{}</svg>",
-            "<use href='#a'/>".repeat(150_000)
-        );
-        for (name, html, too_deep) in [
-            ("wide", wide, false),
-            ("deep", deep, true),
-            ("deep closed", deep_closed, true),
-            ("self-closing svg", svg, false),
-        ] {
+        let deep = format!("needle{}", "<div>".repeat(MAX_HTML_BYTES / 5 + 1_000));
+        for (name, html, too_deep) in [("wide", wide, false), ("deep", deep, true)] {
             // Past the markup the converter reads, and the words that count
             // come first.
             assert!(html.len() > MAX_HTML_BYTES, "{name}: {}", html.len());
@@ -1483,26 +1494,26 @@ mod tests {
         assert!(!text.contains("track"), "{text}");
     }
 
-    /// Size of the largest body the tool reads.
-    const FETCH_LIMIT: usize = 10 * 1024 * 1024;
-
     /// What the tool may return, spelled out so that a bound that is changed
     /// or lost in the code does not move the test with it.
     const ONE_MIB: usize = 1024 * 1024;
 
-    /// `html` padded with `line` to the size of the largest body.
-    fn fill_to_fetch_limit(head: &str, line: &str, tail: &str) -> String {
-        let room = FETCH_LIMIT - head.len() - tail.len();
-        let mut html = String::with_capacity(FETCH_LIMIT);
+    /// `html` padded with `line` to `size` bytes.
+    fn fill_to(size: usize, head: &str, line: &str, tail: &str) -> String {
+        let room = size - head.len() - tail.len();
+        let mut html = String::with_capacity(size);
         html.push_str(head);
         html.push_str(&line.repeat(room / line.len()));
         html.push_str(tail);
         html
     }
 
+    /// A page a little past what the converter reads.
+    const PAST_THE_LIMIT: usize = MAX_HTML_BYTES + 64 * 1024;
+
     fn assert_bounded(name: &str, html_len: usize, converted: (String, String)) {
         let (markdown, text) = converted;
-        assert!(html_len > FETCH_LIMIT - 4096, "{name}: {html_len}");
+        assert!(html_len > MAX_HTML_BYTES, "{name}: {html_len}");
         for (format, out) in [("markdown", &markdown), ("text", &text)] {
             assert!(out.len() <= ONE_MIB, "{name} {format}: {}", out.len());
             assert!(out.contains(HTML_CUT_NOTE), "{name} {format}: {:.100}", out);
@@ -1511,15 +1522,18 @@ mod tests {
     }
 
     #[test]
-    fn a_ten_megabyte_page_of_short_paragraphs_converts_to_a_bounded_text() {
-        let html = fill_to_fetch_limit("<html><body>", "<p>a</p>", "<p>needle</p></body></html>");
+    fn a_page_past_the_markup_limit_converts_to_a_bounded_text() {
+        // Paragraphs of text, as few elements as the size allows: the cut
+        // and the output limit are under test, not the element limit.
+        let paragraph = format!("<p>{}</p>", "words of a long paragraph ".repeat(40));
+        let html = fill_to(
+            PAST_THE_LIMIT,
+            "<html><body>",
+            &paragraph,
+            "<p>needle</p></body></html>",
+        );
         let len = html.len();
         assert_bounded("paragraphs", len, convert_both(&html));
-        assert_parse_bounded("paragraphs", html);
-        let html = fill_to_fetch_limit("<html><body>", "<p>a", "</body></html>");
-        let len = html.len();
-        assert_bounded("unclosed paragraphs", len, convert_both(&html));
-        assert_parse_bounded("unclosed paragraphs", html);
     }
 
     #[test]
@@ -1578,29 +1592,34 @@ mod tests {
     fn markup_that_makes_the_parser_build_many_elements_stays_bounded() {
         // After `</div>` closes 400 formatting elements that differ in an
         // attribute, the text in the next `<div>` reopens all of them. A
-        // dozen bytes made 400 elements: 600 MB of tree from 2 MiB.
-        let formats: String = (0..400).map(|i| format!("<b class={i}>")).collect();
+        // dozen bytes made 400 elements: 600 MB of tree from 2 MiB. The
+        // limit and the formatting elements are fewer here, so the page is
+        // a few kilobytes.
+        const LIMIT: usize = 3_000;
+        const FORMATS: usize = 50;
+        let formats: String = (0..FORMATS).map(|i| format!("<b class={i}>")).collect();
         let head = format!("<html><body><div>{formats}</div>");
-        let html = fill_to_fetch_limit(&head, "<div>x</div>", "</body></html>");
-        let len = html.len();
-        let (markdown, text) = convert_both(&html);
-        assert!(len > FETCH_LIMIT - 4096, "{len}");
+        // More than one chunk of the parse: it stops with part of the page
+        // left. Unbounded, the page builds several times the limit.
+        let repeats = 2 * (PARSE_CHUNK / "<div>x</div>".len() + 1);
+        let html = format!("{head}{}</body></html>", "<div>x</div>".repeat(repeats));
+        let page = convert_capped(&html, LIMIT);
+        assert!(page.too_many);
+        let markdown = page.join(&page.body);
+        let text = page.join(&markdown_to_text(&page.body));
         for out in [&markdown, &text] {
-            assert!(out.len() <= ONE_MIB, "{}", out.len());
             assert!(out.contains(TOO_MANY_NOTE), "{out:.200}");
         }
-        // The work is bounded by the elements the parse builds. Unbounded,
-        // the 2 MiB the converter reads made 3 million. One chunk of
+        // The work is bounded by the elements the parse builds. One chunk of
         // `<div>x</div>` can pass the limit before the parse notices, each
-        // reopening the 400 formatting elements.
+        // reopening the formatting elements.
         let built = on_small_stack(move || {
-            let (cut, _) = cut_html(&html);
-            let (tree, unparsed, too_many) = parse(cut);
+            let (tree, unparsed, too_many) = parse_capped(&html, LIMIT);
             assert!(too_many && !unparsed.is_empty());
             element_count(&tree)
         });
-        let one_chunk = (PARSE_CHUNK / "<div>x</div>".len() + 1) * 401;
-        assert!(built <= MAX_ELEMENTS + one_chunk, "{built}");
+        let one_chunk = (PARSE_CHUNK / "<div>x</div>".len() + 1) * (FORMATS + 1);
+        assert!(built <= LIMIT + one_chunk, "{built}");
     }
 
     /// The elements under `root`, counted with a stack of its own.

@@ -170,6 +170,10 @@ pub enum Command {
     /// Not for people.
     #[command(name = "convert-image", hide = true)]
     ConvertImage { max_edge: u32, max_bytes: u64 },
+    /// A small stdio MCP server for the end-to-end tests, which start it as
+    /// a server of their own. Not for people.
+    #[command(name = "mcp-test-server", hide = true)]
+    McpTestServer,
 }
 
 #[derive(Debug, Clone, Subcommand)]
@@ -786,6 +790,14 @@ mod tests {
         assert!(Cli::try_parse_from(["rustbucket", "exec-supervisor", "3", "4", "5"]).is_err());
         let help = Cli::command().render_help().to_string();
         assert!(!help.contains("exec-supervisor"), "{help}");
+    }
+
+    #[test]
+    fn the_mcp_test_server_subcommand_stays_out_of_help() {
+        let cli = Cli::try_parse_from(["rustbucket", "mcp-test-server"]).unwrap();
+        assert!(matches!(cli.command, Some(Command::McpTestServer)));
+        let help = Cli::command().render_help().to_string();
+        assert!(!help.contains("mcp-test-server"), "{help}");
     }
 
     #[test]
