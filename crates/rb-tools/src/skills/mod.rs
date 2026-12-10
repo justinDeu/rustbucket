@@ -51,8 +51,8 @@ pub struct SkillRoots {
     /// Whether the project `.rustbucket/skills` layer of a session's directory
     /// applies.
     pub project: bool,
-    /// The `skills/` directory of each enabled plugin, in load order. A
-    /// plugin's skill is named `<plugin>:<name>` (plugins 1.3).
+    /// The skills of each enabled plugin, in load order. A plugin's skill is
+    /// named `<plugin>:<name>` (plugins 1.3).
     pub plugins: Vec<PluginSkills>,
     /// The directories `rb.skills.register_root` added, in call order. They
     /// rank above the user's directory and below the project's.
@@ -81,11 +81,38 @@ pub struct FoundSkill {
     pub owner: String,
 }
 
-/// One plugin's `skills/` directory.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// One plugin's skills.
+#[derive(Clone, Debug)]
 pub struct PluginSkills {
     pub plugin: String,
-    pub dir: PathBuf,
+    pub source: SkillSource,
+    /// The plugin ships in the binary: a runtime component or a bundled
+    /// plugin. Its skills rank lowest: a user's, a project's or a registered
+    /// skill with a bare name equal to one's short name hides it, as a file
+    /// in the config directory replaces a runtime module.
+    pub shipped: bool,
+}
+
+impl PluginSkills {
+    /// The `skills/` directory of a plugin on disk that does not ship in the
+    /// binary.
+    pub fn dir(plugin: impl Into<String>, dir: impl Into<PathBuf>) -> Self {
+        Self {
+            plugin: plugin.into(),
+            source: SkillSource::Dir(dir.into()),
+            shipped: false,
+        }
+    }
+}
+
+/// Where a plugin's `<name>/SKILL.md` files are.
+#[derive(Clone, Debug)]
+pub enum SkillSource {
+    /// A `skills/` directory on disk, read on every lookup.
+    Dir(PathBuf),
+    /// Files embedded in the binary, parsed when the plugin set resolved.
+    /// Their names are the bare names of the files.
+    Embedded(Vec<Skill>),
 }
 
 /// The project's `.rustbucket/skills` directory: under its one layer, the nearest
@@ -161,35 +188,50 @@ pub fn discover_skills_with_project(
 }
 
 /// [`discover_skills_with_project`] with each skill's root and owner. Sorted
-/// by name.
+/// by name. The skill of a plugin that ships in the binary is left out when
+/// a skill with a bare name equal to its short name is found.
 pub fn find_all(roots: &SkillRoots, project_cwd: Option<&std::path::Path>) -> Vec<FoundSkill> {
-    use std::collections::BTreeMap;
+    use std::collections::{BTreeMap, BTreeSet};
 
     let mut by_name: BTreeMap<String, FoundSkill> = BTreeMap::new();
-    let mut add = |dir: &std::path::Path,
-                   scope: Option<&std::path::Path>,
+    // The names whose skill comes from a plugin the binary ships.
+    let mut shipped: BTreeSet<String> = BTreeSet::new();
+    let mut add = |skills: Vec<Skill>,
+                   root: &std::path::Path,
                    namespace: Option<&str>,
-                   owner: &str| {
-        for mut skill in scan_skills_dir(dir, scope) {
+                   owner: &str,
+                   from_binary: bool| {
+        for mut skill in skills {
             if let Some(namespace) = namespace {
                 skill.name = format!("{namespace}:{}", skill.name);
                 skill.plugin = Some(namespace.to_string());
+            }
+            if from_binary {
+                shipped.insert(skill.name.clone());
+            } else {
+                shipped.remove(&skill.name);
             }
             by_name.insert(
                 skill.name.clone(),
                 FoundSkill {
                     skill,
-                    root: dir.to_path_buf(),
+                    root: root.to_path_buf(),
                     owner: owner.to_string(),
                 },
             );
         }
     };
     if let Some(user) = &roots.user {
-        add(user, None, None, "user");
+        add(scan_skills_dir(user, None), user, None, "user", false);
     }
     for root in &roots.registered {
-        add(&root.dir, None, root.namespace.as_deref(), &root.owner);
+        add(
+            scan_skills_dir(&root.dir, None),
+            &root.dir,
+            root.namespace.as_deref(),
+            &root.owner,
+            false,
+        );
     }
     if roots.project
         && let Some(cwd) = project_cwd
@@ -198,19 +240,39 @@ pub fn find_all(roots: &SkillRoots, project_cwd: Option<&std::path::Path>) -> Ve
         // The project is the directory that holds the `.rustbucket/`.
         let project = proj_dir.parent().and_then(std::path::Path::parent);
         add(
+            scan_skills_dir(&proj_dir, Some(project.unwrap_or(&proj_dir))),
             &proj_dir,
-            Some(project.unwrap_or(&proj_dir)),
             None,
             "project",
+            false,
         );
     }
     for plugin in &roots.plugins {
-        add(
-            &plugin.dir,
-            None,
-            Some(&plugin.plugin),
-            &format!("plugin:{}", plugin.plugin),
-        );
+        let owner = format!("plugin:{}", plugin.plugin);
+        match &plugin.source {
+            SkillSource::Dir(dir) => add(
+                scan_skills_dir(dir, None),
+                dir,
+                Some(&plugin.plugin),
+                &owner,
+                plugin.shipped,
+            ),
+            SkillSource::Embedded(skills) => add(
+                skills.clone(),
+                &PathBuf::from(format!("bundled:{}/skills", plugin.plugin)),
+                Some(&plugin.plugin),
+                &owner,
+                plugin.shipped,
+            ),
+        }
+    }
+    for name in shipped {
+        let short = name
+            .split_once(':')
+            .map_or(name.as_str(), |(_, short)| short);
+        if by_name.contains_key(short) {
+            by_name.remove(&name);
+        }
     }
     by_name.into_values().collect()
 }
@@ -373,8 +435,13 @@ fn unquote(s: &str) -> String {
 /// Parse a single SKILL.md file. Expects YAML frontmatter between `---`
 /// delimiters, followed by a markdown body.
 fn parse_skill_file(path: &std::path::Path) -> Result<Skill> {
-    let raw = std::fs::read_to_string(path)?;
-    let (frontmatter, body) = split_frontmatter(&raw)?;
+    parse_skill(&std::fs::read_to_string(path)?)
+}
+
+/// Parse the text of a `SKILL.md`: YAML frontmatter between `---`
+/// delimiters, then the markdown body.
+pub fn parse_skill(raw: &str) -> Result<Skill> {
+    let (frontmatter, body) = split_frontmatter(raw)?;
     let mut skill = parse_frontmatter_yaml(frontmatter)?;
     skill.body = body.to_string();
     Ok(skill)
@@ -690,10 +757,7 @@ mod tests {
         SkillRoots {
             plugins: plugins
                 .iter()
-                .map(|(plugin, dir)| PluginSkills {
-                    plugin: plugin.to_string(),
-                    dir: dir.to_path_buf(),
-                })
+                .map(|(plugin, dir)| PluginSkills::dir(*plugin, *dir))
                 .collect(),
             ..SkillRoots::default()
         }
@@ -754,6 +818,118 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let roots = plugin_roots(&[("gone", &tmp.path().join("skills"))]);
         assert!(discover_skills_with_project(&roots, None).is_empty());
+    }
+
+    fn shipped(plugin: &str, texts: &[&str]) -> PluginSkills {
+        PluginSkills {
+            plugin: plugin.to_string(),
+            source: SkillSource::Embedded(texts.iter().map(|t| parse_skill(t).unwrap()).collect()),
+            shipped: true,
+        }
+    }
+
+    #[test]
+    fn a_shipped_skill_is_found_by_its_full_and_its_short_name() {
+        let roots = SkillRoots {
+            plugins: vec![shipped(
+                "rustbucket",
+                &["---\nname: configure\ndescription: built in\n---\nBody.\n"],
+            )],
+            ..SkillRoots::default()
+        };
+        let found = find_all(&roots, None);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].skill.name, "rustbucket:configure");
+        assert_eq!(found[0].skill.plugin.as_deref(), Some("rustbucket"));
+        assert_eq!(found[0].skill.body, "Body.\n");
+        assert_eq!(found[0].owner, "plugin:rustbucket");
+        assert_eq!(
+            found[0].root,
+            std::path::Path::new("bundled:rustbucket/skills")
+        );
+        for name in ["rustbucket:configure", "configure"] {
+            assert_eq!(
+                find_skill_with_project(&roots, name, None).map(|s| s.description),
+                Some("built in".to_string()),
+                "{name}"
+            );
+        }
+    }
+
+    /// A skill the binary ships ranks lowest: a bare skill of its short name
+    /// from the user, a script or the project hides it. Another plugin's
+    /// skill of that short name hides nothing, and neither does a skill of
+    /// another name.
+    #[test]
+    fn a_shipped_skill_yields_to_a_bare_skill_of_its_short_name() {
+        let builtin = "---\nname: configure\ndescription: built in\n---\nb\n";
+        let other = tempfile::tempdir().unwrap();
+        write_skill(other.path(), "configure", "another plugin's", "o");
+        let user = tempfile::tempdir().unwrap();
+        write_skill(user.path(), "configure", "the user's", "u");
+        let unrelated = tempfile::tempdir().unwrap();
+        write_skill(unrelated.path(), "review", "the user's", "u");
+        let project = tempfile::tempdir().unwrap();
+        fs::create_dir_all(project.path().join(".git")).unwrap();
+        write_skill(
+            &project.path().join(".rustbucket/skills"),
+            "configure",
+            "the project's",
+            "p",
+        );
+        let base = || SkillRoots {
+            plugins: vec![
+                shipped("rustbucket", &[builtin]),
+                PluginSkills::dir("other", other.path()),
+            ],
+            ..SkillRoots::default()
+        };
+        let names = |roots: &SkillRoots, cwd: Option<&std::path::Path>| -> Vec<String> {
+            find_all(roots, cwd)
+                .into_iter()
+                .map(|f| f.skill.name)
+                .collect()
+        };
+        assert_eq!(
+            names(&base(), None),
+            ["other:configure", "rustbucket:configure"],
+            "another plugin's skill hides nothing"
+        );
+        let with_user = |dir: &std::path::Path| SkillRoots {
+            user: Some(dir.to_path_buf()),
+            ..base()
+        };
+        assert_eq!(
+            names(&with_user(unrelated.path()), None),
+            ["other:configure", "review", "rustbucket:configure"]
+        );
+        let roots = with_user(user.path());
+        assert_eq!(names(&roots, None), ["configure", "other:configure"]);
+        assert_eq!(
+            find_skill_with_project(&roots, "configure", None).map(|s| s.description),
+            Some("the user's".to_string())
+        );
+        assert_eq!(
+            find_skill_with_project(&roots, "rustbucket:configure", None).map(|s| s.description),
+            None
+        );
+        let registered = SkillRoots {
+            registered: vec![RegisteredRoot {
+                dir: user.path().to_path_buf(),
+                namespace: None,
+                owner: "user".to_string(),
+            }],
+            ..base()
+        };
+        assert_eq!(names(&registered, None), ["configure", "other:configure"]);
+        let in_project = SkillRoots {
+            project: true,
+            ..base()
+        };
+        assert_eq!(
+            names(&in_project, Some(project.path())),
+            ["configure", "other:configure"]
+        );
     }
 
     #[test]

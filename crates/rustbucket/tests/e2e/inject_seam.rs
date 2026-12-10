@@ -59,17 +59,21 @@ async fn a_woken_session_opens_its_turn_with_the_note(wire: Wire) {
     assert!(body.contains("The main build failed in test_parse_headers."));
     // The note is stored: the transcript holds it as a note message.
     let saved = env.store().peek(&id).await.expect("load");
-    let note = saved
+    // The session's first note is the runtime's skills note.
+    let stored = saved
         .messages
         .iter()
-        .find(|m| m.role == rb_schema::transcript::Role::Note)
-        .expect("a note message");
-    assert!(matches!(
-        &note.content[0],
-        rb_schema::transcript::ContentBlock::Reminder { key, untrusted: true, .. }
-            if key == "client:ci.build"
-    ));
-    drop(owner);
+        .filter(|m| m.role == rb_schema::transcript::Role::Note)
+        .flat_map(|m| &m.content)
+        .any(|block| {
+            matches!(
+                block,
+                rb_schema::transcript::ContentBlock::Reminder { key, untrusted: true, .. }
+                    if key == "client:ci.build"
+            )
+        });
+    assert!(stored, "a note message holds the client's note");
+    owner.leave().await;
     env.stop(daemon).await;
 }
 
@@ -107,7 +111,7 @@ async fn a_client_not_on_the_allowlist_cannot_wake_a_session() {
             .starts_with(r#"<reminder source="client:send" kind="message">"#),
         "{last}"
     );
-    drop(owner);
+    owner.leave().await;
     env.stop(daemon).await;
 }
 
@@ -163,6 +167,6 @@ async fn a_note_sent_during_a_turn_reaches_that_turns_next_request() {
         "{second}"
     );
     assert!(second.contains("the cache was cleared"), "{second}");
-    drop(owner);
+    owner.leave().await;
     env.stop(daemon).await;
 }

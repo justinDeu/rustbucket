@@ -461,18 +461,24 @@ impl ResolvedSet {
         }
     }
 
-    /// The `skills/` directory of each enabled plugin that has one, in load
-    /// order, for the session's `SkillRoots`.
+    /// The skills of each enabled plugin that has some, in load order, for
+    /// the session's `SkillRoots`. The runtime's and the bundled plugins'
+    /// skills are marked shipped, so a skill of the user's of the same short
+    /// name hides them.
     pub fn skill_dirs(&self) -> Vec<rb_tools::skills::PluginSkills> {
         self.loaded()
             .filter_map(|plugin| {
                 plugin
                     .components
-                    .skills_dir
+                    .skills
                     .clone()
-                    .map(|dir| rb_tools::skills::PluginSkills {
+                    .map(|source| rb_tools::skills::PluginSkills {
                         plugin: plugin.info.name.clone(),
-                        dir,
+                        source,
+                        shipped: matches!(
+                            plugin.info.origin,
+                            PluginOrigin::Runtime | PluginOrigin::Bundled
+                        ),
                     })
             })
             .collect()

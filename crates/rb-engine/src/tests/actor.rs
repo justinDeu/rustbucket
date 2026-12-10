@@ -10,6 +10,12 @@ use rb_agent::agents::{
 use rb_providers::ProviderRequest;
 use serde_json::json;
 
+/// How many messages are not notes: a session's first turn carries the
+/// runtime's skills note.
+fn not_notes(messages: &[TranscriptMessage]) -> usize {
+    messages.iter().filter(|m| m.role != Role::Note).count()
+}
+
 /// An engine over a config of its own, whose `init.lua` is `init`, answering
 /// every request with "ok" unless a test gives it a provider.
 /// Fields drop in order: the engine and what it runs go before its data
@@ -120,7 +126,7 @@ async fn a_hook_that_waits_on_a_timer_does_not_block_another_sessions_turn() {
     for id in [&a, &b] {
         let session = fx.app.get_session(id).await.expect("session");
         let messages = &session.lock().await.messages;
-        assert_eq!(messages.len(), 2, "{id}: the turn was answered");
+        assert_eq!(not_notes(messages), 2, "{id}: the turn was answered");
     }
 }
 
@@ -264,14 +270,7 @@ async fn a_dead_session_vm_is_replaced_with_a_fresh_one() {
     // The handler times out at 200 ms and fails open: the turn is answered.
     send(fx.app.clone(), id.clone(), "hang").await;
     assert_eq!(
-        fx.app
-            .get_session(&id)
-            .await
-            .unwrap()
-            .lock()
-            .await
-            .messages
-            .len(),
+        not_notes(&fx.app.get_session(&id).await.unwrap().lock().await.messages),
         2
     );
 

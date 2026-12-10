@@ -20,11 +20,14 @@ fn texts(request: &Value, role: &str) -> Vec<String> {
         .collect()
 }
 
-/// These scenarios count messages and texts of a session that changes its
-/// permission mode. The `mode` module of `reminders` adds a note for each
-/// switch, which `plugin_reminders` covers, so it is off here.
-fn without_mode_notes(env: &Env) {
+/// These scenarios count the messages and texts of a session. The `mode`
+/// module of `reminders` adds a note for each switch of the permission mode,
+/// which `plugin_reminders` covers, and the skills of the `rustbucket`
+/// component put a skills note in the first turn, which its specs cover, so
+/// both are off here.
+fn without_notes(env: &Env) {
     env.append_user_init("rb.opt.reminders.mode = false");
+    env.append_user_init("rb.opt.rustbucket = { enabled = false }");
 }
 
 async fn say(holder: &mut Holder, id: &str, text: &str) {
@@ -44,7 +47,7 @@ async fn a_rewound_session_sends_the_turns_that_stayed_and_resumes_the_same_way(
             .text("answer four"),
     )
     .await;
-    without_mode_notes(&env);
+    without_notes(&env);
     let _daemon = env.serve().await;
     let (mut holder, id) = Holder::open(&env, None).await;
 
@@ -129,6 +132,7 @@ async fn a_rewind_during_a_turn_is_refused_with_a_typed_reason() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn run_fork_runs_in_a_copy_and_leaves_the_original_alone() {
     let env = Env::new(Script::new().text("noted: 42").text("you said 42")).await;
+    without_notes(&env);
     let first = env
         .rb(&["run", "--output-format", "json", "remember 42"])
         .await;
@@ -195,6 +199,7 @@ async fn a_fork_through_the_daemon_copies_the_turns_before_the_cut_and_leaves_th
             .text("answer three"),
     )
     .await;
+    without_notes(&env);
     let _daemon = env.serve().await;
     let (mut holder, id) = Holder::open(&env, None).await;
     say(&mut holder, &id, "one").await;
@@ -241,6 +246,7 @@ async fn a_fork_through_the_daemon_copies_the_turns_before_the_cut_and_leaves_th
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_fork_without_a_cut_copies_the_whole_conversation() {
     let env = Env::new(Script::new().text("answer one").text("answer two")).await;
+    without_notes(&env);
     let _daemon = env.serve().await;
     let (mut holder, id) = Holder::open(&env, None).await;
     say(&mut holder, &id, "one").await;
@@ -350,7 +356,7 @@ async fn a_rewind_is_refused_while_a_background_job_runs() {
             .text("started it"),
     )
     .await;
-    without_mode_notes(&env);
+    without_notes(&env);
     let _daemon = env.serve().await;
     let (mut holder, id) = Holder::open_with(&env, None, json!({"dangerous": true})).await;
     holder

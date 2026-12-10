@@ -480,10 +480,7 @@ mod tests {
         let tool = UseSkillTool::new(project_roots());
         let mut state = ToolState::for_session();
         state.insert(SkillRoots {
-            plugins: vec![crate::skills::PluginSkills {
-                plugin: "git".to_string(),
-                dir: plugin.path().to_path_buf(),
-            }],
+            plugins: vec![crate::skills::PluginSkills::dir("git", plugin.path())],
             ..SkillRoots::default()
         });
         let ctx = in_session(cwd.path(), &state);

@@ -90,7 +90,9 @@ ends its session. The daemon keeps running.
 - MCP: connect stdio and HTTP servers. Their tools go through the same
   permissions.
 - Skills: a `SKILL.md` file becomes a `/name` command and a tool the model
-  can load.
+  can load. The built-in `rustbucket:configure` edits your config when you
+  ask for a change to keys, the status line, themes, providers or
+  permissions. `rustbucket doc` prints the docs that ship in the binary.
 - Headless: `rustbucket run` prints the answer, JSON or an event stream, and
   returns an exit code.
 - The TUI: Markdown with syntax highlighting, a command palette, `@` file

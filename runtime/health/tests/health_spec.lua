@@ -104,6 +104,24 @@ describe("health", function()
     assert.falsy(reply.text:find("sk-", 1, true))
   end)
 
+  -- Regression: the detail of a provider with no credential is a JSON null,
+  -- and the section failed on it.
+  it("names a provider that sends no credential", function()
+    local s = rb.test.session({
+      init = [[
+        rb.providers.add({
+          name = "local",
+          kind = "openai-compat",
+          base_url = "http://127.0.0.1:8080/v1",
+          default_model = "m",
+          models = { "m" },
+        })
+      ]],
+    })
+    local sec = section(s:request("run", {}).report, "providers")
+    assert.truthy(find(sec.items, "ok", "local (openai-compat): no credential needed"))
+  end)
+
   it("reports the type stubs as missing when the daemon has not written them", function()
     local s = rb.test.session()
     local sec = section(s:request("run", {}).report, "type stubs")

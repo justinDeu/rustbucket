@@ -52,30 +52,35 @@ fn plugin_files(root: &std::path::Path) -> Vec<(String, std::path::PathBuf)> {
 }
 
 /// Write `bundle.rs` into `OUT_DIR`: the table `src/bundle.rs` includes,
-/// `runtime/<name>/...` and `plugins/<name>/...`.
+/// `runtime/<name>/...` and `plugins/<name>/...`. The runtime's
+/// documentation, `runtime/doc/*.md`, which no component reads, goes to a
+/// table of its own, `docs.rs`, for `rustbucket doc`.
 fn write_bundle() {
     let manifest = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("manifest dir"));
     let mut table = String::from("&[\n");
+    let mut docs = String::from("&[\n");
     for dir in ["runtime", "plugins"] {
         let root = manifest.join("../..").join(dir);
         println!("cargo:rerun-if-changed={}", root.display());
         for (rel, path) in plugin_files(&root) {
-            // `runtime/doc` is the runtime's documentation, which no
-            // component reads.
-            if dir == "runtime" && rel.starts_with("doc/") {
-                continue;
-            }
             let path = path.canonicalize().expect("plugin file path");
-            table.push_str(&format!(
+            let entry = format!(
                 "    ({:?}, include_str!({:?})),\n",
                 format!("{dir}/{rel}"),
                 path.to_string_lossy()
-            ));
+            );
+            if dir == "runtime" && rel.starts_with("doc/") {
+                docs.push_str(&entry);
+            } else {
+                table.push_str(&entry);
+            }
         }
     }
     table.push_str("]\n");
-    let out = PathBuf::from(std::env::var_os("OUT_DIR").expect("out dir")).join("bundle.rs");
-    std::fs::write(out, table).expect("write the bundle table");
+    docs.push_str("]\n");
+    let out = PathBuf::from(std::env::var_os("OUT_DIR").expect("out dir"));
+    std::fs::write(out.join("bundle.rs"), table).expect("write the bundle table");
+    std::fs::write(out.join("docs.rs"), docs).expect("write the docs table");
 }
 
 /// The build's update identity, from the build environment: the channel

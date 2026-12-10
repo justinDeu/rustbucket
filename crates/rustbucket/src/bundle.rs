@@ -11,9 +11,13 @@
 /// `runtime/<name>/<path>` or `plugins/<name>/<path>`.
 pub static FILES: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/bundle.rs"));
 
+/// The runtime's documentation, `runtime/doc/<name>.md`, which `rustbucket
+/// doc` prints.
+pub static DOCS: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/docs.rs"));
+
 #[cfg(test)]
 mod tests {
-    use super::FILES;
+    use super::{DOCS, FILES};
     use std::path::Path;
 
     fn on_disk(dir: &Path, root: &Path, out: &mut Vec<String>) {
@@ -70,6 +74,60 @@ mod tests {
         }
     }
 
+    /// Each worked example of a shipped skill is run by a spec of its
+    /// component: the spec holds the example's text, byte for byte.
+    #[test]
+    fn every_lua_example_of_a_shipped_skill_is_in_a_spec_of_its_component() {
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut examples = 0;
+        for (path, text) in FILES {
+            let Some(rest) = path.strip_suffix("/SKILL.md") else {
+                continue;
+            };
+            let mut parts = rest.splitn(3, '/');
+            let (Some(dir), Some(component)) = (parts.next(), parts.next()) else {
+                continue;
+            };
+            let tests = repo.join(dir).join(component).join("tests");
+            let specs: String = std::fs::read_dir(&tests)
+                .unwrap_or_else(|e| panic!("{path}: {}: {e}", tests.display()))
+                .flatten()
+                .filter(|entry| entry.file_name().to_string_lossy().ends_with("_spec.lua"))
+                .map(|entry| std::fs::read_to_string(entry.path()).unwrap())
+                .collect();
+            for block in text.split("```lua\n").skip(1) {
+                let code = &block[..block.find("```").expect("a closed block")];
+                examples += 1;
+                assert!(
+                    specs.contains(code),
+                    "{path}: no spec under {} runs this example:\n{code}",
+                    tests.display()
+                );
+            }
+        }
+        assert!(examples > 0, "the shipped skills have examples");
+    }
+
+    #[test]
+    fn the_docs_table_is_every_runtime_doc_and_its_text() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../runtime");
+        let mut disk = Vec::new();
+        on_disk(&root, &root, &mut disk);
+        let mut disk: Vec<String> = disk
+            .into_iter()
+            .filter(|rel| rel.starts_with("doc/"))
+            .map(|rel| format!("runtime/{rel}"))
+            .collect();
+        disk.sort();
+        let mut table: Vec<&str> = DOCS.iter().map(|(path, _)| *path).collect();
+        table.sort();
+        assert_eq!(table, disk);
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        for (path, text) in DOCS {
+            assert_eq!(*text, std::fs::read_to_string(repo.join(path)).unwrap());
+        }
+    }
+
     #[test]
     fn every_component_and_plugin_has_a_manifest_and_a_doc_and_names_no_other_system() {
         let mut names: Vec<(&str, &str)> = FILES
@@ -101,6 +159,7 @@ mod tests {
             "prompt",
             "providers",
             "reminders",
+            "rustbucket",
             "selfdev",
             "teams-ui",
             "themes",

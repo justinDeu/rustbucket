@@ -143,6 +143,10 @@ async fn run(cli: cli::Cli) -> Result<()> {
     {
         return cmd::grants::run(&config, args);
     }
+    // The docs are in the binary: no daemon.
+    if let Some(cli::Command::Doc(args)) = &cli.command {
+        return cmd::doc::run(&config, args);
+    }
     // The stubs come from descriptors and manifests: no daemon either.
     if let Some(cli::Command::Types(args)) = &cli.command {
         return cmd::types::run(&config, args, &cli.plugin_dir);
@@ -302,6 +306,7 @@ async fn run(cli: cli::Cli) -> Result<()> {
         | Some(cli::Command::Detach(_))
         | Some(cli::Command::Plugin { .. })
         | Some(cli::Command::Trust(_))
+        | Some(cli::Command::Doc(_))
         | Some(cli::Command::Types(_)) => {
             unreachable!("handled before the core starts")
         }

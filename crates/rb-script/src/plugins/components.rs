@@ -2,7 +2,8 @@
 //! directories imply, and the declarative components a host with no Lua
 //! still gets.
 //!
-//! Skills join the session's `SkillRoots`, `hooks.json` feeds the command
+//! Skills join the session's `SkillRoots` (read from the binary for a plugin
+//! that ships in it), `hooks.json` feeds the command
 //! hooks, `mcp.json` feeds the MCP server files at the plugin layer. Agents,
 //! commands, prompt files, tool declarations and themes are listed here as
 //! paths for the items that consume them.
@@ -12,6 +13,7 @@ use crate::hooks::CommandHookSpec;
 use rb_lua::PluginRoot;
 use rb_schema::plugin::{Halves, Phase, PluginDiagnostic, PluginLimits, Severity};
 use rb_schema::registry::Layer;
+use rb_tools::skills::SkillSource;
 use serde_json::Value;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -31,8 +33,9 @@ pub struct McpFile {
 /// The declarative components of one plugin.
 #[derive(Clone, Debug, Default)]
 pub struct Components {
-    /// `skills/` on disk, when the plugin has skills.
-    pub skills_dir: Option<PathBuf>,
+    /// The plugin's `skills/`, when it has skills: the directory on disk, or
+    /// the skills parsed from the embedded files.
+    pub skills: Option<SkillSource>,
     /// `agents/*.md`, as paths in the plugin.
     pub agents: Vec<String>,
     /// `commands/*.md`.
@@ -97,16 +100,26 @@ pub fn collect(
         ..Components::default()
     };
 
-    if !root.list("skills").is_empty() {
-        match dir {
-            Some(dir) => components.skills_dir = Some(dir.join("skills")),
-            None => diag(
-                Severity::Info,
-                "skills",
-                "skills of a bundled plugin are not loaded: skill directories are read from disk"
-                    .to_string(),
-            ),
-        }
+    let skill_dirs = root.list("skills");
+    if !skill_dirs.is_empty() {
+        components.skills = Some(match dir {
+            Some(dir) => SkillSource::Dir(dir.join("skills")),
+            // Embedded files: nothing on disk to scan, so read them now.
+            None => {
+                let mut skills = Vec::new();
+                for skill in skill_dirs {
+                    let file = format!("skills/{skill}/SKILL.md");
+                    let Some(text) = root.read(&file) else {
+                        continue;
+                    };
+                    match rb_tools::skills::parse_skill(&text) {
+                        Ok(parsed) => skills.push(parsed),
+                        Err(e) => diag(Severity::Error, &file, format!("not a skill: {e}")),
+                    }
+                }
+                SkillSource::Embedded(skills)
+            }
+        });
     }
 
     if let Some(text) = root.read("hooks.json") {
@@ -284,7 +297,7 @@ mod tests {
         assert_eq!(c.tools, ["tools/t.json"]);
         assert_eq!(c.themes, ["themes/dark.lua"]);
         assert_eq!(c.docs, ["doc/readme.md"]);
-        assert_eq!(c.skills_dir, Some(dir.join("skills")));
+        assert!(matches!(c.skills, Some(SkillSource::Dir(d)) if d == dir.join("skills")));
         assert_eq!(c.hooks.len(), 1);
         assert_eq!(c.hooks[0].meta.id, "demo.guard");
         assert_eq!(c.hooks[0].meta.owner, "plugin:demo");
@@ -307,7 +320,7 @@ mod tests {
             "t",
         );
         assert!(diags.is_empty());
-        assert!(c.skills_dir.is_none() && c.hooks.is_empty() && c.mcp.is_none());
+        assert!(c.skills.is_none() && c.hooks.is_empty() && c.mcp.is_none());
     }
 
     #[test]
@@ -370,9 +383,17 @@ mod tests {
         assert!(problems[0].contains("unknown key"));
     }
 
+    /// Embedded skills are read from the table, and one that does not parse
+    /// is an error of its file while the others load.
     #[test]
-    fn embedded_skills_are_reported_not_loaded() {
-        static TABLE: &[(&str, &str)] = &[("p/skills/s/SKILL.md", "---")];
+    fn embedded_skills_are_read_from_the_binary() {
+        static TABLE: &[(&str, &str)] = &[
+            ("p/skills/bad/SKILL.md", "---"),
+            (
+                "p/skills/good/SKILL.md",
+                "---\nname: good\ndescription: d\n---\nBody\n",
+            ),
+        ];
         let root = PluginRoot::embedded_under(TABLE, "p/");
         let (c, diags) = collect(
             "p",
@@ -382,8 +403,14 @@ mod tests {
             Layer::Plugin,
             "t",
         );
-        assert!(c.skills_dir.is_none());
+        let Some(SkillSource::Embedded(skills)) = c.skills else {
+            panic!("embedded skills: {:?}", c.skills);
+        };
+        let names: Vec<&str> = skills.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names, ["good"]);
+        assert_eq!(skills[0].body, "Body\n");
         assert_eq!(diags.len(), 1);
-        assert_eq!(diags[0].severity, Severity::Info);
+        assert_eq!(diags[0].severity, Severity::Error);
+        assert_eq!(diags[0].file.as_deref(), Some("skills/bad/SKILL.md"));
     }
 }

@@ -70,6 +70,11 @@ pub const COMPONENTS: &[Component] = &[
         name: "reminders",
         path: "reminders",
     },
+    // Skills about rustbucket itself, read from the binary. No Lua.
+    Component {
+        name: "rustbucket",
+        path: "rustbucket",
+    },
     Component {
         name: "selfdev",
         path: "selfdev",
@@ -465,6 +470,7 @@ pub fn register_runtime_options(collector: &mut ConfigCollector) -> Result<(), S
         "update_ui",
         "health",
         "export",
+        "rustbucket",
     ] {
         collector.register(path, Toggle::default(), |_| Ok(()))?;
     }

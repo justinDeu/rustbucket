@@ -88,7 +88,8 @@ fn outside_the_bundle(plugins: impl IntoIterator<Item = PluginInfo>) -> Vec<Plug
         .collect()
 }
 
-/// The skills of the roster the events carry.
+/// The skills of the roster the events carry, but the runtime's own, which
+/// the `rustbucket` component's specs cover.
 fn skills(events: &[ServerEvent]) -> Vec<CommandInfo> {
     events
         .iter()
@@ -96,7 +97,9 @@ fn skills(events: &[ServerEvent]) -> Vec<CommandInfo> {
             ServerEvent::CommandList { commands, .. } => Some(
                 commands
                     .iter()
-                    .filter(|command| command.kind == CommandKind::Skill)
+                    .filter(|command| {
+                        command.kind == CommandKind::Skill && command.owner != "plugin:rustbucket"
+                    })
                     .cloned()
                     .collect(),
             ),
@@ -342,8 +345,14 @@ async fn a_child_agent_shares_its_parents_plugins_and_skill_roots() {
         .tool_state
         .get::<rb_tools::skills::SkillRoots>()
         .expect("the child's state holds the roots");
-    assert_eq!(roots.plugins.len(), 1);
-    assert_eq!(roots.plugins[0].plugin, "git");
+    // The runtime's skills are there too, marked shipped.
+    let own: Vec<&str> = roots
+        .plugins
+        .iter()
+        .filter(|skills| !skills.shipped)
+        .map(|skills| skills.plugin.as_str())
+        .collect();
+    assert_eq!(own, ["git"]);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

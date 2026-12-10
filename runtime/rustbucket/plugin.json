@@ -1,0 +1,6 @@
+{
+  "name": "rustbucket",
+  "version": "1.0.0",
+  "description": "Skills about rustbucket itself, such as rustbucket:configure, which changes your config when you ask",
+  "api": ">=1, <2"
+}

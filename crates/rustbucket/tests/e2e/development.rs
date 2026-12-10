@@ -122,7 +122,7 @@ async fn disconnect_past_grace_reconnect_dedup_and_completed_restart() {
     assert!(!env.work_dir.join("output").exists());
     assert_eq!(std::fs::read(env.work_dir.join("count")).unwrap(), b"x");
 
-    drop(holder);
+    holder.leave().await;
     env.stop(daemon).await;
     let daemon = env.serve().await;
     let (mut holder, _) = Holder::open_with(&env, Some(&id), json!({"dangerous": true})).await;
@@ -131,7 +131,7 @@ async fn disconnect_past_grace_reconnect_dedup_and_completed_restart() {
     assert_eq!(std::fs::read(env.work_dir.join("count")).unwrap(), b"x");
     assert_eq!(std::fs::read(artifact).unwrap(), b"candidate");
     assert_eq!(env.server.request_count(), 0);
-    drop(holder);
+    holder.leave().await;
     env.stop(daemon).await;
 }
 
@@ -182,7 +182,7 @@ async fn cancel_reaps_stage_and_kills_its_descendant() {
     assert_eq!(row["completed_stages"], 0);
     assert_eq!(row["artifacts"], json!([]));
     assert_eq!(env.server.request_count(), 0);
-    drop(holder);
+    holder.leave().await;
     env.stop(daemon).await;
 }
 
@@ -217,7 +217,7 @@ async fn daemon_death_is_terminal_unknown_not_replayed() {
     assert_eq!(submit(&mut holder, &id, &request).await, row);
     assert_eq!(std::fs::read(env.work_dir.join("count")).unwrap(), b"x");
     assert_eq!(env.server.request_count(), 0);
-    drop(holder);
+    holder.leave().await;
     env.stop(daemon).await;
 }
 
@@ -247,6 +247,6 @@ async fn plan_denies_development_before_execution() {
     holder.until("Error").await;
     assert!(!env.work_dir.join("ran").exists());
     assert_eq!(env.server.request_count(), 0);
-    drop(holder);
+    holder.leave().await;
     env.stop(daemon).await;
 }
