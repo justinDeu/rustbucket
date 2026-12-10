@@ -241,6 +241,9 @@ rb.ui.command.register("mcp", {
   description = "MCP servers: /mcp to manage them, /mcp <action> <server>",
   palette     = true,
   slash       = true,
+  -- The view and its keys act on servers during a turn, so the command does
+  -- too: a server's state is not the turn's.
+  during_turn = "run",
   args        = {
     { name = "action", required = false, complete = ACTIONS },
     { name = "server", required = false },

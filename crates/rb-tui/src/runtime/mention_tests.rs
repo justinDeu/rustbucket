@@ -389,6 +389,19 @@ async fn enter_on_a_file_whose_name_is_typed_in_full_sends_the_line() {
 }
 
 #[tokio::test]
+async fn enter_after_a_lone_at_sends_the_line_and_picks_no_file() {
+    let work = project();
+    let (_state, mut runtime, rx) = runtime_in(work.path()).await;
+    type_line(&mut runtime, "look at @");
+    assert!(!values(&runtime).is_empty(), "the popup lists the files");
+    runtime.handle_key(key(KeyCode::Enter)).await.unwrap();
+    match rx.await.unwrap() {
+        ClientRequest::SubmitInput { content, .. } => assert_eq!(content, "look at @"),
+        other => panic!("expected SubmitInput, got {other:?}"),
+    }
+}
+
+#[tokio::test]
 async fn enter_on_a_directory_steps_into_it() {
     let work = project();
     let (_state, mut runtime, rx) = runtime_in(work.path()).await;

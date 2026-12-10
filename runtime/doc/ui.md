@@ -189,6 +189,64 @@ first line takes the `ui.transcript.retry` style. Replace
 `require("rb.ui.retry_status").node` to draw it another way, or remove the
 block with `rb.ui.live.remove("rb.retry")`.
 
+## Slash commands
+
+### The completion popup
+
+Typing `/` opens a popup of command names, and a space after a name opens the
+values of its next argument. The popup's keys:
+
+| Key | Does |
+|---|---|
+| Tab | takes the highlighted row into the line. It never runs the line |
+| Enter | takes the highlighted row only after Up, Down or `<C-n>` moved it, or when a partial word is under the cursor. Otherwise it runs the line as typed |
+| Up, Down, `<C-n>` | move the highlight |
+| Esc | closes the popup and keeps the text. Typing opens it again |
+
+What Enter does with nothing moved:
+
+| The line | Enter |
+|---|---|
+| `/theme ` or a later argument with nothing typed of it (an argument due) | runs the line. A command that has a picker opens it, one that needs the argument opens its argument picker or answers with its usage. The first row is never filled in |
+| `/mode`, `/mode plan` (a name or an argument typed in full, in any case) | runs, spelled as the row spells it |
+| `/mo`, `/mode pl` (a partial word) | completes it with the top row and waits |
+| `/rename` (a name typed in full that needs an argument) | adds the space and waits |
+
+The keys belong to the popup while it is open and run ahead of the keymap.
+The actions `autocomplete.next`, `autocomplete.prev`, `autocomplete.accept`
+(Tab), `autocomplete.accept_submit` (Enter) and `autocomplete.close` run from
+keymaps for a binding of your own, and from Lua as `rb.ui.autocomplete.*`.
+
+### While a turn runs
+
+A command typed during a turn either runs at once or waits for the turn to
+end. A waiting command shows as a queued card and runs on `TurnReady`. The
+daemon queues messages, never commands, and refuses a command of its own
+while a turn holds the session.
+
+`during_turn` in `rb.ui.command.register` decides it for a command of the UI:
+`"run"`, `"queue"` (the default), or a function that gets `{ args, input }`
+and answers `"run"` or `"queue"`. Every command the runtime ships says which.
+
+| Runs at once | Why |
+|---|---|
+| `/help` `/status` `/context` `/cost` `/usage` `/keys` `/messages` `/copy` `/inspect` `/jobs` `/agents` `/mcp` `/health` `/todo` `/diff` | a view of local state, or a read the daemon answers without the turn |
+| `/theme` `/highlight` `/layout` `/mouse` `/config` `/prompt` `/dictation` | local UI |
+| `/model` `/effort` | the daemon applies the choice from the next turn. The turn that runs keeps its provider and reasoning setting |
+| `/mode` `/permissions` `/providers` `/monitor` `/selfdev` `/swap` | settings and views that act on the running turn on purpose |
+| `/reload` `/trust` | the daemon reloads at once and the session reloads when its turn ends, which its notice says |
+| `/skills` `/sessions` `/rename` `/export` `/reconnect` `/restart-daemon` `/exit` `/new` | a read, a record the turn does not hold, or the end of the client |
+| `/rewind` `/undo` `/redo` `/fork` | the picker opens at once. The daemon refuses the change while a turn runs, and its notice says so |
+
+| Waits for the turn | Why |
+|---|---|
+| `/add-dir` | the daemon changes the session's record, which a turn holds for its whole length |
+| every command of the daemon: `/compact`, `/format`, skills, MCP prompts, prompt files | they start a turn or rewrite the transcript, so the daemon runs them in the session's turn slot |
+
+A plugin that wants a read of its own to run during a turn registers a UI
+command with `during_turn = "run"` over an `rb.rpc` handler, as the `git`
+plugin does for `/diff`.
+
 ## Approval card
 
 The approval card is native: its choices, scopes, grants and keys belong to

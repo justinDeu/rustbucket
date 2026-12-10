@@ -959,7 +959,10 @@ the built-in rows, not to the hooks it replaced.
 **Geometry and keys stay the layout's.** The popup's rect — its width, its
 placement, its row count — is computed in Rust over the built-in rows, so
 what a hook or a replacement draws never moves the popup. The keys are the
-input's: while the popup is open, Tab and Enter accept, Esc closes, Up and
+input's: while the popup is open, Tab accepts the highlighted row, Enter
+accepts it only after the highlight moved or on a partial word (with an
+argument due and nothing typed of it, Enter runs the line as typed; see
+[ui](ui.md#the-completion-popup)), Esc closes, Up and
 Down move, and the actions `autocomplete.next`, `autocomplete.prev`,
 `autocomplete.accept` and `autocomplete.close` run from keymaps (`<C-n>` is
 bound by default; `<C-p>` keeps the command palette) or from Lua as

@@ -618,6 +618,19 @@ impl TuiRuntime {
         self.surface.autocomplete_selected = (current + delta).rem_euclid(len as i32) as usize;
     }
 
+    /// Take the popup's highlighted row. `submit_on_complete` is Enter, and
+    /// `false` is Tab (or a binding of `autocomplete.accept`).
+    ///
+    /// Tab always completes the highlighted row and never runs the line.
+    /// Enter completes it only when the user chose it or when a partial word
+    /// is under the cursor. Otherwise Enter runs the line as typed:
+    /// - after Up, Down or `autocomplete.next`: the highlighted row is taken;
+    /// - a command typed in full, with a space after it or not: it runs;
+    /// - an argument position with nothing typed in it (`/theme `), or a lone
+    ///   `@`: the line runs, so the command's own picker opens, or its usage
+    ///   answers;
+    /// - an argument typed in full: it runs, spelled as the row spells it;
+    /// - a partial word: the top row completes it and the line waits.
     pub(crate) async fn accept_autocomplete(
         &mut self,
         items: &[AcItem],
@@ -637,6 +650,23 @@ impl TuiRuntime {
             let typed = self.surface.input.text.trim_end().len() - 1;
             self.surface.input.text.replace_range(1..1 + typed, &name);
             self.surface.input.cursor = self.surface.input.text.len();
+            self.surface.autocomplete_selected = 0;
+            return self
+                .dispatch_action(UiAction::Input(InputAction::Submit))
+                .await;
+        }
+        // Enter where an argument or a mention is due and nothing is typed of
+        // it: the popup lists what could go there, and the first row was
+        // never asked for. The line runs as typed, and a command that needs
+        // the argument opens its picker or answers with its usage.
+        if submit_on_complete
+            && !self.autocomplete_moved()
+            && matches!(
+                self.autocomplete_context(),
+                Some(AcContext::Argument { ref query, .. } | AcContext::Mention { ref query, .. })
+                    if query.is_empty()
+            )
+        {
             self.surface.autocomplete_selected = 0;
             return self
                 .dispatch_action(UiAction::Input(InputAction::Submit))
