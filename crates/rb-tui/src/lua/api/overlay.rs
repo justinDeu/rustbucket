@@ -754,7 +754,7 @@ pub(in crate::lua) fn register(
         ui_doc(
             "rb.ui.picker.refresh",
             "fun(id: string, items: { label: string, detail: string?, value: any, icon: string?, hint: string?, section: string?, style: string? }[], opts: { selected: integer?, group: string? }?)",
-            "Replace the items of an open fixed-list picker without closing it: the query stays, and the highlight stays on the entry whose `value` is unchanged (JSON equality) or clamps. `opts.selected`, counted from 1, moves it where the caller says. The items are checked the way `rb.ui.picker.open` checks them. A closed id and a picker whose `items` is a function of the query are refused. `opts.group` replaces one named group of the list instead of all of it: the picker holds the groups in order — the list it opened with first, then each named group as it was first set — and the whole list is their join, so a picker whose extra entries depend on the query (the `@` picker's script entries) rebuilds only those and leaves the fixed part it opened with alone. A refresh without `group` replaces the whole list and dissolves the groups.",
+            "Replace the items of an open fixed-list picker without closing it: the query stays, and the highlight stays on the entry whose `value` is unchanged (JSON equality) or clamps. `opts.selected`, counted from 1, moves it where the caller says. The items are checked the way `rb.ui.picker.open` checks them. A closed id and a picker whose `items` is a function of the query are refused. `opts.group` replaces one named group of the list instead of all of it: the picker holds the groups in order — the list it opened with first, then each named group as it was first set — and the whole list is their join, so a picker whose extra entries depend on the query rebuilds only those and leaves the fixed part it opened with alone. A refresh without `group` replaces the whole list and dissolves the groups.",
         ),
         move |_, (id, items, opts): (String, Value, Option<Table>)| {
             let who = "rb.ui.picker.refresh";
@@ -816,8 +816,8 @@ pub(in crate::lua) fn register(
         &pickers,
         ui_doc(
             "rb.ui.pickers.open",
-            "fun(id: \"file\"|\"model\"|\"provider\"|\"session\", opts: table?)",
-            "Open one of the UI's built-in pickers — the ones `/model`, `/providers` and `/resume` and the `@` file mention open — through the surface machinery. A replacement of `picker.<id>` takes it over: `rb.ui.replace(\"picker.model\", function(opts) ... end)` opens the replacement's own picker, and one that answers `false` opens nothing, leaving a notice that names the picker and the file the replacement came from. A `picker.<id>.open` hook runs after the replacement and may rewrite `opts` through `ctx.default`; the shipped opener is the built-in under the hooks. `opts` reaches the replacement untouched. The `@` picker's `opts.paths` is the tree walk the host did before the chain.",
+            "fun(id: \"model\"|\"provider\"|\"session\", opts: table?)",
+            "Open one of the UI's built-in pickers — the ones `/model`, `/providers` and `/resume` open — through the surface machinery. A replacement of `picker.<id>` takes it over: `rb.ui.replace(\"picker.model\", function(opts) ... end)` opens the replacement's own picker, and one that answers `false` opens nothing, leaving a notice that names the picker and the file the replacement came from. A `picker.<id>.open` hook runs after the replacement and may rewrite `opts` through `ctx.default`; the shipped opener is the built-in under the hooks. `opts` reaches the replacement untouched.",
         ),
         move |lua, (id, opts): (String, Option<Table>)| {
             let opts = match opts {
@@ -890,7 +890,7 @@ fn caller_picker_id(registries: &UiRegistries, table: &Table) -> mlua::Result<St
 /// The built-in pickers `rb.ui.pickers.open` names. Each has a replace
 /// surface `picker.<id>` (defined by the UI's `rb.ui.pickers` module) whose
 /// `open` hook opens it: the built-in, or a replacement's own picker.
-pub const BUILTIN_PICKER_IDS: &[&str] = &["file", "model", "provider", "session"];
+pub const BUILTIN_PICKER_IDS: &[&str] = &["model", "provider", "session"];
 
 /// Open the built-in picker `id` through the surface machinery. `opts` is
 /// what the caller handed over: the replacement of `picker.<id>` sees it as
@@ -953,60 +953,11 @@ pub(in crate::lua) fn open_builtin_picker(
             }
         }
     })?;
-    // The file picker's mention needs its `@`: the key that opens it types
-    // one, a caller of `rb.ui.pickers.open` did not. A caller that names
-    // its own `trigger` owns the input state, and no byte is typed for it.
-    // Either way the `input` opts come from the input mirror, the freshest
-    // there is — never from a copy the runtime published per keystroke.
-    if id == "file" {
-        let mut mirror = registries.input.lock().map_err(lock_err)?;
-        let mut at = mirror.cursor.min(mirror.text.len());
-        while at > 0 && !mirror.text.is_char_boundary(at) {
-            at -= 1;
-        }
-        let names_trigger = opts.contains_key("trigger")?;
-        if !names_trigger
-            && !mirror
-                .text
-                .get(..at)
-                .is_some_and(|before| before.ends_with('@'))
-        {
-            mirror.text.insert(at, '@');
-            mirror.cursor = at + 1;
-            mirror.selection = None;
-            registries
-                .effects
-                .push(UiEffect::InputInsert("@".to_string()));
-        }
-        let (text, cursor) = (mirror.text.clone(), mirror.cursor);
-        drop(mirror);
-        if !names_trigger {
-            opts.set("trigger", cursor.saturating_sub(1))?;
-        }
-        if !opts.contains_key("input")? {
-            let input = lua.create_table()?;
-            input.set("text", text)?;
-            input.set("cursor", cursor)?;
-            opts.set("input", input)?;
-        }
-    }
     // Fill the context the runtime keeps, before the chain runs: the
     // session on screen and the picker's own fields. A key the caller
     // passed wins over the filled one, so a caller (or a test) names its
     // own session or list.
     fill_picker_opts(lua, registries, id, &opts)?;
-    // The file picker's tree walk runs here, in Rust, before the chain: the
-    // Lua deadline never pays for it. A caller's own `paths` wins, and an
-    // opener reached without them walks the tree itself.
-    if id == "file" && !opts.contains_key("paths")? {
-        let root = opts
-            .get::<Option<String>>("working_dir")?
-            .unwrap_or_default();
-        if !root.is_empty() {
-            let paths = crate::file_picker::scan_files(std::path::Path::new(&root));
-            opts.set("paths", lua.create_sequence_from(paths)?)?;
-        }
-    }
     let width = registries.windows.lock().map_err(lock_err)?.screen.0;
     let answered = crate::surface::call_hook(
         lua,
@@ -1201,7 +1152,7 @@ impl UiLuaHost {
     }
 
     /// Open a built-in picker by id, from the runtime's own call sites (the
-    /// `@` file mention). See [`open_builtin_picker`].
+    /// `/resume`). See [`open_builtin_picker`].
     pub fn open_builtin_picker(&self, id: &str) -> Result<()> {
         let opts = self.lua.create_table().map_err(lua_err)?;
         open_builtin_picker(&self.lua, &self.registries, id, opts).map_err(lua_err)

@@ -325,23 +325,19 @@ impl StatuslineRegistry {
 
 /// The context `rb.ui.pickers.open` fills an `opts` table from: the session
 /// on screen and its working directory, and each built-in picker's own
-/// fields. Every long part — the model list, the provider list, the MCP
-/// resources — is shared behind an `Arc` and rebuilt only when what it was
+/// fields. Every long part — the model list and the provider list — is shared behind an `Arc` and rebuilt only when what it was
 /// built from changed, so a keystroke that changes nothing copies none of
-/// them. The input line is not published at all: the file picker's `input`
-/// opts are filled where it opens, from the input mirror.
+/// them. The input line is not published at all.
 #[derive(Default)]
 pub struct PickerContext {
     pub session_id: Option<String>,
     pub working_dir: Option<String>,
     /// The fields of the picker the part belongs to: `model` holds `models`,
     /// `current` and `context_window`; `provider` holds `providers` and
-    /// `current`; `session` holds `current_session_id`; `file` holds
-    /// `resources`.
+    /// `current`; `session` holds `current_session_id`.
     pub model: Arc<serde_json::Value>,
     pub provider: Arc<serde_json::Value>,
     pub session: Arc<serde_json::Value>,
-    pub file: Arc<serde_json::Value>,
 }
 
 impl PickerContext {
@@ -351,7 +347,6 @@ impl PickerContext {
             "model" => &self.model,
             "provider" => &self.provider,
             "session" => &self.session,
-            "file" => &self.file,
             _ => return None,
         })
     }
@@ -440,7 +435,7 @@ pub struct UiRegistries {
     /// refreshes it before it calls Lua, from the same functions the native
     /// card draws with.
     pub approvals: Arc<Mutex<crate::runtime::approval_card::ApprovalVmInputs>>,
-    /// Sources of `@` picker entries (`rb.ui.mention.register`).
+    /// Sources of `@` completion entries (`rb.ui.mention.register`).
     pub mentions: Arc<Mutex<MentionSources>>,
     /// Handler failures a binding ran into (the sources
     /// `rb.ui.mention.collect` asks), for the runtime to report on its next
@@ -902,8 +897,7 @@ fn fold_str_map(value: Option<&serde_json::Value>, into: &mut BTreeMap<String, S
 pub struct PickerOptions {
     /// The query line's prefix, when a presentation names no other.
     pub prompt: String,
-    /// A prefix of one picker's query line by id, over `prompt`: the file
-    /// picker's is the `@` that opened it.
+    /// A prefix of one picker's query line by id, over `prompt`.
     pub prompts: std::collections::BTreeMap<String, String>,
     /// Whether the shared list draws a scrollbar. On by default.
     pub scrollbar: bool,
@@ -917,7 +911,7 @@ impl Default for PickerOptions {
     fn default() -> Self {
         Self {
             prompt: "\u{203a} ".into(),
-            prompts: std::collections::BTreeMap::from([("file".into(), "@".into())]),
+            prompts: std::collections::BTreeMap::new(),
             scrollbar: true,
             columns: std::collections::BTreeMap::from([
                 (

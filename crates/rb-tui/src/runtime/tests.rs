@@ -792,6 +792,7 @@ pub(super) fn make_runtime_with_client(client: impl DaemonLink + 'static) -> Tui
         next_mode_picker_id: 0,
         status: super::status::StatusState::new(TEST_BUILD.into()),
         lua_ui: super::lua_ui::LuaUi::new(),
+        mention: super::mention_complete::MentionCompleter::new(),
     }
 }
 
@@ -4088,7 +4089,7 @@ async fn up_down_navigate_autocomplete() {
 
 #[test]
 fn autocomplete_fuzzy_subsequence_and_positions() {
-    use crate::file_picker::fuzzy_match_indices;
+    use crate::mention::fuzzy_match_indices;
     // Non-contiguous subsequence matches, positions point into candidate.
     let (_, pos) = fuzzy_match_indices("thm", "theme").expect("thm ~ theme");
     assert_eq!(pos, vec![0, 1, 3]); // t, h, (e), m
@@ -4108,7 +4109,7 @@ fn autocomplete_fuzzy_subsequence_and_positions() {
 
 #[test]
 fn autocomplete_fuzzy_ranks_contiguous_and_boundary_higher() {
-    use crate::file_picker::fuzzy_match;
+    use crate::mention::fuzzy_match;
     // Prefix / contiguous match should outscore a scattered one.
     let prefix = fuzzy_match("mod", "model").unwrap();
     let scattered = fuzzy_match("mod", "my-old-door").unwrap();

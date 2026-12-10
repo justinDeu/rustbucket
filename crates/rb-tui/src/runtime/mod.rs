@@ -18,13 +18,13 @@ use crate::{
     commands::{ArgComplete, CommandError, CommandSpec, DuringTurn, parse_slash},
     diagnostics::{UiDiagnostic, UiDiagnosticKind, UiDiagnosticSeverity, UiDiagnostics},
     events::reduce_server_event,
-    file_picker::{MentionRead, extract_mentions, mention_max_bytes, read_mention},
     input_layout,
     keymap::{KeyChord, KeyResolution, canonical_char_key, shifted_char, single_char},
     lua::{
         AcItemData, AcPopupCall, AcPopupDraw, AcRow, AcRowsCall, CommandResult, UiLuaHost,
         UiPlugin, UiPluginSources,
     },
+    mention::{MentionRead, extract_mentions, mention_max_bytes, read_mention},
     recovery::{component_error_node, restore_terminal_safely},
     render_tree::{RenderNode, visual_width},
     state::{
@@ -293,6 +293,8 @@ pub struct TuiRuntime {
     status: status::StatusState,
     /// What the UI Lua API put on screen and the events it listens for.
     lua_ui: lua_ui::LuaUi,
+    /// The files and paths an `@` mention completes.
+    mention: mention_complete::MentionCompleter,
     /// An editor run a key asked for. The loop runs it at its top, where it
     /// can hand over the terminal and stop reading input events.
     pending_editor: Option<editor::EditorJob>,
@@ -329,6 +331,7 @@ mod inspection;
 mod lifecycle;
 pub(crate) mod login_url;
 mod lua_ui;
+mod mention_complete;
 mod mouse;
 mod overlay;
 pub(crate) mod paste;
@@ -383,6 +386,8 @@ mod keymap_action_tests;
 mod live_tests;
 #[cfg(test)]
 mod lua_ui_tests;
+#[cfg(test)]
+mod mention_tests;
 #[cfg(test)]
 mod node_tests;
 #[cfg(test)]

@@ -324,6 +324,7 @@ impl HeadlessUi {
             next_mode_picker_id: 0,
             status: status::StatusState::new(BUILD.to_string()),
             lua_ui: lua_ui::LuaUi::isolated(),
+            mention: mention_complete::MentionCompleter::new(),
         };
         rt.snapshot.connection = rt.connected_view();
         if let Ok(mut dictation) = rt.lua.registries.dictation.lock() {

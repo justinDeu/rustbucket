@@ -786,11 +786,19 @@ impl TuiRuntime {
             super::inspection::cursor(frame, cell, None);
         }
 
-        // Draw inline autocomplete popup when input starts with /. A window
-        // that has the keys has them instead of the input, and a popup not
-        // drawn is closed: the surface contract's open revision follows what
-        // the user sees.
+        // Draw the inline autocomplete popup for a slash command or a
+        // mention. A window that has the keys has them instead of the input,
+        // and a popup not drawn is closed: the surface contract's open
+        // revision follows what the user sees.
         let ac_items = if !self.lua_overlay_open() && !approval_active && !self.window_has_keys() {
+            // The scripts' mention sources read what Lua sees of the session
+            // (the roster of children, the input), so it is brought up to date
+            // before they are asked.
+            if self.lua.has_mention_sources()
+                && matches!(self.autocomplete_context(), Some(AcContext::Mention { .. }))
+            {
+                self.publish_input();
+            }
             self.compute_autocomplete_items()
         } else {
             Vec::new()
@@ -1326,7 +1334,9 @@ impl TuiRuntime {
         // icon column carries it for commands now. The query drives the
         // matched-char highlight.
         let query = match self.autocomplete_context() {
-            Some(AcContext::Command { query }) | Some(AcContext::Argument { query, .. }) => query,
+            Some(AcContext::Command { query })
+            | Some(AcContext::Argument { query, .. })
+            | Some(AcContext::Mention { query, .. }) => query,
             None => return,
         };
 
@@ -1353,6 +1363,7 @@ impl TuiRuntime {
                     hint: i.hint.as_deref().map(flat),
                     kind: i.kind,
                     source: i.source.clone(),
+                    insert: i.insert.clone(),
                 })
                 .collect();
             flattened.as_slice()
@@ -1640,7 +1651,7 @@ impl TuiRuntime {
                             .map(|span| span.content.to_string())
                             .collect();
                         if let Some((_, matched)) =
-                            crate::file_picker::fuzzy_match_indices(&query, &text)
+                            crate::mention::fuzzy_match_indices(&query, &text)
                         {
                             column_spans = ac_match_overlay(&column_spans, &matched, hl_style);
                         }

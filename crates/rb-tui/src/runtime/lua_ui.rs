@@ -9,11 +9,11 @@
 
 use super::overlay::{OverlayStyles, centered, hints, pad_to};
 use super::*;
-use crate::file_picker::fuzzy_match_indices;
 use crate::lua::{
     DEFAULT_TOAST_MS, HandlerError, MAX_OVERLAYS, PickerItem, PickerItems, PickerRender,
     PickerSpec, Toast, ToastLevel, UiEffect,
 };
+use crate::mention::fuzzy_match_indices;
 use crate::win_geometry::WinId;
 use serde_json::{Value as Json, json};
 use std::collections::{HashMap, HashSet};
@@ -522,7 +522,6 @@ pub(super) type TakenAnswer = (
 pub(super) struct PickerParts {
     model: Option<(Vec<String>, Option<String>, Option<u32>)>,
     provider: Option<(Vec<rb_ipc::ProviderInfo>, Option<String>)>,
-    resources: Option<Vec<rb_schema::ipc::McpResourceInfo>>,
 }
 
 pub(super) struct LuaUi {
@@ -603,8 +602,8 @@ pub(super) struct LuaUi {
     pub(super) earlier: super::earlier::EarlierLoad,
     /// What the picker context's long parts were last built from, so
     /// [`publish_input`](TuiRuntime::publish_input) rebuilds a part only
-    /// when its source moved: the model list, the provider list and the MCP
-    /// resources, each with the scalars beside it.
+    /// when its source moved: the model list and the provider list, each
+    /// with the scalars beside it.
     picker_parts: PickerParts,
     /// The files the UI VM was built from.
     stamp: crate::lua::ConfigStamp,
@@ -1155,8 +1154,7 @@ impl TuiRuntime {
         // part is shared behind an `Arc` and rebuilt only when what it was
         // built from moved — the list it holds, or a scalar beside it — so an
         // idle keystroke copies none of the lists. The input line is never
-        // part of it: the file picker's `input` opts are filled where it
-        // opens, from the input mirror.
+        // part of it.
         if let Ok(mut picker_ctx) = self.lua.registries.picker_ctx.lock() {
             let parts = &mut self.lua_ui.picker_parts;
             let snapshot = &self.snapshot;
@@ -1192,20 +1190,6 @@ impl TuiRuntime {
                 parts.provider = Some((providers.clone(), current.clone()));
                 picker_ctx.provider = Arc::new(json!({
                     "providers": providers, "current": current,
-                }));
-            }
-            let resources = &snapshot.mcp.resources;
-            if !parts
-                .resources
-                .as_ref()
-                .is_some_and(|seen| seen == resources)
-            {
-                parts.resources = Some(resources.clone());
-                picker_ctx.file = Arc::new(json!({
-                    "resources": resources
-                        .iter()
-                        .map(|r| format!("{}:{}", r.server, r.uri))
-                        .collect::<Vec<_>>(),
                 }));
             }
         }
@@ -2111,8 +2095,7 @@ impl TuiRuntime {
     }
 
     /// A picker's `on_query`, once per change of its query: the picker that
-    /// needs entries beyond its fixed list (the `@` picker's mention
-    /// sources) asks for them here and answers with
+    /// needs entries beyond its fixed list asks for them here and answers with
     /// `rb.ui.picker.refresh`. The filtering, ranking and highlights stay
     /// native, so this is the only Lua a keystroke can cost.
     fn fire_picker_query(&mut self, index: usize) {

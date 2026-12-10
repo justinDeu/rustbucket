@@ -2465,14 +2465,14 @@ fn surface_opt_runs_functions_nested_in_a_table_option() {
                 r#"
                 local titles = rb.ui.surface.opt("picker", "titles", { id = "model" })
                 local columns = rb.ui.surface.opt("picker", "columns", { id = "model" })
-                return titles.model .. "|" .. titles.file .. "|" .. titles.provider
+                return titles.model .. "|" .. titles.session .. "|" .. titles.provider
                     .. "|" .. table.concat(columns.model, ",")
                     .. "|" .. table.concat(columns.provider, ",")
                 "#
             )
             .unwrap()
         ),
-        "Mine:model|Files|Providers|provider,model|name,auth,models",
+        "Mine:model|Sessions|Providers|provider,model|name,auth,models",
         "the nested functions took effect and the other entries stand"
     );
     assert_eq!(
@@ -2515,12 +2515,12 @@ fn surface_opt_runs_functions_nested_in_a_table_option() {
                 r#"
                 local titles = rb.ui.surface.opt("picker", "titles", { id = "model" })
                 local columns = rb.ui.surface.opt("picker", "columns", { id = "model" })
-                return titles.model .. "|" .. titles.file .. "|" .. table.concat(columns.model, ",")
+                return titles.model .. "|" .. titles.session .. "|" .. table.concat(columns.model, ",")
                 "#
             )
             .unwrap()
         ),
-        "Models|Files|model",
+        "Models|Sessions|model",
         "the failing entry falls back to the file's default at its path"
     );
     let toasts = toasts(&host);

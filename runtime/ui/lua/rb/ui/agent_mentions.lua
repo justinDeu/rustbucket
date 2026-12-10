@@ -1,7 +1,7 @@
 -- Addressing a running child agent from the main input: `@alias` in the `@`
--- picker, and a message that starts with `@alias` goes to that child as a
+-- completion, and a message that starts with `@alias` goes to that child as a
 -- steer instead of to the session. Policy only. The host supplies the
--- picker sources (`rb.ui.mention`), the pre-submit hook (`rb.ui.on_submit`)
+-- completion sources (`rb.ui.mention`), the pre-submit hook (`rb.ui.on_submit`)
 -- and the steer (`rb.ui.agent.steer`).
 local M = {}
 

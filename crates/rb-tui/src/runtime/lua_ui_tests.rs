@@ -1687,12 +1687,11 @@ async fn a_session_switch_frees_the_fixed_picker_ids() {
 
 /// Where each long part of the picker context lives: the `Arc` the runtime
 /// shared it as, which moves only when the part was built again.
-fn picker_parts_of(runtime: &TuiRuntime) -> [usize; 3] {
+fn picker_parts_of(runtime: &TuiRuntime) -> [usize; 2] {
     let ctx = runtime.lua.registries.picker_ctx.lock().unwrap();
     [
         std::sync::Arc::as_ptr(&ctx.model) as usize,
         std::sync::Arc::as_ptr(&ctx.provider) as usize,
-        std::sync::Arc::as_ptr(&ctx.file) as usize,
     ]
 }
 
@@ -1707,13 +1706,6 @@ async fn a_keystroke_that_changes_no_list_builds_no_part_of_the_picker_context()
         source: "catalog".into(),
         register_env_var: None,
         auth: rb_ipc::ProviderAuthStatus::NoAuth,
-    }];
-    runtime.snapshot.mcp.resources = vec![rb_schema::ipc::McpResourceInfo {
-        server: "github".into(),
-        uri: "repo://docs".into(),
-        name: "docs".into(),
-        description: None,
-        mime_type: None,
     }];
     // The parts are built once, with the input holding a draft of its own:
     // the input line is not part of the context.
@@ -1748,10 +1740,9 @@ async fn a_keystroke_that_changes_no_list_builds_no_part_of_the_picker_context()
     let moved = picker_parts_of(&runtime);
     assert_ne!(moved[0], built[0], "the model part was built again");
     assert_eq!(moved[1], built[1], "the provider part stayed");
-    assert_eq!(moved[2], built[2], "the resources part stayed");
 
-    // What the parts hold is what the pickers read: the models, the
-    // providers and the resources, under their picker's id.
+    // What the parts hold is what the pickers read: the models and the
+    // providers, under their picker's id.
     run(
         &runtime,
         r#"
@@ -1761,35 +1752,25 @@ async fn a_keystroke_that_changes_no_list_builds_no_part_of_the_picker_context()
             seen[id] = {
               #(opts.models or {}), tostring(opts.current), tostring(opts.context_window),
               #(opts.providers or {}), tostring(opts.providers and opts.providers[1].name),
-              #(opts.resources or {}), tostring(opts.resources and opts.resources[1]),
-              opts.input and opts.input.text or "none",
             }
           end)
         end
-        watch("model"); watch("provider"); watch("file")
+        watch("model"); watch("provider")
         rb.ui.pickers.open("model")
         rb.ui.pickers.open("provider")
-        rb.ui.pickers.open("file")
         model_seen = table.concat(seen.model, "|")
         provider_seen = table.concat(seen.provider, "|")
-        file_seen = table.concat(seen.file, "|")
         "#,
     );
     assert_eq!(
         global::<String>(&runtime, "model_seen"),
-        "2|glm-5|200000|0|nil|0|nil|none",
+        "2|glm-5|200000|0|nil",
         "the model part is the model picker's own opts"
     );
     assert_eq!(
         global::<String>(&runtime, "provider_seen"),
-        "0|nil|nil|1|zai|0|nil|none",
+        "0|nil|nil|1|zai",
         "the provider part is the provider picker's own opts"
-    );
-    assert_eq!(
-        global::<String>(&runtime, "file_seen"),
-        "0|nil|nil|0|nil|1|github:repo://docs|a draft in the boxx@",
-        "the file part is the file picker's resources, and its `input` opts \
-         are filled where it opens, from the input mirror"
     );
 }
 
@@ -1969,40 +1950,6 @@ async fn pickers_open_fills_the_opts_from_the_session_and_the_caller_wins() {
     let models: Vec<String> = seen.get("models").unwrap();
     assert_eq!(models, ["zai/glm-5", "openai/gpt-6"]);
     assert_eq!(seen.get::<i64>("context_window").unwrap(), 200000);
-}
-
-#[tokio::test]
-async fn the_file_picker_gets_the_host_scan_as_opts_paths() {
-    let (_dir, mut runtime) = rig().await;
-    let work = tempfile::tempdir().unwrap();
-    std::fs::write(work.path().join("scanned_by_host.rs"), "").unwrap();
-    run(
-        &runtime,
-        r#"
-        rb.ui.hook.set("picker.file.open", function(vm, ctx)
-          seen = vm
-          return { kind = "text", text = "opened" }
-        end)
-        "#,
-    );
-    runtime.snapshot.working_dir = Some(work.path().to_string_lossy().into_owned());
-    runtime.publish_input();
-    run(&runtime, r#"rb.ui.pickers.open("file")"#);
-    let seen: mlua::Table = global(&runtime, "seen");
-    let paths: Vec<String> = seen.get("paths").unwrap();
-    assert_eq!(
-        paths,
-        ["scanned_by_host.rs"],
-        "the scan ran before the chain"
-    );
-    // A caller's own list wins over the scan.
-    run(
-        &runtime,
-        r#"rb.ui.pickers.open("file", { paths = { "mine.rs" } })"#,
-    );
-    let seen: mlua::Table = global(&runtime, "seen");
-    let paths: Vec<String> = seen.get("paths").unwrap();
-    assert_eq!(paths, ["mine.rs"]);
 }
 
 #[tokio::test]

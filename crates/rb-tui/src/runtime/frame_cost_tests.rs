@@ -816,8 +816,7 @@ async fn coverage_setup(runtime: &mut TuiRuntime, case: CoverageCase, items: usi
                 .await
                 .unwrap();
         }
-        // The file picker as it ships: one fixed list — the walk of the
-        // tree, once — in a kit window, whose filtering stays native. The
+        // A long fixed list — a walk of a tree, once — in a kit window, whose filtering stays native. The
         // build counter proves a keystroke runs no Lua proportional to the
         // tree, however large `coverage_item_count` (and the tree) is.
         CoverageCase::Files => coverage_lua(

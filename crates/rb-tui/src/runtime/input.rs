@@ -33,7 +33,7 @@ impl TuiRuntime {
     async fn handle_key_inner(&mut self, key: KeyEvent) -> Result<LoopControl> {
         // A window on top of the focus stack takes the key first, unless a
         // native approval, a daemon question, a legacy overlay or a native
-        // picker (the session, model, provider and file pickers) owns input:
+        // picker (the session, model and provider pickers) owns input:
         // those draw over the windows and park them.
         let approval_active =
             self.surface.mode == "approval" && !self.snapshot.approval.batch.is_empty();
@@ -294,17 +294,8 @@ impl TuiRuntime {
                         // stay dropped (`chord_to_char` refuses them).
                         self.release_capturing_panel();
                     }
-                    let is_at_trigger = c == '@';
                     self.surface.input.text.insert(self.surface.input.cursor, c);
                     self.surface.input.cursor += c.len_utf8();
-
-                    // Open the file picker on `@` in insert mode, through the
-                    // surface machinery: a replacement of `picker.file` takes
-                    // it over, and the shipped opener draws it with the kit.
-                    if is_at_trigger {
-                        self.before_lua();
-                        self.lua.open_builtin_picker("file")?;
-                    }
                     self.surface.autocomplete_selected = 0;
                     // Re-check after insertion: a space may have transitioned
                     // the context from Command to Argument, so prefetch arg

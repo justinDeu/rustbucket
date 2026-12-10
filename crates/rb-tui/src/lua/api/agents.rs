@@ -1,5 +1,5 @@
 //! What a UI script needs to work with child agents: `rb.ui.agent` (the
-//! roster and steering), `rb.ui.mention` (entries of the `@` picker) and
+//! roster and steering), `rb.ui.mention` (entries of the `@` completion) and
 //! `rb.ui.on_submit` (a look at a message before it is sent).
 //!
 //! The mechanism lives here and in the runtime. What a mention shows and where
@@ -10,11 +10,11 @@ use super::effects::UiEffect;
 use super::events::HandlerError;
 use super::spec;
 use super::statusline::ui_doc;
-use crate::file_picker::MentionEntry;
+use crate::mention::MentionEntry;
 use mlua::{UserData, UserDataFields, UserDataMethods};
 use rb_lua::doc::{Phase, bind};
 
-/// The most entries one source gives to the picker.
+/// The most entries one source gives to the completion.
 const MAX_ENTRIES: usize = 200;
 /// Longest label or insert text, in characters.
 const MAX_ENTRY_CHARS: usize = 200;
@@ -304,7 +304,7 @@ pub(in crate::lua) fn register(
         ui_doc(
             "rb.ui.mention.register",
             "fun(source_id: string, fn: fun(query: string, ctx: table): { label: string, insert: string?, detail: string? }[]?)",
-            "Add entries to the `@` picker. The function runs when the picker opens and as the query changes, with what is typed after the `@` and `ctx` (`session_id`, `input`). Each entry shows as `label` with the dimmed `detail`, and choosing it puts `@` and `insert` (default: `label`) in the input. The entries come after the files and MCP resources. The picker filters them by the query as well. It may not wait. At most 200 entries per source.",
+            "Add entries to the completion under the input that an `@` at the start of the input or after whitespace opens. The function runs as the query changes, with what is typed after the `@` and `ctx` (`session_id`, `input`, and `trigger`, the byte offset of the `@`). Each entry shows as `label` with the dimmed `detail`, and choosing it puts `@` and `insert` (default: `label`) in the input. The entries come before the files and MCP resources, and a name a file already has is the file's. The completion filters them by the query as well. A query that holds a `/` is a path, and no source is asked. It may not wait. At most 200 entries per source.",
         )
         .phase(Phase::Reg),
         move |lua, (source, func): (String, mlua::Function)| {
@@ -343,7 +343,7 @@ pub(in crate::lua) fn register(
         ui_doc(
             "rb.ui.mention.collect",
             "fun(query: string, ctx?: table): { label: string, insert: string, detail: string?, source: string }[]",
-            "Run the registered sources for `query` and give their entries: what the `@` picker shows beside the files and MCP resources. `ctx` defaults to `{ session_id, input }` of the session on screen; a caller passes more (the shipped file picker adds `trigger`, the byte offset of the `@`). Each entry carries the `source` it came from. A source that fails gives no entries, and its failure shows as a notice. At most 200 entries per source.",
+            "Run the registered sources for `query` and give their entries: what the `@` completion lists beside the files and MCP resources. `ctx` defaults to `{ session_id, input }` of the session on screen; a caller passes more (the completion adds `trigger`, the byte offset of the `@`). Each entry carries the `source` it came from. A source that fails gives no entries, and its failure shows as a notice. At most 200 entries per source.",
         )
         .phase(Phase::Run),
         move |lua, (query, ctx): (String, Option<mlua::Table>)| {
@@ -405,7 +405,7 @@ pub(in crate::lua) fn register(
         ui_doc(
             "rb.ui.files.scan",
             "fun(opts?: { root?: string }): string[]",
-            "The files of a directory, as the `@` picker lists them: relative paths, the same ignore rules (dot directories, `target`, `node_modules`, binaries and the rest of the walk in `rb_tui::file_picker::scan_files`), at most 200. `root` defaults to the working directory of the session on screen. The walk is native and bounded; it runs once, where a picker opens, never per keystroke.",
+            "The files of a directory, as the `@` completion walks them: relative paths, the same ignore rules (dot directories, `target`, `node_modules`, binaries and the rest of the walk in `rb_tui::mention::scan_files`), at most 200. `root` defaults to the working directory of the session on screen. The walk is native and bounded; call it once where a list opens, never per keystroke.",
         )
         .phase(Phase::Run),
         move |lua, opts: Option<mlua::Table>| {
@@ -430,7 +430,7 @@ pub(in crate::lua) fn register(
             if root.is_empty() {
                 return Err(spec::error(who, "no working directory to scan"));
             }
-            let paths = crate::file_picker::scan_files(std::path::Path::new(&root));
+            let paths = crate::mention::scan_files(std::path::Path::new(&root));
             let out = lua.create_table()?;
             for (at, path) in paths.into_iter().enumerate() {
                 out.set(at + 1, path)?;
@@ -514,8 +514,8 @@ impl UiLuaHost {
 }
 
 /// The ctx `rb.ui.mention.collect` builds when the caller passed none: the
-/// session on screen and the input's text, as the shipped `@` picker hands
-/// them over with its own `trigger` added.
+/// session on screen and the input's text, as the `@` completion hands them
+/// over with its own `trigger` added.
 fn default_mention_ctx(registries: &UiRegistries) -> serde_json::Value {
     let session_id = registries
         .picker_ctx
@@ -533,7 +533,7 @@ fn default_mention_ctx(registries: &UiRegistries) -> serde_json::Value {
 
 /// Run every registered mention source for `query`, in registration order,
 /// each entry tagged with the source it came from: what the host asks while
-/// a picker is open, and what the `rb.ui.mention.collect` binding answers.
+/// a mention is typed, and what the `rb.ui.mention.collect` binding answers.
 fn run_mention_sources(
     lua: &Lua,
     registries: &UiRegistries,

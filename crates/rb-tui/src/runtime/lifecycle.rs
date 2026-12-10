@@ -370,6 +370,7 @@ impl TuiRuntime {
             next_mode_picker_id: 0,
             status: status::StatusState::new(args.build_id),
             lua_ui: lua_ui::LuaUi::new().set_stamp(stamp),
+            mention: mention_complete::MentionCompleter::new(),
         };
         for problem in &load_problems {
             rt.lua_ui
@@ -557,6 +558,7 @@ impl TuiRuntime {
             next_mode_picker_id: 0,
             status: status::StatusState::new(build_id),
             lua_ui: lua_ui::LuaUi::new().set_stamp(stamp),
+            mention: mention_complete::MentionCompleter::new(),
         };
         for problem in &load_problems {
             rt.lua_ui
@@ -809,6 +811,7 @@ impl TuiRuntime {
             // arriving to drive a redraw on their own.
             let timing = self.timing();
             let spinner_interval = self.spinner_interval();
+            let mention_wake = self.mention.wake();
             let blink_period = timing.cursor_blink;
             let blink_tick = blink_period.is_some() && self.is_cursor_visible();
             let link_up = self.link_connected();
@@ -856,6 +859,12 @@ impl TuiRuntime {
                     }
                 }, if ui_wake.is_some() => {
                     needs_redraw |= self.tick_lua_ui();
+                    continue;
+                }
+                // A scan of the working directory finished: the popup may
+                // list files it did not have.
+                _ = mention_wake.notified() => {
+                    needs_redraw = true;
                     continue;
                 }
                 _ = tokio::time::sleep(blink_sleep), if blink_tick => {

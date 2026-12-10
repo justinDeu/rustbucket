@@ -1791,7 +1791,7 @@ mod tests {
         write(
             &dir,
             "init.lua",
-            "rb.opt.ui.picker = { prompts = { file = 'a prompt of nine' } }",
+            "rb.opt.ui.picker = { prompts = { model = 'a prompt of nine' } }",
         );
         let loaded = load_plan(&plugins, &dir);
         assert!(
@@ -1801,7 +1801,7 @@ mod tests {
         );
         let options = loaded.host.registries.options.lock().unwrap();
         assert_eq!(
-            options.picker.prompts.get("file").map(String::as_str),
+            options.picker.prompts.get("model").map(String::as_str),
             Some("a prompt")
         );
     }

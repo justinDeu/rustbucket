@@ -3,7 +3,6 @@
     "type": "map",
     "values": { "type": "string" },
     "default": {
-      "file": "Files",
       "model": "Models",
       "provider": "Providers",
       "session": "Sessions"
@@ -24,8 +23,8 @@
   "prompts": {
     "type": "map",
     "values": { "type": "string" },
-    "default": { "file": "@" },
-    "description": "The query line's prefix of one picker, by its id, over the shared `prompt`. The file picker's is the `@` that opened it."
+    "default": {},
+    "description": "The query line's prefix of one picker, by its id, over the shared `prompt`."
   },
   "scrollbar": {
     "type": "boolean",
@@ -36,7 +35,6 @@
     "type": "map",
     "values": { "type": "list", "items": "string" },
     "default": {
-      "file": ["path"],
       "model": ["model", "provider", "context", "cost"],
       "provider": ["name", "auth", "models"],
       "session": ["title", "updated", "messages", "cwd"]
