@@ -108,6 +108,10 @@ gate:
     {{cargo}} clippy --all-targets --locked -- -D warnings
     RB_CARGO="{{cargo}}" scripts/leak-check.sh
 
+# use the repo's git hooks (.githooks): fmt on commit, fmt and clippy on push
+hooks:
+    git config core.hooksPath .githooks
+
 # ── install ────────────────────────────────────────────────────
 
 # install release build to ~/.local/bin (overwrites existing)
