@@ -1,0 +1,3 @@
+#!/bin/sh
+# Formatting only: a commit never waits on a build.
+exec cargo fmt --all -- --check

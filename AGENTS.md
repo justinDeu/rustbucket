@@ -958,7 +958,12 @@ just clippy                # all targets, warnings denied
 just script-tests          # deterministic script tests, no credentials needed
 just gate                  # test-lint, script tests, fmt, clippy and tests under the leak check
 just leak-check            # every test, fail if the run leaves anything behind
+just hooks                 # use .githooks: fmt on commit, fmt and clippy on push
 ```
+
+The git hooks never run tests. CI runs them, and GitLab merges a merge request
+only when its pipeline passes. Before you commit, run the tests of the crates
+you changed (`just test -p <crate>`).
 
 Build recipes run cargo through `scripts/cargo`, which queues for one of a
 few machine-wide build slots (`RB_BUILD_SLOTS`, default 4) so parallel
