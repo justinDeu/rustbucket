@@ -1078,7 +1078,11 @@ directories can exhaust a machine's inodes and stop every command on it.
   `*_for_test` methods in `rb-engine/src/for_tests.rs`. It cannot use a
   dev-dependency itself: `fake_config` and `test_session` make their
   directories under one root per process, removed when the process exits.
-  `scratch_dir()` gives a test a directory of its own under it.
+  `scratch_dir()` gives a test a directory of its own under it. An engine or
+  a session store lives on one of those, never on a `TempDir` that drops with
+  the test: the engine's tasks (a child's teardown, a wake turn) outlive the
+  test body until the runtime is dropped, and a save after the removal
+  recreates `.tmpXXXX/sessions/_tmp/<id>/lock` and fails the leak check.
 - `rb_script::testing`, `rb_script::script::test_bindings` and the
   `LuaHost` test hooks are always compiled and hidden from the docs. A cargo
   feature that only tests enable builds the crate twice, once for `cargo

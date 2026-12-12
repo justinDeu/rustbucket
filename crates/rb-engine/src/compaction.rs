@@ -240,9 +240,9 @@ mod tests {
     /// window to its end, however long it ran.
     #[tokio::test]
     async fn a_served_window_that_lands_mid_turn_applies_to_its_compaction() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::testing::scratch_dir();
         let app = Arc::new(
-            build_engine(crate::testing::fake_config_in(dir.path(), &["anthropic"]))
+            build_engine(crate::testing::fake_config_in(&dir, &["anthropic"]))
                 .expect("build_engine"),
         );
         let session = SessionRecord::new("anthropic", "claude-sonnet-4-5", "/tmp");
@@ -276,8 +276,8 @@ mod tests {
     /// serves makes a session compact sooner.
     #[tokio::test]
     async fn a_window_clamped_in_init_lua_sets_the_compaction_threshold() {
-        let dir = tempfile::tempdir().unwrap();
-        let config = crate::testing::fake_config_in(dir.path(), &[]);
+        let dir = crate::testing::scratch_dir();
+        let config = crate::testing::fake_config_in(&dir, &[]);
         std::fs::write(
             config.paths.config_dir.join("init.lua"),
             "rb.providers.register('anthropic', { models = { \

@@ -3990,10 +3990,10 @@ async fn an_apply_finds_the_child_after_a_daemon_restart() {
     });
     // The data dir outlives the first engine: a second engine over the
     // same one is what a restart is.
-    let dir = tempfile::tempdir().expect("temp dir");
+    let dir = scratch_dir();
     let (app, parent_id, child_id, work) = {
         let s = test_session(
-            fake_config_in(dir.path(), &["anthropic"]),
+            fake_config_in(&dir, &["anthropic"]),
             provider,
             "dangerous",
             "",
@@ -4010,9 +4010,8 @@ async fn an_apply_finds_the_child_after_a_daemon_restart() {
     };
     restart_daemon(app).await;
 
-    let second = Arc::new(
-        build_engine(fake_config_in(dir.path(), &["anthropic"])).expect("the second engine"),
-    );
+    let second =
+        Arc::new(build_engine(fake_config_in(&dir, &["anthropic"])).expect("the second engine"));
     install_test_runtime(&second, &parent_id).await;
 
     // By the child's session id.

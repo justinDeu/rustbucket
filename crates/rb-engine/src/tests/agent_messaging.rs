@@ -989,10 +989,9 @@ fn spawn_request(parent_id: &str) -> SpawnRequest {
 /// and the owner's own resume can, which settles the stop.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_owner_stop_survives_the_parent_closing_and_a_restart() {
-    let dir = tempfile::tempdir().expect("temp dir");
+    let dir = scratch_dir();
     let first = Arc::new(
-        build_engine(crate::testing::fake_config_in(dir.path(), &["anthropic"]))
-            .expect("build_engine"),
+        build_engine(crate::testing::fake_config_in(&dir, &["anthropic"])).expect("build_engine"),
     );
     let entered = Arc::new(Notify::new());
     let release = Arc::new(Notify::new());
@@ -1034,8 +1033,7 @@ async fn an_owner_stop_survives_the_parent_closing_and_a_restart() {
     restart_daemon(first).await;
 
     let second = Arc::new(
-        build_engine(crate::testing::fake_config_in(dir.path(), &["anthropic"]))
-            .expect("build_engine"),
+        build_engine(crate::testing::fake_config_in(&dir, &["anthropic"])).expect("build_engine"),
     );
     install_echo_provider(&second).await;
     second.insert_session_for_test(parent_record).await;

@@ -452,13 +452,13 @@ mod tests {
 
     #[tokio::test]
     async fn continuation_recovery_is_once_only_without_owner_authority() {
-        let dir = tempfile::tempdir().unwrap();
-        let config = crate::testing::fake_config_in(dir.path(), &["anthropic"]);
+        let dir = crate::testing::scratch_dir();
+        let config = crate::testing::fake_config_in(&dir, &["anthropic"]);
         let app = Engine::builder(config.paths, config.settings)
             .bundled_plugins(crate::testing::bundled_plugins())
             .build()
             .unwrap();
-        let mut record = SessionRecord::new("anthropic", "test", dir.path().to_str().unwrap());
+        let mut record = SessionRecord::new("anthropic", "test", dir.to_str().unwrap());
         record
             .messages
             .push(TranscriptMessage::user_text("existing context"));
@@ -468,7 +468,7 @@ mod tests {
             generation: None,
         });
         // An idle saved conversation the reload never paused.
-        let mut idle = SessionRecord::new("anthropic", "test", dir.path().to_str().unwrap());
+        let mut idle = SessionRecord::new("anthropic", "test", dir.to_str().unwrap());
         idle.messages.push(TranscriptMessage::user_text("old work"));
         app.store.save_durable(&idle).await.unwrap();
         app.store.release(&idle.id).await;
@@ -498,13 +498,13 @@ mod tests {
         // A session the old daemon had live learns of the handoff, paused
         // or not, once; the list is consumed by publishing.
         std::fs::write(
-            dir.path().join("handoff/live-sessions.json"),
+            dir.join("handoff/live-sessions.json"),
             serde_json::to_vec(&[&idle.id]).unwrap(),
         )
         .unwrap();
         app.record_handoff_continuation(9, None).await.unwrap();
         assert_eq!(app.store.peek(&idle.id).await.unwrap().messages.len(), 2);
-        assert!(!dir.path().join("handoff/live-sessions.json").exists());
+        assert!(!dir.join("handoff/live-sessions.json").exists());
     }
 
     // Regression: a rollback was announced as "generation N completed", and

@@ -3724,10 +3724,9 @@ async fn agent_send_reaches_a_resumed_child_through_its_reopened_mailbox() {
 /// disk, by its session id and by the alias its spawn recorded.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_resume_finds_the_child_after_a_daemon_restart_by_id_and_alias() {
-    let dir = tempfile::tempdir().expect("temp dir");
+    let dir = scratch_dir();
     let first = Arc::new(
-        build_engine(crate::testing::fake_config_in(dir.path(), &["anthropic"]))
-            .expect("build_engine"),
+        build_engine(crate::testing::fake_config_in(&dir, &["anthropic"])).expect("build_engine"),
     );
     install_echo_provider(&first).await;
     let parent_id = parent_ready_to_spawn(&first, "explore-test").await;
@@ -3762,8 +3761,7 @@ async fn a_resume_finds_the_child_after_a_daemon_restart_by_id_and_alias() {
     restart_daemon(first).await;
 
     let second = Arc::new(
-        build_engine(crate::testing::fake_config_in(dir.path(), &["anthropic"]))
-            .expect("build_engine"),
+        build_engine(crate::testing::fake_config_in(&dir, &["anthropic"])).expect("build_engine"),
     );
     install_echo_provider(&second).await;
     restarted_side(&second, &parent_id, Some("explore-test")).await;
@@ -3814,10 +3812,9 @@ async fn a_resume_finds_the_child_after_a_daemon_restart_by_id_and_alias() {
 /// definition is gone names it and refuses.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_resume_is_refused_when_the_agents_definition_is_gone() {
-    let dir = tempfile::tempdir().expect("temp dir");
+    let dir = scratch_dir();
     let first = Arc::new(
-        build_engine(crate::testing::fake_config_in(dir.path(), &["anthropic"]))
-            .expect("build_engine"),
+        build_engine(crate::testing::fake_config_in(&dir, &["anthropic"])).expect("build_engine"),
     );
     install_echo_provider(&first).await;
     let parent_id = parent_ready_to_spawn(&first, "explore-test").await;
@@ -3844,8 +3841,7 @@ async fn a_resume_is_refused_when_the_agents_definition_is_gone() {
     restart_daemon(first).await;
 
     let second = Arc::new(
-        build_engine(crate::testing::fake_config_in(dir.path(), &["anthropic"]))
-            .expect("build_engine"),
+        build_engine(crate::testing::fake_config_in(&dir, &["anthropic"])).expect("build_engine"),
     );
     install_echo_provider(&second).await;
     restarted_side(&second, &parent_id, None).await;
@@ -3871,13 +3867,10 @@ async fn a_resume_is_refused_when_the_agents_definition_is_gone() {
 /// order and the payload says which it ran on.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_resume_falls_back_when_the_saved_provider_is_gone() {
-    let dir = tempfile::tempdir().expect("temp dir");
+    let dir = scratch_dir();
     let first = Arc::new(
-        build_engine(crate::testing::fake_config_in(
-            dir.path(),
-            &["anthropic", "zai"],
-        ))
-        .expect("build_engine"),
+        build_engine(crate::testing::fake_config_in(&dir, &["anthropic", "zai"]))
+            .expect("build_engine"),
     );
     install_echo_provider(&first).await;
     let parent_id = parent_ready_to_spawn(&first, "explore-test").await;
@@ -3921,8 +3914,7 @@ async fn a_resume_falls_back_when_the_saved_provider_is_gone() {
     restart_daemon(first).await;
 
     let second = Arc::new(
-        build_engine(crate::testing::fake_config_in(dir.path(), &["anthropic"]))
-            .expect("build_engine"),
+        build_engine(crate::testing::fake_config_in(&dir, &["anthropic"])).expect("build_engine"),
     );
     install_echo_provider(&second).await;
     restarted_side(&second, &parent_id, Some("explore-test")).await;
@@ -3956,10 +3948,9 @@ async fn a_resume_falls_back_when_the_saved_provider_is_gone() {
 /// refusal says what to do instead.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_resume_is_refused_for_a_child_without_spawn_facts() {
-    let dir = tempfile::tempdir().expect("temp dir");
+    let dir = scratch_dir();
     let first = Arc::new(
-        build_engine(crate::testing::fake_config_in(dir.path(), &["anthropic"]))
-            .expect("build_engine"),
+        build_engine(crate::testing::fake_config_in(&dir, &["anthropic"])).expect("build_engine"),
     );
     install_echo_provider(&first).await;
     let parent_id = parent_ready_to_spawn(&first, "explore-test").await;
@@ -3991,8 +3982,7 @@ async fn a_resume_is_refused_for_a_child_without_spawn_facts() {
     restart_daemon(first).await;
 
     let second = Arc::new(
-        build_engine(crate::testing::fake_config_in(dir.path(), &["anthropic"]))
-            .expect("build_engine"),
+        build_engine(crate::testing::fake_config_in(&dir, &["anthropic"])).expect("build_engine"),
     );
     install_echo_provider(&second).await;
     restarted_side(&second, &parent_id, Some("explore-test")).await;
@@ -5354,10 +5344,9 @@ allow:deny({ id = "deny-scope", when = { tool = "path_scope" } })
 /// first: resume by the child's session id instead.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_alias_of_two_saved_children_is_refused_with_both_named() {
-    let dir = tempfile::tempdir().expect("temp dir");
+    let dir = scratch_dir();
     let first = Arc::new(
-        build_engine(crate::testing::fake_config_in(dir.path(), &["anthropic"]))
-            .expect("build_engine"),
+        build_engine(crate::testing::fake_config_in(&dir, &["anthropic"])).expect("build_engine"),
     );
     install_echo_provider(&first).await;
     let parent_id = parent_ready_to_spawn(&first, "explore-test").await;
@@ -5396,8 +5385,7 @@ async fn an_alias_of_two_saved_children_is_refused_with_both_named() {
     restart_daemon(first).await;
 
     let second = Arc::new(
-        build_engine(crate::testing::fake_config_in(dir.path(), &["anthropic"]))
-            .expect("build_engine"),
+        build_engine(crate::testing::fake_config_in(&dir, &["anthropic"])).expect("build_engine"),
     );
     install_echo_provider(&second).await;
     restarted_side(&second, &parent_id, Some("explore-test")).await;
