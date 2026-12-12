@@ -22,15 +22,6 @@ use uuid::Uuid;
 const BATCH_DENIED_TOOL_RESULT: &str =
     "Tool call cancelled: another tool in the same batch was denied.";
 
-/// Whether zeroing `unavailable` closes an open circuit: the budget has
-/// reached `max_provider_failures` provider failures in a row.
-fn circuit_closes(
-    budget: &super::options::AutoBudget,
-    config: &rb_schema::auto_review::AutoReviewConfig,
-) -> bool {
-    budget.unavailable >= config.max_provider_failures
-}
-
 /// Run the batch of `tool_uses` from the reply just saved. Every call that
 /// does not wait for approval gets its result here. Returns the approval
 /// request the batch waits on, if it does.
@@ -55,6 +46,14 @@ pub(super) async fn run_batch(
         authority.publish(session);
     }
     let review_host = setup.state.get::<crate::auto::AutoReviewHandle>();
+    // The provider circuit is the session's, shared with its served calls,
+    // so it outlives this run: a turn and an answered card start no fresh
+    // one. A host that keeps none gets one for this batch alone.
+    let circuit = setup
+        .state
+        .get::<crate::auto::AutoCircuit>()
+        .cloned()
+        .unwrap_or_default();
     let review_config = review_host.and_then(|host| host.0.config(permission_mode));
     let mut approval_request: Option<ApprovalRequest> = None;
 
@@ -209,6 +208,9 @@ pub(super) async fn run_batch(
         config: rb_schema::auto_review::AutoReviewConfig,
         authority: crate::auto::AutoAuthority,
         intent: Vec<String>,
+        /// What the circuit let through, with the probe when this call is
+        /// one. Dropped unsettled, it frees the probe.
+        admission: crate::auto::Admission,
     }
 
     let mut guidance_changed = false;
@@ -219,7 +221,7 @@ pub(super) async fn run_batch(
     // calls being judged are not in the transcript yet.
     let batch_writes: Vec<String> = tool_uses
         .iter()
-        .filter_map(|(_, name, input)| crate::auto::written_path(name, input))
+        .flat_map(|(_, name, input)| crate::auto::written_paths(name, input))
         .collect();
     let review_context = crate::auto::ReviewContext::from_session(
         session,
@@ -314,21 +316,33 @@ pub(super) async fn run_batch(
                 .await),
             Err(e) => Err(e),
         };
+        // What the provider circuit lets an eligible call do, asked once per
+        // call and only when nothing else keeps it from review: a probe is
+        // handed out once, and the review below settles it.
+        let steer_pending = options
+            .inject
+            .steer
+            .as_ref()
+            .is_some_and(|steer| steer.has_pending());
+        let mut admission = match (&judged, review_config.as_ref()) {
+            (Ok(GateDecision::Ask(ask)), Some(config))
+                if ask.eligible_for_auto_review() && !steer_pending =>
+            {
+                Some(circuit.admit(config.max_provider_failures, tokio::time::Instant::now()))
+            }
+            _ => None,
+        };
+        let gate = admission.as_ref().map(|admission| admission.gate);
         let judged = match judged {
             // A call the reviewer will settle, collected here and reviewed
             // with its siblings after the loop: the whole batch classifies
             // before any review starts, and every eligible call of the
             // batch is reviewed at once.
             Ok(GateDecision::Ask(ask))
-                if review_config.is_some()
-                    && ask.eligible_for_auto_review()
-                    && options.auto_budget.lock().unwrap().unavailable
-                        < review_config.as_ref().unwrap().max_provider_failures
-                    && !options
-                        .inject
-                        .steer
-                        .as_ref()
-                        .is_some_and(|steer| steer.has_pending()) =>
+                if matches!(
+                    gate,
+                    Some(crate::auto::CircuitGate::Closed | crate::auto::CircuitGate::Probe)
+                ) =>
             {
                 let authority = setup
                     .state
@@ -347,6 +361,7 @@ pub(super) async fn run_batch(
                         name: name.clone(),
                         input: input.clone(),
                         ask,
+                        admission: admission.take().expect("an admitted call"),
                     },
                 ));
                 outcomes.push(None);
@@ -391,13 +406,20 @@ pub(super) async fn run_batch(
                 })
             }
             Ok(GateDecision::Ask(mut ask))
-                if review_config.is_some()
-                    && ask.eligible_for_auto_review()
-                    && options.auto_budget.lock().unwrap().unavailable
-                        >= review_config.as_ref().unwrap().max_provider_failures =>
+                if matches!(gate, Some(crate::auto::CircuitGate::Open { .. })) =>
             {
                 let host = review_host.unwrap();
                 let config = review_config.as_ref().unwrap();
+                let detail = circuit.skip_detail(gate.unwrap());
+                // A run may start with the circuit already open: the status
+                // line hears of it with the first call the run keeps back.
+                let untold = !std::mem::replace(
+                    &mut options.auto_budget.lock().unwrap().circuit_told_open,
+                    true,
+                );
+                if untold {
+                    sink.send(TurnEvent::AutoReviewCircuit { open: true });
+                }
                 let audit = crate::auto::AutoAuditRecord::skipped(
                     &id,
                     &session.id,
@@ -406,10 +428,11 @@ pub(super) async fn run_batch(
                     &name,
                     config,
                     crate::auto::ReviewReason::ProviderUnavailable,
-                );
+                )
+                .with_detail(detail);
                 host.0.audit(&audit).await?;
                 store.save_durable(session).await?;
-                ask.reason = Some(audit.prompt_reason(ask.reason.as_deref()));
+                audit.annotate(&mut ask);
                 Ok(GateDecision::Ask(ask))
             }
             Ok(GateDecision::Ask(mut ask)) if review_config.is_some() => {
@@ -429,7 +452,7 @@ pub(super) async fn run_batch(
                 );
                 review_host.unwrap().0.audit(&audit).await?;
                 store.save_durable(session).await?;
-                ask.reason = Some(audit.prompt_reason(ask.reason.as_deref()));
+                audit.annotate(&mut ask);
                 Ok(GateDecision::Ask(ask))
             }
             other => other,
@@ -470,6 +493,34 @@ pub(super) async fn run_batch(
             )
         }))
         .await;
+        // Provider health settles for every review at once, before anything
+        // below can return early, whatever becomes of the calls: a probe
+        // always ends here.
+        let mut pending = pending;
+        for ((_, call), report) in pending.iter_mut().zip(&reports) {
+            let admission =
+                std::mem::replace(&mut call.admission, crate::auto::Admission::settled());
+            let change = circuit.settle(
+                admission,
+                report,
+                call.config.max_provider_failures,
+                tokio::time::Instant::now(),
+            );
+            for notice in circuit.notices(report, &call.config, change) {
+                sink.send(TurnEvent::AutoReviewNotice { notice });
+            }
+            match change {
+                crate::auto::CircuitChange::Opened => {
+                    options.auto_budget.lock().unwrap().circuit_told_open = true;
+                    sink.send(TurnEvent::AutoReviewCircuit { open: true });
+                }
+                crate::auto::CircuitChange::Closed => {
+                    options.auto_budget.lock().unwrap().circuit_told_open = false;
+                    sink.send(TurnEvent::AutoReviewCircuit { open: false });
+                }
+                crate::auto::CircuitChange::Unchanged => {}
+            }
+        }
         for ((index, call), report) in pending.iter().zip(reports) {
             let proof = crate::auto::ReviewedCall {
                 host: call.host.clone(),
@@ -548,13 +599,7 @@ pub(super) async fn run_batch(
                 {
                     match report.verdict {
                         crate::auto::Review::Allow => {
-                            let mut budget = options.auto_budget.lock().unwrap();
-                            let closed = circuit_closes(&budget, &call.config);
-                            budget.unavailable = 0;
-                            budget.consecutive = 0;
-                            if closed {
-                                sink.send(TurnEvent::AutoReviewCircuit { open: false });
-                            }
+                            options.auto_budget.lock().unwrap().consecutive = 0;
                             reviewed = Some(Box::new(proof));
                             Ok(GateDecision::Allow {
                                 settled: fresh.settled,
@@ -566,13 +611,8 @@ pub(super) async fn run_batch(
                         }
                         crate::auto::Review::Deny => {
                             let mut budget = options.auto_budget.lock().unwrap();
-                            let closed = circuit_closes(&budget, &call.config);
-                            budget.unavailable = 0;
                             budget.consecutive += 1;
                             budget.total += 1;
-                            if closed {
-                                sink.send(TurnEvent::AutoReviewCircuit { open: false });
-                            }
                             // The reviewer's own sentence travels with the
                             // denial: the model and the transcript both see
                             // why, not just that, the call was refused.
@@ -580,28 +620,18 @@ pub(super) async fn run_batch(
                                 reason: report.denial_reason(),
                             })
                         }
-                        // One failed review is this call's card; the circuit
-                        // opens only after `max_provider_failures`
-                        // provider failures in a row.
-                        crate::auto::Review::Unavailable => {
-                            let mut budget = options.auto_budget.lock().unwrap();
-                            budget.unavailable += 1;
-                            if budget.unavailable >= call.config.max_provider_failures {
-                                sink.send(TurnEvent::AutoReviewCircuit { open: true });
-                            }
+                        // One failed review is this call's card. The
+                        // circuit settled above opens only after
+                        // `max_provider_failures` failures in a row.
+                        crate::auto::Review::Unavailable | crate::auto::Review::Defer => {
                             let mut fresh = fresh;
-                            fresh.reason = Some(audit.prompt_reason(fresh.reason.as_deref()));
-                            Ok(GateDecision::Ask(fresh))
-                        }
-                        crate::auto::Review::Defer => {
-                            let mut fresh = fresh;
-                            fresh.reason = Some(audit.prompt_reason(fresh.reason.as_deref()));
+                            audit.annotate(&mut fresh);
                             Ok(GateDecision::Ask(fresh))
                         }
                     }
                 }
                 crate::executor::Judgement::Ask(mut fresh) => {
-                    fresh.reason = Some(audit.prompt_reason(fresh.reason.as_deref()));
+                    audit.annotate(&mut fresh);
                     Ok(GateDecision::Ask(fresh))
                 }
             };
@@ -805,6 +835,7 @@ pub(super) async fn run_batch(
                                 .unwrap_or_default(),
                             editable: editable_input(name, input).map(str::to_string),
                             served: false,
+                            auto_review: ask.auto_review.as_deref().cloned(),
                         },
                         pending: PendingApproval {
                             session_id: session.id.clone(),

@@ -159,7 +159,7 @@ mod tests {
     fn permissions_contract_is_typed_and_reuses_reviewer_limits() {
         for (source, valid) in [
             (
-                "rb.opt.permissions = {default_mode='auto', modes={auto={reviewer={timeout_ms=1000}}}}",
+                "rb.opt.permissions = {default_mode='auto', modes={auto={reviewer={max_attempts=2}}}}",
                 true,
             ),
             (

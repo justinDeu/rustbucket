@@ -162,6 +162,7 @@ impl rb_agent::auto::AutoReviewHost for PermissionReviewer {
             provider,
             provider_name: provider_name.into(),
             pricing: self.catalog.pricing(provider_name, &model),
+            context_window: self.catalog.context_window(provider_name, &model),
             model,
         })
     }

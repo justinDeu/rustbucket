@@ -815,3 +815,145 @@ async fn mcp_modular_served_filter_reload_and_clear() {
     );
     s.app.close_session(&s.id).await.unwrap();
 }
+
+/// A reviewer provider that fails the requests whose index `fails` lists
+/// with a 429 and allows every other call.
+struct FlakyReviewer {
+    fails: Vec<usize>,
+    calls: StdMutex<usize>,
+}
+
+#[async_trait::async_trait]
+impl Provider for FlakyReviewer {
+    async fn send(
+        &self,
+        _: rb_providers::ProviderRequest,
+    ) -> anyhow::Result<rb_providers::ProviderEventStream> {
+        let call = {
+            let mut calls = self.calls.lock().unwrap();
+            *calls += 1;
+            *calls - 1
+        };
+        if self.fails.contains(&call) {
+            let mut error = rb_providers::ProviderError::new(
+                rb_providers::ProviderErrorKind::RateLimited,
+                "rate limit reached (HTTP 429)",
+            );
+            error.status = Some(429);
+            return Err(error.into());
+        }
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        for event in text(r#"{"decision":"allow","reason":"requested"}"#) {
+            let _ = tx.send(Ok(event));
+        }
+        Ok(Box::pin(rb_providers::ChannelStream::new(rx)))
+    }
+}
+
+/// An auto session served to an MCP client whose reviewer fails the
+/// requests `fails` names, with the owner's intent admitted.
+async fn flaky_auto_session(fails: &[usize]) -> (crate::testing::TestSession, Arc<FlakyReviewer>) {
+    let reviewer = Arc::new(FlakyReviewer {
+        fails: fails.to_vec(),
+        calls: StdMutex::new(0),
+    });
+    // The reviewer resolves to the session's own provider.
+    let s = test_session(
+        fake_config(),
+        reviewer.clone(),
+        "auto",
+        "rb.opt.permissions = {modes={auto={reviewer={provider='anthropic',model='claude-sonnet-4-5',max_attempts=1}}}}",
+    )
+    .await;
+    let mut record = s.handle.lock().await;
+    let message = TranscriptMessage::user_text("touch the markers");
+    record.owner_inputs.push(rb_schema::session::OwnerInput {
+        message_id: message.id.clone(),
+        text: "touch the markers".into(),
+    });
+    record.messages.push(message);
+    drop(record);
+    (s, reviewer)
+}
+
+/// Serve `touch <marker>`: whether it ran, and the result text.
+async fn touch(s: &crate::testing::TestSession, marker: &str) -> (bool, String) {
+    let (text, _) = done(
+        run(
+            s,
+            call("shell", json!({"command": format!("touch {marker}")})),
+        )
+        .await
+        .unwrap(),
+    );
+    (s.work.join(marker).exists(), text)
+}
+
+/// Move the served circuit's opening back past its cooldown.
+async fn cool_down(s: &crate::testing::TestSession) {
+    let runtime = s.app.get_runtime(&s.id).await.unwrap();
+    let circuit = runtime
+        .tool_state
+        .get::<rb_agent::auto::AutoCircuit>()
+        .unwrap()
+        .clone();
+    circuit.backdate_for_test(rb_agent::auto::PROBE_COOLDOWN);
+}
+
+/// A served session's circuit is half-open, like a turn's: three failed
+/// reviews open it, calls go to the owner unreviewed and say when the
+/// reviewer is tried again, the first call after the cooldown probes, and a
+/// probe the reviewer answers closes it. Before, one failure opened it for
+/// the rest of the session.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_served_circuit_probes_after_its_cooldown_and_a_verdict_closes_it() {
+    let (s, reviewer) = flaky_auto_session(&[0, 1, 2]).await;
+    for marker in ["a", "b"] {
+        let (ran, text) = touch(&s, marker).await;
+        assert!(!ran);
+        assert!(text.contains("Auto review unavailable: "), "{text}");
+    }
+    let (ran, text) = touch(&s, "c").await;
+    assert!(!ran && text.contains("rate limiting"), "{text}");
+    // Open: the reviewer is not asked.
+    let (ran, text) = touch(&s, "d").await;
+    assert!(!ran);
+    assert!(
+        text.contains(
+            "Auto review skipped: the reviewer's provider failed (paused after 3 failed reviews in a row; retrying after 60\u{a0}s)"
+        ),
+        "{text}"
+    );
+    assert_eq!(*reviewer.calls.lock().unwrap(), 3);
+    // The cooldown over: `e` probes, the reviewer allows, it runs.
+    cool_down(&s).await;
+    let (ran, text) = touch(&s, "e").await;
+    assert!(ran, "the probe was reviewed and allowed: {text}");
+    // Closed: `f` is reviewed as usual.
+    let (ran, text) = touch(&s, "f").await;
+    assert!(ran, "{text}");
+    assert_eq!(*reviewer.calls.lock().unwrap(), 5);
+}
+
+/// A served probe that fails keeps the circuit open for another cooldown.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failed_served_probe_keeps_the_circuit_open() {
+    let (s, reviewer) = flaky_auto_session(&[0, 1, 2, 3]).await;
+    for marker in ["a", "b", "c"] {
+        assert!(!touch(&s, marker).await.0);
+    }
+    cool_down(&s).await;
+    let (ran, text) = touch(&s, "d").await;
+    assert!(!ran);
+    assert!(
+        text.contains("Auto review unavailable: "),
+        "the probe failed: {text}"
+    );
+    let (ran, text) = touch(&s, "e").await;
+    assert!(!ran);
+    assert!(
+        text.contains("paused after 4 failed reviews in a row; retrying after 60\u{a0}s"),
+        "{text}"
+    );
+    assert_eq!(*reviewer.calls.lock().unwrap(), 4, "e was not reviewed");
+}

@@ -75,6 +75,7 @@ pub(super) fn shell_item(id: &str) -> BatchApprovalItem {
         choices: Vec::new(),
         editable: Some("command".into()),
         served: false,
+        auto_review: None,
     }
 }
 

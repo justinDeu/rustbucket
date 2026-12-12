@@ -903,3 +903,163 @@ async fn a_served_window_that_lands_mid_turn_reaches_the_open_session() {
         ["gpt-5.4"]
     );
 }
+
+/// The auto reviewer resolved through the engine's own driver stack
+/// (`Drivers::build`: the model rules' `PolicyProvider` over the retrying
+/// driver) makes one HTTP request per review attempt. Its requests ask for
+/// no transport retries, and the policy layer, which fills in the
+/// provider's limits, keeps that: the reviewer's `max_attempts` is the
+/// whole retry budget, however many retries `max_retries` gives the agent.
+#[tokio::test]
+async fn the_reviewer_makes_one_http_request_per_attempt_through_the_driver_stack() {
+    struct Reviewer(rb_agent::host::ProviderHandle);
+    #[async_trait::async_trait]
+    impl rb_agent::auto::AutoReviewHost for Reviewer {
+        fn config(&self, _: &str) -> Option<rb_schema::auto_review::AutoReviewConfig> {
+            None
+        }
+        async fn resolve(
+            &self,
+            _: &rb_schema::auto_review::AutoReviewConfig,
+        ) -> anyhow::Result<rb_agent::auto::ReviewModel> {
+            Ok(rb_agent::auto::ReviewModel {
+                provider: self.0.clone(),
+                provider_name: "mock".into(),
+                model: "mock-model".into(),
+                pricing: Default::default(),
+                context_window: None,
+            })
+        }
+    }
+    let unavailable = || {
+        http_response(
+            "503 Service Unavailable",
+            "Retry-After: 0\r\n",
+            "application/json",
+            r#"{"error":{"message":"busy"}}"#,
+        )
+    };
+    // Enough answers for every transport retry of every attempt, were the
+    // retries to run.
+    let (base_url, served) = mock_server((0..9).map(|_| unavailable()).collect()).await;
+    let config = test_config();
+    assert_eq!(
+        config.settings.max_retries, 2,
+        "the agent's transport retries"
+    );
+    let app = build_engine(config.clone()).expect("build_engine");
+    let provider = app
+        .providers
+        .drivers()
+        .build(
+            &mock_registry(base_url),
+            "mock",
+            "mock-model",
+            &config.settings,
+        )
+        .expect("the reviewer's driver");
+    let review = rb_schema::auto_review::AutoReviewConfig {
+        max_attempts: 2,
+        retry_base_ms: 0,
+        retry_max_ms: 0,
+        ..Default::default()
+    };
+    let report = rb_agent::auto::review_configured(
+        &rb_agent::auto::AutoReviewHandle(Arc::new(Reviewer(provider))),
+        &review,
+        &["run the tests".into()],
+        &rb_agent::auto::ReviewContext::owner(),
+        "shell",
+        &serde_json::json!({"command": "cargo test"}),
+        &CancellationToken::new(),
+    )
+    .await;
+    assert_eq!(report.verdict, rb_agent::auto::Review::Unavailable);
+    assert_eq!(report.attempts, vec!["HTTP 503", "HTTP 503"]);
+    assert_eq!(
+        served.load(Ordering::SeqCst),
+        2,
+        "one HTTP request per attempt, no transport retries under it"
+    );
+}
+
+/// A reviewer whose server takes the request and never answers fails on
+/// the reviewer's own stall timeout, through the engine's driver stack,
+/// while the agent's transport idle timeout is far longer: the attempt ends
+/// as a timeout in about a second, not in thirty.
+#[tokio::test]
+async fn a_silent_reviewer_fails_on_its_own_idle_timeout() {
+    struct Reviewer(rb_agent::host::ProviderHandle);
+    #[async_trait::async_trait]
+    impl rb_agent::auto::AutoReviewHost for Reviewer {
+        fn config(&self, _: &str) -> Option<rb_schema::auto_review::AutoReviewConfig> {
+            None
+        }
+        async fn resolve(
+            &self,
+            _: &rb_schema::auto_review::AutoReviewConfig,
+        ) -> anyhow::Result<rb_agent::auto::ReviewModel> {
+            Ok(rb_agent::auto::ReviewModel {
+                provider: self.0.clone(),
+                provider_name: "mock".into(),
+                model: "mock-model".into(),
+                pricing: Default::default(),
+                context_window: None,
+            })
+        }
+    }
+    // A server that reads the request and holds the connection open,
+    // answering nothing, until the test ends.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let base_url = format!("http://{}", listener.local_addr().expect("addr"));
+    let (held_tx, mut held_rx) = tokio::sync::mpsc::unbounded_channel();
+    tokio::spawn(async move {
+        while let Ok((mut sock, _)) = listener.accept().await {
+            read_request(&mut sock).await;
+            let _ = held_tx.send(sock);
+        }
+    });
+    let config = test_config();
+    assert_eq!(
+        config.settings.stream_idle_timeout_secs, 30,
+        "the agent's idle timeout"
+    );
+    let app = build_engine(config.clone()).expect("build_engine");
+    let provider = app
+        .providers
+        .drivers()
+        .build(
+            &mock_registry(base_url),
+            "mock",
+            "mock-model",
+            &config.settings,
+        )
+        .expect("the reviewer's driver");
+    let review = rb_schema::auto_review::AutoReviewConfig {
+        max_attempts: 1,
+        idle_timeout_ms: 1_000,
+        ..Default::default()
+    };
+    // Backstop: were the agent's 30 s to apply, this fails instead of
+    // passing late.
+    let report = tokio::time::timeout(
+        Duration::from_secs(15),
+        rb_agent::auto::review_configured(
+            &rb_agent::auto::AutoReviewHandle(Arc::new(Reviewer(provider))),
+            &review,
+            &["run the tests".into()],
+            &rb_agent::auto::ReviewContext::owner(),
+            "shell",
+            &serde_json::json!({"command": "cargo test"}),
+            &CancellationToken::new(),
+        ),
+    )
+    .await
+    .expect("the reviewer's own stall timeout ends the attempt");
+    assert_eq!(report.verdict, rb_agent::auto::Review::Unavailable);
+    assert_eq!(report.reason, rb_agent::auto::ReviewReason::TimedOut);
+    assert_eq!(report.attempts, vec!["timeout"]);
+    assert!(held_rx.try_recv().is_ok(), "the server held the request");
+}

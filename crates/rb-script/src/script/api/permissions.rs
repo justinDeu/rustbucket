@@ -1078,13 +1078,16 @@ fn parse_auto_review(lua: &Lua, tbl: &Table) -> mlua::Result<AutoReviewConfig> {
             "model",
             "policy",
             "trusted_environment",
-            "timeout_ms",
             "max_input_bytes",
             "max_output_tokens",
             "max_response_bytes",
             "max_consecutive_denials",
             "max_total_denials",
             "max_provider_failures",
+            "max_attempts",
+            "retry_base_ms",
+            "retry_max_ms",
+            "idle_timeout_ms",
             "recent_calls",
             "effort",
         ],
@@ -1100,13 +1103,16 @@ fn parse_auto_review(lua: &Lua, tbl: &Table) -> mlua::Result<AutoReviewConfig> {
         model: defaults.get("model")?,
         policy: defaults.get("policy")?,
         trusted_environment: defaults.get("trusted_environment")?,
-        timeout_ms: defaults.get("timeout_ms")?,
         max_input_bytes: defaults.get("max_input_bytes")?,
         max_output_tokens: defaults.get("max_output_tokens")?,
         max_response_bytes: defaults.get("max_response_bytes")?,
         max_consecutive_denials: defaults.get("max_consecutive_denials")?,
         max_total_denials: defaults.get("max_total_denials")?,
         max_provider_failures: defaults.get("max_provider_failures")?,
+        max_attempts: defaults.get("max_attempts")?,
+        retry_base_ms: defaults.get("retry_base_ms")?,
+        retry_max_ms: defaults.get("retry_max_ms")?,
+        idle_timeout_ms: defaults.get("idle_timeout_ms")?,
         recent_calls: defaults.get("recent_calls")?,
         effort: rb_schema::auto_review::parse_effort(&defaults.get::<String>("effort")?)
             .ok_or_else(|| fail(WHAT, rb_schema::auto_review::EFFORT_ERROR))?,
@@ -1158,13 +1164,16 @@ fn parse_auto_review(lua: &Lua, tbl: &Table) -> mlua::Result<AutoReviewConfig> {
     optional!(provider, Option<String>);
     optional!(model, Option<String>);
     optional!(policy, String);
-    number!(timeout_ms, u32);
     number!(max_input_bytes, usize);
     number!(max_output_tokens, u32);
     number!(max_response_bytes, usize);
     number!(max_consecutive_denials, u32);
     number!(max_total_denials, u32);
     number!(max_provider_failures, u32);
+    number!(max_attempts, u32);
+    number!(retry_base_ms, u32);
+    number!(retry_max_ms, u32);
+    number!(idle_timeout_ms, u32);
     number!(recent_calls, u32);
     match tbl.get::<Value>("trusted_environment")? {
         Value::Nil => {}
@@ -1206,13 +1215,16 @@ fn auto_review_table(lua: &Lua, config: &AutoReviewConfig) -> mlua::Result<Table
     }
     tbl.set("policy", config.policy.clone())?;
     tbl.set("trusted_environment", config.trusted_environment.clone())?;
-    tbl.set("timeout_ms", config.timeout_ms)?;
     tbl.set("max_input_bytes", config.max_input_bytes)?;
     tbl.set("max_output_tokens", config.max_output_tokens)?;
     tbl.set("max_response_bytes", config.max_response_bytes)?;
     tbl.set("max_consecutive_denials", config.max_consecutive_denials)?;
     tbl.set("max_total_denials", config.max_total_denials)?;
     tbl.set("max_provider_failures", config.max_provider_failures)?;
+    tbl.set("max_attempts", config.max_attempts)?;
+    tbl.set("retry_base_ms", config.retry_base_ms)?;
+    tbl.set("retry_max_ms", config.retry_max_ms)?;
+    tbl.set("idle_timeout_ms", config.idle_timeout_ms)?;
     tbl.set("recent_calls", config.recent_calls)?;
     tbl.set("effort", config.effort.as_str())?;
     Ok(tbl)
@@ -2357,13 +2369,13 @@ mod tests {
             rb.permissions.register_mode('auto', { default='ask', reviewer={} })
             rb.permissions.register_mode('custom', {
                 default='ask', rules={'explicit-deny'}, standing_allows=false,
-                reviewer={model='custom-model', timeout_ms=2000, effort='off'}
+                reviewer={model='custom-model', max_attempts=2, effort='off'}
             })
             rb.opt.permissions = { default_mode='auto', modes={
                 auto={reviewer={max_output_tokens=256}},
                 custom={reviewer={policy='Only requested work'}}
             }}
-            rb.opt.permissions = { modes={auto={reviewer={timeout_ms=3000}}} }
+            rb.opt.permissions = { modes={auto={reviewer={retry_max_ms=3000}}} }
             assert(rb.opt.permissions.default_mode == 'auto')
             assert(rb.opt.permissions.modes.auto.reviewer.max_output_tokens == 256)
             assert(rb.opt.permissions.modes.auto.reviewer.model == 'gpt-5.6-sol')
@@ -2387,7 +2399,7 @@ mod tests {
         assert!(!mode.standing_allows);
         let config = mode.auto_review.as_ref().unwrap();
         assert_eq!(config.model.as_deref(), Some("custom-model"));
-        assert_eq!(config.timeout_ms, 2000);
+        assert_eq!(config.max_attempts, 2);
         assert_eq!(config.policy, "Only requested work");
         assert_eq!(config.effort, rb_schema::model::ReasoningEffort::Off);
     }
@@ -2409,7 +2421,8 @@ mod tests {
             "{modes={missing={}}}",
             "{modes={auto={rules={}}}}",
             "{modes={auto={reviewer=42}}}",
-            "{modes={auto={reviewer={timeout_ms=99}}}}",
+            "{modes={auto={reviewer={max_attempts=0}}}}",
+            "{modes={auto={reviewer={timeout_ms=8000}}}}",
             "{modes={auto={reviewer={provider=false}}}}",
             "{modes={auto={reviewer={model=''}}}}",
             "{modes={auto={reviewer={typo=1}}}}",

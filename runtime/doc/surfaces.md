@@ -505,7 +505,7 @@ card has.
 
 - **vm** (built in Rust, one card): `v`, `id`, `session_id`,
   `batch = { index, count }`, `requester`, `tool`, `verb`, `target`, `args`,
-  `cwd`, `inside_workspace`, `reason`, `mode`, `plan_gate` (the border
+  `cwd`, `inside_workspace`, `reason`, `auto_review`, `mode`, `plan_gate` (the border
   warns), `preview` (`nil` or `{ kind = "diff"|"text", path, text }`),
   `transcript_preview`, `choices` (`{ label, description }` list),
   `editable`, `edited`, `expanded`, `served`, and `grant`
@@ -523,7 +523,24 @@ card has.
   `‹U+202E›` (`rb.ui.visible`), on the question card too. Folded, an argument is cut to
   72 cells with a `…`; expanded (`d`), every character shows, the diff
   has no row cap, and the card scrolls (`j`/`k`) with `rows a-b of n` on
-  its top edge. `d` then folds the card again.
+  its top edge. `d` then folds the card again. The reason row shows the
+  reason up to its first full stop. A call the auto reviewer saw carries
+  `auto_review` in the vm (`outcome`, `cause`, `cause_text`,
+  `explanation`, `attempts`, `permission_reason`, `provider`, `model`,
+  `elapsed_ms`), and the card draws it from those fields alone as an inset
+  under the command: a bar in the outcome's tone on every row over a tint
+  of it, `Auto review` with the outcome as a pill and the time on the
+  right (`<1s`, `3s`, `1m 12s`; none for a skipped call), the reviewer's
+  sentence (or `N attempts failed: …` when every attempt failed, or the
+  cause), a `policy` note with the permission policy's own reason, and
+  `<model> · <provider>` dimmed, with a tinted row above the body and
+  below the footer. A skipped call, which no review saw, has the policy's
+  reason for its body and a `review` note saying why no review ran.
+  Folded, the body keeps three rows and the note two, with `…` at a cut;
+  `d` shows it all. A narrow card drops the time, then the provider,
+  before it cuts the model, and cuts the header whole when even the pill
+  does not fit. `reason` carries the same as text for logs and other clients,
+  and the card never parses it.
 - **diff preview**: an edit's or a write's preview draws through the tool
   surface's diff renderer, under `rb.opt.ui.tool.diff`, but always unified
   on this card: the split layout shows each side at half width, and the

@@ -38,7 +38,7 @@ pub const REFINED: &[(&str, &str)] = &[
     ("models.registry.url", "string"),
     (
         "permissions.modes",
-        "table<string, { reviewer?: { provider?: string, model?: string, policy?: string, trusted_environment?: string[], timeout_ms?: integer, max_input_bytes?: integer, max_output_tokens?: integer, max_response_bytes?: integer, max_consecutive_denials?: integer, max_total_denials?: integer, max_provider_failures?: integer, recent_calls?: integer } }>",
+        "table<string, { reviewer?: { provider?: string, model?: string, policy?: string, trusted_environment?: string[], max_input_bytes?: integer, max_output_tokens?: integer, max_response_bytes?: integer, max_consecutive_denials?: integer, max_total_denials?: integer, max_provider_failures?: integer, max_attempts?: integer, retry_base_ms?: integer, retry_max_ms?: integer, idle_timeout_ms?: integer, recent_calls?: integer, effort?: string } }>",
     ),
     ("permissions.protected", "string[]"),
     ("permissions.read_deny", "string[]"),

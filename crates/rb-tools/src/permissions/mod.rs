@@ -12,6 +12,7 @@ pub mod scope;
 pub mod shell;
 pub mod tool_name;
 pub mod view;
+pub mod writes;
 
 pub use decision::{PermissionDecision, PermissionEffect, RuleDecision, combine_rule_decisions};
 pub use engine::{AllowSource, PermissionEngine};
@@ -29,3 +30,4 @@ pub use request::{
 pub use scope::path_inside;
 pub use shell::analyze_shell_command;
 pub use tool_name::ToolName;
+pub use writes::written_targets;

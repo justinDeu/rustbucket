@@ -826,6 +826,7 @@ pub(super) fn approval_item() -> rb_ipc::BatchApprovalItem {
         choices: Vec::new(),
         editable: None,
         served: false,
+        auto_review: None,
     }
 }
 

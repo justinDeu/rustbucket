@@ -26,6 +26,25 @@ M.defaults = {
   ["ui.approval.menu.choice"] = "ui.text",
 }
 
+-- The auto review inset, one family per tone: the bar and the pill's caps
+-- in the tone's color over its tint, the pill inverse, the text on the
+-- tint. `muted` (skipped, discarded) tints with the highlight ground: the
+-- card itself sits on the raised one.
+for tone, colors in pairs({
+  ok = { "ok", "ok_bg" },
+  warn = { "warn", "warn_bg" },
+  error = { "err", "err_bg" },
+  muted = { "fg_dim", "bg_highlight" },
+}) do
+  local color, tint = colors[1], colors[2]
+  local prefix = "ui.approval.review." .. tone .. "."
+  M.defaults[prefix .. "bar"] = { fg = color, bg = tint }
+  M.defaults[prefix .. "pill"] = { fg = "bg", bg = color, bold = true }
+  M.defaults[prefix .. "bg"] = { fg = "fg", bg = tint }
+  M.defaults[prefix .. "title"] = { fg = "fg", bg = tint, bold = true }
+  M.defaults[prefix .. "dim"] = { fg = "fg_dim", bg = tint }
+end
+
 ---Declare every default of `M.defaults`.
 function M.register()
   require("rb.ui.hl.declare")(M.defaults)

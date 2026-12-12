@@ -232,7 +232,7 @@ mod tests {
             .clone();
         host.run_user_init(
             Path::new("init.lua"),
-            "rb.opt.permissions = {default_mode='auto', modes={auto={reviewer={timeout_ms=2000}}}}",
+            "rb.opt.permissions = {default_mode='auto', modes={auto={reviewer={max_attempts=2}}}}",
         )
         .unwrap();
         let live = rb_lua::config::LiveOptions::of(host.lua()).unwrap();
@@ -244,7 +244,7 @@ mod tests {
             .mode("auto")
             .unwrap()
             .clone();
-        assert_eq!(after.auto_review.unwrap().timeout_ms, 2000);
+        assert_eq!(after.auto_review.unwrap().max_attempts, 2);
         assert_eq!(after.rule_ids, before.rule_ids);
         assert_eq!(host.default_permission_mode().as_deref(), Some("auto"));
         host.run_user_init(

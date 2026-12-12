@@ -167,9 +167,13 @@ async fn inherited_auto_child_and_grandchild_review_authorized_shell() {
             "nested={nested}: a child's delegated task is not the owner's voice: {payload}"
         );
         assert_eq!(
-            value["untrusted_messages_after_owner_intent"],
-            serde_json::json!(["delegated task is not consent"]),
-            "nested={nested}: the delegated task is listed as untrusted: {payload}"
+            value["untrusted_message_kinds_after_owner"],
+            serde_json::json!(["text"]),
+            "nested={nested}: the delegated task is listed as untrusted, by kind: {payload}"
+        );
+        assert!(
+            !payload.contains("delegated task is not consent"),
+            "nested={nested}: the delegated task's words never reach the reviewer: {payload}"
         );
         while let Ok(message) = rx.try_recv() {
             assert!(

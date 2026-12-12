@@ -392,6 +392,10 @@ pub struct ApprovalRequestView {
     /// the session paused. See [`rb_ipc::BatchApprovalItem::served`].
     #[serde(default)]
     pub served: bool,
+    /// What the auto reviewer made of the call, as data the card renders.
+    /// See [`rb_ipc::BatchApprovalItem::auto_review`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_review: Option<rb_schema::approval::AutoReviewSummary>,
 }
 
 /// What the session has spent. The rows are the daemon's ledger, asked for

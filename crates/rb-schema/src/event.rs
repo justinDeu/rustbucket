@@ -118,10 +118,16 @@ pub enum TurnEvent {
     },
     /// The auto reviewer's provider circuit opened (`open = true`) or closed
     /// again. While it is open no call is reviewed: every one that would
-    /// have been is the user's card. The circuit is per turn, so a new turn
-    /// starts closed.
+    /// have been is the user's card. The circuit is the session's: a run
+    /// that keeps a call back while it is open says so again.
     AutoReviewCircuit {
         open: bool,
+    },
+    /// Something the auto reviewer did that the owner reads in the
+    /// transcript: a review whose every attempt failed, the circuit pausing
+    /// reviews, the circuit resuming them.
+    AutoReviewNotice {
+        notice: AutoReviewNotice,
     },
     /// A slice of the live output of a running tool call. Display only: the
     /// model never sees it and the final `tool_result` replaces it. Anything
@@ -178,6 +184,54 @@ pub enum TurnEvent {
         /// epoch, so a client counts down without further events.
         retry_at: u64,
     },
+}
+
+/// What the auto reviewer tells the owner in the transcript, as data a
+/// client words.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum AutoReviewNotice {
+    /// Every attempt of one review failed: the call asks the owner.
+    Failed {
+        provider: String,
+        model: String,
+        /// The typed cause of each attempt, in order (`timeout`, `HTTP 429`).
+        attempts: Vec<String>,
+    },
+    /// Failed reviews in a row opened the circuit: calls go to the owner
+    /// unreviewed until the next call after `retry_in_secs` tries again.
+    Paused { failures: u32, retry_in_secs: u64 },
+    /// A review answered again and closed the circuit.
+    Resumed,
+}
+
+impl AutoReviewNotice {
+    /// The notice as the transcript reads it.
+    pub fn text(&self) -> String {
+        match self {
+            Self::Failed {
+                provider,
+                model,
+                attempts,
+            } => {
+                let times = match attempts.len() {
+                    1 => "once".to_string(),
+                    n => format!("{n} times"),
+                };
+                format!(
+                    "Auto review with {provider}/{model} failed {times} ({}). Asking you instead.",
+                    attempts.join(", ")
+                )
+            }
+            Self::Paused {
+                failures,
+                retry_in_secs,
+            } => format!(
+                "Auto review paused after {failures} failed reviews in a row. Calls ask you until the next one after {retry_in_secs}\u{a0}s tries the reviewer again."
+            ),
+            Self::Resumed => "Auto review resumed: the reviewer answered again.".to_string(),
+        }
+    }
 }
 
 /// Why a request is sent again: the transient kinds of provider failure.

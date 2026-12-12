@@ -164,6 +164,7 @@ async fn tighten_by_hooks(
                 tool_asked: true,
                 scope: Vec::new(),
                 settled,
+                auto_review: None,
             }),
             GateDecision::Ask(mut ask) => {
                 // An explicit checkpoint must not be treated as the mode's
@@ -2655,6 +2656,7 @@ mod tests {
             tool_asked: true,
             scope: vec![],
             settled: vec![],
+            auto_review: None,
         };
         let gate = FixedGate(std::sync::Mutex::new(Some(GateDecision::Ask(ask))));
         let runner = external_runner(dir.path(), &tools, &gate, &store, &sink, 0);
@@ -2898,6 +2900,7 @@ mod tests {
                     tool_asked: false,
                     scope: scope.clone(),
                     settled: settled.clone(),
+                    auto_review: None,
                 }),
             )
             .await;
@@ -3308,6 +3311,7 @@ mod tests {
             settled: Vec::new(),
             standing: true,
             checkpoint: None,
+            auto_review: None,
         })
     }
 

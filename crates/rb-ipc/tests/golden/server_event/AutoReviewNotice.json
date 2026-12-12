@@ -1,0 +1,10 @@
+{
+  "AutoReviewNotice": {
+    "notice": {
+      "kind": "failed",
+      "provider": "openai-chatgpt",
+      "model": "gpt-5.6-sol",
+      "attempts": ["timeout", "HTTP 429", "timeout"]
+    }
+  }
+}

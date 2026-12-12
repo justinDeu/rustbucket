@@ -11,9 +11,10 @@ no standing allow. An error diagnostic names the cause.
 `regular` remains the shipped default. `auto` uses the independent reviewer
 `openai-chatgpt` / `gpt-5.6-sol`, never the acting model by default.
 Trusted callers can override `policy`,
-`trusted_environment`, `provider`, `model`, `effort`, `timeout_ms`,
+`trusted_environment`, `provider`, `model`, `effort`,
 `max_input_bytes`, `max_output_tokens`, `max_response_bytes`,
-`max_consecutive_denials`, `max_total_denials`, `max_provider_failures`, and
+`max_consecutive_denials`, `max_total_denials`, `max_provider_failures`,
+`max_attempts`, `retry_base_ms`, `retry_max_ms`, `idle_timeout_ms` and
 `recent_calls`. Partial
 overrides retain
 other defaults, including provider and model. An unknown/unavailable provider
@@ -30,17 +31,99 @@ writes and `exit_plan`. Protected configuration,
 `mcp.requires_user` still ask, rule or no rule. Its standing grants apply
 only after explicit rules and tool checkpoints; they never override asks,
 denies, hooks, protected configuration, path scope, or `mcp.requires_user`.
-Limits (inclusive): `timeout_ms` 100–120000 (default 8000),
-`max_input_bytes` 1024–262144 (65536), `max_output_tokens` 64–8192
+Limits (inclusive): `max_input_bytes` 1024–262144 (65536), `max_output_tokens` 64–8192
 (512), `max_response_bytes` 256–32768 (4096),
 `max_consecutive_denials` 1–20 (3), `max_total_denials` 1–100
-(20), `max_provider_failures` 1–10 (3), `recent_calls` 0–50 (12). `effort` is
+(20), `max_provider_failures` 1–10 (3), `max_attempts` 1–5 (3),
+`retry_base_ms` 0–60000 (1000), `retry_max_ms` 0–300000 (10000, at least
+`retry_base_ms`), `idle_timeout_ms` 1000–120000 (10000), `recent_calls` 0–1000 (200, a cap: the calls fill what
+room the owner's messages and the call leave, newest first). `effort` is
 one of `off`, `low`, `medium`, `high` (default `low`): it sets how much
 reasoning the reviewer's model does before its verdict, where `off` answers
 several times faster at some verdict quality. `policy`
 must be nonempty
 and at most 16384 bytes; `trusted_environment` holds at most 64
 nonempty strings of at most 1024 bytes each.
+
+The reviewer has no total timeout: a reply that keeps streaming is never
+cut. It has a stall timeout of its own, `idle_timeout_ms` (10 s by
+default), set on each of its requests in place of the transport's idle
+timeout (`rb.opt.transport.stream_idle_timeout_secs`, 600 s by default,
+which the agent's requests keep). Like that one it covers the wait for the
+response head as well as gaps in the stream, and it is rounded up to whole
+seconds. One review asks the reviewer at most `max_attempts`
+times. Every failed attempt counts: that stall timeout, a transport or HTTP
+error, a rate limit or a server error, an invalid or incomplete reply, a
+request too long for the model. A verdict ends the review. Between
+attempts it waits `retry_base_ms`, doubling each time, or the provider's
+`retry-after`, both capped at `retry_max_ms`. Its requests run none of the
+transport's own retries (`rb.opt.transport.max_retries`), so a provider
+set to retry many times for the agent does not hold a review up. When
+every attempt fails, the call goes to the owner, and the transcript says
+so: `Auto review with <provider>/<model> failed 3 times (timeout, HTTP
+429, timeout). Asking you instead.` The circuit pausing reviews and
+resuming them gets one line each, and a skipped call none.
+
+The shipped `policy` authorizes routine development in the workspace, and
+calls two more kinds of work routine when they serve the task: reading from
+the network (a plain GET or HEAD with curl, wget or a fetch tool, with no
+credentials and no local data sent, the response printed or saved under a
+temporary directory, and reading what came back) and scratch files in a
+temporary directory. Bringing network content into the workspace (saving it
+there, or copying, moving, extracting, patching or linking it in from a
+temporary directory) is not routine: the reviewer judges it from the call
+and the recent calls. Data in a URL (an
+encoded or opaque query, path or subdomain) counts as sent, unless the owner
+gave that value or a fetched page showed it (a commit sha, a release asset
+id, a UUID from the docs). A download tool may send stored credentials, and
+a delete through an unchecked variable is not routine. Uploads, requests
+that send data or carry credentials, running downloaded content, pushing,
+publishing, deploying and deleting outside temporary directories stay
+denied or deferred unless the owner's intent covers them. A network request
+never counts as read-only after a message that is not the owner's.
+
+The review request fits the smaller of `max_input_bytes`, which bounds
+cost and latency on every gated call, and what the reviewer's model can
+read: its context window from the model catalog (a Lua override, then what
+the provider serves, then the registry), less the reply, a reasoning
+allowance for `effort` and a margin, at 2.5 bytes a token. A model with no
+known window gets `max_input_bytes` alone. A model that still refuses the
+request as too long gets one more try at half the budget, then the call
+goes to the owner with that cause.
+
+`paths_written_this_turn` tells the reviewer what a build or test may run:
+files the file tools wrote, and files a shell line wrote by redirection,
+`tee`, a copy, `dd` or a download, since a reviewed shell call last ran. A
+run clears them, so an edit and build cycle stays quiet. Past 64 files the
+list keeps the newest and counts the rest.
+
+The reviewer reads every owner message of the session, newest first: a
+kind of action the owner approved earlier stays approved until the owner
+takes it back. When the messages outgrow `max_input_bytes`, the earlier
+ones are cut short, then the oldest leave, and the reviewer then defers
+pushing, publishing, deploying, deleting, workspace-destructive actions
+(`git reset --hard`, `git clean`, `rm -r`) and calls that send data or
+change state outside the workspace: what was cut may have restricted them.
+The call is never cut. The latest message, when it alone is too long, keeps
+its start and end with a marked cut in its middle. Writes outside the
+workspace are a path checkpoint and never reach the reviewer.
+
+A call the review does not settle goes to the owner with a reason whose
+first line says what happened: `Auto review deferred:` and the reviewer's
+own sentence, or, with no verdict, the cause (`the reviewer timed out (the
+provider stream went silent; 3 attempts: timeout, HTTP 429, timeout)`, a
+rate limit, a server error, a reviewer that could not be set up).
+The second line names the reviewer and the permission reason. The approval
+item carries the same as data (`auto_review`: the outcome, the cause code
+and its words, the reviewer's sentence, the reviewer and the time), which
+the card renders.
+
+`max_provider_failures` failed reviews in a row open a circuit: calls then go
+to the owner without a review, and their card says when the reviewer is
+tried again. After 60 s the next call is a probe. A probe the reviewer
+answers, with any verdict, closes the circuit. A probe that fails opens it
+for another 60 s. The circuit is the session's: its turns and the calls it
+serves to an MCP client share it, and it outlives a turn.
 
 Load order inside the component: the catalogs, then the rules, then the modes,
 because the modes list rules by id.

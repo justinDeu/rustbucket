@@ -221,6 +221,11 @@ pub struct ApprovalVm {
     inside_workspace: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     reason: Option<String>,
+    /// What the auto reviewer made of the call, as the daemon sent it: the
+    /// card renders the outcome, the cause and the reviewer's sentence from
+    /// these fields and never from `reason`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    auto_review: Option<rb_schema::approval::AutoReviewSummary>,
     #[serde(skip_serializing_if = "Option::is_none")]
     mode: Option<String>,
     /// The call needs the owner by policy (plan mode): a Lua card warns.
@@ -314,6 +319,7 @@ impl ApprovalVmInputs {
                 .map(|cwd| where_display(cwd, std::env::var("HOME").ok().as_deref())),
             inside_workspace: inside_workspace(cwd.as_deref(), &self.workspace_roots),
             reason: why_sentence(item.reason.as_deref()),
+            auto_review: item.auto_review.clone(),
             mode: item.mode.clone(),
             plan_gate: item.mode.as_deref() == Some("plan"),
             preview,
@@ -1169,7 +1175,42 @@ mod tests {
             editable: Some("command".to_string()),
             edited: false,
             served: false,
+            auto_review: None,
         }
+    }
+
+    /// The vm carries the auto reviewer's data as the daemon sent it, and
+    /// leaves it out when there is none: the card renders from it and never
+    /// parses `reason`.
+    #[test]
+    fn the_vm_carries_the_auto_review() {
+        use rb_schema::approval::{AutoReviewOutcome, AutoReviewSummary};
+        let review = AutoReviewSummary {
+            outcome: AutoReviewOutcome::Deferred,
+            cause: "uncertain".into(),
+            cause_text: "the reviewer wants your decision and gave no reason".into(),
+            explanation: None,
+            attempts: Vec::new(),
+            permission_reason: None,
+            provider: "p".into(),
+            model: "m".into(),
+            elapsed_ms: 1,
+        };
+        let mut item = shell_item("curl -s https://example.com");
+        item.auto_review = Some(review.clone());
+        let vm = vm_inputs(item).vm().expect("a card");
+        assert_eq!(vm.auto_review, Some(review));
+        let json = serde_json::to_value(&vm).unwrap();
+        assert_eq!(json["auto_review"]["outcome"], "deferred");
+        assert_eq!(json["auto_review"]["cause"], "uncertain");
+        assert!(json["auto_review"].get("explanation").is_none());
+        let plain = vm_inputs(shell_item("ls")).vm().expect("a card");
+        assert!(
+            serde_json::to_value(&plain)
+                .unwrap()
+                .get("auto_review")
+                .is_none()
+        );
     }
 
     #[test]

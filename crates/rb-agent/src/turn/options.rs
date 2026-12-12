@@ -351,14 +351,14 @@ pub struct RunTurnOptions {
     pub auto_budget: std::sync::Arc<std::sync::Mutex<AutoBudget>>,
 }
 
-/// Auto review stops at the configured denial limits.
+/// Auto review stops at the configured denial limits, counted per run. The
+/// provider's health is the session's ([`crate::auto::AutoCircuit`]).
 #[derive(Debug, Default)]
 pub struct AutoBudget {
     pub consecutive: u32,
     pub total: u32,
-    /// Independent provider-health circuit breaker. Ordinary model denials
-    /// do not affect it.
-    pub unavailable: u32,
+    /// This run has told the status line the provider circuit is open.
+    pub circuit_told_open: bool,
 }
 
 impl AutoBudget {

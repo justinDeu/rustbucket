@@ -310,6 +310,7 @@ mod tests {
             choices: Vec::new(),
             editable: None,
             served: false,
+            auto_review: None,
         }
     }
 

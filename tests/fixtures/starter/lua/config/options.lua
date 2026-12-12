@@ -24,7 +24,7 @@ rb.opt.inject = {
 }
 rb.opt.permissions = {
   default_mode = 'regular',
-  modes = { auto = { reviewer = { timeout_ms = 15000 } } },
+  modes = { auto = { reviewer = { max_attempts = 3 } } },
 }
 rb.opt.prompt = { max_total_bytes = 131072, remove = {} }
 rb.opt.ui.theme = { name = 'tokyo-night' }

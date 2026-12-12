@@ -451,10 +451,14 @@ pub enum ServerEvent {
     },
     /// The auto reviewer's provider circuit opened (`open = true`) or closed
     /// again. While it is open no call is reviewed: every one that would
-    /// have been is the user's card. The circuit is per turn, so a new turn
-    /// starts closed.
+    /// have been is the user's card. The circuit is the session's: a run
+    /// that keeps a call back while it is open says so again.
     AutoReviewCircuit {
         open: bool,
+    },
+    /// See [`TurnEvent::AutoReviewNotice`].
+    AutoReviewNotice {
+        notice: rb_schema::event::AutoReviewNotice,
     },
     /// A request failed for a transient reason before any content arrived,
     /// and the provider layer sends it again at `retry_at` (milliseconds
@@ -1245,6 +1249,7 @@ impl From<TurnEvent> for ServerEvent {
                 ServerEvent::ToolReviewStarted { tool_use_id }
             }
             TurnEvent::AutoReviewCircuit { open } => ServerEvent::AutoReviewCircuit { open },
+            TurnEvent::AutoReviewNotice { notice } => ServerEvent::AutoReviewNotice { notice },
             TurnEvent::ProviderRetry {
                 attempt,
                 max_retries,

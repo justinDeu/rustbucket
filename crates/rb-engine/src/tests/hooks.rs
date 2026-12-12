@@ -646,7 +646,7 @@ async fn auto_hook_ask_preserves_an_explicit_checkpoint_on_both_paths() {
                         event = rx.recv() => {
                             let events = event.unwrap().to_server_events();
                             if let Some((items, _)) = approval_request(&events) {
-                                assert!(items[0].reason.starts_with("Auto review: skipped."));
+                                assert!(items[0].reason.starts_with("Auto review skipped: "));
                                 assert!(items[0].reason.contains("explicit permission checkpoint"));
                                 assert!(items[0].reason.ends_with("Permission: explicit checkpoint"));
                                 break;
@@ -662,7 +662,7 @@ async fn auto_hook_ask_preserves_an_explicit_checkpoint_on_both_paths() {
         } else {
             let events = s.send("write new.txt", CancellationToken::new()).await;
             let (items, _) = approval_request(&events).expect("hook checkpoint");
-            assert!(items[0].reason.starts_with("Auto review: skipped."));
+            assert!(items[0].reason.starts_with("Auto review skipped: "));
             assert!(items[0].reason.contains("explicit permission checkpoint"));
             assert!(items[0].reason.ends_with("Permission: explicit checkpoint"));
         }

@@ -465,6 +465,36 @@ mod tests {
         assert!(started.elapsed() >= Duration::from_millis(40));
     }
 
+    /// The idle timeout is a stall timeout: it fires only on silence. A slow
+    /// reply whose every gap is shorter than the timeout runs to its end,
+    /// however long it takes in all.
+    #[tokio::test(start_paused = true)]
+    async fn a_slow_but_streaming_body_is_not_cut_off() {
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<reqwest::Result<Vec<u8>>>();
+        let stream = Box::pin(futures_util::stream::unfold(rx, |mut rx| async move {
+            rx.recv().await.map(|item| (item, rx))
+        }));
+        let reader = tokio::spawn(async move {
+            let mut reader = SseReader::new(stream, "Test", Some(Duration::from_millis(40)));
+            let mut events = Vec::new();
+            loop {
+                match reader.next_event().await {
+                    Ok(Some(event)) => events.push(event),
+                    Ok(None) => return Ok(events),
+                    Err(error) => return Err(error),
+                }
+            }
+        });
+        // Five chunks 30 ms apart: 150 ms in all, never 40 ms of silence.
+        for n in 0..5 {
+            tokio::time::advance(Duration::from_millis(30)).await;
+            tx.send(Ok(format!("data: {n}\n\n").into_bytes())).unwrap();
+        }
+        drop(tx);
+        let events = reader.await.unwrap().expect("no stall, no timeout");
+        assert_eq!(events.len(), 5);
+    }
+
     #[tokio::test]
     async fn pump_stops_when_the_consumer_goes_away() {
         let mut reader = SseReader::new(

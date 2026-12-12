@@ -307,8 +307,12 @@ impl crate::Provider for PolicyProvider {
             request.reasoning_effort = policy.apply(request.reasoning_effort);
         }
         // Per request, so a session that switches model takes the new
-        // model's limits on its next request.
-        request.transport = self.source.transport(&self.provider, &request.model);
+        // model's limits on its next request. A limit the request states
+        // itself wins, field by field: the auto reviewer asks for no
+        // transport retries and runs its own.
+        request.transport = request
+            .transport
+            .or(self.source.transport(&self.provider, &request.model));
         self.inner.send(request).await
     }
 
@@ -394,5 +398,58 @@ mod tests {
         assert_eq!(base.pricing.unwrap().output, Some(3.0));
         assert_eq!(base.changed_from(&before), later);
         assert!(before.changed_from(&before).is_empty());
+    }
+
+    /// The source's limits fill what a request leaves open, and a limit the
+    /// request states wins, field by field: the auto reviewer's "no transport
+    /// retries" reaches the retry layer whatever the provider's limits say.
+    #[tokio::test]
+    async fn a_request_s_own_transport_limits_win_field_by_field() {
+        struct Limits;
+        impl EffortSource for Limits {
+            fn policy(&self, _: &str, _: &str) -> Option<EffortPolicy> {
+                None
+            }
+            fn transport(&self, _: &str, _: &str) -> crate::TransportLimits {
+                crate::TransportLimits {
+                    max_retries: Some(5),
+                    stream_idle_timeout_secs: Some(30),
+                }
+            }
+        }
+        let inner =
+            crate::testing::ScriptedProvider::streams(vec![vec![crate::testing::stop(None)]]);
+        let provider = PolicyProvider::wrap(inner.clone(), "p", Arc::new(Limits));
+        let own = crate::ProviderRequest {
+            model: "m".into(),
+            transport: crate::TransportLimits {
+                max_retries: Some(0),
+                stream_idle_timeout_secs: None,
+            },
+            ..Default::default()
+        };
+        let _ = provider.send(own).await.unwrap();
+        let _ = provider
+            .send(crate::ProviderRequest {
+                model: "m".into(),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        let sent = inner.requests();
+        assert_eq!(
+            sent[0].transport,
+            crate::TransportLimits {
+                max_retries: Some(0),
+                stream_idle_timeout_secs: Some(30),
+            }
+        );
+        assert_eq!(
+            sent[1].transport,
+            crate::TransportLimits {
+                max_retries: Some(5),
+                stream_idle_timeout_secs: Some(30),
+            }
+        );
     }
 }

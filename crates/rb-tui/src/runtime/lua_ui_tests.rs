@@ -2227,6 +2227,7 @@ fn pending_approval() -> ServerEvent {
             choices: Vec::new(),
             editable: None,
             served: false,
+            auto_review: None,
         }],
         held_allow: vec![],
     }

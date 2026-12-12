@@ -533,10 +533,38 @@ pub fn reduce(snapshot: &mut SessionView, event: ServerEvent) -> anyhow::Result<
             }
         }
 
-        // The reviewer's provider circuit opened or closed. Per turn: a turn
-        // boundary or a mode change starts it closed again.
+        // The reviewer's provider circuit opened or closed. The circuit is
+        // the session's, but the flag clears at a turn boundary or a mode
+        // change: the daemon says so again in the next run that keeps a call
+        // from the reviewer.
         ServerEvent::AutoReviewCircuit { open } => {
             snapshot.permission.auto_review_blocked = open;
+        }
+
+        // What the auto reviewer tells the owner: a line of the transcript,
+        // worded from the typed notice, in the tone the approval card gives
+        // the same outcome: a review that failed every attempt as an error,
+        // the pause as a warning, the resumption as done.
+        ServerEvent::AutoReviewNotice { notice } => {
+            let status = match notice {
+                rb_schema::event::AutoReviewNotice::Failed { .. } => CommandStatus::Err,
+                rb_schema::event::AutoReviewNotice::Paused { .. } => CommandStatus::Warn,
+                rb_schema::event::AutoReviewNotice::Resumed => CommandStatus::Ok,
+            };
+            snapshot
+                .transcript
+                .messages
+                .push(rb_ipc::TranscriptMessage::new(
+                    rb_ipc::Role::System,
+                    vec![ContentBlock::CommandNotice {
+                        command: None,
+                        title: Some("auto review".into()),
+                        status: Some(status),
+                        lines: vec![notice.text()],
+                        table: Vec::new(),
+                        sections: Vec::new(),
+                    }],
+                ));
         }
 
         // A request waits to be sent again. The wait shows until the
@@ -1059,6 +1087,7 @@ pub fn reduce(snapshot: &mut SessionView, event: ServerEvent) -> anyhow::Result<
                     editable: item.editable,
                     edited: false,
                     served: item.served,
+                    auto_review: item.auto_review,
                 })
                 .collect();
             merge_approvals(&mut snapshot.approval.batch, &session_id, incoming);
@@ -2732,6 +2761,7 @@ mod tests {
                     choices: Vec::new(),
                     editable: None,
                     served: false,
+                    auto_review: None,
                 }],
                 held_allow: vec![],
             },
@@ -2882,6 +2912,7 @@ mod tests {
                         choices: Vec::new(),
                         editable: None,
                         served: false,
+                        auto_review: None,
                     },
                     BatchApprovalItem {
                         grants: None,
@@ -2897,6 +2928,7 @@ mod tests {
                         choices: Vec::new(),
                         editable: None,
                         served: false,
+                        auto_review: None,
                     },
                 ],
                 held_allow: vec![],
@@ -4128,7 +4160,97 @@ mod tests {
             choices: Vec::new(),
             editable: None,
             served,
+            auto_review: None,
         }
+    }
+
+    /// The auto reviewer's notices become lines of the transcript, worded
+    /// from the typed notice: a failed review as an error, a pause as a
+    /// warning, the resumption as done.
+    #[test]
+    fn auto_review_notices_are_transcript_lines() {
+        use rb_schema::event::AutoReviewNotice;
+        let mut snap = SessionView::default();
+        for notice in [
+            AutoReviewNotice::Failed {
+                provider: "openai-chatgpt".into(),
+                model: "gpt-5.6-sol".into(),
+                attempts: vec!["timeout".into(), "HTTP 429".into(), "timeout".into()],
+            },
+            AutoReviewNotice::Paused {
+                failures: 3,
+                retry_in_secs: 60,
+            },
+            AutoReviewNotice::Resumed,
+        ] {
+            reduce(&mut snap, ServerEvent::AutoReviewNotice { notice }).unwrap();
+        }
+        let lines: Vec<(Option<CommandStatus>, String)> = snap
+            .transcript
+            .messages
+            .iter()
+            .flat_map(|message| &message.content)
+            .filter_map(|block| match block {
+                ContentBlock::CommandNotice { status, lines, .. } => {
+                    Some((*status, lines.join("\n")))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            lines,
+            vec![
+                (
+                    Some(CommandStatus::Err),
+                    "Auto review with openai-chatgpt/gpt-5.6-sol failed 3 times (timeout, HTTP 429, timeout). Asking you instead.".to_string()
+                ),
+                (
+                    Some(CommandStatus::Warn),
+                    "Auto review paused after 3 failed reviews in a row. Calls ask you until the next one after 60\u{a0}s tries the reviewer again.".to_string()
+                ),
+                (
+                    Some(CommandStatus::Ok),
+                    "Auto review resumed: the reviewer answered again.".to_string()
+                ),
+            ]
+        );
+    }
+
+    /// The auto reviewer's data reaches the card's view whole, and a view
+    /// round-trips it: absent from a snapshot written before the field, and
+    /// left out when there is none.
+    #[test]
+    fn the_auto_review_reaches_the_view_and_round_trips() {
+        use rb_schema::approval::{AutoReviewOutcome, AutoReviewSummary};
+        let review = AutoReviewSummary {
+            outcome: AutoReviewOutcome::Deferred,
+            cause: "uncertain".into(),
+            cause_text: "the reviewer wants your decision and gave no reason".into(),
+            explanation: Some("the owner never asked for a fetch".into()),
+            attempts: Vec::new(),
+            permission_reason: None,
+            provider: "openai-chatgpt".into(),
+            model: "gpt-5.6-sol".into(),
+            elapsed_ms: 3120,
+        };
+        let mut snap = SessionView::default();
+        let mut item = approval("a", false);
+        item.auto_review = Some(review.clone());
+        ask(&mut snap, "s", vec![item, approval("b", false)]);
+        let cards = &snap.approval.batch;
+        assert_eq!(cards[0].auto_review.as_ref(), Some(&review));
+        assert_eq!(cards[1].auto_review, None);
+
+        let json = serde_json::to_value(&cards[0]).unwrap();
+        assert_eq!(json["auto_review"]["outcome"], "deferred");
+        let back: ApprovalRequestView = serde_json::from_value(json).unwrap();
+        assert_eq!(back.auto_review, Some(review));
+        let none = serde_json::to_value(&cards[1]).unwrap();
+        assert!(none.get("auto_review").is_none(), "left out when absent");
+        let mut old = none;
+        old.as_object_mut().unwrap().remove("auto_review");
+        let loaded: ApprovalRequestView = serde_json::from_value(old).unwrap();
+        assert_eq!(loaded.auto_review, None, "an old snapshot loads");
     }
 
     fn ask(snap: &mut SessionView, session: &str, items: Vec<BatchApprovalItem>) {

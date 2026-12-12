@@ -280,22 +280,44 @@ impl Engine {
             .get::<rb_agent::auto::AutoCircuit>()
             .cloned()
             .unwrap_or_default();
-        let judged = match judged {
-            Judgement::Ask(ask)
-                if review_config.is_some()
-                    && ask.eligible_for_auto_review()
-                    && context.steer.queue.has_steers() =>
-            {
-                Judgement::Refuse {
-                    reason: rb_agent::auto::CHANGED_GUIDANCE.into(),
+        // Where an eligible call goes, decided once from one snapshot: a
+        // steer, the denial limit, the open circuit, or a review. The match
+        // below branches on this alone and checks nothing again, so a probe
+        // the circuit hands out always reaches the review that settles it,
+        // and the admission frees it on any path that does not.
+        enum Route {
+            Steered,
+            DenialLimit,
+            Skip(rb_agent::auto::CircuitGate),
+            Review,
+            Other,
+        }
+        let mut admission = None;
+        let route = match (&judged, review_config.as_ref()) {
+            (Judgement::Ask(ask), Some(config)) if ask.eligible_for_auto_review() => {
+                if context.steer.queue.has_steers() {
+                    Route::Steered
+                } else if circuit.0.lock().unwrap().denial_exhausted(config) {
+                    Route::DenialLimit
+                } else {
+                    let admitted =
+                        circuit.admit(config.max_provider_failures, tokio::time::Instant::now());
+                    match admitted.gate {
+                        gate @ rb_agent::auto::CircuitGate::Open { .. } => Route::Skip(gate),
+                        _ => {
+                            admission = Some(admitted);
+                            Route::Review
+                        }
+                    }
                 }
             }
-            Judgement::Ask(ask)
-                if review_config.as_ref().is_some_and(|config| {
-                    ask.eligible_for_auto_review()
-                        && circuit.0.lock().unwrap().denial_exhausted(config)
-                }) =>
-            {
+            _ => Route::Other,
+        };
+        let judged = match judged {
+            Judgement::Ask(_) if matches!(route, Route::Steered) => Judgement::Refuse {
+                reason: rb_agent::auto::CHANGED_GUIDANCE.into(),
+            },
+            Judgement::Ask(_) if matches!(route, Route::DenialLimit) => {
                 let host = review_host.unwrap();
                 let config = review_config.as_ref().unwrap();
                 host.0
@@ -313,14 +335,13 @@ impl Engine {
                     reason: rb_agent::auto::ReviewReason::DenialLimit.message().into(),
                 }
             }
-            Judgement::Ask(mut ask)
-                if review_config.as_ref().is_some_and(|config| {
-                    ask.eligible_for_auto_review()
-                        && circuit.0.lock().unwrap().provider_unavailable(config)
-                }) =>
-            {
+            Judgement::Ask(mut ask) if matches!(route, Route::Skip(_)) => {
+                let Route::Skip(gate) = route else {
+                    unreachable!("the guard matched a skip")
+                };
                 let host = review_host.unwrap();
                 let config = review_config.as_ref().unwrap();
+                let detail = circuit.skip_detail(gate);
                 let audit = rb_agent::auto::AutoAuditRecord::skipped(
                     &id,
                     session_id,
@@ -329,16 +350,13 @@ impl Engine {
                     &name,
                     config,
                     rb_agent::auto::ReviewReason::ProviderUnavailable,
-                );
+                )
+                .with_detail(detail);
                 host.0.audit(&audit).await?;
-                ask.reason = Some(audit.prompt_reason(ask.reason.as_deref()));
+                audit.annotate(&mut ask);
                 Judgement::Ask(ask)
             }
-            Judgement::Ask(ask)
-                if review_config.as_ref().is_some_and(|config| {
-                    ask.eligible_for_auto_review() && !circuit.0.lock().unwrap().exhausted(config)
-                }) && !context.steer.queue.has_steers() =>
-            {
+            Judgement::Ask(ask) if matches!(route, Route::Review) => {
                 let host = review_host.unwrap();
                 let config = review_config.as_ref().unwrap();
                 let authority = setup
@@ -374,6 +392,17 @@ impl Engine {
                     &cancel,
                 )
                 .await;
+                // Provider health settles at once for every review, before
+                // anything below can return early: a probe always ends here.
+                let change = circuit.settle(
+                    admission.take().expect("a reviewed call was admitted"),
+                    &report,
+                    config.max_provider_failures,
+                    tokio::time::Instant::now(),
+                );
+                for notice in circuit.notices(&report, config, change) {
+                    sink.send(rb_schema::event::TurnEvent::AutoReviewNotice { notice });
+                }
                 let proof = rb_agent::auto::ReviewedCall {
                     host: host.clone(),
                     authority,
@@ -445,23 +474,21 @@ impl Engine {
                         },
                         rb_agent::auto::Review::Unavailable | rb_agent::auto::Review::Defer => {
                             let mut fresh = fresh;
-                            fresh.reason = Some(audit.prompt_reason(fresh.reason.as_deref()));
+                            audit.annotate(&mut fresh);
                             Judgement::Ask(fresh)
                         }
                     },
                     Judgement::Ask(mut fresh) => {
-                        fresh.reason = Some(audit.prompt_reason(fresh.reason.as_deref()));
+                        audit.annotate(&mut fresh);
                         Judgement::Ask(fresh)
                     }
                     other => other,
                 };
                 {
                     let mut budget = circuit.0.lock().unwrap();
+                    // Denials count only for a verdict that applied.
                     if checkpoint == rb_agent::auto::AuditCheckpoint::Applied {
                         budget.record(report.verdict);
-                    }
-                    if report.verdict == rb_agent::auto::Review::Unavailable {
-                        budget.failures = config.max_provider_failures;
                     }
                 }
                 result
@@ -482,7 +509,7 @@ impl Engine {
                     reason,
                 );
                 review_host.unwrap().0.audit(&audit).await?;
-                ask.reason = Some(audit.prompt_reason(ask.reason.as_deref()));
+                audit.annotate(&mut ask);
                 Judgement::Ask(ask)
             }
             other => other,
@@ -684,6 +711,7 @@ impl Engine {
             choices: tool.approval_choices(),
             editable: None,
             served: true,
+            auto_review: ask.auto_review.as_deref().cloned(),
         };
         let pending = PendingApproval {
             session_id: session_id.clone(),

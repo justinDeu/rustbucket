@@ -224,6 +224,9 @@ async fn auto_audit_is_sanitized_durable_and_reloads_as_an_entry() {
         verdict: rb_agent::auto::Review::Unavailable,
         reason: rb_agent::auto::ReviewReason::ProviderUnavailable,
         explanation: None,
+        detail: None,
+        attempts: Vec::new(),
+        answered: false,
         provider: None,
         model: None,
         elapsed_ms: 19,
@@ -240,6 +243,11 @@ async fn auto_audit_is_sanitized_durable_and_reloads_as_an_entry() {
         &report,
         rb_agent::auto::AuditCheckpoint::Applied,
     );
+    // Another test's review can register the audit's log callsite on a
+    // worker thread that has no subscriber while this one's is being set:
+    // the callsite then caches "never" for every thread. Asking every
+    // callsite again now, with this test's subscriber in place, settles it.
+    tracing::callsite::rebuild_interest_cache();
     host.0.audit(&audit).await.unwrap();
     let skipped = rb_agent::auto::AutoAuditRecord::skipped(
         "tool-use-2",

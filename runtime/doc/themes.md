@@ -216,6 +216,17 @@ spans — has no default: it resolves to nothing until a theme defines it.
 | `ui.approval.menu.selected` | `ui.list.selected` |
 | `ui.approval.menu.number` | `ui.muted` |
 | `ui.approval.menu.choice` | `ui.text` |
+| `ui.approval.review.<tone>.bar` | `{ fg = <color>, bg = <tint> }` |
+| `ui.approval.review.<tone>.pill` | `{ fg = "bg", bg = <color>, bold = true }` |
+| `ui.approval.review.<tone>.bg` | `{ fg = "fg", bg = <tint> }` |
+| `ui.approval.review.<tone>.title` | `{ fg = "fg", bg = <tint>, bold = true }` |
+| `ui.approval.review.<tone>.dim` | `{ fg = "fg_dim", bg = <tint> }` |
+
+The auto review inset of the card takes one family per tone: `ok`
+(`ok`, `ok_bg`) for allowed, `warn` (`warn`, `warn_bg`) for deferred,
+`error` (`err`, `err_bg`) for denied and unavailable, `muted` (`fg_dim`,
+`bg_highlight`) for skipped and discarded. `<color>` and `<tint>` are those
+palette keys.
 
 ### question
 

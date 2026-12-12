@@ -216,6 +216,7 @@ fn event_file(event: &ServerEvent) -> &'static str {
         ServerEvent::ToolDenied { .. } => "ToolDenied",
         ServerEvent::ToolReviewStarted { .. } => "ToolReviewStarted",
         ServerEvent::AutoReviewCircuit { .. } => "AutoReviewCircuit",
+        ServerEvent::AutoReviewNotice { .. } => "AutoReviewNotice",
         ServerEvent::ProviderRetry { .. } => "ProviderRetry",
         ServerEvent::ToolOutputDelta { .. } => "ToolOutputDelta",
         ServerEvent::JobUpdated { .. } => "JobUpdated",

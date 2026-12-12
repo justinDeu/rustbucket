@@ -313,10 +313,74 @@ pub struct BatchApprovalItem {
     /// the wire when false.
     #[serde(default, skip_serializing_if = "is_false")]
     pub served: bool,
+    /// What the auto reviewer made of the call, when the call reached the
+    /// card through auto review: the data a card renders, where `reason`
+    /// carries the same as text for logs and other clients. Absent from the
+    /// wire when the call was never up for review.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_review: Option<AutoReviewSummary>,
 }
 
 fn is_false(value: &bool) -> bool {
     !*value
+}
+
+/// The auto reviewer's part in a call that asks the owner, as data.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AutoReviewSummary {
+    pub outcome: AutoReviewOutcome,
+    /// The review's reason code, as the audit records it (`uncertain`,
+    /// `timed_out`, `rate_limited`, `explicit_checkpoint`, …).
+    pub cause: String,
+    /// What the cause means, in words the harness made, with what it knows
+    /// of it (the deadline, an HTTP status, the circuit's next retry). Never
+    /// provider text.
+    pub cause_text: String,
+    /// The reviewer's own sentence, sanitized and bounded. Absent when the
+    /// reviewer was not asked or gave none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub explanation: Option<String>,
+    /// The typed cause of each failed attempt, in order, as short labels
+    /// (`timeout`, `HTTP 429`, `invalid reply`). Empty when the first
+    /// attempt answered.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attempts: Vec<String>,
+    /// Why the permission policy asked about the call before any review:
+    /// a checkpoint's or a rule's reason ("path is outside the workspace").
+    /// The card shows it beside the review, since the review's words never
+    /// say it. Absent when the policy gave none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permission_reason: Option<String>,
+    pub provider: String,
+    pub model: String,
+    pub elapsed_ms: u64,
+}
+
+/// How an auto review ended for a call that reached the owner.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AutoReviewOutcome {
+    Allowed,
+    Denied,
+    Deferred,
+    Unavailable,
+    Skipped,
+    /// The review ran but the permission checkpoint changed under it, so its
+    /// verdict does not apply.
+    Discarded,
+}
+
+impl AutoReviewOutcome {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Allowed => "allowed",
+            Self::Denied => "denied",
+            Self::Deferred => "deferred",
+            Self::Unavailable => "unavailable",
+            Self::Skipped => "skipped",
+            Self::Discarded => "discarded",
+        }
+    }
 }
 
 /// A tool held pending batch approval (pre-approved via Allow rule,
@@ -508,6 +572,7 @@ mod tests {
             choices: Vec::new(),
             editable: None,
             served: false,
+            auto_review: None,
         };
         let json = serde_json::to_value(&item).unwrap();
         assert_eq!(

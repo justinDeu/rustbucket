@@ -500,9 +500,217 @@ local function section_body(vm, o)
   return rows, math.max(0, #named - shown)
 end
 
+-- ---------------------------------------------------------------------------
+-- The auto review inset
+-- ---------------------------------------------------------------------------
+--
+--   ▌ Auto review   ▐ deferred ▌              3s
+--   ▌
+--   ▌ The command sends data to a host you
+--   ▌ did not name.
+--   ▌
+--   ▌
+--   ▌ policy  shell command requires approval
+--   ▌
+--   ▌ gpt-5.6-sol · openai-chatgpt
+--   ▌
+--
+-- A block of its own, from the vm's structured `auto_review` and never from
+-- `reason`: a bar in the outcome's color on every row over a tint of it,
+-- the outcome as a pill, the time on the right, the reviewer's sentence (or
+-- what happened, when there is none) and who reviewed. Folded, the body
+-- keeps three rows; `d` shows all of it.
+
+-- The body rows of a folded card.
+local REVIEW_BODY_ROWS = 3
+-- The note rows of a folded card: the policy's reason beside the review's.
+local REVIEW_NOTE_ROWS = 2
+
+-- The tone of each outcome: the highlight family its bar, pill and tint use.
+local REVIEW_TONE = {
+  allowed = "ok",
+  deferred = "warn",
+  denied = "error",
+  unavailable = "error",
+  skipped = "muted",
+  discarded = "muted",
+}
+
+local BAR = "▌"
+
+-- How long the review took, compactly: `<1s`, `3s`, `1m 12s`.
+local function review_time(ms)
+  ms = tonumber(ms)
+  if not ms then
+    return nil
+  end
+  if ms < 1000 then
+    return "<1s"
+  end
+  local seconds = math.floor(ms / 1000)
+  if seconds < 60 then
+    return seconds .. "s"
+  end
+  return string.format("%dm %ds", seconds // 60, seconds % 60)
+end
+
+-- What the body says: the reviewer's sentence, else the attempts when
+-- several failed, else what happened.
+local function review_body(review, outcome)
+  local said = type(review.explanation) == "string" and review.explanation ~= ""
+    and review.explanation or nil
+  local cause = tostring(review.cause_text or review.cause or "")
+  if outcome == "discarded" and said then
+    return cause .. ". The reviewer had said: " .. said
+  end
+  if said then
+    return said
+  end
+  local attempts = type(review.attempts) == "table" and review.attempts or {}
+  if #attempts > 1 then
+    local labels = {}
+    for _, label in ipairs(attempts) do
+      labels[#labels + 1] = tostring(label)
+    end
+    return #labels .. " attempts failed: " .. table.concat(labels, ", ")
+  end
+  return cause
+end
+
+local function review_rows(review, vm, o)
+  local outcome = tostring(review.outcome or "")
+  local tone = REVIEW_TONE[outcome] or "muted"
+  local style = function(part)
+    return "ui.approval.review." .. tone .. "." .. part
+  end
+  -- The inset sits where the command does, two cells in, and keeps the
+  -- same margin on the right. The bar and a space lead every row, one
+  -- tinted cell closes it.
+  local width = math.max(o.wrap_width - 2, 8)
+  local inner = math.max(width - 3, 4)
+  local function inset(spans)
+    local used = 0
+    for _, span in ipairs(spans) do
+      used = used + rb.ui.text.width(span.text)
+    end
+    local out = {
+      { text = "  ", style = "ui.text" },
+      { text = BAR, style = style("bar") },
+      { text = " ", style = style("bg") },
+    }
+    for _, span in ipairs(spans) do
+      out[#out + 1] = span
+    end
+    out[#out + 1] = { text = string.rep(" ", math.max(width - 2 - used, 0)), style = style("bg") }
+    return out
+  end
+
+  local rows = {}
+  -- The header: the title, the pill, the time on the right. The time goes
+  -- first when the row is narrow, then the pill's caps.
+  local title = "Auto review"
+  local pill = " " .. outcome .. " "
+  -- A skipped call was never reviewed: it has no time to show.
+  local time = outcome ~= "skipped" and review_time(review.elapsed_ms) or nil
+  local head = {
+    { text = title, style = style("title") },
+    { text = "   ", style = style("bg") },
+    { text = "▐", style = style("bar") },
+    { text = pill, style = style("pill") },
+    { text = BAR, style = style("bar") },
+  }
+  local head_width = rb.ui.text.width(title) + 3 + rb.ui.text.width(pill) + 2
+  if head_width > inner then
+    -- Too narrow for the pill: the words alone, cut to the row.
+    head = { { text = rb.ui.text.ellipsize(title .. " " .. outcome, inner), style = style("title") } }
+    head_width = rb.ui.text.width(head[1].text)
+  end
+  if time and head_width + 2 + rb.ui.text.width(time) <= inner then
+    head[#head + 1] = {
+      text = string.rep(" ", inner - head_width - rb.ui.text.width(time)),
+      style = style("bg"),
+    }
+    head[#head + 1] = { text = time, style = style("dim") }
+  end
+  rows[#rows + 1] = inset(head)
+  rows[#rows + 1] = inset({})
+
+  -- The rows of `text` wrapped to `room` cells, at most `cap` of them with
+  -- `…` marking a cut.
+  local function wrapped(text, room, cap)
+    local lines = wrap_plain(text, room)
+    local out = {}
+    for at, line in ipairs(lines) do
+      if at > cap then
+        break
+      end
+      if at == cap and #lines > cap then
+        local cut = rb.ui.text.ellipsize(line, math.max(room - 1, 1))
+        line = cut == line and (line .. "…") or cut
+      end
+      out[#out + 1] = line
+    end
+    return out
+  end
+
+  -- The body, and the note beside it. A skipped call was never reviewed:
+  -- the policy's reason is its body, and the note says why no review ran.
+  -- Any other call keeps the policy's reason as its note, since the
+  -- review's words never say why the policy asked.
+  local permission = type(review.permission_reason) == "string"
+    and review.permission_reason ~= "" and review.permission_reason or nil
+  local body, label, note = review_body(review, outcome), "policy", permission
+  if outcome == "skipped" and permission then
+    body, label, note = permission, "review", tostring(review.cause_text or review.cause or "")
+  end
+  for _, line in ipairs(wrapped(body, inner, vm.expanded and UNBOUNDED or REVIEW_BODY_ROWS)) do
+    rows[#rows + 1] = inset({ { text = line, style = style("bg") } })
+  end
+  if note and note ~= "" then
+    rows[#rows + 1] = inset({})
+    local lead = label .. "  "
+    local room = inner - rb.ui.text.width(lead)
+    if room < 8 then
+      -- Too narrow to hang the note beside its label: one under the other.
+      rows[#rows + 1] = inset({ { text = rb.ui.text.ellipsize(label, inner), style = style("dim") } })
+      lead, room = "", inner
+    end
+    local hang = string.rep(" ", rb.ui.text.width(lead))
+    for at, line in ipairs(wrapped(note, room, vm.expanded and UNBOUNDED or REVIEW_NOTE_ROWS)) do
+      rows[#rows + 1] = inset({
+        { text = at == 1 and lead or hang, style = style("dim") },
+        { text = line, style = style("bg") },
+      })
+    end
+  end
+
+  -- Who reviewed, dimmed: the provider goes before the model is cut.
+  local model = tostring(review.model or "")
+  local provider = tostring(review.provider or "")
+  if model ~= "" or provider ~= "" then
+    local who = model
+    if provider ~= "" then
+      local both = (model ~= "" and (model .. " · ") or "") .. provider
+      if rb.ui.text.width(both) <= inner or model == "" then
+        who = both
+      end
+    end
+    rows[#rows + 1] = inset({})
+    rows[#rows + 1] = inset({ { text = rb.ui.text.ellipsize(who, inner), style = style("dim") } })
+  end
+  -- A tinted row closes the block, as the blank row under the header opens
+  -- its body: the padding is even.
+  rows[#rows + 1] = inset({})
+  return rows
+end
+
 -- Why the call asks, as one plain sentence: never a rule id or a call id
--- (those are the `?` rows), never the requester the title shows.
+-- (those are the `?` rows), never the requester the title shows. A call the
+-- auto reviewer saw says what the review did instead.
 local function section_reason(vm, o)
+  if type(vm.auto_review) == "table" then
+    return review_rows(vm.auto_review, vm, o)
+  end
   if not vm.reason then
     return {}
   end

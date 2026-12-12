@@ -161,6 +161,91 @@ fn plain_command(words: &[Word]) -> PlainCommand {
     }
 }
 
+/// A line's commands, grouped into pipelines, for the analyses that follow
+/// data through a line ([`super::writes`]). Words are taken after quote
+/// removal, as the shell reads them, and a word with an expansion is kept
+/// as written.
+#[derive(Debug, Default)]
+pub(crate) struct LineStructure {
+    /// The pipelines in order. A pipeline is the commands `|` joins: data
+    /// flows from each to the next.
+    pub pipelines: Vec<Vec<CommandParts>>,
+}
+
+/// One command of a [`LineStructure`].
+#[derive(Debug, Default)]
+pub(crate) struct CommandParts {
+    pub words: Vec<String>,
+    /// Targets of its output redirections (`>`, `>>`, `&>`, a `>&` to a
+    /// name).
+    pub writes: Vec<String>,
+    /// Targets of its `<` redirections.
+    pub reads: Vec<String>,
+}
+
+pub(crate) fn structure(command: &str) -> LineStructure {
+    let lexed = lex(command);
+    let mut line = LineStructure::default();
+    let mut pipeline: Vec<CommandParts> = Vec::new();
+    let mut current = CommandParts::default();
+    let end_command = |current: &mut CommandParts, pipeline: &mut Vec<CommandParts>| {
+        let done = std::mem::take(current);
+        if !done.words.is_empty() || !done.writes.is_empty() || !done.reads.is_empty() {
+            pipeline.push(done);
+        }
+    };
+    let mut tokens = lexed.tokens.into_iter().peekable();
+    while let Some(token) = tokens.next() {
+        match token {
+            Token::Word(word) => current.words.push(word.text),
+            Token::Redirect(kind) => {
+                // A descriptor number glued to the operator (`2>`) is not a
+                // word of the command.
+                if current
+                    .words
+                    .last()
+                    .is_some_and(|w| !w.is_empty() && w.bytes().all(|b| b.is_ascii_digit()))
+                {
+                    current.words.pop();
+                }
+                let Some(Token::Word(target)) = tokens.next_if(|t| matches!(t, Token::Word(_)))
+                else {
+                    continue;
+                };
+                match kind {
+                    Redirect::Write => current.writes.push(target.text),
+                    Redirect::Dup
+                        if target.text != "-"
+                            && !target.text.bytes().all(|b| b.is_ascii_digit()) =>
+                    {
+                        current.writes.push(target.text);
+                    }
+                    Redirect::Read => current.reads.push(target.text),
+                    Redirect::Dup | Redirect::Other => {}
+                }
+            }
+            Token::Pipe => end_command(&mut current, &mut pipeline),
+            Token::Paren => {
+                end_command(&mut current, &mut pipeline);
+                if !pipeline.is_empty() {
+                    line.pipelines.push(std::mem::take(&mut pipeline));
+                }
+            }
+            Token::OrOr | Token::AndAnd | Token::Semi | Token::Newline | Token::Background => {
+                end_command(&mut current, &mut pipeline);
+                if !pipeline.is_empty() {
+                    line.pipelines.push(std::mem::take(&mut pipeline));
+                }
+            }
+        }
+    }
+    end_command(&mut current, &mut pipeline);
+    if !pipeline.is_empty() {
+        line.pipelines.push(pipeline);
+    }
+    line
+}
+
 // ── Lexer ───────────────────────────────────────────────────────────────────
 
 #[derive(Debug)]
@@ -685,7 +770,7 @@ fn redirect_is_harmless(kind: Redirect, target: Option<&Word>) -> bool {
 
 /// `NAME=value` or `NAME+=value` in command position sets a variable for the
 /// command (`GIT_EXTERNAL_DIFF=x git diff`) instead of naming a program.
-fn is_assignment(word: &str) -> bool {
+pub(crate) fn is_assignment(word: &str) -> bool {
     let Some(eq) = word.find('=') else {
         return false;
     };

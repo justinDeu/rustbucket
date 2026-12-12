@@ -88,6 +88,10 @@ pub struct AskInfo {
     /// The checkpoint rule that asked, when one did: a question for the
     /// user every time, which `--on-ask allow` does not answer.
     pub checkpoint: Option<String>,
+    /// What the auto reviewer made of the call, once a review or a skip
+    /// settled it into this ask. The gate never sets it. Boxed: most asks
+    /// carry none.
+    pub auto_review: Option<Box<rb_schema::approval::AutoReviewSummary>>,
 }
 
 impl AskInfo {
@@ -272,6 +276,7 @@ impl ToolGate for PermissionEngine {
                 tool_asked,
                 scope,
                 settled,
+                auto_review: None,
             })),
             PermissionEffect::Pass => Err(anyhow!("permission decision returned Pass; refusing")),
         }
@@ -1080,6 +1085,7 @@ mod tests {
                 tool_asked: true,
                 scope: vec![],
                 settled: vec![],
+                auto_review: None,
             };
             assert!(!ask.eligible_for_auto_review());
         }

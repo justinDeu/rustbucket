@@ -49,6 +49,7 @@ async fn attach_startup_renders_replay_before_metadata_and_fails_closed() {
                 choices: vec![],
                 editable: None,
                 served: false,
+                auto_review: None,
             }],
             held_allow: vec![],
         };
@@ -852,6 +853,7 @@ async fn batch_approval_request_enters_approval_mode() {
                 choices: Vec::new(),
                 editable: None,
                 served: false,
+                auto_review: None,
             }],
             held_allow: vec![],
         })
@@ -885,6 +887,7 @@ async fn batch_approval_response_sends_decisions() {
                 choices: Vec::new(),
                 editable: None,
                 served: false,
+                auto_review: None,
             }],
             held_allow: vec![],
         })
@@ -1121,6 +1124,7 @@ pub(super) fn shell_item(id: &str) -> BatchApprovalItem {
         choices: Vec::new(),
         editable: None,
         served: false,
+        auto_review: None,
     }
 }
 
@@ -1645,6 +1649,7 @@ async fn pending_approval_disarms_spinner() {
                 choices: Vec::new(),
                 editable: None,
                 served: false,
+                auto_review: None,
             }],
             held_allow: vec![],
         })
@@ -1680,6 +1685,7 @@ async fn batch_approval_request_stores_all_items() {
                     choices: Vec::new(),
                     editable: None,
                     served: false,
+                    auto_review: None,
                 },
                 BatchApprovalItem {
                     grants: None,
@@ -1695,6 +1701,7 @@ async fn batch_approval_request_stores_all_items() {
                     choices: Vec::new(),
                     editable: None,
                     served: false,
+                    auto_review: None,
                 },
             ],
             held_allow: vec![],
@@ -7133,6 +7140,7 @@ async fn paste_in_approval_mode_answers_nothing() {
                 choices: Vec::new(),
                 editable: None,
                 served: false,
+                auto_review: None,
             }],
             held_allow: vec![],
         })
@@ -8364,6 +8372,7 @@ fn plan_item() -> BatchApprovalItem {
         ],
         editable: Some("plan".into()),
         served: false,
+        auto_review: None,
     }
 }
 
@@ -8893,6 +8902,7 @@ async fn an_edited_shell_command_is_sent_with_the_approval_and_not_with_a_denial
                     choices: Vec::new(),
                     editable: Some("command".into()),
                     served: false,
+                    auto_review: None,
                 }],
                 held_allow: vec![],
             })
@@ -10074,6 +10084,7 @@ async fn child_edit_approval_renders_proposed_diff_in_buffer_before_accept() {
                 choices: vec![],
                 editable: Some("new_string".into()),
                 served: true,
+                auto_review: None,
             }],
             held_allow: vec![],
         })
