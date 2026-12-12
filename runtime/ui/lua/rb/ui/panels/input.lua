@@ -87,6 +87,9 @@ rb.ui.panel.register("input", {
     local input = ctx.input or (ctx.state and ctx.state.input) or {}
     local text = input.text or ""
     local cursor = input.cursor_pos or input.cursor or #text
+    -- A card holds the keys: typing goes there, so the box draws no cursor
+    -- cell and places no terminal cursor.
+    local cursor_style = ctx.card_has_keys and "ui.input.text" or "ui.input.cursor"
 
     local streaming = ctx.state and ctx.state.transcript
       and ctx.state.transcript.streaming or {}
@@ -296,7 +299,8 @@ rb.ui.panel.register("input", {
           kind = "line",
           spans = {
             { text = prefix_text, style = prefix_style },
-            { text = hint:sub(1, first - 1), style = "ui.input.cursor" },
+            { text = hint:sub(1, first - 1),
+              style = ctx.card_has_keys and "ui.input.placeholder" or cursor_style },
             { text = hint:sub(first), style = "ui.input.placeholder" },
           },
         }
@@ -317,7 +321,7 @@ rb.ui.panel.register("input", {
           spans = {
             { text = prefix_text, style = prefix_style },
             { text = view.cursor.before, style = "ui.input.text" },
-            { text = view.cursor.at, style = "ui.input.cursor" },
+            { text = view.cursor.at, style = cursor_style },
             { text = view.cursor.after, style = "ui.input.text" },
           },
         }
@@ -339,7 +343,8 @@ rb.ui.panel.register("input", {
     -- wrap width: the runtime wraps to it when Up/Down move the cursor, so the
     -- cursor travels over the rows drawn here.
     local panel_state = { content_width = content_width }
-    if interior_width > prefix_width + view.cursor.col and viewport > 0
+    if not ctx.card_has_keys
+      and interior_width > prefix_width + view.cursor.col and viewport > 0
       and view.cursor.row - view.first < viewport then
       panel_state.cursor_x = area_x + geometry.left + prefix_width + view.cursor.col
       panel_state.cursor_y = area_y + geometry.top + (warning_row and 1 or 0)

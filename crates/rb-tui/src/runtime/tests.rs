@@ -2737,6 +2737,7 @@ fn render_node_applies_theme_styles_to_line_spans() {
             text: "X".to_string(),
             style: Some("accent".to_string()),
             min_width: None,
+            caret: false,
         }],
         style: None,
         align: Default::default(),
@@ -2768,6 +2769,7 @@ fn vstack_text_nodes_keep_multiline_content_visible() {
             text: "first\nsecond".to_string(),
             style: Some("accent".to_string()),
             min_width: None,
+            caret: false,
         })],
         gap: 0,
         constraints: Vec::new(),
@@ -2805,6 +2807,7 @@ fn transcript_stack_keeps_wrapped_assistant_text_visible() {
                     text: "◀ assistant".to_string(),
                     style: None,
                     min_width: None,
+                    caret: false,
                 }],
                 style: None,
                 align: Default::default(),
@@ -2816,6 +2819,7 @@ fn transcript_stack_keeps_wrapped_assistant_text_visible() {
                 text: "This assistant reply should wrap onto another line.".to_string(),
                 style: Some("accent".to_string()),
                 min_width: None,
+                caret: false,
             }),
             RenderNode::Spacer(crate::render_tree::SpacerNode {
                 id: None,
@@ -2853,6 +2857,7 @@ fn marker_text(ch: &str) -> RenderNode {
         text: ch.to_string(),
         style: None,
         min_width: None,
+        caret: false,
     })
 }
 
@@ -6532,6 +6537,7 @@ fn float_with(
             text: String::new(),
             style: None,
             min_width: None,
+            caret: false,
         })),
         style: None,
     }
@@ -6645,6 +6651,7 @@ fn draw_floats_renders_higher_z_on_top() {
                 text: "LLLL".to_string(),
                 style: None,
                 min_width: None,
+                caret: false,
             })),
             style: None,
         },
@@ -6661,6 +6668,7 @@ fn draw_floats_renders_higher_z_on_top() {
                 text: "HHHH".to_string(),
                 style: None,
                 min_width: None,
+                caret: false,
             })),
             ..low.node.clone()
         },

@@ -876,6 +876,164 @@ async fn escape_answers_nothing_and_returns_from_the_words_being_typed() {
     assert!(!one_decision(&sent(&log).await).expect("n denies").approved);
 }
 
+/// The terminal cursor one frame places, and the cell it sits on; `None`
+/// when the frame places none, which hides it.
+pub(super) fn frame_cursor(
+    runtime: &mut TuiRuntime,
+    width: u16,
+    height: u16,
+) -> Option<(u16, u16, String)> {
+    let mut terminal = ratatui::Terminal::new(TestBackend::new(width, height)).unwrap();
+    let ((), observation) = super::inspection::observe(|| {
+        terminal
+            .draw(|frame| runtime.draw(frame).expect("draw ok"))
+            .map(|_| ())
+            .unwrap()
+    });
+    let cursor = observation.cursor?;
+    let cell = terminal.backend().buffer()[(cursor.x, cursor.y)]
+        .symbol()
+        .to_string();
+    Some((cursor.x, cursor.y, cell))
+}
+
+/// Regression: the card left the input's cursor where the input had been,
+/// a bar blinking inside the card. The card places none until words are
+/// typed on it, and then the cursor sits on their caret.
+#[tokio::test]
+async fn the_card_shows_a_cursor_only_on_the_words_being_typed() {
+    let (_dir, mut runtime, _log) = make_runtime_logging().await;
+    runtime.surface.mode = "insert".into();
+    assert!(
+        frame_cursor(&mut runtime, 80, 24).is_some(),
+        "the input shows its cursor before the card"
+    );
+    ask(&mut runtime, vec![shell_item("cur-1")]).await;
+    assert_eq!(
+        frame_cursor(&mut runtime, 80, 24),
+        None,
+        "no field on the card is typed in: no cursor"
+    );
+
+    runtime.handle_key(ch('t')).await.unwrap();
+    let (x, y, cell) = frame_cursor(&mut runtime, 80, 24).expect("a cursor on the reason");
+    assert_eq!(cell, "▏", "the cursor sits on the caret");
+    let row = screen(&mut runtime, 80, 24)
+        .lines()
+        .nth(usize::from(y))
+        .unwrap()
+        .to_string();
+    assert!(row.contains("> tell the model why ▏"), "{row}");
+
+    for c in "no".chars() {
+        runtime.handle_key(ch(c)).await.unwrap();
+    }
+    assert_eq!(
+        frame_cursor(&mut runtime, 80, 24),
+        Some((x + 2, y, "▏".to_string())),
+        "the cursor follows the words"
+    );
+
+    runtime.handle_key(key(KeyCode::Esc)).await.unwrap();
+    assert_eq!(
+        frame_cursor(&mut runtime, 80, 24),
+        None,
+        "back on the card: no cursor"
+    );
+
+    runtime.handle_key(ch('n')).await.unwrap();
+    assert!(
+        frame_cursor(&mut runtime, 80, 24).is_some(),
+        "the card answered: the input has its cursor back"
+    );
+}
+
+/// Regression: a question that arrived while the words of `t` were typed
+/// took the keys, but the cursor stayed on the hidden reason. The frame's
+/// end gives the cursor to whoever holds the keys.
+#[tokio::test]
+async fn a_question_over_the_words_being_typed_takes_the_cursor_away() {
+    let (_dir, mut runtime, _log) = make_runtime_logging().await;
+    runtime.surface.mode = "insert".into();
+    ask(&mut runtime, vec![shell_item("q-over-1")]).await;
+    runtime.handle_key(ch('t')).await.unwrap();
+    runtime.handle_key(ch('n')).await.unwrap();
+    assert!(
+        frame_cursor(&mut runtime, 80, 24).is_some(),
+        "the cursor is on the reason"
+    );
+    let trust = rb_schema::question::Question {
+        id: "q-1".to_string(),
+        session_id: Some("s-1".to_string()),
+        kind: rb_schema::question::QuestionKind::Trust,
+        title: "Trust the workspace /work/shop?".to_string(),
+        body: String::new(),
+        options: vec![
+            rb_schema::question::QuestionOption::new("trust", "Trust and load it"),
+            rb_schema::question::QuestionOption::new("skip", "Not now"),
+        ],
+        default: "skip".to_string(),
+        source: None,
+        fields: Vec::new(),
+        url: None,
+        items: Vec::new(),
+    };
+    runtime
+        .handle_server_event(ServerEvent::Question { question: trust })
+        .await
+        .unwrap();
+    runtime.sync_question_card();
+    assert!(
+        runtime.surface.approval_feedback.is_some(),
+        "the words wait"
+    );
+    assert_eq!(
+        frame_cursor(&mut runtime, 80, 24),
+        None,
+        "the question holds the keys and has no field"
+    );
+}
+
+/// Regression: on a card taller than its room the words of `t`, its last
+/// row, were scrolled out of view and had no cursor. The card scrolls to
+/// the caret.
+#[tokio::test]
+async fn a_tall_card_scrolls_to_the_words_being_typed() {
+    let (_dir, mut runtime, _log) = make_runtime_logging().await;
+    runtime.surface.mode = "insert".into();
+    let mut item = shell_item("tall-1");
+    let command: Vec<String> = (1..=30).map(|n| format!("echo line {n}")).collect();
+    item.args = serde_json::json!({ "command": command.join("\n") });
+    ask(&mut runtime, vec![item]).await;
+    runtime.handle_key(ch('d')).await.unwrap(); // the whole body
+    runtime.handle_key(ch('t')).await.unwrap();
+    let (_, y, cell) =
+        frame_cursor(&mut runtime, 80, 16).expect("the reason is in view, with the cursor");
+    assert_eq!(cell, "\u{258f}");
+    let row = screen(&mut runtime, 80, 16)
+        .lines()
+        .nth(usize::from(y))
+        .unwrap()
+        .to_string();
+    assert!(row.contains("> tell the model why"), "{row}");
+}
+
+/// Regression: a tab or a line break in the words (pasted, or from the
+/// editor) was measured unlike the row paints it, and the cursor sat a
+/// cell left (a tab) or right (a line break) of the caret.
+#[tokio::test]
+async fn a_tab_or_a_line_break_in_the_words_keeps_the_cursor_on_the_caret() {
+    for words in ["not\tthis", "not\nthis", "a\tb\nc\n"] {
+        let (_dir, mut runtime, _log) = make_runtime_logging().await;
+        runtime.surface.mode = "insert".into();
+        ask(&mut runtime, vec![shell_item("tab-1")]).await;
+        runtime.handle_key(ch('t')).await.unwrap();
+        runtime.surface.approval_feedback = Some(words.to_string());
+        let (_, _, cell) = frame_cursor(&mut runtime, 80, 24).expect("a cursor on the reason");
+        assert_eq!(cell, "\u{258f}", "{words:?}: the cursor is on the caret");
+    }
+}
+
 // --- precedence: the card against a kit window -----------------------------------
 
 #[tokio::test]

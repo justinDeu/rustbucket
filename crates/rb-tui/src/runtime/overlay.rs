@@ -263,6 +263,7 @@ fn padded(line: &crate::render_tree::LineNode) -> crate::render_tree::LineNode {
         text: " ".into(),
         style: None,
         min_width: None,
+        caret: false,
     };
     let mut line = line.clone();
     line.spans.insert(0, space());
@@ -816,6 +817,7 @@ pub(crate) fn plain_label(text: String, style: Style) -> ChromeLabel {
                 text,
                 style: None,
                 min_width: None,
+                caret: false,
             }],
             style: None,
             align: Default::default(),

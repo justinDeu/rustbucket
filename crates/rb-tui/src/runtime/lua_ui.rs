@@ -2289,7 +2289,7 @@ impl TuiRuntime {
             Rect { height: 1, ..inner },
         );
         super::inspection::cursor(
-            frame,
+            super::inspection::CursorOwner::Screen,
             ratatui::layout::Position::new(
                 (inner.x + prefix.width() as u16 + query.width() as u16)
                     .min(inner.right().saturating_sub(1)),

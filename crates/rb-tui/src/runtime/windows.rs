@@ -228,6 +228,7 @@ fn footer_line(spec: &WinSpec) -> Option<LineNode> {
                         text: "  ".into(),
                         style: None,
                         min_width: None,
+                        caret: false,
                     });
                 }
                 spans.push(TextNode {
@@ -237,6 +238,7 @@ fn footer_line(spec: &WinSpec) -> Option<LineNode> {
                     text: key.label.clone(),
                     style: Some("ui.key".into()),
                     min_width: None,
+                    caret: false,
                 });
                 spans.push(TextNode {
                     fg: None,
@@ -245,6 +247,7 @@ fn footer_line(spec: &WinSpec) -> Option<LineNode> {
                     text: format!(" {}", key.desc.as_deref().unwrap_or_default()),
                     style: Some("ui.key.desc".into()),
                     min_width: None,
+                    caret: false,
                 });
             }
             Some(LineNode {
@@ -1363,7 +1366,7 @@ impl TuiRuntime {
             win.hits = hits;
             if focused && let Some(cell) = cursor {
                 // A focused window field keeps the terminal's own shape.
-                super::inspection::cursor(frame, cell, None);
+                super::inspection::cursor(super::inspection::CursorOwner::Screen, cell, None);
             }
             self.lua_ui.windows.wins.insert(id, win);
         }

@@ -72,6 +72,7 @@ pub fn component_error_node(renderer_id: &str, error: &str) -> crate::render_tre
             text: truncate_error(error, 200),
             style: Some("error".into()),
             min_width: None,
+            caret: false,
         })],
     })
 }
@@ -99,6 +100,7 @@ pub fn unknown_block_node(summary: Option<&str>, raw_json: &str) -> crate::rende
                 text: truncate_error(raw_json, 500),
                 style: Some("dim".into()),
                 min_width: None,
+                caret: false,
             })],
         })
     } else {

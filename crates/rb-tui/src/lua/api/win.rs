@@ -616,6 +616,7 @@ fn line(value: Value, who: &str, key: &str) -> mlua::Result<LineNode> {
                     text: crate::render_tree::sanitize_text(&s.to_str()?),
                     style: None,
                     min_width: None,
+                    caret: false,
                 }],
                 style: None,
                 align: LineAlign::Left,

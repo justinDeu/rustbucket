@@ -3059,7 +3059,11 @@ async fn picker_query_chrome_is_atomic_inherited_and_one_row() {
         settle(&mut runtime).await;
         let mut terminal = ratatui::Terminal::new(TestBackend::new(60, 20)).unwrap();
         terminal
-            .draw(|frame| runtime.draw_lua_ui(frame, frame.area()))
+            .draw(|frame| {
+                runtime.draw_lua_ui(frame, frame.area());
+                // The layer proposes its cursor; a frame's end places it.
+                super::inspection::settle_cursor(frame, runtime.cursor_holder());
+            })
             .unwrap();
         assert_eq!(terminal.get_cursor_position().unwrap().y, query_y);
         let buffer = terminal.backend().buffer();

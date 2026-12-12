@@ -935,7 +935,9 @@ local function builtin(vm, ctx)
     rows[#rows + 1] = {
       { text = ">", style = "ui.approval.key" },
       { text = " " .. tostring(vm.feedback.label or "") .. " ", style = "ui.approval.key.desc" },
-      { text = tostring(vm.feedback.text or "") .. "▏", style = "ui.approval.command" },
+      { text = tostring(vm.feedback.text or ""), style = "ui.approval.command" },
+      -- `caret` puts the terminal cursor here while the words are typed.
+      { text = "▏", style = "ui.approval.command", caret = true },
     }
   end
 

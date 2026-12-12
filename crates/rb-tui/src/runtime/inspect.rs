@@ -279,6 +279,7 @@ impl TuiRuntime {
                 fg: None,
                 bg: None,
                 min_width: None,
+                caret: false,
             }],
             style: None,
             align: Default::default(),

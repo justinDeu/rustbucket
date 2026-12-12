@@ -21,8 +21,8 @@ pub(super) struct DrawObservation {
 }
 thread_local! {
     static OBSERVATION: RefCell<Option<DrawObservation>> = const { RefCell::new(None) };
-    /// The cursor style the frame being drawn asked for: whatever the last
-    /// `cursor` call of the frame named. Reset at each frame's start, so a
+    /// The cursor style the frame being drawn asked for: whatever the
+    /// cursor the frame settled on named. Reset at each frame's start, so a
     /// frame that places no cursor hands the terminal's own default back.
     static FRAME_STYLE: RefCell<Option<CursorStyle>> = const { RefCell::new(None) };
 }
@@ -61,11 +61,46 @@ pub(super) fn region(kind: &str, id: &str, rect: Rect) {
     });
 }
 
-/// Place the terminal cursor and ask for a shape. `style = None` leaves the
-/// terminal's own default in place (a window or panel field keeps its own,
-/// as before). The last call of a frame wins: the layers that draw on top
+/// Who may own the frame's terminal cursor: the card or question that
+/// holds the keys, or the screen beneath them (the input, a panel's or a
+/// window's field, a picker's query).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum CursorOwner {
+    Screen,
+    Approval,
+    Question,
+}
+
+thread_local! {
+    /// The frame's cursor proposals, the last of each owner winning.
+    static PROPOSED: RefCell<Vec<(CursorOwner, Position, Option<CursorStyle>)>> =
+        const { RefCell::new(Vec::new()) };
+}
+
+/// Propose the terminal cursor and a shape for `owner`. `style = None`
+/// leaves the terminal's own default in place (a window or panel field
+/// keeps its own, as before). Nothing is placed yet: the frame's end hands
+/// the cursor to the one owner that holds the keys ([`settle_cursor`]),
+/// and among its proposals the last wins, so the layers that draw on top
 /// (an overlay's picker) name their style after the input's.
-pub(super) fn cursor(frame: &mut Frame, position: Position, style: Option<CursorStyle>) {
+pub(super) fn cursor(owner: CursorOwner, position: Position, style: Option<CursorStyle>) {
+    PROPOSED.with(|slot| slot.borrow_mut().push((owner, position, style)));
+}
+
+/// End a frame: place the cursor `holder` proposed last, or none, which
+/// hides it. One owner per frame, whatever the layers drew in between: a
+/// question over an approval being typed keeps the cursor off the hidden
+/// reason, and a picker under a question keeps its own.
+pub(super) fn settle_cursor(frame: &mut Frame, holder: CursorOwner) {
+    let chosen = PROPOSED.with(|slot| {
+        std::mem::take(&mut *slot.borrow_mut())
+            .into_iter()
+            .rev()
+            .find(|(owner, ..)| *owner == holder)
+    });
+    let Some((_, position, style)) = chosen else {
+        return;
+    };
     OBSERVATION.with(|slot| {
         if let Some(observation) = slot.borrow_mut().as_mut() {
             observation.cursor = Some(UiCursor {
@@ -79,9 +114,10 @@ pub(super) fn cursor(frame: &mut Frame, position: Position, style: Option<Cursor
     frame.set_cursor_position(position);
 }
 
-/// Start a frame: the cursor style of the frame before this one is gone.
+/// Start a frame: the cursor of the frame before this one is gone.
 pub(super) fn begin_frame() {
     FRAME_STYLE.with(|slot| *slot.borrow_mut() = None);
+    PROPOSED.with(|slot| slot.borrow_mut().clear());
 }
 
 /// The cursor style the frame being drawn asked for, for the draw loop to

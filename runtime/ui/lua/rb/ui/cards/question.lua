@@ -325,7 +325,11 @@ local function field_row(vm, field, at, glyphs)
     end
     spans[#spans + 1] = span("< " .. shown .. " >", value_style)
   else
-    spans[#spans + 1] = span(text .. (focused and "▏" or ""), value_style)
+    spans[#spans + 1] = span(text, value_style)
+    if focused then
+      -- `caret` puts the terminal cursor here while the field is typed in.
+      spans[#spans + 1] = { text = "▏", style = value_style, caret = true }
+    end
   end
   return row(spans)
 end

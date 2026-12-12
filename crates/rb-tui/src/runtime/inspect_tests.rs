@@ -144,6 +144,7 @@ fn a_tagged_node_attributes_its_paints_to_its_hook() {
                     fg: None,
                     bg: None,
                     min_width: None,
+                    caret: false,
                 })),
             }),
             RenderNode::Text(TextNode {
@@ -153,6 +154,7 @@ fn a_tagged_node_attributes_its_paints_to_its_hook() {
                 fg: None,
                 bg: None,
                 min_width: None,
+                caret: false,
             }),
         ],
         gap: 0,
@@ -327,6 +329,7 @@ fn text_node(text: &str, style: Option<&str>) -> crate::render_tree::TextNode {
         fg: None,
         bg: None,
         min_width: None,
+        caret: false,
     }
 }
 

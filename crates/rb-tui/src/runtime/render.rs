@@ -96,6 +96,7 @@ pub fn render_node_collecting(
             if super::inspection::recording() {
                 record_line_spans(&l.spans, l.align, area);
             }
+            note_line_caret(&l.spans, l.align, area);
             let mut spans: Vec<Span> = l
                 .spans
                 .into_iter()
@@ -783,6 +784,12 @@ fn visible_tree_rows(node: &crate::render_tree::TreeNode) -> u16 {
 /// `text` as it is painted: without escape sequences and control characters,
 /// and with tabs spread over spaces. Text with none of them is returned as it
 /// is, which is nearly all of it.
+/// `text` as the painter shows it: escape sequences gone, tabs spaced, other
+/// control characters dropped; line breaks kept, which a one-row paint drops.
+pub(crate) fn clean_text(text: String) -> String {
+    clean(text)
+}
+
 fn clean(text: String) -> String {
     let plain = |b: u8| (b >= 0x20 && b != 0x7f) || b == b'\n';
     if text.bytes().all(plain) {
@@ -828,6 +835,59 @@ fn record_line_spans(
             );
         }
         x = x.saturating_add(width);
+    }
+}
+
+thread_local! {
+    /// The caret cell of the paint in progress: `None` outside a
+    /// [`caret_scope`], `Some(None)` inside one until a caret span paints.
+    static CARET: std::cell::Cell<Option<Option<ratatui::layout::Position>>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// Run a paint and answer where the first span marked `caret` landed, if
+/// it landed on screen: the cell a card's text field puts the terminal
+/// cursor on.
+pub(crate) fn caret_scope<R>(paint: impl FnOnce() -> R) -> (R, Option<ratatui::layout::Position>) {
+    let outer = CARET.replace(Some(None));
+    let out = paint();
+    let caret = CARET.replace(outer).flatten();
+    (out, caret)
+}
+
+/// Note the cell of the line's caret span, the first in the scope winning.
+/// A line is one row, so the span's cell is the widths before it, past
+/// what the alignment leaves free.
+fn note_line_caret(
+    spans: &[crate::render_tree::TextNode],
+    align: crate::render_tree::LineAlign,
+    area: Rect,
+) {
+    if area.is_empty() || !matches!(CARET.get(), Some(None)) {
+        return;
+    }
+    let Some(at) = spans.iter().position(|span| span.caret) else {
+        return;
+    };
+    let width = |span: &crate::render_tree::TextNode| padded_width(&span.text, span.min_width);
+    let used: usize = spans.iter().map(width).sum();
+    let free = usize::from(area.width).saturating_sub(used);
+    let before = match align {
+        crate::render_tree::LineAlign::Left => 0,
+        crate::render_tree::LineAlign::Center => free / 2,
+        crate::render_tree::LineAlign::Right => free,
+    } + spans[..at].iter().map(width).sum::<usize>();
+    let Ok(before) = u16::try_from(before) else {
+        return;
+    };
+    let x = area.x.saturating_add(before);
+    if x >= area.right() {
+        return;
+    }
+    // Inside a `scroll` node the line paints into the node's scratch
+    // buffer: the caret is on screen only where the band copies it.
+    if let Some(cell) = super::scroll::shifted_cell(x, area.y) {
+        CARET.set(Some(Some(cell)));
     }
 }
 
@@ -1009,6 +1069,7 @@ mod tagged_tests {
             fg: None,
             bg: None,
             min_width: Some(9),
+            caret: false,
         };
         let line = RenderNode::Line(LineNode {
             id: None,

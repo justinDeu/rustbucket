@@ -74,6 +74,9 @@ pub(crate) struct CardContent {
     /// Where `rows` stops being chrome (the where row, gaps) and starts
     /// being the call itself: what a cramped card shows first.
     pub(crate) body_start: usize,
+    /// A text field's caret, as the row in `rows` and the cells before it
+    /// on that row: the terminal cursor goes there while it is in view.
+    pub(crate) caret: Option<(usize, usize)>,
 }
 
 /// The approval card as the runtime holds it, copied into the registry
@@ -449,7 +452,26 @@ impl TuiRuntime {
         };
         let shown: &[Row] = if cramped { &reordered } else { &content.rows };
         let total = shown.len();
-        let scroll = offset.min(total.saturating_sub(room));
+        // The caret of the words being typed, as a row of what is shown: a
+        // cramped card shows the body first, and the row moved with it.
+        let caret_row = content.caret.map(|(row, cells)| {
+            let row = match cramped {
+                true if row >= body => row - body,
+                true => row + (content.rows.len() - body),
+                false => row,
+            };
+            (row, cells)
+        });
+        let mut scroll = offset.min(total.saturating_sub(room));
+        // The words being typed stay in view: a tall card scrolls to the
+        // caret's row rather than hide the field the keys go to.
+        if let Some((row, _)) = caret_row {
+            if row < scroll {
+                scroll = row;
+            } else if row >= scroll + room {
+                scroll = row + 1 - room;
+            }
+        }
         // Keep the offset where the card shows it: a `j` held past the end
         // must not leave a `k` that scrolls nothing.
         if scroll != offset {
@@ -465,6 +487,22 @@ impl TuiRuntime {
             .collect();
         if !lines.is_empty() {
             frame.render_widget(ratatui::widgets::Paragraph::new(lines), inner);
+        }
+        // A field being typed in proposes the terminal cursor on its caret.
+        // Otherwise the card proposes none.
+        let caret = caret_row.and_then(|(row, cells)| {
+            let row = u16::try_from(row.checked_sub(scroll)?).ok()?;
+            let cells = u16::try_from(cells).ok()?;
+            (row < inner.height && cells < inner.width)
+                .then(|| ratatui::layout::Position::new(inner.x + cells, inner.y + row))
+        });
+        drop(themes);
+        if let Some(cell) = caret {
+            super::inspection::cursor(
+                super::inspection::CursorOwner::Approval,
+                cell,
+                self.input_cursor_style(),
+            );
         }
         self.surface.approval_reviewable = reviewable.then(|| item.approval_id.clone());
         self.surface.approval_rect = rect;
@@ -532,6 +570,7 @@ impl TuiRuntime {
             border: crate::win_geometry::WinBorder::Rounded,
             always_offered: false,
             body_start: 0,
+            caret: None,
         })
     }
 
@@ -1134,6 +1173,7 @@ fn line_node(row: Row) -> LineNode {
                 text,
                 style: Some(style),
                 min_width: None,
+                caret: false,
             })
             .collect(),
         style: None,

@@ -120,6 +120,7 @@ fn line(text: &str) -> LineNode {
             text: text.into(),
             style: None,
             min_width: None,
+            caret: false,
         }],
         style: None,
         align: LineAlign::Left,
@@ -254,6 +255,7 @@ fn a_title_of_styled_spans_keeps_each_style_over_the_title_style() {
         text: "err".into(),
         style: Some("hot".into()),
         min_width: None,
+        caret: false,
     });
     let mut c = chrome(&border);
     c.title = Some(&title);

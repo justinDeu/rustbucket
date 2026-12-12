@@ -67,6 +67,10 @@ pub struct TextNode {
     pub bg: Option<String>,
     #[serde(default)]
     pub min_width: Option<u16>,
+    /// The span is a text field's caret: the terminal cursor goes on its
+    /// first cell while the card that draws it holds the keys.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub caret: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -924,6 +928,7 @@ mod tests {
                     text: "a".into(),
                     style: None,
                     min_width: None,
+                    caret: false,
                 }),
                 RenderNode::Text(TextNode {
                     fg: None,
@@ -932,6 +937,7 @@ mod tests {
                     text: "b".into(),
                     style: None,
                     min_width: None,
+                    caret: false,
                 }),
             ],
             gap: 1,
@@ -976,6 +982,7 @@ mod tests {
                 text: format!("node {i}"),
                 style: None,
                 min_width: None,
+                caret: false,
             }));
         }
         let root = RenderNode::VStack(StackNode {
@@ -1002,6 +1009,7 @@ mod tests {
             text: "x".repeat(1000),
             style: None,
             min_width: None,
+            caret: false,
         });
         let budget = RenderBudget {
             max_nodes: 10_000,
@@ -1021,6 +1029,7 @@ mod tests {
             text: "leaf".into(),
             style: None,
             min_width: None,
+            caret: false,
         });
         for _ in 0..40 {
             node = RenderNode::VStack(StackNode {
@@ -1115,6 +1124,7 @@ mod tests {
                 text: "content".into(),
                 style: None,
                 min_width: None,
+                caret: false,
             })),
             style: None,
         });
@@ -1140,6 +1150,7 @@ mod tests {
                 text: "leaf".into(),
                 style: None,
                 min_width: None,
+                caret: false,
             })),
             style: None,
         });
@@ -1183,6 +1194,7 @@ mod tests {
                     text: "content".into(),
                     style: None,
                     min_width: None,
+                    caret: false,
                 })],
                 gap: 0,
                 constraints: Vec::new(),

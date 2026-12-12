@@ -215,6 +215,26 @@ pub(super) fn keeping_rect(
 }
 
 impl TuiRuntime {
+    /// An approval or a question card holds the keys: typing goes to the
+    /// card, and only a field on it may show the terminal cursor.
+    pub(super) fn card_holds_keys(&self) -> bool {
+        self.cursor_holder() != super::inspection::CursorOwner::Screen
+    }
+
+    /// Who holds the keys, so who owns the frame's cursor: a question takes
+    /// them before an approval (`handle_key` asks it first), an approval
+    /// before the screen.
+    pub(super) fn cursor_holder(&self) -> super::inspection::CursorOwner {
+        use super::inspection::CursorOwner;
+        if self.question_open() {
+            CursorOwner::Question
+        } else if self.surface.mode == "approval" && !self.snapshot.approval.batch.is_empty() {
+            CursorOwner::Approval
+        } else {
+            CursorOwner::Screen
+        }
+    }
+
     /// The screen cell of the input cursor this frame: where the input panel
     /// put it, when that is inside the input's rect. A hidden input panel
     /// keeps the cursor of an earlier frame, so the rect check matters.
@@ -245,6 +265,8 @@ impl TuiRuntime {
         let views = super::picker_nodes::views(self);
         let (result, hosts, previews) =
             super::picker_nodes::scope(views, || self.draw_frame(frame, area));
+        // One owner for the cursor, chosen once the frame is drawn.
+        super::inspection::settle_cursor(frame, self.cursor_holder());
         self.lua.approval_end_frame();
         // A frame that failed part-way leaves its grid behind; take it so the
         // next frame starts clean whatever it drew.
@@ -785,15 +807,25 @@ impl TuiRuntime {
             "tui frame drawn"
         );
 
+        // The screen's cursor: the input's, or a focused panel's field in
+        // its place, which keeps the terminal's own shape as a window field
+        // does. The frame's end hands it out only when no card holds the
+        // keys.
         let cursor = self.input_cursor(&panel_ids);
         if let Some(position) = cursor {
-            super::inspection::cursor(frame, position, self.input_cursor_style());
+            super::inspection::cursor(
+                super::inspection::CursorOwner::Screen,
+                position,
+                self.input_cursor_style(),
+            );
         }
-        // A focused panel's field shows its cursor in place of the input's.
-        // It keeps the terminal's own shape, as a window field does.
         if let Some(cell) = self.lua_ui.panel_field_cursor.take() {
-            super::inspection::cursor(frame, cell, None);
+            super::inspection::cursor(super::inspection::CursorOwner::Screen, cell, None);
         }
+        // What the windows hear of the input's cursor (`rb.ui.cursor_pos`, a
+        // window `relative = "cursor"`): nothing while a card holds the keys,
+        // since the frame's end hides it then.
+        let cursor = cursor.filter(|_| !self.card_holds_keys());
 
         // Draw the inline autocomplete popup for a slash command or a
         // mention. A window that has the keys has them instead of the input,
@@ -962,6 +994,9 @@ impl TuiRuntime {
             },
             "waiting_ms": frame_ctx.waiting_ms,
             "cursor_on": frame_ctx.cursor_on,
+            // An approval or a question holds the keys: the input draws
+            // no cursor of its own.
+            "card_has_keys": self.card_holds_keys(),
             "search": {
                 "mode": self.surface.mode == "search",
                 "input": self.surface.search_input,
@@ -1319,11 +1354,8 @@ impl TuiRuntime {
                 }
                 // Not while an approval or a question holds the keys: the
                 // card's own cursor stays.
-                let parked = (self.surface.mode == "approval"
-                    && !self.snapshot.approval.batch.is_empty())
-                    || self.question_open();
                 if let Some(cell) = cell
-                    && !parked
+                    && !self.card_holds_keys()
                     && matches!(
                         self.lua_ui.windows.focus.top(),
                         Some(super::focus_stack::FocusEntry::Panel(p)) if p == panel_id

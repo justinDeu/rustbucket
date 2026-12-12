@@ -15,6 +15,7 @@ pub fn render_node_from_lua_value(v: Value) -> Result<RenderNode> {
                 text,
                 style: None,
                 min_width: None,
+                caret: false,
             }))
         }
         other => Err(anyhow!(
@@ -235,6 +236,7 @@ fn render_node_of_kind(tbl: Table) -> Result<RenderNode> {
                 fg,
                 bg,
                 min_width,
+                caret: false,
             }))
         }
         "line" => {
@@ -751,6 +753,7 @@ fn tree_node_from_table(tbl: &Table, depth: usize) -> Result<crate::render_tree:
             text: s.to_str().map_err(map_lua)?.to_string(),
             style: None,
             min_width: None,
+            caret: false,
         },
         Value::Table(span) => {
             let (fg, bg) = span_colors(&span)?;
@@ -764,6 +767,7 @@ fn tree_node_from_table(tbl: &Table, depth: usize) -> Result<crate::render_tree:
                 fg,
                 bg,
                 min_width: None,
+                caret: span_caret(&span),
             }
         }
         Value::Nil => TextNode {
@@ -773,6 +777,7 @@ fn tree_node_from_table(tbl: &Table, depth: usize) -> Result<crate::render_tree:
             text: String::new(),
             style: None,
             min_width: None,
+            caret: false,
         },
         other => {
             return Err(anyhow!(
@@ -871,6 +876,14 @@ fn span_colors(tbl: &Table) -> Result<(Option<String>, Option<String>)> {
     Ok((word("fg")?, word("bg")?))
 }
 
+/// Whether a span says it is a text field's caret (`caret = true`).
+fn span_caret(span: &mlua::Table) -> bool {
+    span.raw_get::<Option<bool>>("caret")
+        .ok()
+        .flatten()
+        .unwrap_or(false)
+}
+
 fn lua_value_to_text_nodes(v: Value) -> Result<Vec<crate::render_tree::TextNode>> {
     use crate::render_tree::TextNode;
     match v {
@@ -900,6 +913,7 @@ fn lua_value_to_text_nodes(v: Value) -> Result<Vec<crate::render_tree::TextNode>
                             fg,
                             bg,
                             min_width,
+                            caret: span_caret(&span_tbl),
                         });
                     }
                     Value::String(s) => {
@@ -910,6 +924,7 @@ fn lua_value_to_text_nodes(v: Value) -> Result<Vec<crate::render_tree::TextNode>
                             text: s.to_str().map_err(map_lua)?.to_string(),
                             style: None,
                             min_width: None,
+                            caret: false,
                         });
                     }
                     _ => {}

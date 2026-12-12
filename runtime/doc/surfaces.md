@@ -454,6 +454,11 @@ likewise `prompt`). The busy, queued, search and dictation variants link the
 focus border, observe links `agents.alias`, and idle and plan link the base.
 `title` is the border's corner title, `footer` its footer row.
 
+**Cursor.** The box paints its cursor cell in `cursor` and places the
+terminal cursor there, except while an approval or a question card holds
+the keys (`ctx.card_has_keys`): the box then shows neither, and the card
+places the terminal cursor on the caret of a field being typed, if any.
+
 **Options** are `rb.opt.ui.input`, declared by
 `runtime/ui/options/input.json` (the authority, with per-key docs): `border`,
 `prompt`, `footer_hints`, `footer_style`, `frame`, `padding`, `placeholder`,
@@ -566,6 +571,10 @@ card has.
   (or raises) is reported, and after three failures in a row the build
   draws Rust's minimal card instead: the call, `y`, `n` and Esc. The keys
   are Rust's either way.
+- **cursor**: while the card holds the keys the terminal cursor leaves
+  the input. A span with `caret = true` (the shipped card's `▏` while the
+  words of `t` are typed) takes it on its first cell; a card with no
+  such span shows no cursor.
 - **replacement**: `rb.ui.replace("approval", { show = fn(vm, card),
   update = fn(vm, card), hide = fn(card) })`. `card.answer(decision)`
   sends one answer (`kind` is `once`, `session`, `always`, `deny`,
@@ -645,6 +654,12 @@ when a key or a fact moved, `hide(id)` when the question closed
 `show` is the first frame of every hook of the surface, so it also stands
 in front of each `question.option` row, with the option as the vm and the
 shipped row as `ctx.default()`.
+
+While a question is up the terminal cursor leaves the input. A span with
+`caret = true` in a `line` of the card takes it on its first cell: the
+shipped cards mark the `▏` of the field, the Other text or the note being
+typed (`kit.caret(style)` in the ask card). A card with no such span shows
+no cursor.
 
 Hooks (version 1):
 

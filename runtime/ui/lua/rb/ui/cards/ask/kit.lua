@@ -19,6 +19,14 @@ function M.span(text, style)
   return out
 end
 
+-- A text field's caret: the glyph that marks where typing goes, and the
+-- cell the terminal cursor takes while the card holds the keys.
+M.CURSOR = "▏"
+
+function M.caret(style)
+  return { text = M.CURSOR, style = style, caret = true }
+end
+
 function M.row(spans, style)
   local out = { kind = "line", spans = spans }
   if style then
@@ -38,9 +46,6 @@ function M.gap(rows)
   end
   return { kind = "spacer", height = rows }
 end
-
--- The mark of the cursor an input draws at the end of its text.
-M.CURSOR = "▏"
 
 -- The rows of an input's text, wrapped the way the main input box wraps
 -- (`rb.ui.text.wrap_input`) into `room` columns and capped to `o.max_rows`.
@@ -88,7 +93,14 @@ function M.input_rows(text, room, o)
     end
     local dressed = o.cursor and not hint and at == #lines and o.cursor_style
       or style
-    out[#out + 1] = M.row({ M.span((at == 1 and prefix or pad) .. line, dressed) })
+    local row = (at == 1 and prefix or pad) .. line
+    if o.cursor and at == #lines then
+      -- Only the mark appended before wrapping owns the terminal cursor.
+      -- An answer can contain the same glyph.
+      out[#out + 1] = M.row({ M.span(row:sub(1, -#M.CURSOR - 1), dressed), M.caret(dressed) })
+    else
+      out[#out + 1] = M.row({ M.span(row, dressed) })
+    end
   end
   -- The cap wins over the floor, whatever the options say.
   local floor = math.min(o.min_rows or 0, o.max_rows or math.huge)

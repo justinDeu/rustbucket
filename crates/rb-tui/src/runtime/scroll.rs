@@ -390,6 +390,7 @@ mod tests {
             text: body.to_string(),
             style: None,
             min_width: None,
+            caret: false,
         })
     }
 
@@ -489,6 +490,74 @@ mod tests {
             .unwrap();
         let (((), cursor), hits) = painted.expect("the frame painted");
         (cursor, hits)
+    }
+
+    /// Ten one-row lines, the seventh ending in a field's caret.
+    fn caret_rows() -> RenderNode {
+        let span = |text: &str, caret: bool| TextNode {
+            fg: None,
+            bg: None,
+            id: None,
+            text: text.to_string(),
+            style: None,
+            min_width: None,
+            caret,
+        };
+        RenderNode::VStack(StackNode {
+            id: None,
+            children: (0..10)
+                .map(|row| {
+                    let mut spans = vec![span(&format!("row{row} "), false)];
+                    if row == 6 {
+                        spans.push(span("\u{258f}", true));
+                    }
+                    RenderNode::Line(crate::render_tree::LineNode {
+                        id: None,
+                        spans,
+                        style: None,
+                        align: Default::default(),
+                        fill: None,
+                    })
+                })
+                .collect(),
+            gap: 0,
+            constraints: Vec::new(),
+        })
+    }
+
+    /// The caret cell a scroll of `caret_rows` at `offset` reports, in a
+    /// four-row region at (2, 3).
+    fn scrolled_caret(offset: u16) -> Option<Position> {
+        let themes = ThemeRegistry::default();
+        let node = RenderNode::Scroll(ScrollNode {
+            id: None,
+            offset,
+            child: Box::new(caret_rows()),
+        });
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(30, 12)).unwrap();
+        let mut caret = None;
+        terminal
+            .draw(|frame| {
+                let area = Rect::new(2, 3, 20, 4);
+                caret = super::super::render::caret_scope(|| {
+                    super::super::render::render_node_into_styled(node, frame, area, &themes)
+                })
+                .1;
+            })
+            .unwrap();
+        caret
+    }
+
+    /// Regression: a caret inside a `scroll` node reported its cell in the
+    /// node's scratch buffer, not on screen.
+    #[test]
+    fn a_caret_in_a_scroll_lands_where_the_band_copies_it() {
+        // Row 6 of the content at offset 4 is the region's third row; "row6 "
+        // takes five cells before the caret.
+        assert_eq!(scrolled_caret(4), Some(Position::new(2 + 5, 3 + 2)));
+        assert_eq!(scrolled_caret(0), None, "row 6 is below the band");
+        assert_eq!(scrolled_caret(6), Some(Position::new(7, 3)));
     }
 
     fn hit_of(hits: &[(String, Rect)], id: &str) -> Rect {

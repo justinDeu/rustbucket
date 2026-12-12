@@ -74,13 +74,17 @@ const MAX_SPANS: usize = 64;
 const MAX_ROW_BYTES: usize = 4096;
 
 /// The spans of one row as the module drew them: a string is one plain
-/// span in `ui.text`, a table a `{ text, style }` pair.
-fn spans_from_lua(value: Value, out: &mut Vec<Part>) {
+/// span in `ui.text`, a table a `{ text, style }` pair. Answers the cells
+/// before the first span marked `caret = true`, a text field's caret.
+fn spans_from_lua(value: Value, out: &mut Vec<Part>) -> Option<usize> {
     let mut bytes = 0usize;
+    let mut caret = None;
     match value {
         Value::Nil => {}
         Value::String(text) => out.push((
-            text.to_str().map(|s| s.to_string()).unwrap_or_default(),
+            crate::runtime::render::clean_text(
+                text.to_str().map(|s| s.to_string()).unwrap_or_default(),
+            ),
             "ui.text".to_string(),
         )),
         Value::Table(list) => {
@@ -91,13 +95,25 @@ fn spans_from_lua(value: Value, out: &mut Vec<Part>) {
                 };
                 let part = match span {
                     Value::String(text) => (
-                        text.to_str().map(|s| s.to_string()).unwrap_or_default(),
+                        crate::runtime::render::clean_text(
+                            text.to_str().map(|s| s.to_string()).unwrap_or_default(),
+                        ),
                         "ui.text".to_string(),
                     ),
                     Value::Table(span) => {
                         let Ok(Value::String(text)) = span.get::<Value>("text") else {
                             continue;
                         };
+                        if caret.is_none()
+                            && span.get::<Option<bool>>("caret").ok().flatten() == Some(true)
+                        {
+                            // The cells the row paints before it. The text is
+                            // cleaned as it is read, so what is measured is
+                            // what paints: a tab is spaces, and a line break
+                            // (kept by the editor and a paste) paints nothing.
+                            caret =
+                                Some(out.iter().map(|(text, _)| crate::text::width(text)).sum());
+                        }
                         let style = span
                             .get::<Option<String>>("style")
                             .ok()
@@ -105,7 +121,9 @@ fn spans_from_lua(value: Value, out: &mut Vec<Part>) {
                             .filter(|style| !style.is_empty())
                             .unwrap_or_else(|| "ui.text".to_string());
                         (
-                            text.to_str().map(|s| s.to_string()).unwrap_or_default(),
+                            crate::runtime::render::clean_text(
+                                text.to_str().map(|s| s.to_string()).unwrap_or_default(),
+                            ),
                             style,
                         )
                     }
@@ -120,21 +138,28 @@ fn spans_from_lua(value: Value, out: &mut Vec<Part>) {
         }
         _ => {}
     }
+    caret
 }
 
-/// One row list (`children`) as the module drew it.
-fn rows_from_lua(value: Value) -> Vec<Vec<Part>> {
+/// One row list (`children`) as the module drew it, and the first caret
+/// in it as its row and the cells before it.
+fn rows_from_lua(value: Value) -> (Vec<Vec<Part>>, Option<(usize, usize)>) {
     let Value::Table(list) = value else {
-        return Vec::new();
+        return (Vec::new(), None);
     };
     let mut rows = Vec::new();
+    let mut caret = None;
     for slot in 1..=MAX_ROWS {
         let row: Value = match list.raw_get(slot) {
             Ok(Value::Nil) | Err(_) => break,
             Ok(row) => row,
         };
         let mut spans = Vec::new();
-        spans_from_lua(row, &mut spans);
+        if let Some(cells) = spans_from_lua(row, &mut spans)
+            && caret.is_none()
+        {
+            caret = Some((rows.len(), cells));
+        }
         rows.push(spans);
     }
     if !matches!(list.raw_get::<Value>(MAX_ROWS + 1), Ok(Value::Nil) | Err(_)) {
@@ -143,7 +168,7 @@ fn rows_from_lua(value: Value) -> Vec<Vec<Part>> {
             "ui.approval.more".to_string(),
         )]);
     }
-    rows
+    (rows, caret)
 }
 
 /// The border the module named, `rounded` for anything else.
@@ -177,7 +202,7 @@ fn card_from_lua(drawn: Value) -> Option<CardContent> {
     // treated as one that did: the reviewable gate then demands the room
     // the line needs, and uncertainty refuses rather than approves.
     let always: Option<bool> = card.get("always").ok()?;
-    let rows = rows_from_lua(card.get::<Value>("children").ok()?);
+    let (rows, caret) = rows_from_lua(card.get::<Value>("children").ok()?);
     let mut footer = Vec::new();
     spans_from_lua(card.get::<Value>("footer").ok()?, &mut footer);
     let body_start = body_start
@@ -194,6 +219,7 @@ fn card_from_lua(drawn: Value) -> Option<CardContent> {
         border,
         always_offered: always.unwrap_or(true),
         body_start,
+        caret,
     })
 }
 

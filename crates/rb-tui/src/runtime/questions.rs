@@ -564,7 +564,20 @@ impl TuiRuntime {
                     }
                     self.surface.question.cannot_draw = false;
                     let themes = self.lua.registries.themes.lock().unwrap();
-                    crate::runtime::render::render_node_into_styled(node, frame, area, &themes);
+                    let ((), caret) = crate::runtime::render::caret_scope(|| {
+                        crate::runtime::render::render_node_into_styled(node, frame, area, &themes)
+                    });
+                    drop(themes);
+                    // A field being typed in proposes the cursor on its caret.
+                    // Without one the card proposes none, and the frame's end
+                    // hides the cursor while the question holds the keys.
+                    if let Some(cell) = caret {
+                        super::inspection::cursor(
+                            super::inspection::CursorOwner::Question,
+                            cell,
+                            self.input_cursor_style(),
+                        );
+                    }
                     return;
                 }
                 // Nothing is a decision, not a failure: no card this frame.
@@ -673,6 +686,7 @@ impl TuiRuntime {
                 text,
                 style: None,
                 min_width: None,
+                caret: false,
             }],
             style: None,
             align: Default::default(),
@@ -1547,5 +1561,194 @@ mod tests {
         .unwrap();
         assert!(!rt.question_open());
         assert!(!screen(&mut rt).contains("Trust the workspace"));
+    }
+
+    /// The terminal cursor one frame places, and the cell under it; `None`
+    /// when the frame places none, which hides it.
+    fn cursor(rt: &mut TuiRuntime) -> Option<(u16, u16, String)> {
+        let mut terminal = ratatui::Terminal::new(TestBackend::new(90, 30)).unwrap();
+        let ((), observation) = super::super::inspection::observe(|| {
+            terminal
+                .draw(|f| rt.draw(f).expect("draw"))
+                .map(|_| ())
+                .unwrap()
+        });
+        let at = observation.cursor?;
+        let cell = terminal.backend().buffer()[(at.x, at.y)]
+            .symbol()
+            .to_string();
+        Some((at.x, at.y, cell))
+    }
+
+    fn typed(text: &str) -> Vec<KeyEvent> {
+        text.chars().map(|c| key(KeyCode::Char(c))).collect()
+    }
+
+    /// Whether the input draws its own cursor cell: the first letter of its
+    /// placeholder painted unlike the rest of it.
+    fn input_cursor_cell(rt: &mut TuiRuntime) -> bool {
+        let mut terminal = ratatui::Terminal::new(TestBackend::new(90, 30)).unwrap();
+        terminal.draw(|f| rt.draw(f).expect("draw")).unwrap();
+        let buffer = terminal.backend().buffer();
+        let hint = "Ask for a change";
+        for y in 0..buffer.area.height {
+            let row: String = (0..buffer.area.width)
+                .map(|x| buffer[(x, y)].symbol().to_string())
+                .collect();
+            if let Some(at) = row.find(hint) {
+                let x = row[..at].chars().count() as u16;
+                return buffer[(x, y)].style() != buffer[(x + 1, y)].style();
+            }
+        }
+        panic!("no placeholder on screen")
+    }
+
+    /// Regression: a question left the input's cursor where the input had
+    /// been, below the card: the terminal's bar and the input's own cursor
+    /// cell. A card with nothing being typed on it shows no cursor.
+    #[tokio::test]
+    async fn a_card_with_nothing_typed_in_shows_no_cursor() {
+        let (_dir, mut rt, _rx) = make_runtime().await;
+        rt.surface.mode = "insert".into();
+        assert!(cursor(&mut rt).is_some(), "the input shows its cursor");
+        assert!(input_cursor_cell(&mut rt), "and its cursor cell");
+        shown(&mut rt, trust()).await;
+        assert_eq!(cursor(&mut rt), None, "a trust card has no field");
+        assert!(
+            !input_cursor_cell(&mut rt),
+            "the input below the card draws no cursor cell"
+        );
+        closed(&mut rt, "q-1", "skip").await;
+        assert!(
+            cursor(&mut rt).is_some(),
+            "the card left: the input's cursor"
+        );
+        shown(&mut rt, model_ask()).await;
+        assert_eq!(cursor(&mut rt), None, "a select item has no field");
+    }
+
+    /// Regression: the windows heard of the input's cursor while a card held
+    /// the keys, so `rb.ui.cursor_pos` named a cursor no frame showed.
+    #[tokio::test]
+    async fn cursor_pos_is_nil_while_a_card_holds_the_keys() {
+        let (_dir, mut rt, _rx) = make_runtime().await;
+        rt.surface.mode = "insert".into();
+        let pos = |rt: &mut TuiRuntime| {
+            cursor(rt);
+            rt.lua
+                .eval_json("return rb.ui.cursor_pos()")
+                .expect("lua runs")
+        };
+        assert!(pos(&mut rt).is_object(), "the input's cursor");
+        shown(&mut rt, trust()).await;
+        assert_eq!(pos(&mut rt), serde_json::Value::Null, "a trust card is up");
+        closed(&mut rt, "q-1", "skip").await;
+        assert!(pos(&mut rt).is_object(), "the card left");
+        rt.surface.mode = "approval".into();
+        rt.snapshot
+            .approval
+            .batch
+            .push(crate::state::ApprovalRequestView {
+                approval_id: "a-1".into(),
+                session_id: "s-1".into(),
+                tool_name: "shell".into(),
+                args: serde_json::json!({ "command": "cargo build" }),
+                ..Default::default()
+            });
+        assert_eq!(
+            pos(&mut rt),
+            serde_json::Value::Null,
+            "an approval card is up"
+        );
+    }
+
+    /// Regression: a picker open under a question kept its query cursor
+    /// although the question holds the keys.
+    #[tokio::test]
+    async fn a_picker_under_a_question_shows_no_cursor() {
+        let (_dir, mut rt, _rx) = make_runtime().await;
+        rt.lua
+            .raw()
+            .load("rb.ui.picker.open({title='t', items={{label='a'}}, on_select=function() end})")
+            .exec()
+            .unwrap();
+        rt.pump_ui_effects().await.unwrap();
+        assert!(
+            cursor(&mut rt).is_some(),
+            "the picker's query has the cursor"
+        );
+        shown(&mut rt, trust()).await;
+        assert_eq!(cursor(&mut rt), None, "the question holds the keys");
+    }
+
+    /// Every field typed on a card puts the cursor on its caret: a form's
+    /// field, an ask's text, its Other row and its note.
+    #[tokio::test]
+    async fn the_cursor_sits_on_the_caret_of_the_field_being_typed() {
+        let (_dir, mut rt, _rx) = make_runtime().await;
+        rt.surface.mode = "insert".into();
+        let on_caret = |rt: &mut TuiRuntime, what: &str| {
+            let (x, y, cell) = cursor(rt).unwrap_or_else(|| panic!("{what}: no cursor"));
+            assert_eq!(cell, "\u{258f}", "{what}: the cursor is on the caret");
+            (x, y)
+        };
+
+        shown(&mut rt, form()).await;
+        let (x, y) = on_caret(&mut rt, "the form's first field");
+        for k in typed("shop") {
+            rt.handle_key(k).await.unwrap();
+        }
+        assert_eq!(on_caret(&mut rt, "the typed field"), (x + 4, y));
+        closed(&mut rt, "q-2", "cancel").await;
+
+        // The ask: its text item holds the keys once its tab is in focus.
+        shown(&mut rt, model_ask()).await;
+        for k in [key(KeyCode::Tab), key(KeyCode::Tab), key(KeyCode::Tab)] {
+            rt.handle_key(k).await.unwrap();
+        }
+        for k in typed("nd/ui") {
+            rt.handle_key(k).await.unwrap();
+        }
+        on_caret(&mut rt, "the text item");
+        // Past the visible row cap, the cursor follows the last wrapped row.
+        for k in typed(&format!("{} last", " wrapped ▏".repeat(80))) {
+            rt.handle_key(k).await.unwrap();
+        }
+        let (_, y) = on_caret(&mut rt, "the wrapped text item");
+        assert!(
+            screen(&mut rt)
+                .lines()
+                .nth(usize::from(y))
+                .unwrap()
+                .contains("last▏")
+        );
+        rt.handle_key(key(KeyCode::Esc)).await.unwrap();
+        assert_eq!(cursor(&mut rt), None, "Esc leaves the input: no cursor");
+        closed(&mut rt, "q-4", "decline").await;
+
+        // The Other row of a select, and the note.
+        let mut other = model_ask();
+        other.items[0].allow_other = true;
+        shown(&mut rt, other).await;
+        for k in [key(KeyCode::Down), key(KeyCode::Down), key(KeyCode::Enter)] {
+            rt.handle_key(k).await.unwrap();
+        }
+        let (x, y) = on_caret(&mut rt, "the Other row");
+        for k in typed("Token") {
+            rt.handle_key(k).await.unwrap();
+        }
+        assert_eq!(on_caret(&mut rt, "the Other text"), (x + 5, y));
+        rt.handle_key(key(KeyCode::Esc)).await.unwrap();
+        rt.handle_key(key(KeyCode::Char('n'))).await.unwrap();
+        let (_, y) = on_caret(&mut rt, "the note");
+        let row = screen(&mut rt)
+            .lines()
+            .nth(usize::from(y))
+            .unwrap()
+            .to_string();
+        assert!(
+            row.contains("note: \u{258f}"),
+            "the caret is the note's: {row}"
+        );
     }
 }
