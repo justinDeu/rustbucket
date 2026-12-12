@@ -1,7 +1,7 @@
 //! The status line segments and how the default composition lays out.
 
 use super::*;
-use rb_schema::status::{ContextStatus, StatusSnapshot};
+use rb_schema::status::{ContextStatus, GitChanges, GitHead, GitStatus, StatusSnapshot};
 use serde_json::{Value as Json, json};
 use unicode_width::UnicodeWidthStr;
 
@@ -379,6 +379,23 @@ fn dictation_is_a_quiet_mark_when_armed_and_idle() {
 
 // --- the composed line -------------------------------------------------
 
+/// A repository with `files` changed in its work tree.
+fn repo(head: GitHead, files: u32) -> GitStatus {
+    GitStatus {
+        root: "/repo/rustbucket".into(),
+        head,
+        upstream: None,
+        changes: GitChanges {
+            unstaged: files,
+            paths: files,
+            ..GitChanges::default()
+        },
+        operation: None,
+        linked_worktree: false,
+        stale: false,
+    }
+}
+
 fn full_state() -> Json {
     json!({
         "ui": { "mode": "insert" },
@@ -393,11 +410,9 @@ fn full_state() -> Json {
         "status": StatusSnapshot {
             context: ContextStatus::of(84_000, Some(200_000)),
             session_cost: Some(4.5),
+            git: Some(repo(GitHead::Branch { name: "main".into() }, 1)),
             ..StatusSnapshot::default()
         },
-        "plugins": { "git": { "status": {
-            "repo": true, "branch": "main", "unstaged": 1,
-        } } },
         "daemon": { "status": "ready", "connection": { "phase": "connected" } },
         "transcript": {},
         "teams": {},
@@ -480,11 +495,11 @@ fn background_work_stays_visible_in_the_default_line() {
 
 // A user who replaces the statusline panel (a `init.lua` that draws its own
 // line) has no way to the default segments through the panel. A line of its
-// own had no jobs count at all, and none of the git plugin's branch.
+// own had no jobs count at all, and none of the git branch.
 // `segment_render` hands the user's line the live segments, so it shows the
 // same branch and job count the default does.
 #[test]
-fn a_replaced_statusline_reuses_the_plugin_git_and_jobs_segments() {
+fn a_replaced_statusline_reuses_the_git_and_jobs_segments() {
     let host = host();
     host.lua
         .load(
@@ -533,15 +548,19 @@ fn a_replaced_statusline_reuses_the_plugin_git_and_jobs_segments() {
 
     // A detached head in a linked worktree: the short commit id, marked.
     let detached = json!({
-        "plugins": { "git": { "status": {
-            "repo": true, "detached": true, "commit": "1bce100", "unstaged": 1,
-        } } },
+        "status": StatusSnapshot {
+            git: Some(repo(GitHead::Detached { commit: "1bce100".into() }, 1)),
+            ..StatusSnapshot::default()
+        },
         "jobs": { "items": [], "running_count": 2 },
     });
     assert_eq!(draw(detached), "[@1bce100 ●1][jobs:2][-]");
     // A checkout moves the branch, and the job count drops to nothing.
     let checked_out = json!({
-        "plugins": { "git": { "status": { "repo": true, "branch": "review/x" } } },
+        "status": StatusSnapshot {
+            git: Some(repo(GitHead::Branch { name: "review/x".into() }, 0)),
+            ..StatusSnapshot::default()
+        },
         "jobs": { "items": [], "running_count": 0 },
     });
     assert_eq!(draw(checked_out), "[review/x][-][-]");
@@ -603,7 +622,7 @@ fn a_narrow_line_drops_the_hint_before_the_mode_and_the_tail_of_the_left_group()
 fn hidden_segments_leave_no_empty_separators() {
     let host = host();
     let mut state = full_state();
-    state["plugins"] = json!({});
+    state["status"]["git"] = json!(null);
     state["status"]["session_cost"] = json!(null);
     let line = line_text(&render(&host, &state, 140));
     assert!(!line.contains("·  ·"), "{line:?}");

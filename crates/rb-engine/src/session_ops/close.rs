@@ -102,6 +102,7 @@ impl Engine {
         // deliver a second, duplicate SessionClosed to that one client.
         // Rely solely on the bus broadcast so every client — requester
         // and observers alike — is notified exactly once.
+        self.git_watches.stop(session_id);
         let closed_bus = self.sessions.remove_bus(session_id).await;
         if let Some(bus) = closed_bus {
             bus.send(ServerEvent::SessionClosed {

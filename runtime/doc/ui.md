@@ -99,7 +99,7 @@ for the shortcut. Custom text uses the action style.
 `/status` opens the session at a glance in a kit window (`rb.ui.status`):
 
 - Session: model and effort, provider, permission mode, folder, the branch
-  when the `git` plugin reports one, the session id.
+  with its marks when the folder is in a git repository, the session id.
 - Usage: context use as a gauge with the token numbers, the session's
   tokens, its cost, and the provider's subscription limits as gauges with the
   time to their reset.
@@ -555,7 +555,7 @@ named segments, joined with a dim ` │ ` (the groups and the separators are
 
 | Group | Segments |
 |---|---|
-| left | `mode` (only outside insert mode), `nav_position`, `search`, `model`, `cwd` (the folder's name), then `git` (the git plugin), `context`, `limits` and `cost` (the `usage-status` component); the `vim` plugin inserts its `vim` chip after `mode` when it is on |
+| left | `mode` (only outside insert mode), `nav_position`, `search`, `model`, `cwd` (the folder's name), `git` (the repository, [below](#the-git-segment)), then `context`, `limits` and `cost` (the `usage-status` component); the `vim` plugin inserts its `vim` chip after `mode` when it is on |
 | center | `status` (what the session is in: `paused` while a card waits, `reviewing` while the auto reviewer judges a batch, `agents: N` while children run, `cancelling…` while a cancel is under way; nothing for the model's own work or for the last event), then `connection`, `config_stale`, `auto_review` (`auto review blocked`, while the reviewer's circuit is open), `dictation`, `jobs` (`jobs:2 12m03s`: the count and the longest-running job's time), `mcp`, `team_status` (`teams: N`), `pipeline_status` (`pipes: N`), `scroll`, each only when it has something to show |
 | right | `shortcuts` (`? shortcuts`, while idle), `permission_mode` (colored by `ui.statusline.perm.<mode>`) |
 
@@ -563,6 +563,84 @@ named segments, joined with a dim ` │ ` (the groups and the separators are
 `diagnostics` are segments you can add with `rb.ui.statusline.insert`. `?`
 opens the help in normal mode (press Esc first). When the line is narrow, the
 hint goes first, then the center group, then the left group from its tail.
+
+### The git segment
+
+The `git` segment, after the folder, says where the session's working
+directory stands in its git repository. The daemon reads the repository (it
+is the daemon's, not a plugin's) and sends the result in the status snapshot,
+so every client agrees on it. The segment shows nothing outside a repository,
+and before the first read has finished.
+
+```
+main                a clean tree (the name is green)
+main ●3             three files changed
+main ●3 !1 ↑2 ↓1    one of them in conflict, two commits ahead, one behind
+@1bce100 ●2 rebase  a detached head with a rebase waiting for you
+```
+
+| Part | Says |
+|---|---|
+| `main` | the branch, in the `clean` color when nothing changed, staged or untracked. `@1bce100` is a detached head, the short commit |
+| `●N` | `N` files differ from `HEAD`, staged, changed in the work tree or untracked, each counted once |
+| `!N` | `N` files in conflict, not counted in `●` |
+| `↑N` `↓N` | commits ahead of and behind the upstream. Left out at zero, and for a branch with no upstream |
+| `rebase`, `merge`, `cherry-pick`, `revert`, `am`, `bisect` | the operation that stopped and waits |
+| `?` | the last read failed or timed out, so what shows is the one before it |
+
+A line too narrow for the segment does not drop it at once. The hint and the
+center group go first, then the usage segments after the branch, then the
+folder (`cwd`), which the branch outlasts: what state the repository is in
+matters more than where it is. Then the segment offers smaller forms, and the
+line takes them in turn:
+
+1. the whole of it, with a branch name of up to 28 cells
+2. the same, with a name of up to 18 cells
+3. no counts and the two arrows as one mark (`feature/PRO… ● ! ↑↓ pick`), a
+   name of up to 12 cells
+4. the name, 8 cells, and the marks that matter: the operation under way,
+   files in conflict, else the dirty mark (`feature… pick !`)
+5. those marks alone (`pick !`)
+6. one `!`, in the colour of what waits, when an operation or a conflict does
+
+A form that says what the one before it said is left out. `feature/long-name`
+keeps `feature/` and the end of the rest (`feature/…ng-name`), and any other
+name loses its tail. A detached head's commit is never cut. Only when the
+last form does not fit does the branch go, and the model outlasts it.
+An operation waiting for you and files in conflict outlast the rest of the
+segment, the branch name included. A segment of your own can offer forms the
+same way: its render returns `forms = { node, node }`, each a table like the
+render's own and each smaller than the one before, and `outlasts = { "cwd" }`
+to name segments before it in its group that the line drops first.
+
+The groups, each a link to a generic one, so every theme colors them from its
+own palette: `ui.statusline.git.branch` (`ui.muted`), `.clean` (`ui.ok`, the name of a branch with a clean tree),
+`.dirty` (`ui.warn`), `.conflict` (bold `err`), `.ahead` (`ui.ok`),
+`.behind` (`ui.warn`), `.op` (bold `warn`) and `.stale` (`ui.muted`).
+
+What the daemon reads, for a hook or a segment of your own, is
+`state.status.git`, absent outside a repository:
+
+| Field | Holds |
+|---|---|
+| `root` | the top of the work tree |
+| `head` | `{ kind = "branch", name }`, `{ kind = "unborn", name }` (no commit yet) or `{ kind = "detached", commit }` |
+| `upstream` | `{ name, ahead, behind, gone }`, absent with no upstream. `gone` is set when the upstream branch was deleted |
+| `changes` | `{ staged, unstaged, untracked, conflicts, paths }`. A file in the index and again in the tree counts in `staged` and `unstaged`, and once in `paths` |
+| `operation` | `rebase`, `am`, `merge`, `cherry_pick`, `revert` or `bisect`, absent when none |
+| `linked_worktree` | `true` in a worktree made with `git worktree add` |
+| `stale` | `true` when the last read failed |
+
+The daemon reads with `git status --porcelain=v2 --branch`, with no shell, in
+a task of its own that never holds a turn or the UI, and never takes the
+index lock. Each git run stops at 5 seconds, and a read that fails keeps the
+last state and marks it stale. A repository's own config cannot start a
+program through it (`core.fsmonitor`, a clean filter, a hook). It reads when
+the session opens, after each tool and at the end of each turn, when a client
+attaches, when the terminal window gets focus back (a `git checkout` in
+another terminal shows then), and, while a client is attached, every 10
+seconds for a change made outside the agent. A repository where `git status`
+is slow is read less often, in proportion to what a read costs. Sessions in one repository share each read, and the daemon runs at most two reads at a time, so many sessions or repositories do not multiply the git processes.
 
 ### Customizing the status line
 

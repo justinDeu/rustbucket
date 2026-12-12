@@ -56,6 +56,7 @@ mod daemon_vm;
 mod dangerous_mode;
 mod default_mode;
 mod exec;
+mod git_status;
 mod grants;
 mod handoff_owners;
 mod hooks;

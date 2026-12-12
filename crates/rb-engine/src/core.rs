@@ -157,6 +157,9 @@ pub struct Engine {
     pub(crate) plugin_unsent: Arc<crate::plugin_channel::Unsent>,
     /// Told of every payload kept, for the test harness.
     pub(crate) plugin_tap: std::sync::RwLock<Option<crate::plugin_channel::PluginTap>>,
+    /// Each top-level session's read of its working directory's git
+    /// repository, for the status line. See [`crate::git_watch`].
+    pub(crate) git_watches: crate::git_watch::GitWatches,
 }
 
 // Futures all over this crate hold `&Engine` or `Arc<Engine>` across awaits,
@@ -226,6 +229,7 @@ fn engine_fields_are_send_sync(engine: &Engine) {
         plugin_payloads,
         plugin_unsent,
         plugin_tap,
+        git_watches,
     } = engine;
     send_sync(bootstrap_pending);
     send_sync(lifecycle);
@@ -276,6 +280,7 @@ fn engine_fields_are_send_sync(engine: &Engine) {
     send_sync(plugin_payloads);
     send_sync(plugin_unsent);
     send_sync(plugin_tap);
+    send_sync(git_watches);
 }
 
 /// Builds an [`Engine`] from where it reads and writes and how it behaves.
@@ -562,6 +567,7 @@ impl Engine {
             paths.data_dir.join("development"),
             initially_dormant,
         )?;
+        let git_watches = crate::git_watch::GitWatches::new(exec.clone());
         let engine = Self {
             bootstrap_pending: std::sync::atomic::AtomicBool::new(initially_dormant),
             lifecycle,
@@ -614,6 +620,7 @@ impl Engine {
             plugin_payloads: Default::default(),
             plugin_unsent: Default::default(),
             plugin_tap: Default::default(),
+            git_watches,
         };
         if initially_dormant {
             // Transfer the closed bootstrap gate to the engine's lifecycle

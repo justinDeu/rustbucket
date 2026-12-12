@@ -113,6 +113,10 @@ struct PermissionReviewer {
     /// `Exec`, so the probes live under the same bounds as every other
     /// process the daemon starts.
     exec: rb_tools::exec::Exec,
+    /// What the session's git watch last read of the working directory, when
+    /// it has read one. The reviewer's repository facts come from it, so the
+    /// repository is read once for the status line and the reviewer both.
+    git: Option<rb_schema::status::GitStatus>,
     /// The gathered facts, probed once per turn however many calls review.
     environment: tokio::sync::Mutex<Option<rb_agent::auto::ReviewEnvironment>>,
 }
@@ -207,26 +211,31 @@ impl PermissionReviewer {
         let Some(cwd) = self.dirs.first() else {
             return facts;
         };
-        let (repo, remote) = tokio::join!(
-            self.git(
-                &["rev-parse", "--show-toplevel", "--abbrev-ref", "HEAD"],
-                &cwd.path
-            ),
-            self.git(&["config", "--get", "remote.origin.url"], &cwd.path),
-        );
-        if let Some(repo) = repo {
-            let mut lines = repo.lines();
-            facts.repo_name = lines
-                .next()
-                .and_then(|top| std::path::Path::new(top).file_name())
+        // The watch has read the repository already, unless the session is
+        // too new for its first read or is no repository. Then the same read
+        // runs here.
+        let git = match &self.git {
+            Some(git) => Some(git.clone()),
+            None => match rb_tools::git_status::read(&self.exec, &cwd.path).await {
+                rb_tools::git_status::Reading::Repo(git) => Some(git),
+                _ => None,
+            },
+        };
+        if let Some(git) = git {
+            facts.repo_name = std::path::Path::new(&git.root)
+                .file_name()
                 .map(|name| name.to_string_lossy().to_string());
-            facts.branch = lines.next().map(str::to_string);
+            facts.branch = git.head.branch().map(str::to_string);
         }
+        let remote = self
+            .git(&["config", "--get", "remote.origin.url"], &cwd.path)
+            .await;
         facts.git_remote_host = remote.as_deref().and_then(remote_host);
         facts
     }
 
-    /// One bounded git probe; `None` when git says nothing useful.
+    /// One bounded git probe that reads config; `None` when git says nothing
+    /// useful.
     async fn git(&self, args: &[&str], cwd: &std::path::Path) -> Option<String> {
         let mut spec = rb_tools::exec::ProcessSpec::new(
             "git",
@@ -311,6 +320,10 @@ impl Engine {
                 session_id: session_id.to_string(),
                 dirs: runtime.host.session_dirs(session_id),
                 exec: self.exec.clone(),
+                git: self
+                    .status_snapshot(session_id)
+                    .await
+                    .and_then(|status| status.git),
                 environment: Default::default(),
             },
         )));

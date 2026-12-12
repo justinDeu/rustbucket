@@ -447,6 +447,13 @@ pub enum ClientRequest {
     GetSessionStatus {
         session_id: String,
     },
+    /// Read the git repository of the session's working directory again, now:
+    /// a terminal asks when its window gets focus back, which is when a change
+    /// made in another terminal is most likely to show. The new state comes
+    /// as a `Status` event, and only if it changed. Replies with no events.
+    RefreshGitStatus {
+        session_id: String,
+    },
     /// The session's spend: one row per model response, the totals per
     /// model, and what the session has cost. The daemon answers with a
     /// `CostReport` event.

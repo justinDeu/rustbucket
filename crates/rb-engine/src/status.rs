@@ -11,7 +11,9 @@ use rb_ipc::ServerEvent;
 use rb_schema::model::ReasoningEffort;
 use rb_schema::status::{ContextStatus, StatusSnapshot, UsageSplit};
 use rb_schema::usage::SubscriptionUsage;
+use rb_tools::git_status::Reading;
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 /// The status of one session. Silent until [`StatusTracker::seed`] gives it
 /// the settings the session opened with, so a bus nobody opened a session on
@@ -27,6 +29,10 @@ pub struct StatusTracker {
     /// A compaction's own request is about to report its usage, which is not
     /// a response of the conversation.
     compaction_usage_next: bool,
+    /// Woken when a tool finished, which may have changed the work tree: the
+    /// session's git watch reads the repository again. See
+    /// [`crate::git_watch`].
+    git_wake: Option<Arc<crate::git_watch::Wake>>,
 }
 
 impl StatusTracker {
@@ -107,6 +113,27 @@ impl StatusTracker {
         self.snapshot.queued_inputs = count;
     }
 
+    /// What the last read of the working directory's repository found. A
+    /// read that got no answer keeps the last state and marks it stale, so a
+    /// status line can say it may be out of date, and a repository that was
+    /// never read stays unshown.
+    pub fn set_git(&mut self, reading: Reading) {
+        match reading {
+            Reading::Repo(git) => self.snapshot.git = Some(git),
+            Reading::NotRepo => self.snapshot.git = None,
+            Reading::Unknown => {
+                if let Some(git) = &mut self.snapshot.git {
+                    git.stale = true;
+                }
+            }
+        }
+    }
+
+    /// Wake `wake` whenever a tool of the session finishes.
+    pub(crate) fn set_git_wake(&mut self, wake: Arc<crate::git_watch::Wake>) {
+        self.git_wake = Some(wake);
+    }
+
     /// Fold in an event the session is about to send.
     pub fn observe(&mut self, event: &ServerEvent) {
         match event {
@@ -174,6 +201,12 @@ impl StatusTracker {
                 self.snapshot.last_usage = None;
                 self.snapshot.breakdown = None;
             }
+            ServerEvent::ToolExecuted { .. } | ServerEvent::ToolError { .. } => {
+                // A stored wake, so a burst of results is one read.
+                if let Some(wake) = &self.git_wake {
+                    wake.changed();
+                }
+            }
             ServerEvent::JobUpdated { job, .. } => {
                 if job.status.is_terminal() {
                     self.jobs.remove(&job.id);
@@ -207,6 +240,13 @@ impl Engine {
         if let Some(bus) = self.get_bus(session_id).await {
             bus.update_status(change);
         }
+    }
+
+    /// Read the repository of `session_id`'s working directory again, soon:
+    /// a client asks when its terminal gets focus back. The new state goes
+    /// out as a status change, when it is one.
+    pub fn refresh_git_status(&self, session_id: &str) {
+        self.git_watches.poke(session_id);
     }
 
     /// The status of an open session as it stands, for a reply to a client

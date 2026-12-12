@@ -977,6 +977,12 @@ fn lua_value_to_stack_constraints(
 // ---------------------------------------------------------------------------
 
 pub(super) fn segment_render_from_lua_value(v: Value) -> Result<SegmentRender> {
+    segment_render_of(v, true)
+}
+
+/// One render, and when `with_forms`, the smaller forms it lists in `forms`.
+/// A form never lists forms of its own.
+fn segment_render_of(v: Value, with_forms: bool) -> Result<SegmentRender> {
     match v {
         Value::Table(tbl) => {
             let mut text: String = tbl
@@ -1006,6 +1012,21 @@ pub(super) fn segment_render_from_lua_value(v: Value) -> Result<SegmentRender> {
                     text = sum;
                 } else {
                     spans.clear();
+                    // The forms described the segment the render made, not
+                    // the text a hook put in its place.
+                    return Ok(SegmentRender {
+                        text,
+                        style,
+                        icon: tbl.raw_get::<Option<String>>("icon").ok().flatten(),
+                        min_width: tbl
+                            .raw_get::<Option<u64>>("min_width")
+                            .ok()
+                            .flatten()
+                            .map(|v| v as u16),
+                        spans,
+                        forms: Vec::new(),
+                        outlasts: Vec::new(),
+                    });
                 }
             }
             let icon: Option<String> = tbl.raw_get::<Option<String>>("icon").ok().flatten();
@@ -1014,28 +1035,35 @@ pub(super) fn segment_render_from_lua_value(v: Value) -> Result<SegmentRender> {
                 .ok()
                 .flatten()
                 .map(|v| v as u16);
+            let mut forms = Vec::new();
+            if with_forms && let Some(list) = tbl.raw_get::<Option<Table>>("forms").ok().flatten() {
+                for entry in list.sequence_values::<Value>() {
+                    forms.push(segment_render_of(entry.map_err(map_lua)?, false)?);
+                }
+            }
+            let mut outlasts = Vec::new();
+            if with_forms
+                && let Some(list) = tbl.raw_get::<Option<Table>>("outlasts").ok().flatten()
+            {
+                for id in list.sequence_values::<String>() {
+                    outlasts.push(id.map_err(map_lua)?);
+                }
+            }
             Ok(SegmentRender {
                 text,
                 style,
                 icon,
                 min_width,
                 spans,
+                forms,
+                outlasts,
             })
         }
         Value::String(s) => Ok(SegmentRender {
             text: s.to_str().map_err(map_lua)?.to_string(),
-            style: None,
-            icon: None,
-            min_width: None,
-            spans: Vec::new(),
+            ..SegmentRender::default()
         }),
-        Value::Nil => Ok(SegmentRender {
-            text: String::new(),
-            style: None,
-            icon: None,
-            min_width: None,
-            spans: Vec::new(),
-        }),
+        Value::Nil => Ok(SegmentRender::default()),
         other => Err(anyhow!(
             "segment render must return a table or string, got {:?}",
             other.type_name()

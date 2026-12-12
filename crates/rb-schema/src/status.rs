@@ -102,6 +102,125 @@ impl UsageSplit {
     }
 }
 
+/// What HEAD points at.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum GitHead {
+    /// A branch with at least one commit.
+    Branch { name: String },
+    /// A branch no commit was made on yet.
+    Unborn { name: String },
+    /// A commit that no branch holds: the short id.
+    Detached { commit: String },
+}
+
+impl GitHead {
+    /// The branch's name, or `None` on a detached head.
+    pub fn branch(&self) -> Option<&str> {
+        match self {
+            Self::Branch { name } | Self::Unborn { name } => Some(name),
+            Self::Detached { .. } => None,
+        }
+    }
+}
+
+/// The branch a local branch follows, and how far the two have drifted.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GitUpstream {
+    /// The upstream as git names it: `origin/main`.
+    pub name: String,
+    /// Commits the branch has that the upstream lacks.
+    #[serde(default)]
+    pub ahead: u32,
+    /// Commits the upstream has that the branch lacks.
+    #[serde(default)]
+    pub behind: u32,
+    /// The upstream is configured but its branch is gone, so the counts mean
+    /// nothing.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub gone: bool,
+}
+
+/// How many files each kind of change touches. A file changed in the index
+/// and again in the work tree counts under both `staged` and `unstaged`. A
+/// file in conflict counts under `conflicts` alone.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GitChanges {
+    #[serde(default)]
+    pub staged: u32,
+    #[serde(default)]
+    pub unstaged: u32,
+    #[serde(default)]
+    pub untracked: u32,
+    #[serde(default)]
+    pub conflicts: u32,
+    /// How many paths differ in any way, conflicts included, each counted
+    /// once however many ways it differs: what a person means by "3 files
+    /// changed".
+    #[serde(default)]
+    pub paths: u32,
+}
+
+impl GitChanges {
+    /// Nothing to commit, stage or resolve, and no file git does not know.
+    pub fn is_clean(&self) -> bool {
+        self.paths == 0
+    }
+}
+
+/// A multi-step git command that stopped and waits for the user.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GitOperation {
+    Rebase,
+    /// `git am`, applying a patch series.
+    Am,
+    Merge,
+    CherryPick,
+    Revert,
+    Bisect,
+}
+
+impl GitOperation {
+    /// The name a status line shows.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Rebase => "rebase",
+            Self::Am => "am",
+            Self::Merge => "merge",
+            Self::CherryPick => "cherry-pick",
+            Self::Revert => "revert",
+            Self::Bisect => "bisect",
+        }
+    }
+}
+
+/// Where a session's working directory stands in its git repository. A
+/// directory outside every repository has none (`StatusSnapshot::git` is
+/// `None`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GitStatus {
+    /// The top of the work tree.
+    pub root: String,
+    pub head: GitHead,
+    /// `None` for a branch with no upstream, and on a detached head.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upstream: Option<GitUpstream>,
+    #[serde(default)]
+    pub changes: GitChanges,
+    /// A rebase, merge, cherry-pick, revert, am or bisect under way.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub operation: Option<GitOperation>,
+    /// The directory is a linked worktree (`git worktree add`), not the
+    /// repository's main checkout.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub linked_worktree: bool,
+    /// The newest read failed or ran out of time, so this is the last one that
+    /// worked and may be out of date.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stale: bool,
+}
+
 /// A session's state as a status line shows it. Each snapshot is complete: a
 /// client replaces what it holds.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -149,6 +268,10 @@ pub struct StatusSnapshot {
     /// a binary it built.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub self_dev: bool,
+    /// The working directory's git repository. `None` outside one, and until
+    /// the first read has finished.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub git: Option<GitStatus>,
 }
 
 #[cfg(test)]
@@ -202,5 +325,68 @@ mod tests {
         };
         let split = UsageSplit::of(&usage);
         assert_eq!((split.input, split.cache_write), (800, 0));
+    }
+
+    /// A snapshot from before the field, as an older daemon sent it or a
+    /// saved view holds it, loads with no repository, and one with no
+    /// repository writes none.
+    #[test]
+    fn a_snapshot_from_before_the_git_field_loads() {
+        let old = serde_json::json!({
+            "provider": "anthropic",
+            "model": "m",
+            "mode": "regular",
+            "context": { "used": 10 },
+            "queued_inputs": 0
+        });
+        let status: StatusSnapshot = serde_json::from_value(old).expect("an old snapshot loads");
+        assert_eq!(status.git, None);
+        let written = serde_json::to_value(&status).expect("writes");
+        assert!(written.get("git").is_none(), "{written}");
+    }
+
+    #[test]
+    fn the_git_state_has_the_shape_a_status_line_reads() {
+        let git = GitStatus {
+            root: "/work/repo".into(),
+            head: GitHead::Branch {
+                name: "main".into(),
+            },
+            upstream: Some(GitUpstream {
+                name: "origin/main".into(),
+                ahead: 2,
+                behind: 0,
+                gone: false,
+            }),
+            changes: GitChanges {
+                staged: 1,
+                unstaged: 2,
+                untracked: 3,
+                conflicts: 0,
+                paths: 5,
+            },
+            operation: Some(GitOperation::CherryPick),
+            linked_worktree: false,
+            stale: false,
+        };
+        let expected = serde_json::json!({
+            "root": "/work/repo",
+            "head": { "kind": "branch", "name": "main" },
+            "upstream": { "name": "origin/main", "ahead": 2, "behind": 0 },
+            "changes": { "staged": 1, "unstaged": 2, "untracked": 3, "conflicts": 0, "paths": 5 },
+            "operation": "cherry_pick"
+        });
+        assert_eq!(serde_json::to_value(&git).unwrap(), expected);
+        assert_eq!(serde_json::from_value::<GitStatus>(expected).unwrap(), git);
+    }
+
+    #[test]
+    fn a_detached_head_and_an_unborn_branch_name_what_they_are() {
+        let detached = serde_json::json!({ "kind": "detached", "commit": "1bce100" });
+        let head: GitHead = serde_json::from_value(detached).unwrap();
+        assert_eq!(head.branch(), None);
+        let unborn = serde_json::json!({ "kind": "unborn", "name": "main" });
+        let head: GitHead = serde_json::from_value(unborn).unwrap();
+        assert_eq!(head.branch(), Some("main"));
     }
 }

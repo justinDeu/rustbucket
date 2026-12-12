@@ -2797,6 +2797,27 @@ impl TuiRuntime {
         }
     }
 
+    /// The terminal window gained or lost focus, and the daemon is asked to
+    /// read the session's repository again when it gained it: a `git checkout`
+    /// made in another terminal is most likely to have happened by then.
+    pub(super) async fn terminal_focus(&mut self, focused: bool) {
+        let gained = focused && !self.lua_ui.focused;
+        self.terminal_focus_changed(focused);
+        if !gained {
+            return;
+        }
+        let Some(session_id) = self.snapshot.session_id.clone() else {
+            return;
+        };
+        if let Err(error) = self
+            .client
+            .send(ClientRequest::RefreshGitStatus { session_id })
+            .await
+        {
+            tracing::debug!(%error, "the git status refresh was not sent");
+        }
+    }
+
     /// The terminal window gained or lost focus.
     pub(super) fn terminal_focus_changed(&mut self, focused: bool) {
         if self.lua_ui.focused == focused {

@@ -38,6 +38,9 @@ impl Engine {
     ) -> AttachHandle {
         let (handle, mark) = self.plugin_payloads.attach(session_id, attach);
         bus.announce_attached(handle.client_id);
+        // A client that looks at the session sees the state of the last
+        // read, and a change since is sent to it as soon as it is read.
+        self.git_watches.attached(session_id);
         AttachHandle {
             payload_mark: mark,
             ..handle

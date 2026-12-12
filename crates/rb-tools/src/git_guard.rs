@@ -11,7 +11,8 @@
 //! file. The user's own global and system config stay as they are.
 
 use crate::exec::{ExecError, ExecWrapper, ProcessSpec};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 /// The repository config keys that name a program for a read-only command.
 ///
@@ -55,34 +56,145 @@ const ENV: [(&str, &str); 2] = [
 /// process's working directory names in its own config. A key it overrides
 /// to the empty string makes git refuse the operation rather than run
 /// anything.
+///
+/// It reads the repository's config with a `git` of its own, on the thread
+/// that starts the process. [`RepoGuard`] does the same with the reading done
+/// first and bounded, for a caller that can wait for it.
 pub struct RepoProgramsOff;
 
 impl ExecWrapper for RepoProgramsOff {
-    fn wrap(&self, mut spec: ProcessSpec) -> Result<ProcessSpec, ExecError> {
-        // Keep what the daemon's own environment already passes this way.
-        let mut index: usize = std::env::var("GIT_CONFIG_COUNT")
+    fn wrap(&self, spec: ProcessSpec) -> Result<ProcessSpec, ExecError> {
+        // A thread of the runtime that waits on two processes would hold up
+        // every task it has: give its tasks to another thread meanwhile.
+        let (keys, work_tree_override) = match tokio::runtime::Handle::try_current() {
+            Ok(handle) if handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => {
+                tokio::task::block_in_place(|| program_keys_for(&spec))
+            }
+            _ => program_keys_for(&spec),
+        };
+        Ok(apply(spec, keys, work_tree_override))
+    }
+}
+
+/// The overrides of [`RepoProgramsOff`] for a repository whose program keys
+/// are known already: read by [`RepoGuard::read`], which runs its `git`
+/// asynchronously and gives up at a timeout.
+#[derive(Clone, Debug, Default)]
+pub struct RepoGuard {
+    keys: Vec<String>,
+    work_tree: Option<PathBuf>,
+}
+
+impl RepoGuard {
+    /// The guard for the repository at `dir`. `None` when git did not answer
+    /// in `timeout`: the caller cannot know what the repository would run,
+    /// and starts nothing in it.
+    pub async fn read(dir: &Path, timeout: Duration) -> Option<Self> {
+        tokio::time::timeout(timeout, async {
+            let mut keys = Vec::new();
+            let mut work_tree = None;
+            for key in repo_program_keys_async(dir).await? {
+                if key == "core.worktree" {
+                    work_tree = Some(work_tree_of_async(dir).await);
+                } else if !keys.contains(&key) {
+                    keys.push(key);
+                }
+            }
+            Some(Self { keys, work_tree })
+        })
+        .await
+        .ok()
+        .flatten()
+    }
+}
+
+impl ExecWrapper for RepoGuard {
+    fn wrap(&self, spec: ProcessSpec) -> Result<ProcessSpec, ExecError> {
+        Ok(apply(spec, self.keys.clone(), self.work_tree.clone()))
+    }
+}
+
+/// The overrides on `spec`: the fixed ones, the repository's program keys
+/// blanked, and `GIT_WORK_TREE` where its config moved the work tree.
+fn apply(
+    mut spec: ProcessSpec,
+    keys: Vec<String>,
+    work_tree_override: Option<PathBuf>,
+) -> ProcessSpec {
+    // Keep what the daemon's own environment already passes this way, unless
+    // the process was given none of it.
+    let mut index: usize = if spec
+        .env
+        .set
+        .contains_key(std::ffi::OsStr::new("GIT_CONFIG_COUNT"))
+    {
+        spec.env
+            .set
+            .get(std::ffi::OsStr::new("GIT_CONFIG_COUNT"))
+            .and_then(|count| count.to_str()?.parse().ok())
+            .unwrap_or(0)
+    } else if spec
+        .env
+        .remove
+        .iter()
+        .any(|name| name == "GIT_CONFIG_COUNT")
+    {
+        0
+    } else {
+        std::env::var("GIT_CONFIG_COUNT")
             .ok()
             .and_then(|count| count.parse().ok())
-            .unwrap_or(0);
-        let (keys, work_tree_override) = program_keys_for(&spec);
-        let overrides = ALWAYS
-            .iter()
-            .map(|(key, value)| (key.to_string(), value.to_string()))
-            .chain(keys.into_iter().map(|key| (key, String::new())));
-        for (key, value) in overrides {
-            spec.env.set(format!("GIT_CONFIG_KEY_{index}"), key);
-            spec.env.set(format!("GIT_CONFIG_VALUE_{index}"), value);
-            index += 1;
-        }
-        spec.env.set("GIT_CONFIG_COUNT", index.to_string());
-        for (key, value) in ENV {
-            spec.env.set(key, value);
-        }
-        if let Some(tree) = work_tree_override {
-            spec.env.set("GIT_WORK_TREE", tree);
-        }
-        Ok(spec)
+            .unwrap_or(0)
+    };
+    let overrides = ALWAYS
+        .iter()
+        .map(|(key, value)| (key.to_string(), value.to_string()))
+        .chain(keys.into_iter().map(|key| (key, String::new())));
+    for (key, value) in overrides {
+        spec.env.set(format!("GIT_CONFIG_KEY_{index}"), key);
+        spec.env.set(format!("GIT_CONFIG_VALUE_{index}"), value);
+        index += 1;
     }
+    spec.env.set("GIT_CONFIG_COUNT", index.to_string());
+    for (key, value) in ENV {
+        spec.env.set(key, value);
+    }
+    if let Some(tree) = work_tree_override {
+        spec.env.set("GIT_WORK_TREE", tree);
+    }
+    spec
+}
+
+/// What in the daemon's environment can point git somewhere else than the
+/// repository of the directory it runs in, or name config it did not read
+/// from a file: `GIT_DIR` and its kin, and every `GIT_CONFIG*` (a variable
+/// like `GIT_CONFIG_COUNT` carries config of its own). `vars` are the names of
+/// the environment to look through.
+pub fn redirecting_env(
+    vars: impl IntoIterator<Item = std::ffi::OsString>,
+) -> Vec<std::ffi::OsString> {
+    const NAMED: [&str; 7] = [
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_COMMON_DIR",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_NAMESPACE",
+    ];
+    let mut names: Vec<std::ffi::OsString> = NAMED.iter().map(Into::into).collect();
+    names.extend(
+        vars.into_iter()
+            .filter(|name| name.to_string_lossy().starts_with("GIT_CONFIG")),
+    );
+    names.sort();
+    names.dedup();
+    names
+}
+
+/// [`redirecting_env`] for this process's environment.
+pub fn redirecting_env_of_process() -> Vec<std::ffi::OsString> {
+    redirecting_env(std::env::vars_os().map(|(name, _)| name))
 }
 
 /// The keys to blank for a process: those of the repository at its working
@@ -163,6 +275,68 @@ fn repo_program_keys(cwd: &Path) -> Vec<String> {
         .filter(|(scope, _)| matches!(*scope, "local" | "worktree"))
         .map(|(_, key)| key.to_string())
         .collect()
+}
+
+/// `git` for reading the repository's config, with what redirects it taken
+/// out of the environment.
+fn config_command(dir: &Path) -> tokio::process::Command {
+    let mut command = tokio::process::Command::new("git");
+    command
+        .current_dir(dir)
+        .env_remove("GIT_CONFIG_COUNT")
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true);
+    for name in redirecting_env_of_process() {
+        command.env_remove(name);
+    }
+    command
+}
+
+/// [`repo_program_keys`] without holding a thread. `None` when Git fails to
+/// read the configuration.
+async fn repo_program_keys_async(dir: &Path) -> Option<Vec<String>> {
+    let output = config_command(dir)
+        .args([
+            "config",
+            "--includes",
+            "--show-scope",
+            "--name-only",
+            "--get-regexp",
+            PROGRAM_KEYS,
+        ])
+        .output()
+        .await
+        .ok()?;
+    // Git exits with 1 when no key matches. Any other error leaves
+    // the set of required overrides unknown.
+    if !matches!(output.status.code(), Some(0 | 1)) {
+        return None;
+    }
+    Some(
+        String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .filter_map(|line| line.split_once('\t'))
+            .filter(|(scope, _)| matches!(*scope, "local" | "worktree"))
+            .map(|(_, key)| key.to_string())
+            .collect(),
+    )
+}
+
+/// [`work_tree_of`] without holding a thread.
+async fn work_tree_of_async(dir: &Path) -> PathBuf {
+    let git_dir = config_command(dir)
+        .args(["rev-parse", "--absolute-git-dir"])
+        .output()
+        .await
+        .ok()
+        .map(|out| PathBuf::from(String::from_utf8_lossy(&out.stdout).trim()));
+    match git_dir {
+        Some(path) if path.file_name().is_some_and(|name| name == ".git") => {
+            path.parent().map(Path::to_path_buf).unwrap_or(path)
+        }
+        _ => PathBuf::from("/nonexistent/rb-no-work-tree"),
+    }
 }
 
 /// The program keys set by the user's global git config (`~/.gitconfig` and
@@ -630,5 +804,47 @@ mod tests {
             count,
             Some(OsString::from((inherited + ALWAYS.len()).to_string()))
         );
+    }
+
+    /// A process that was given none of the daemon's `GIT_CONFIG_*` counts its
+    /// overrides from the first, so git finds every key it is told of.
+    #[test]
+    fn the_overrides_count_from_none_when_the_process_has_no_config_count() {
+        let mut spec = ProcessSpec::new("git", std::env::temp_dir(), ExecPurpose::Helper);
+        spec.env.remove.push("GIT_CONFIG_COUNT".into());
+        let spec = RepoGuard::default().wrap(spec).unwrap();
+        assert_eq!(
+            spec.env.set.get(std::ffi::OsStr::new("GIT_CONFIG_KEY_0")),
+            Some(&std::ffi::OsString::from(ALWAYS[0].0))
+        );
+        assert_eq!(
+            spec.env.set.get(std::ffi::OsStr::new("GIT_CONFIG_COUNT")),
+            Some(&std::ffi::OsString::from(ALWAYS.len().to_string()))
+        );
+    }
+
+    #[tokio::test]
+    async fn a_broken_git_config_cannot_produce_a_guard() {
+        let repo = rb_testing::TestDir::new();
+        git_in(repo.path(), &["init", "-q"]);
+        std::fs::write(repo.join(".git/config"), "[unfinished").unwrap();
+        assert!(
+            RepoGuard::read(repo.path(), Duration::from_secs(20))
+                .await
+                .is_none()
+        );
+    }
+
+    /// The guard read without holding a thread blanks what the blocking one
+    /// does.
+    #[tokio::test]
+    async fn the_guard_read_in_the_background_runs_none_of_the_repositorys_programs() {
+        let (tmp, ran) = hostile_repo();
+        let repo = tmp.path().join("repo");
+        let guard = RepoGuard::read(&repo, std::time::Duration::from_secs(20))
+            .await
+            .expect("git answers");
+        run_all(&Exec::local().with_wrapper(Arc::new(guard)), &repo).await;
+        assert!(!ran.exists());
     }
 }

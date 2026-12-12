@@ -736,10 +736,17 @@ mod tests {
         assert!(!unknown.contains("LSP"));
         assert!(!unknown.contains("Repository"));
         let reported = sidebar_text(serde_json::json!({
-            "status":{"session_cost":0.125,"context":{"percent":42}},
+            "status":{
+                "session_cost":0.125,
+                "context":{"percent":42},
+                "git":{
+                    "root":"/work/fixture",
+                    "head":{"kind":"branch","name":"fixture"},
+                    "changes":{"unstaged":2,"paths":2},
+                },
+            },
             "mcp":{"servers":[{"name":"fixture-server","state":"needs_auth"}]},
             "plugins":{
-                "git":{"status":{"repo":true,"branch":"fixture","unstaged":2}},
                 "todo":{"items":[{"content":"Verify fixture","status":"in_progress"}]},
             },
         }));

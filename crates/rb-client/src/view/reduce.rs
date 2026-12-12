@@ -2375,6 +2375,75 @@ mod tests {
         assert_eq!(snap.status.running_jobs, 0);
     }
 
+    fn in_repo(branch: &str, untracked: u32) -> rb_schema::status::GitStatus {
+        use rb_schema::status::{GitChanges, GitHead, GitStatus};
+        GitStatus {
+            root: "/work/repo".into(),
+            head: GitHead::Branch {
+                name: branch.into(),
+            },
+            upstream: None,
+            changes: GitChanges {
+                untracked,
+                paths: untracked,
+                ..GitChanges::default()
+            },
+            operation: None,
+            linked_worktree: false,
+            stale: false,
+        }
+    }
+
+    /// The repository the daemon reads reaches the view through the status
+    /// event, replaces the last one, and leaves with the repository.
+    #[test]
+    fn the_git_state_follows_the_status_events() {
+        let mut snap = SessionView::default();
+        let mut with = status(10, 0.5);
+        with.git = Some(in_repo("main", 0));
+        reduce(&mut snap, ServerEvent::StatusChanged { status: with }).unwrap();
+        assert_eq!(
+            snap.status.git.as_ref().and_then(|git| git.head.branch()),
+            Some("main")
+        );
+
+        let mut dirty = status(10, 0.5);
+        dirty.git = Some(in_repo("main", 2));
+        reduce(&mut snap, ServerEvent::StatusChanged { status: dirty }).unwrap();
+        assert_eq!(
+            snap.status.git.as_ref().map(|g| g.changes.untracked),
+            Some(2)
+        );
+
+        reduce(
+            &mut snap,
+            ServerEvent::StatusChanged {
+                status: status(10, 0.5),
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            snap.status.git, None,
+            "a directory that left the repository"
+        );
+    }
+
+    /// A view saved by a build from before the field loads with no repository,
+    /// and one with none saves without the key.
+    #[test]
+    fn a_saved_view_from_before_the_git_field_loads() {
+        let mut snap = SessionView {
+            status: status(42, 0.1),
+            ..SessionView::default()
+        };
+        let mut saved = serde_json::to_value(&snap).unwrap();
+        assert!(saved["status"].get("git").is_none(), "{saved}");
+        saved["status"].as_object_mut().unwrap().remove("git");
+        snap = serde_json::from_value(saved).unwrap();
+        assert_eq!(snap.status.git, None);
+        assert_eq!(snap.status.context.percent, Some(42));
+    }
+
     #[test]
     fn opening_another_session_drops_the_status_of_the_last() {
         let mut snap = SessionView {

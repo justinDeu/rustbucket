@@ -7,7 +7,7 @@
   "left": {
     "type": "list",
     "items": "string",
-    "default": ["mode", "nav_position", "search", "model", "cwd"],
+    "default": ["mode", "nav_position", "search", "model", "cwd", "git"],
     "description": "The left group's segments, left to right. When the line is narrow this group loses its last segments last."
   },
   "center": {

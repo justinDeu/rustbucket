@@ -55,7 +55,7 @@ crates/
   rb-tools      the `Tool` trait and the built-ins (file tools, shell, jobs,
                 web_fetch, use_skill), `Exec`, path scope, the permission
                 engine (`permissions/`), the JSON Schema subset check
-                (`schema_check`)
+                (`schema_check`), the git state of a directory (`git_status`)
   rb-agent      the turn loop (`turn/`), `ToolExecutor`, prompt assembly,
                 compaction, the session log and store, spawn definitions
   rb-lua        the Lua kit both hosts share: sandbox, runtime path,
@@ -171,6 +171,20 @@ guide shows is `tests/fixtures/starter/`, and two tests load it.
     pre-Lua baseline. Take a copy (`get`) or read under the lock with a closure
     (`read(|s| s.reasoning_effort)`). The guard never leaves it.
   - `jobs::Monitors` owns the live monitors. Only `jobs/` touches the map.
+  - `git_watch::GitWatches` owns each top-level session's read of its working
+    directory's git repository (`rb_tools::git_status::read`, two bounded git
+    runs through the engine's `Exec`, the repository-program guard always on).
+    The result is `StatusSnapshot::git`, sent as a `Status` event when it
+    changed. A read follows the open, an attach, a finished tool
+    (`StatusTracker::observe`), the end of a turn, `RefreshGitStatus` (the
+    terminal regaining focus) and a slow tick while a client is attached. A
+    failed read keeps the last state and marks it stale. Sessions share
+    their reads: one `Cell` per directory, keyed by the work tree's root once a
+    read found it, serves every session in the repository with a run that
+    began after the change it needs, and every reading goes to every session
+    subscribed. At most `Timings::max_runs` reads run at once, whatever the
+    number of repositories. The reviewer's repository facts come from the same
+    state.
 
   A session lives while a client holds it. Its bus counts the holders: every
   attached writer and every hold a `CloseSessionOnDisconnect` connection
@@ -338,8 +352,12 @@ guide shows is `tests/fixtures/starter/`, and two tests load it.
   Never call `Command::new` for a process a tool call, hook, monitor or MCP
   server causes. Two kinds stay outside on purpose: a provider's credential
   command (`rb-providers` does not link `rb-tools`, and the comment on
-  `run_command` there says where to route it) and the daemon's own probes for
-  the prompt's environment block (`uname`, `date`, `git rev-parse`).
+  `run_command` there says where to route it) and the daemon's own probes: for
+  the prompt's environment block (`uname`, `date`, `git rev-parse`) and for a
+  session's git state (`git_watch`, which goes through the engine's `Exec` but
+  not the session's, since sessions in one repository share each read, and
+  takes `GIT_DIR`, `GIT_WORK_TREE`, `GIT_CONFIG*` and the like out of its
+  environment).
   `shell_spec` is the `sh -lc` command line, with a non-interactive
   environment (`PAGER=cat`, `GIT_PAGER=cat`, `MANPAGER=cat`, `EDITOR`, `VISUAL`
   and `GIT_EDITOR` set to `true`, `GIT_TERMINAL_PROMPT=0`) that replaces the

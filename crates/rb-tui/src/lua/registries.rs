@@ -1031,7 +1031,7 @@ pub struct PanelRenderSplits {
     pub node_us: u64,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct SegmentRender {
     pub text: String,
     pub style: Option<String>,
@@ -1040,6 +1040,13 @@ pub struct SegmentRender {
     /// Differently styled parts of one segment. When present they replace
     /// `text` and `style` on screen; `icon` and `min_width` do not apply.
     pub spans: Vec<(String, Option<String>)>,
+    /// Smaller forms of the segment, each smaller than the one before. A line
+    /// too narrow for the segment tries them in order before it drops the
+    /// segment (`statusline_layout::compose`). A form carries no forms.
+    pub forms: Vec<SegmentRender>,
+    /// Ids of segments the line drops before this one, though they stand
+    /// before it in its group (`statusline_layout::compose`).
+    pub outlasts: Vec<String>,
 }
 
 #[derive(Debug)]

@@ -70,32 +70,14 @@ local function missing(why)
   return { { text = why or MISSING, style = "ui.muted" } }
 end
 
--- What the git plugin last sent, as `main ↑2 ●3`, or nil.
+-- The repository as the statusline's segment shows it, wide, or nil.
 local function git_line(state)
-  local git = type(state.plugins) == "table" and state.plugins.git or nil
-  local status = type(git) == "table" and git.status or nil
-  if type(status) ~= "table" or status.repo ~= true then
+  local status = type(state.status) == "table" and state.status or nil
+  local git = status and status.git
+  if type(git) ~= "table" then
     return nil
   end
-  local name = str(status.branch) or (str(status.commit) and "@" .. status.commit)
-  if not name then
-    return nil
-  end
-  local spans = { { text = name, style = "ui.accent" } }
-  for _, mark in ipairs({
-    { "↑", "ahead", "ui.muted" },
-    { "↓", "behind", "ui.muted" },
-    { "●", "unstaged", "ui.warn" },
-    { "+", "staged", "ui.ok" },
-    { "?", "untracked", "ui.muted" },
-    { "!", "conflicts", "ui.err" },
-  }) do
-    local n = tonumber(status[mark[2]])
-    if n and n > 0 then
-      spans[#spans + 1] = { text = " " .. mark[1] .. math.floor(n), style = mark[3] }
-    end
-  end
-  return spans
+  return require("rb.ui.statusline_git").spans(git, nil)
 end
 
 -- The rows of the Session part.

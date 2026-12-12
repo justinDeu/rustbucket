@@ -7,6 +7,7 @@ mod file_support;
 pub mod frontmatter;
 pub mod gate;
 pub mod git_guard;
+pub mod git_status;
 pub mod glob;
 pub mod grep;
 pub mod jobs;

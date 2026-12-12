@@ -62,6 +62,7 @@ mod daemon_events;
 pub mod development;
 mod engine_ref;
 mod for_tests;
+mod git_watch;
 mod handoff;
 mod handoff_continuation;
 mod handoff_owners;

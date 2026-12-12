@@ -1002,8 +1002,8 @@ impl TuiRuntime {
                             self.terminal_resized(width, height);
                             needs_redraw = true;
                         }
-                        Some(Ok(Event::FocusGained)) => self.terminal_focus_changed(true),
-                        Some(Ok(Event::FocusLost)) => self.terminal_focus_changed(false),
+                        Some(Ok(Event::FocusGained)) => self.terminal_focus(true).await,
+                        Some(Ok(Event::FocusLost)) => self.terminal_focus(false).await,
                         Some(Err(e)) => {
                             tracing::warn!(error = %e, "crossterm event error");
                         }

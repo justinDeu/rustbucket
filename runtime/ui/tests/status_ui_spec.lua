@@ -40,12 +40,17 @@ describe("/status", function()
         five_hour = { percent_left = 38.0 },
         weekly = { percent_left = 80.4 },
       },
+      git = {
+        root = "/work/rustbucket",
+        head = { kind = "branch", name = "feat/kit" },
+        upstream = { name = "origin/feat/kit", ahead = 2, behind = 0 },
+        changes = { staged = 0, unstaged = 3, untracked = 0, conflicts = 0, paths = 3 },
+      },
     }))
-    u:plugin_event("git", "status", { repo = true, branch = "feat/kit", ahead = 2, unstaged = 3 })
     u:command("/status")
     local text = screen(u)
     for _, want in ipairs({
-      "Session", "glm-5.3", "zai-coding", "regular", "folder      /", "feat/kit ↑2 ●3",
+      "Session", "glm-5.3", "zai-coding", "regular", "folder      /", "feat/kit ●3 ↑2",
       "Usage", "42%  84.1k / 200k", "$0.84", "38% left", "80% left",
       "Client", "connected", "1 job · 2 agents",
     }) do

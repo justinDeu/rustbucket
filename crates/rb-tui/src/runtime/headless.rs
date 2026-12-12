@@ -574,7 +574,7 @@ impl HeadlessUi {
     /// The terminal window gained or lost focus.
     pub(crate) async fn focus(&mut self, focused: bool) -> Result<()> {
         self.action_id += 1;
-        self.rt.terminal_focus_changed(focused);
+        self.rt.terminal_focus(focused).await;
         self.settle().await?;
         self.draw()
     }

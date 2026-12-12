@@ -262,6 +262,17 @@ rb.ui.statusline.segment("cwd_path", {
   end,
 })
 
+-- The repository the folder is in: the branch, whether the tree is clean or
+-- how many files changed, the commits ahead of and behind the upstream, and a
+-- rebase, merge or the like that waits for the user. The daemon reads it
+-- (`state.status.git`); nothing outside a repository. It shows less as the
+-- line narrows (`rb.ui.statusline_git`).
+rb.ui.statusline.segment("git", {
+  render = function(state, ctx)
+    return require("rb.ui.statusline_git").render(state, ctx)
+  end,
+})
+
 -- How far up the transcript is scrolled, as the share of the way to the top.
 -- Nothing at the live bottom: a number there would only read as a position
 -- and move the rest of the line.
@@ -434,9 +445,8 @@ rb.ui.statusline.segment("shortcuts", {
 })
 
 -- The line has three groups. The left holds what the session is: model,
--- folder, then the context, limits and cost that the usage-status component
--- puts after it, and the git branch after the folder when the git plugin is
--- on. The center leads with what the session is doing and holds what shows
+-- folder, the git branch, then the context, limits and cost that the
+-- usage-status component puts after it. The center leads with what the session is doing and holds what shows
 -- only when it has something to say. The right holds the shortcut hint and
 -- the permission mode, flush right. When the line is narrow, the right
 -- group's first segments drop first, then the center group, then the left

@@ -361,8 +361,9 @@ every panel of the frame, and a write leaks into later frames.
 
 **Groups**: `ui.statusline.bg` (the line's base), `ui.statusline.mode.<mode>`
 (the mode chip), `ui.statusline.perm.<mode>` (the permission mode: `plan`,
-`regular`, `auto`, `dangerous`), `ui.statusline.sep` (the text separator), and
-`ui.statusline.seg.<id>` — the base of one segment, stacked under its own
+`regular`, `auto`, `dangerous`), `ui.statusline.sep` (the text separator),
+`ui.statusline.git.<part>` (the parts of the `git` segment, see
+[ui.md](ui.md#the-git-segment)), and `ui.statusline.seg.<id>` — the base of one segment, stacked under its own
 spans. `seg.<id>` has no default: it resolves to nothing until a theme
 defines it.
 
@@ -409,8 +410,12 @@ this hook.
 **Segments** are registered with `rb.ui.statusline.segment(id, spec)` and
 composed into groups with `rb.ui.statusline.register` / `patch` / `insert`
 (`rb.ui.statusline.render` composes them). A
-segment's render returns `{ text, style, spans?, icon? }` or `nil` when it
-has nothing to say.
+segment's render returns `{ text, style, spans?, icon?, forms?, outlasts? }` or `nil`
+when it has nothing to say. `forms` lists smaller renderings of the segment,
+each smaller than the one before. When the line is too narrow, the last
+segment of the left group takes them in turn before the line drops it. `outlasts`
+lists ids of segments before it in its group that the line drops first. The
+`git` segment uses both.
 
 **What the line holds.** Steady state only. The `status` segment says
 `paused` (a card waits), `reviewing` (the auto reviewer judges a batch),

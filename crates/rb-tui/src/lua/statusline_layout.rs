@@ -25,9 +25,27 @@ pub(super) struct Seg {
     /// Parts with their own styles, when the segment has several. `text` is
     /// their sum and sets the width.
     pub parts: Vec<Piece>,
+    /// Smaller forms of the segment, each smaller than the one before. A line
+    /// too narrow for the segment takes them in turn before it drops it.
+    pub forms: Vec<Seg>,
+    /// Ids of segments the line drops before this one, though they stand
+    /// before it in its group.
+    pub outlasts: Vec<String>,
 }
 
 impl Seg {
+    /// Take the next smaller form in the segment's place. `false` when there
+    /// is none.
+    fn shrink(&mut self) -> bool {
+        if self.forms.is_empty() {
+            return false;
+        }
+        let mut next = self.forms.remove(0);
+        next.forms = std::mem::take(&mut self.forms);
+        *self = next;
+        true
+    }
+
     /// The segment's last piece, the one a separator after it leans on.
     fn last(&self) -> Piece {
         self.parts.last().cloned().unwrap_or_else(|| Piece {
@@ -115,6 +133,28 @@ fn stack(style: Option<&str>, base: &str) -> Option<String> {
 /// text comes out empty draws nothing: `text` empty and no parts.
 pub(super) fn build_seg(
     id: &str,
+    mut render: super::registries::SegmentRender,
+    over: Option<&SegmentOverrides>,
+    base: &str,
+) -> anyhow::Result<Seg> {
+    let forms = std::mem::take(&mut render.forms);
+    let outlasts = std::mem::take(&mut render.outlasts);
+    let mut seg = build_one(id, render, over, base)?;
+    seg.outlasts = outlasts;
+    // A segment with no text draws nothing, and nothing is left to shrink.
+    if !seg.text.is_empty() {
+        for form in forms {
+            let form = build_one(id, form, over, base)?;
+            if !form.text.is_empty() {
+                seg.forms.push(form);
+            }
+        }
+    }
+    Ok(seg)
+}
+
+fn build_one(
+    id: &str,
     render: super::registries::SegmentRender,
     over: Option<&SegmentOverrides>,
     base: &str,
@@ -160,6 +200,8 @@ pub(super) fn build_seg(
                 text,
                 style: None,
                 parts: Vec::new(),
+                forms: Vec::new(),
+                outlasts: Vec::new(),
             });
         }
         let parts = parts
@@ -176,6 +218,8 @@ pub(super) fn build_seg(
             text,
             style: stack(style.as_deref(), base),
             parts,
+            forms: Vec::new(),
+            outlasts: Vec::new(),
         });
     }
 
@@ -204,7 +248,18 @@ pub(super) fn build_seg(
         text,
         style,
         parts: Vec::new(),
+        forms: Vec::new(),
+        outlasts: Vec::new(),
     })
+}
+
+/// The segment of `group` that goes before the last one, since the last
+/// outlasts it: the nearest to the end of those it names.
+fn outlasted(group: &[Seg]) -> Option<usize> {
+    let (last, before) = group.split_last()?;
+    before
+        .iter()
+        .rposition(|seg| last.outlasts.contains(&seg.id))
 }
 
 /// Which half of the line a group sits in: its powerline glyph.
@@ -341,6 +396,11 @@ pub(super) fn compose(
             right.remove(0);
         } else if !center.is_empty() {
             center.clear();
+        } else if let Some(at) = outlasted(&left) {
+            // The last segment stands for something that goes before it.
+            left.remove(at);
+        } else if left.last_mut().is_some_and(Seg::shrink) {
+            // The line's last segment gives up detail before it goes.
         } else if left.len() > 1 {
             left.pop();
         } else {
@@ -384,6 +444,8 @@ mod tests {
             text: text.into(),
             style: None,
             parts: Vec::new(),
+            forms: Vec::new(),
+            outlasts: Vec::new(),
         }
     }
 
@@ -641,6 +703,8 @@ mod tests {
             text: text.into(),
             style: Some(style.into()),
             parts: Vec::new(),
+            forms: Vec::new(),
+            outlasts: Vec::new(),
         };
         let bg_of = |style: &Option<String>| {
             style
@@ -679,6 +743,8 @@ mod tests {
             text: "a".into(),
             style: Some("ui.statusline.mode.normal".into()),
             parts: Vec::new(),
+            forms: Vec::new(),
+            outlasts: Vec::new(),
         };
         let line_style = LineStyle {
             separator: String::new(),
@@ -698,5 +764,98 @@ mod tests {
         );
         // No separator, and the line still fills its width with blanks.
         assert_eq!(line(&out), "aa        ");
+    }
+
+    /// A segment with smaller forms.
+    fn shrinking(forms: &[&str]) -> Seg {
+        let mut seg = seg(forms[0]);
+        seg.forms = forms[1..].iter().map(|text| self::seg(text)).collect();
+        seg
+    }
+
+    #[test]
+    fn the_last_segment_of_the_left_group_shrinks_before_it_goes() {
+        let compose_at = |width| {
+            line(&compose(
+                vec![seg("model"), shrinking(&["main ●3 ↑1", "main ●", "●"])],
+                vec![],
+                segs(&["plan"]),
+                &plain(" | "),
+                &no_bg,
+                width,
+            ))
+        };
+        // Room for all of it.
+        assert_eq!(compose_at(40), " model | main ●3 ↑1                plan ");
+        // Each step down takes the next form, and the right group stays.
+        assert_eq!(compose_at(25), " model | main ●     plan ");
+        assert_eq!(compose_at(19), " model | ●    plan ");
+        // No form is small enough: the segment goes.
+        assert_eq!(compose_at(16), " model     plan ");
+    }
+
+    #[test]
+    fn the_hint_and_the_center_go_before_the_last_left_segment_shrinks() {
+        let out = line(&compose(
+            vec![seg("model"), shrinking(&["main ●3", "●"])],
+            segs(&["paused"]),
+            segs(&["hint", "plan"]),
+            &plain(" | "),
+            &no_bg,
+            25,
+        ));
+        // At 25 the hint goes, then the center, and the segment is whole.
+        assert_eq!(out, " model | main ●3    plan ");
+    }
+
+    #[test]
+    fn a_segment_that_is_not_last_does_not_shrink() {
+        let out = line(&compose(
+            vec![shrinking(&["model name", "model"]), seg("folder")],
+            vec![],
+            vec![],
+            &plain(" | "),
+            &no_bg,
+            14,
+        ));
+        // `folder` goes first, as ever, and then the model takes its form.
+        assert_eq!(out, " model name   ");
+    }
+
+    #[test]
+    fn a_segment_that_outlasts_another_sees_it_go_first() {
+        let mut branch = seg("branch");
+        branch.outlasts = vec!["folder".into()];
+        let left = || vec![seg("model"), seg("folder"), branch.clone(), seg("ctx")];
+        let at = |width| {
+            line(&compose(
+                left(),
+                vec![],
+                vec![],
+                &plain(" | "),
+                &no_bg,
+                width,
+            ))
+        };
+        // The tail goes first as ever, then the folder, though it stands before
+        // the branch, and only then the branch and the model.
+        assert_eq!(at(29), " model | folder | branch     ");
+        assert_eq!(at(20), " model | branch     ");
+        assert_eq!(at(10), " model    ");
+    }
+
+    #[test]
+    fn what_a_segment_outlasts_goes_before_the_segment_shrinks() {
+        let mut branch = shrinking(&["main ●3 ↑1", "●"]);
+        branch.outlasts = vec!["folder".into()];
+        let out = line(&compose(
+            vec![seg("model"), seg("folder"), branch],
+            vec![],
+            vec![],
+            &plain(" | "),
+            &no_bg,
+            21,
+        ));
+        assert_eq!(out, " model | main ●3 ↑1  ");
     }
 }

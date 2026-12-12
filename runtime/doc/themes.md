@@ -161,7 +161,14 @@ itself — tool cards, job cards, the thinking block — draws in
 | `ui.statusline.mode.codeblock` | `ui.accent` |
 | `ui.statusline.mode.picker` | `{ bg = "purple", fg = "bg", bold = true }` |
 | `ui.statusline.sep` | `{ fg = "border" }` |
+| `ui.statusline.git.branch` | `ui.muted` |
+| `ui.statusline.git.clean` | `ui.ok` |
 | `ui.statusline.git.dirty` | `ui.warn` |
+| `ui.statusline.git.conflict` | `{ fg = "err", bold = true }` |
+| `ui.statusline.git.ahead` | `ui.ok` |
+| `ui.statusline.git.behind` | `ui.warn` |
+| `ui.statusline.git.op` | `{ fg = "warn", bold = true }` |
+| `ui.statusline.git.stale` | `ui.muted` |
 | `ui.statusline.perm.plan` | `ui.key` |
 | `ui.statusline.perm.regular` | `ui.muted` |
 | `ui.statusline.perm.auto` | `ui.warn` |

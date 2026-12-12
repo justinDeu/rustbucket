@@ -745,6 +745,10 @@ impl<'a> Dispatcher<'a> {
                 tracing::info!(session_id, "listing turns");
                 reply.result(h.app.list_turns(&session_id).await);
             }
+            ClientRequest::RefreshGitStatus { session_id } => {
+                h.app.refresh_git_status(&session_id);
+                reply.send(Vec::new());
+            }
             ClientRequest::CostReport { session_id } => {
                 // Off the loop: the report reads the session's log when a
                 // turn holds its record.

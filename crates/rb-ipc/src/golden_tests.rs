@@ -121,6 +121,7 @@ fn request_file(request: &ClientRequest) -> &'static str {
         ClientRequest::DetachClient { .. } => "DetachClient",
         ClientRequest::ResolveSession { .. } => "ResolveSession",
         ClientRequest::GetSessionStatus { .. } => "GetSessionStatus",
+        ClientRequest::RefreshGitStatus { .. } => "RefreshGitStatus",
         ClientRequest::Returning => "Returning",
         ClientRequest::CostReport { .. } => "CostReport",
         ClientRequest::ListTeams { .. } => "ListTeams",

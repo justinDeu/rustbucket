@@ -170,6 +170,8 @@ impl Engine {
             (ResultSubtype::Error, Some(kind)) => kind.as_str().to_string(),
             (ResultSubtype::Error, None) => "error".to_string(),
         };
+        // The turn's tools may have changed the work tree since the last read.
+        self.git_watches.poke(session_id);
         let clients = self.session_clients(session_id).await;
         self.fire_daemon(
             DaemonEvent::TurnFinished,

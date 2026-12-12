@@ -1,58 +1,16 @@
 # git
 
-The state of your repository, and a way to read its diff. This is an optional
-plugin that ships in `plugins/`. It is off until a spec names it:
+A way to read your repository's diff, and a place for commit guidance. This is
+an optional plugin that ships in `plugins/`. It is off until a spec names it:
 `rb.plugins.setup({ spec = { "git" } })`. It has two halves. The session half
-runs `git` and sends the result to the UI. The UI half draws it. It depends on
-`ui`, whose `default` statusline it puts a segment into.
+runs `git diff`. The UI half draws the result.
 
-## The status line
-
-The segment `git` sits after the working directory in the left group. It reads
-`main ↑2 ↓1 ●3 +1 ?2 !1`:
-
-| Mark | Counts |
-|---|---|
-| `↑N` | commits ahead of the upstream |
-| `↓N` | commits behind it |
-| `●N` | files with changes in the work tree |
-| `+N` | files with changes staged |
-| `?N` | untracked files |
-| `!N` | files in conflict |
-
-A count of zero is left out. A file changed in the index and in the work tree
-counts under both `+` and `●`. A detached head shows as `@1bce100`, the short
-commit. A branch name longer than 28 cells is cut with `…`. The text is dim
-while the tree is clean, warm while it has changes, and red while a file is in
-conflict. Outside a repository the segment is hidden.
-
-The session half runs
-
-```
-git -c core.fsmonitor=false --no-optional-locks status --porcelain=v2 --branch
-```
-
-in the session's directory when the session opens or resumes, when a turn ends,
-when a tool result lands (so the marks follow the edits of a long turn), and
-when the UI asks. The UI asks when the terminal gets focus back, which is when a
-`git checkout` in another terminal has most likely happened. A child agent
-starts no run of its own.
-
-- A session reads at most once per `refresh_interval_ms`. A request that comes
-  during the wait is answered by one more read after it, so the last change is
-  never left unseen.
-- The run never holds a turn. It happens in a task of the session.
-- `core.fsmonitor=false` and `--no-optional-locks` keep a repository's own
-  config from running a program through a background read, and keep the read
-  from taking the index lock a commit may want. A repository that relies on
-  the file system monitor reads a little slower.
-- A git that cannot run, or runs past 5 seconds, leaves the last status on
-  screen.
-
-A UI half that has a status shows it from `state.plugins.git.status`: a table
-with `repo`, and for a repository `branch` (absent on a detached head),
-`detached`, `commit`, `upstream`, `ahead`, `behind`, `staged`, `unstaged`,
-`untracked` and `conflicts`. Outside a repository it is `{ repo = false }`.
+The state of the repository in the status line, the branch, the changes and
+the commits ahead and behind, is not part of this plugin: the daemon reads it
+for every session, and the default status line shows it (`ui.md`, "The git
+segment"). The options `segment` and `refresh_interval_ms` and the payload
+`state.plugins.git.status` this plugin once had are gone; a UI that read the
+payload reads `state.status.git` now.
 
 ## /diff
 
@@ -118,30 +76,11 @@ Set in the plugin's spec entry, `{ "git", opts = { ... } }` in
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `segment` | boolean | `true` | add the segment to the `default` status line |
 | `commit_guidance` | string | unset | the text of the commit guidance section. Unset or blank adds none |
 | `diff_max_bytes` | integer | `200000` | the most `/diff` shows. 1024 to 4194304 |
-| `refresh_interval_ms` | integer | `2000` | the least time between two reads of the status for one session. 0 to 60000 |
-
-## Your own statusline
-
-A `statusline` panel that your `init.lua` replaces draws its own line, and the
-default composition never shows. Set `segment = false` and place the segment by
-id:
-
-```lua
-rb.plugins.setup({ spec = { { "git", opts = { segment = false } } } })
-rb.ui.panel.replace("statusline", {
-  render = function(ctx)
-    local git = rb.ui.statusline.segment_render("git", ctx.state)
-    return { kind = "line", spans = { { text = git and git.text or "", style = git and git.style } } }
-  end,
-})
-```
 
 ## Modules
 
-`git.status` returns `parse(output)` for the porcelain output, `none()`,
-and `same(a, b)`. `git.diff` returns the argument check, the argument list
-of the git run, and the text cleaning and cutting. `git.ui` returns the
-segment, the rows of a diff and the box.
+`git.diff` returns the argument check, the argument list of the git run, and
+the text cleaning and cutting. `git.ui` returns the rows of a diff and the
+box.

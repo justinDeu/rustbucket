@@ -530,6 +530,10 @@ impl Engine {
                 status.set_mode(&mode_for_event);
                 status.set_queued_inputs(waiting);
             });
+            // The repository's state follows from here, in a task of its
+            // own: the open waits for no git.
+            self.git_watches
+                .track(&session_id, std::path::PathBuf::from(&cwd), bus);
         }
         let status = self.status_snapshot(&session_id).await;
         drop(mode_guard);

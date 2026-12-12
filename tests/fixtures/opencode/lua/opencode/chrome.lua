@@ -83,14 +83,16 @@ function M.sidebar(ctx)
     end
     if #todos > 4 then add('… ' .. (#todos - 4) .. ' more') end
   end
-  local git = (plugins.git or {}).status
-  if type(git) == 'table' and git.repo then
+  local git = (s.status or {}).git
+  if type(git) == 'table' then
     add('')
     add('Repository', 'oc.heading')
-    add(git.branch or git.commit or '')
+    local head = git.head or {}
+    add(head.name or head.commit or '')
+    local changes = git.changes or {}
     for _, field in ipairs({ 'staged', 'unstaged', 'untracked', 'conflicts' }) do
-      if type(git[field]) == 'number' and git[field] > 0 then
-        add(tostring(git[field]) .. ' ' .. field)
+      if type(changes[field]) == 'number' and changes[field] > 0 then
+        add(tostring(changes[field]) .. ' ' .. field)
       end
     end
   end
