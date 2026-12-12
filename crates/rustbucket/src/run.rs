@@ -328,7 +328,7 @@ async fn run(cli: cli::Cli) -> Result<()> {
         }
         Some(cli::Command::Run(args)) => {
             let code = cmd::run::execute(
-                args,
+                *args,
                 &config,
                 absolute_dirs(&cli.add_dir),
                 absolute_dirs(&cli.plugin_dir),

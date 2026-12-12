@@ -101,6 +101,29 @@ ends its session. The daemon keeps running.
   mentions, transcript search, themes, layouts and dictation. `/help` lists
   the commands.
 
+## Checked CLI answers
+
+Use `rustbucket run --output-format json` for a result envelope or
+`--output-format stream-json` for newline-delimited events. Pass a schema
+to require a usable JSON answer in any output mode.
+
+```sh
+printf '%s\n' '{"type":"array","items":{"type":"string"}}' > findings.json
+rustbucket run --output-schema findings.json 'List the failing checks. Return [] if none.'
+```
+
+The default text mode prints the checked JSON value alone. With either JSON
+mode, consume `structured_output` on a successful `result` event. A valid `[]`
+exits zero. A missing or invalid answer exits 1 with `invalid_output` and
+no checked value. Earlier provider or permission failures keep their own
+status. An invalid schema exits 2 before opening a session.
+
+Schema files can contain up to 8 KiB. Use an object or array root and the
+[tool schema subset](crates/rb-tools/src/schema_check.rs). The CLI appends
+the schema to each user message it sends. Keep sensitive data out of it.
+It checks the whole final answer locally, up to 64 KiB. Intermediate stream
+events can contain unvalidated text.
+
 ## Plugins
 
 Plugins extend the daemon, individual sessions and the UI through Lua,

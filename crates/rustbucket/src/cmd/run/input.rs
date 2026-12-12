@@ -274,7 +274,7 @@ mod tests {
         let mut argv = vec!["rustbucket", "run", "--input-format", "stream-json"];
         argv.extend_from_slice(more);
         match Cli::try_parse_from(argv).expect("parses").command {
-            Some(Command::Run(run)) => run,
+            Some(Command::Run(run)) => *run,
             other => panic!("expected the run command, got {other:?}"),
         }
     }

@@ -270,6 +270,8 @@ pub enum FailureKind {
     NeedsInput,
     /// The run was set up wrongly: an unknown provider, mode or agent.
     ConfigError,
+    /// A final answer did not match the output schema requested by the client.
+    InvalidOutput,
     /// The daemon failed.
     Internal,
 }
@@ -285,6 +287,7 @@ impl FailureKind {
             Self::Timeout => "timeout",
             Self::NeedsInput => "needs_input",
             Self::ConfigError => "config_error",
+            Self::InvalidOutput => "invalid_output",
             Self::Internal => "internal",
         }
     }
@@ -300,6 +303,7 @@ impl FailureKind {
             Self::Timeout,
             Self::NeedsInput,
             Self::ConfigError,
+            Self::InvalidOutput,
         ]
         .into_iter()
         .find(|kind| kind.as_str() == code)
@@ -323,6 +327,7 @@ mod tests {
             FailureKind::Timeout,
             FailureKind::NeedsInput,
             FailureKind::ConfigError,
+            FailureKind::InvalidOutput,
             FailureKind::Internal,
         ] {
             assert_eq!(FailureKind::from_code(kind.as_str()), kind);

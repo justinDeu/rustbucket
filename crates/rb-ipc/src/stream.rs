@@ -501,6 +501,10 @@ pub struct TurnResult {
     pub error: Option<String>,
     /// The text of the turn's last assistant message. Empty when it had none.
     pub result: String,
+    /// Parsed by a headless client only after validating its own turn against
+    /// `--output-schema`. Ordinary session events omit this field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub structured_output: Option<serde_json::Value>,
     /// Model answers in the turn. A tool round trip adds one.
     pub num_turns: u32,
     /// What the turn's answers used, summed.
@@ -537,6 +541,7 @@ impl TurnResult {
             is_error: true,
             error: Some(error.into()),
             result: String::new(),
+            structured_output: None,
             num_turns: 0,
             usage: Usage::default(),
             session_usage: Usage::default(),
@@ -1053,6 +1058,7 @@ impl EventMapper {
             is_error: subtype != ResultSubtype::Success,
             error,
             result: turn.text,
+            structured_output: None,
             num_turns: turn.answers,
             usage: turn.usage,
             session_usage: turn.session_usage,

@@ -186,6 +186,71 @@ async fn a_plain_run_prints_the_answer_and_exits_zero(wire: Wire) {
     assert_eq!(env.server.request_count(), 1);
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn checked_answers_use_the_same_validation_in_all_output_formats() {
+    let env = Env::new(
+        Script::new()
+            .text(" [ ] ")
+            .text("[42]")
+            .text("[\"item\"]")
+            .text("oops"),
+    )
+    .await;
+    env.write_file(
+        "schema.json",
+        r#"{"type":"array","items":{"type":"string"}}"#,
+    );
+    let bad = env
+        .rb(&["run", "--output-schema", "missing.json", "read"])
+        .await;
+    assert_eq!(bad.code, USAGE);
+    assert_eq!(env.server.request_count(), 0);
+    for (format, code) in [
+        ("text", OK),
+        ("stream-json", RUN_ERROR),
+        ("json", OK),
+        ("text", RUN_ERROR),
+    ] {
+        let out = env
+            .rb(&[
+                "run",
+                "--output-schema",
+                "schema.json",
+                "--output-format",
+                format,
+                "list issues",
+            ])
+            .await;
+        assert_eq!(out.code, code, "{}", out.stderr);
+        match (format, code) {
+            ("text", OK) => assert_eq!(out.stdout, "[]\n"),
+            ("text", _) => assert!(out.stdout.is_empty()),
+            ("json", _) => assert_eq!(out.lines()[0]["structured_output"], json!(["item"])),
+            _ => {
+                let events = out.lines();
+                let result = events.last().unwrap();
+                assert_eq!(result["failure_kind"], "invalid_output");
+                assert_eq!(result["is_error"], true);
+                assert!(result.get("structured_output").is_none());
+                assert_eq!(events.iter().filter(|e| e["type"] == "result").count(), 1);
+            }
+        }
+    }
+    for request in env.server.requests() {
+        let text = request["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["role"] == "user")
+            .unwrap()
+            .to_string();
+        assert!(
+            text.contains("list issues") && text.contains("items"),
+            "{text}"
+        );
+    }
+}
+
 async fn the_stream_starts_with_init_and_ends_with_one_result(wire: Wire) {
     let env = Env::with_wire(Script::new().text("hi there"), wire).await;
 

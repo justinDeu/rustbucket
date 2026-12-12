@@ -20,6 +20,7 @@ mod command;
 mod control;
 mod input;
 mod output;
+mod schema;
 mod tracker;
 
 use crate::cli::{InputFormat, OnAsk, OutputFormat, RunArgs};
@@ -76,6 +77,15 @@ pub async fn execute(
         Ok(on_ask) => on_ask,
         Err(message) => return usage_error(&message),
     };
+    let schema = match args
+        .output_schema
+        .as_deref()
+        .map(schema::OutputSchema::read)
+        .transpose()
+    {
+        Ok(schema) => schema,
+        Err(message) => return usage_error(&message),
+    };
     let images = match input::read_images(&args.images) {
         Ok(images) => images,
         Err(message) => return usage_error(&message),
@@ -98,7 +108,7 @@ pub async fn execute(
         Err(message) => return usage_error(&message),
     };
 
-    let mut run = match Run::start(&args, on_ask, config, started).await {
+    let mut run = match Run::start(&args, on_ask, config, started, schema).await {
         Ok(run) => run,
         Err(message) => return fail(&args, message),
     };
@@ -258,6 +268,7 @@ enum Pick<T> {
 struct Run {
     client: DaemonClient,
     format: OutputFormat,
+    schema: Option<schema::OutputSchema>,
     verbose: bool,
     on_ask: OnAsk,
     timeout: Option<Duration>,
@@ -303,6 +314,7 @@ impl Run {
         on_ask: OnAsk,
         config: &AppConfig,
         started: Instant,
+        schema: Option<schema::OutputSchema>,
     ) -> Result<Self, String> {
         let sigint = signal(SignalKind::interrupt()).map_err(|e| e.to_string())?;
         let sigterm = signal(SignalKind::terminate()).map_err(|e| e.to_string())?;
@@ -321,6 +333,7 @@ impl Run {
         Ok(Self {
             client,
             format: args.output_format,
+            schema,
             verbose: args.verbose,
             on_ask,
             timeout: args.timeout,
@@ -770,8 +783,13 @@ impl Run {
                 }
                 if let Some(text) = queue.pop_front() {
                     // The `--image` files go with the first message only.
-                    let send =
+                    let mut send =
                         Outgoing::of(text, std::mem::take(&mut images)).map_err(Stop::usage)?;
+                    if let Some(schema) = &self.schema
+                        && let Outgoing::Message { text, .. } = &mut send
+                    {
+                        schema.instruct(text);
+                    }
                     tracker.begin();
                     self.said.clear();
                     self.interrupted = false;
@@ -1129,6 +1147,9 @@ impl Run {
             && let Event::Result(result) = &mut event.event
         {
             self.patch(result, &tracker.needs_input);
+            if let Some(schema) = &self.schema {
+                schema.validate(result);
+            }
             tracker.result = Some(result.clone());
             self.last_result = Some(event.clone());
         }
@@ -1271,6 +1292,9 @@ impl Run {
         result.provider = self.provider.clone();
         result.model = self.model.clone();
         result.resume = self.session_id.clone();
+        if let Some(schema) = &self.schema {
+            schema.validate(&mut result);
+        }
         let event = synthesized(
             self.session_id.as_deref(),
             self.last_seq.map_or(0, |seq| seq + 1),
@@ -1372,7 +1396,7 @@ impl Run {
         match self.format {
             OutputFormat::Text => {
                 // Stdout carries the answer alone. Errors go to stderr.
-                if !result.result.is_empty() {
+                if !result.result.is_empty() && (self.schema.is_none() || !result.is_error) {
                     let mut out = std::io::stdout().lock();
                     let _ = out.write_all(result.result.as_bytes());
                     if !result.result.ends_with('\n') {
@@ -1605,7 +1629,7 @@ mod tests {
         let mut argv = vec!["rustbucket", "run"];
         argv.extend_from_slice(more);
         match Cli::try_parse_from(argv).expect("parses").command {
-            Some(Command::Run(run)) => run,
+            Some(Command::Run(run)) => *run,
             other => panic!("expected the run command, got {other:?}"),
         }
     }

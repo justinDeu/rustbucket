@@ -10,7 +10,7 @@
 //! `boolean`), `properties`, `required`, `additionalProperties` (a boolean or
 //! a schema), `items`, `enum`, `minimum`, `maximum`, `minLength`,
 //! `maxLength`, `minItems`, `maxItems`, `description`, `title` and `default`.
-//! The root is an object. Every schema names a `type` or an `enum`.
+//! Tool inputs have an object root. Every schema names a `type` or an `enum`.
 //!
 //! [`normalize_input`] fills a `default` into an input that lacks the property,
 //! so a tool reads the value the schema told the model about, and turns a
@@ -79,6 +79,21 @@ pub fn check_schema(schema: &Value) -> Result<(), String> {
         return Err(format!("{root}: the root must have type \"object\""));
     }
     check(map, root, 0)
+}
+
+/// Validate a final answer schema. Unlike a tool call, an answer can be an
+/// array, including an empty list of findings.
+pub fn check_output_schema(schema: &Value) -> Result<(), String> {
+    let Some(map) = schema.as_object() else {
+        return Err("output_schema: must be an object".into());
+    };
+    if !matches!(
+        map.get("type").and_then(Value::as_str),
+        Some("object" | "array")
+    ) {
+        return Err("output_schema: root type must be object or array".into());
+    }
+    check(map, "output_schema", 0)
 }
 
 fn check(schema: &Map<String, Value>, at: &str, depth: usize) -> Result<(), String> {

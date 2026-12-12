@@ -110,7 +110,7 @@ pub enum Command {
     /// Run one prompt to completion without a terminal UI, then exit.
     /// A tool call that would ask for approval is denied unless --on-ask says
     /// otherwise.
-    Run(RunArgs),
+    Run(Box<RunArgs>),
     /// Put a note in front of an open session's model: it goes with the
     /// session's next request, marked as coming from this client. With
     /// --wake an idle session starts a turn for it, which needs the client's
@@ -495,6 +495,11 @@ pub struct RunArgs {
 
     #[arg(long, value_enum, default_value_t = OutputFormat::Text)]
     pub output_format: OutputFormat,
+
+    /// Require a JSON answer matching this schema file (object or array).
+    /// Text prints the value. JSON result events include `structured_output`.
+    #[arg(long, value_name = "FILE")]
+    pub output_schema: Option<PathBuf>,
 
     /// Read messages from stdin while the run goes on. Needs
     /// `--output-format stream-json`.
@@ -1079,7 +1084,7 @@ mod tests {
         let mut argv = vec!["rustbucket", "run"];
         argv.extend_from_slice(args);
         match Cli::try_parse_from(argv).expect("parses").command {
-            Some(Command::Run(run)) => run,
+            Some(Command::Run(run)) => *run,
             other => panic!("expected the run command, got {other:?}"),
         }
     }
