@@ -29,7 +29,7 @@ pub(crate) use tools::{SessionRoots, SpawnResultCap};
 
 use crate::{Engine, SessionRuntime};
 use anyhow::{Result, anyhow};
-use rb_agent::agents::{ChildPlan, ChildWorktree, SpawnContext, authorize_spawn};
+use rb_agent::agents::{ChildPlan, SpawnContext, authorize_spawn};
 use rb_agent::agents::{SpawnRequest, SpawnResult};
 use rb_ipc::ServerEvent;
 use rb_schema::hook::{AgentFinishCtx, AgentStatus, SpawnCtx, SpawnVerdict};
@@ -783,7 +783,7 @@ impl Engine {
         // definition says now: an isolated child goes back to its own copy,
         // a shared one stays in the parent's tree.
         plan.isolation = saved.isolation;
-        if plan.isolation == rb_schema::session::SpawnIsolation::Worktree {
+        if worktrees::isolated(&plan) {
             let marker = self.read_worktree_marker(&child_id).ok_or_else(|| {
                 anyhow!(
                     "the child ran in its own workspace copy, which this daemon no longer \
@@ -796,13 +796,26 @@ impl Engine {
                  instead.",
                 marker.dir.display()
             );
-            let worktree = ChildWorktree {
-                dir: marker.dir.clone(),
-                source: marker.workspace.clone(),
-                shadow: marker.shadow.clone(),
-                base_commit: marker.base_commit.clone(),
-                skipped: marker.skipped.clone(),
-            };
+            anyhow::ensure!(
+                marker.project.is_some()
+                    == (plan.isolation == rb_schema::session::SpawnIsolation::ProjectWorktree),
+                "the child's checkout type changed"
+            );
+            if let Some(project) = &marker.project {
+                anyhow::ensure!(
+                    marker.dir == plan.cwd && marker.dir == self.checkout_dir(&plan),
+                    "the child's project worktree moved"
+                );
+                self.check_project_workspace(
+                    &parent,
+                    &plan,
+                    &marker.workspace,
+                    &self.spawns.options(&runtime.host),
+                )
+                .await?;
+                project.verify(&self.exec, &marker.dir).await?;
+            }
+            let worktree = marker.checkout();
             plan.cwd = worktree.dir.clone();
             plan.workspace_roots = worktrees::isolated_roots_of(&plan, &worktree);
             plan.task = format!("{}{}", worktrees::isolation_note(&worktree), plan.task);
@@ -1095,7 +1108,7 @@ impl Engine {
             agent: plan.agent.name.clone(),
             task: plan.task.clone(),
             cwd: if worktrees::isolated(&plan) {
-                self.worktree_dir(&plan.child_session_id)
+                self.checkout_dir(&plan)
             } else {
                 plan.cwd.clone()
             }
@@ -1336,21 +1349,23 @@ impl Engine {
         // a diff that cannot be taken says so instead of failing the run,
         // whose work is done.
         let changes = match worktree.as_ref() {
-            Some(worktree) => {
-                match self
-                    .snapshots
-                    .worktree_changes(&worktree.shadow, &worktree.dir, &worktree.base_commit)
-                    .await
-                {
-                    Ok(diff) => Some(self.worktree_changes_value(worktree, diff)),
-                    Err(reason) => {
-                        outcome.output.push_str(&format!(
-                            "\n\n(its workspace changes could not be read: {reason})"
-                        ));
-                        None
-                    }
+            Some(worktree) => match self.checkout_diff(worktree).await {
+                Ok(diff) => Some(self.worktree_changes_value(worktree, diff)),
+                Err(reason) => {
+                    outcome.output.push_str(&format!(
+                        "\n\n(its workspace changes could not be read: {reason})"
+                    ));
+                    worktree.project.as_ref().map(|project| {
+                        serde_json::json!({
+                            "workspace": worktree.dir,
+                            "branch": project.branch,
+                            "base_commit": worktree.base_commit,
+                            "unavailable": true,
+                            "applied": false,
+                        })
+                    })
                 }
-            }
+            },
             None => None,
         };
         guard.armed = false;

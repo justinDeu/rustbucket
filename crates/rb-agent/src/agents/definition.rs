@@ -27,7 +27,7 @@ pub struct AgentDefinition {
     /// The workspace every spawn of this agent runs in, unless the call
     /// names its own. The default, `shared`, is the parent's workspace;
     /// `worktree` gives the child a private copy of the parent's workspace
-    /// root.
+    /// root and `project_worktree` gives it a new project branch.
     #[serde(default)]
     pub isolation: SpawnIsolation,
 }

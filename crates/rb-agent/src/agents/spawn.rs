@@ -303,8 +303,7 @@ pub struct ChildPlan {
     /// The workspace the child runs in: the request's, else the agent
     /// definition's, else the parent's.
     pub isolation: SpawnIsolation,
-    /// The private workspace copy the child works in, set by the host when
-    /// `isolation` is `Worktree` and the copy was made. `cwd` is its `dir`;
+    /// The host sets this when it creates an isolated checkout. `cwd` is its `dir`;
     /// `workspace_roots` names no root inside the real tree the copy came
     /// from.
     pub worktree: Option<ChildWorktree>,
@@ -313,8 +312,7 @@ pub struct ChildPlan {
     pub write_refusals: rb_tools::scope::WriteRefusals,
 }
 
-/// The isolated workspace copy a child works in: a detached git worktree of
-/// the parent's snapshot tree, under the data directory. The engine builds
+/// The isolated checkout of a shadow snapshot or a project branch. The engine builds
 /// it at spawn and reads the child's changes out of it at the run's end.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ChildWorktree {
@@ -327,8 +325,10 @@ pub struct ChildWorktree {
     /// read and the copy removed without resolving the workspace again.
     #[serde(default)]
     pub shadow: PathBuf,
-    /// The commit the copy started at, pinned by
-    /// `refs/rb/agents/<child_session_id>` in the snapshot's shadow repo.
+    /// A project checkout shares the real repository. Its shadow is empty.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<rb_tools::project_worktree::ProjectWorktree>,
+    /// The starting commit, pinned in the shadow for a snapshot checkout.
     pub base_commit: String,
     /// Paths the copy was made without: a build directory over the file
     /// cap of the reflink copies. They ride the `changes` payload's

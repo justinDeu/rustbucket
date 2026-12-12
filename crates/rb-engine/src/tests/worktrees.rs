@@ -4259,3 +4259,5 @@ async fn an_apply_refuses_a_path_the_child_never_changed_or_never_copied() {
     assert_eq!(changes.applied, ["top.txt"], "{changes:?}");
     assert!(changes.workspace_removed, "{changes:?}");
 }
+
+mod project;

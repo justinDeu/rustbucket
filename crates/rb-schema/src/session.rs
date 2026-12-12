@@ -142,12 +142,16 @@ pub enum SpawnSurface {
 /// root, made at spawn from the shadow snapshot: a detached git worktree of
 /// the snapshot's tree, under the data directory. The parent's files are
 /// untouched until the child's changes are applied.
+///
+/// `ProjectWorktree` — a new branch of the parent's Git repository from
+/// its committed HEAD. The child keeps its commits and its own index.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum SpawnIsolation {
     #[default]
     Shared,
     Worktree,
+    ProjectWorktree,
 }
 
 impl SpawnIsolation {
@@ -156,6 +160,7 @@ impl SpawnIsolation {
         match self {
             Self::Shared => "shared",
             Self::Worktree => "worktree",
+            Self::ProjectWorktree => "project_worktree",
         }
     }
 }

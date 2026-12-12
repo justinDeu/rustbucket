@@ -89,8 +89,11 @@ pub fn parse_agent_markdown(text: &str, options: &MarkdownOptions) -> Result<Loa
         None => SpawnIsolation::default(),
         Some("shared") => SpawnIsolation::Shared,
         Some("worktree") => SpawnIsolation::Worktree,
+        Some("project_worktree") => SpawnIsolation::ProjectWorktree,
         Some(other) => {
-            bail!("the agent {name}: isolation must be \"shared\" or \"worktree\", not {other:?}")
+            bail!(
+                "the agent {name}: isolation must be \"shared\", \"worktree\" or \"project_worktree\", got {other:?}"
+            )
         }
     };
     let ignored = doc
@@ -208,6 +211,10 @@ mod tests {
             .unwrap()
             .agent;
         assert_eq!(agent.isolation, SpawnIsolation::Worktree);
+        let agent = parse_agent_markdown("---\nisolation: project_worktree\n---\nGo.\n", &options)
+            .unwrap()
+            .agent;
+        assert_eq!(agent.isolation, SpawnIsolation::ProjectWorktree);
         let agent = parse_agent_markdown("---\nisolation: shared\n---\nGo.\n", &options)
             .unwrap()
             .agent;

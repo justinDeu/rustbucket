@@ -863,6 +863,13 @@ impl Engine {
                  tree, or its copy is already gone"
             );
         };
+        if let Some(project) = &marker.project {
+            anyhow::bail!(
+                "project worktree {} uses Git branch {}. Use Git or a merge request to integrate it. spawn_apply cannot apply or discard it.",
+                marker.dir.display(),
+                project.branch
+            );
+        }
         if discard {
             self.remove_child_worktree(&child_id).await;
             return Ok(AppliedChanges {
@@ -1202,8 +1209,7 @@ impl Engine {
             "the isolated workspace of \"{name}\" is gone: spawn a new child for the rest"
         );
         let diff = self
-            .snapshots
-            .worktree_changes(&marker.shadow, &marker.dir, &marker.base_commit)
+            .checkout_diff(&marker.checkout())
             .await
             .map_err(|e| anyhow::anyhow!("reading the child's changes failed: {e}"))?;
         let mut skipped: Vec<SkippedPath> = marker

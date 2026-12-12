@@ -196,11 +196,18 @@ function M.resume(row)
   return own_child(row, "resume", ask_resume)
 end
 
+local function managed_by_git(row)
+  if row.run.isolation ~= "project_worktree" then return false end
+  rb.ui.notify({ text = row.alias .. " works on a Git branch. Manage it with Git or a merge request." })
+  return true
+end
+
 ---Apply the row's isolated child's changes, if it is the session's own.
 function M.apply(row)
   if not row then
     return nil
   end
+  if managed_by_git(row) then return nil end
   if not row.run.isolation then
     rb.ui.notify({
       text = row.alias .. " ran in the parent's workspace: nothing to apply",
@@ -228,6 +235,7 @@ function M.discard(row)
   if not row then
     return nil
   end
+  if managed_by_git(row) then return nil end
   if not row.run.isolation then
     rb.ui.notify({
       text = row.alias .. " ran in the parent's workspace: nothing to discard",

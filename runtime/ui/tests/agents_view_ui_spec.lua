@@ -167,6 +167,51 @@ describe("/agents", function()
     assert.falsy(text:find("unapplied", 1, true), "the apply took the badge away")
   end)
 
+  it("names a project branch and keeps it out of snapshot apply and discard", function()
+    local u = ui()
+    u:command("/agents")
+    roster(u, {
+      run("c1", "branch-run", "succeeded", {
+        isolation = "project_worktree",
+        changes = { files = 1, added = 2, removed = 0, applied = false },
+      }),
+    })
+    local text = joined(u)
+    assert.truthy(text:find("rustbucket/c1", 1, true), text)
+    assert.falsy(text:find("unapplied", 1, true))
+    for _, key in ipairs({ "a", "D" }) do
+      u:press(key)
+      u:press("y")
+      assert.equal(0, count_requests(u:sent(), "ApplyChildChanges"))
+    end
+  end)
+
+  it("shows apply and discard shortcuts only for a selected snapshot", function()
+    local u = ui()
+    u:command("/agents")
+    roster(u, {
+      run("c1", "a-branch", "succeeded", {
+        isolation = "project_worktree",
+        changes = { files = 1, added = 1, removed = 0, applied = false },
+      }),
+      run("c2", "b-copy", "succeeded", {
+        isolation = "worktree",
+        changes = { files = 1, added = 1, removed = 0, applied = false },
+      }),
+    })
+    local function shortcuts(expected)
+      local shown = joined(u)
+      for _, label in ipairs({ "D discard", "a apply" }) do
+        assert.equal(expected, shown:find(label, 1, true) ~= nil, shown)
+      end
+    end
+    shortcuts(false)
+    u:press("j")
+    shortcuts(true)
+    u:press("k")
+    shortcuts(false)
+  end)
+
   it("asks for an isolated child's changes once and lists them in the detail", function()
     local u = ui()
     u:command("/agents")

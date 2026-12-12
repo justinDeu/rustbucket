@@ -374,6 +374,15 @@ fn isolation_round_trips_and_refuses_anything_else() {
     assert_eq!(view.get::<String>("isolation").unwrap(), "worktree");
     run(&host, r#"rb.agents.patch("iso", { isolation = "shared" })"#).expect("patch ok");
     assert_eq!(agent(&host, "iso").isolation, SpawnIsolation::Shared);
+    run(
+        &host,
+        r#"rb.agents.patch("iso", { isolation = "project_worktree" })"#,
+    )
+    .expect("patch ok");
+    assert_eq!(
+        agent(&host, "iso").isolation,
+        SpawnIsolation::ProjectWorktree
+    );
     run(&host, r#"rb.agents.register("plain", { prompt = "p" })"#).unwrap();
     assert_eq!(agent(&host, "plain").isolation, SpawnIsolation::Shared);
     let err = run(

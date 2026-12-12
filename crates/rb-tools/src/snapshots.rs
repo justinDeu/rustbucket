@@ -1439,18 +1439,6 @@ impl Snapshots {
             .await?
             .stdout
             .text();
-        let mut lines: HashMap<String, (Option<u64>, Option<u64>)> = HashMap::new();
-        for entry in counts.split('\0') {
-            let mut fields = entry.splitn(3, '\t');
-            let (added, removed, path) = match (fields.next(), fields.next(), fields.next()) {
-                (Some(added), Some(removed), Some(path)) if !path.is_empty() => {
-                    (added, removed, path)
-                }
-                _ => continue,
-            };
-            let count = |field: &str| (field != "-").then(|| field.parse::<u64>().ok()).flatten();
-            lines.insert(path.to_string(), (count(added), count(removed)));
-        }
         // The raw diff carries each path's status letter and both modes,
         // which is where a mode-only change (a `chmod`) shows: the counts
         // say zero because no byte moved.
@@ -1470,56 +1458,7 @@ impl Snapshots {
             .await?
             .stdout
             .text();
-        let mut files: Vec<FileChange> = Vec::new();
-        let mut fields = raw.split('\0');
-        while let (Some(meta), Some(path)) = (fields.next(), fields.next()) {
-            if path.is_empty() {
-                break;
-            }
-            let Some(info) = meta.strip_prefix(':') else {
-                continue;
-            };
-            let mut parts = info.split(' ');
-            let (old_mode, new_mode, letter) = match (parts.next(), parts.next(), parts.nth(2)) {
-                (Some(old_mode), Some(new_mode), Some(letter)) => (old_mode, new_mode, letter),
-                _ => continue,
-            };
-            let under_gitlink = gitlinks.iter().any(|gitlink| {
-                path == gitlink
-                    || path
-                        .strip_prefix(gitlink.as_str())
-                        .is_some_and(|rest| rest.starts_with('/'))
-            });
-            if under_gitlink {
-                let entry = SkippedPath::new(path, SKIPPED_NESTED_REPO);
-                if !skipped.contains(&entry) {
-                    skipped.push(entry);
-                }
-                continue;
-            }
-            let status = match letter {
-                "A" => "added",
-                "D" => "removed",
-                _ => "modified",
-            };
-            let (added, removed) = lines.remove(path).unwrap_or((None, None));
-            // A restore's temp file, one a crash left in the parent before
-            // the copy was made and the exclude file still names, or one
-            // the copy itself picked up: never the child's change.
-            let file_name = path.rsplit('/').next().unwrap_or(path);
-            if at::temp_pid(file_name.as_bytes()).is_some() {
-                continue;
-            }
-            files.push(FileChange {
-                path: path.to_string(),
-                status,
-                added,
-                removed,
-                // An entry with a file on only one side says nothing about
-                // a mode change: `000000` is the missing side, not a mode.
-                mode_changed: !matches!(letter, "A" | "D") && old_mode != new_mode,
-            });
-        }
+        let files = parse_worktree_diff(&counts, &raw, &gitlinks, &mut skipped);
         // Files the child wrote inside a nested repository's directory
         // never reach the diff — git stages nothing under a gitlink — so
         // each directory is walked and every file in it is named as
@@ -4464,6 +4403,77 @@ async fn dir_holds_unsnapshotted(
         }
     }
     false
+}
+
+/// The same name, mode and line-count reporting for private snapshots
+/// and project branches. Both use NUL-terminated diffs without renames.
+pub(crate) fn parse_worktree_diff(
+    counts: &str,
+    raw: &str,
+    gitlinks: &[String],
+    skipped: &mut Vec<SkippedPath>,
+) -> Vec<FileChange> {
+    let mut lines: HashMap<String, (Option<u64>, Option<u64>)> = HashMap::new();
+    for entry in counts.split('\0') {
+        let mut fields = entry.splitn(3, '\t');
+        let (added, removed, path) = match (fields.next(), fields.next(), fields.next()) {
+            (Some(added), Some(removed), Some(path)) if !path.is_empty() => (added, removed, path),
+            _ => continue,
+        };
+        let count = |field: &str| (field != "-").then(|| field.parse::<u64>().ok()).flatten();
+        lines.insert(path.to_string(), (count(added), count(removed)));
+    }
+    let mut files: Vec<FileChange> = Vec::new();
+    let mut fields = raw.split('\0');
+    while let (Some(meta), Some(path)) = (fields.next(), fields.next()) {
+        if path.is_empty() {
+            break;
+        }
+        let Some(info) = meta.strip_prefix(':') else {
+            continue;
+        };
+        let mut parts = info.split(' ');
+        let (old_mode, new_mode, letter) = match (parts.next(), parts.next(), parts.nth(2)) {
+            (Some(old_mode), Some(new_mode), Some(letter)) => (old_mode, new_mode, letter),
+            _ => continue,
+        };
+        let under_gitlink = gitlinks.iter().any(|gitlink| {
+            path == gitlink
+                || path
+                    .strip_prefix(gitlink.as_str())
+                    .is_some_and(|rest| rest.starts_with('/'))
+        });
+        if under_gitlink {
+            let entry = SkippedPath::new(path, SKIPPED_NESTED_REPO);
+            if !skipped.contains(&entry) {
+                skipped.push(entry);
+            }
+            continue;
+        }
+        let status = match letter {
+            "A" => "added",
+            "D" => "removed",
+            _ => "modified",
+        };
+        let (added, removed) = lines.remove(path).unwrap_or((None, None));
+        // A restore's temp file, one a crash left in the parent before
+        // the copy was made and the exclude file still names, or one
+        // the copy itself picked up: never the child's change.
+        let file_name = path.rsplit('/').next().unwrap_or(path);
+        if at::temp_pid(file_name.as_bytes()).is_some() {
+            continue;
+        }
+        files.push(FileChange {
+            path: path.to_string(),
+            status,
+            added,
+            removed,
+            // An entry with a file on only one side says nothing about
+            // a mode change: `000000` is the missing side, not a mode.
+            mode_changed: !matches!(letter, "A" | "D") && old_mode != new_mode,
+        });
+    }
+    files
 }
 
 /// One `--name-status` diff entry: a one-letter status and the path it is

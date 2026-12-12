@@ -17,6 +17,7 @@ pub mod locked_paths;
 pub mod permissions;
 pub mod plan;
 pub mod process_limits;
+pub mod project_worktree;
 #[cfg(test)]
 mod props_tests;
 pub mod read_file;

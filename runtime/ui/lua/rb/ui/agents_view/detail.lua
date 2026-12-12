@@ -47,7 +47,9 @@ function M.badges(run, words)
       out[#out + 1] = badge
     end
   end
-  if run.isolation then
+  if run.isolation == "project_worktree" then
+    add("project")
+  elseif run.isolation then
     add("wt")
   end
   if run.fork then
@@ -56,7 +58,7 @@ function M.badges(run, words)
   if run.schema then
     add("schema")
   end
-  if run.isolation and type(run.changes) == "table" and not run.changes.applied then
+  if run.isolation == "worktree" and type(run.changes) == "table" and not run.changes.applied then
     add("unapplied")
   end
   return out
@@ -69,9 +71,12 @@ end
 ---@param words table?
 ---@return rb.ui.kit.Line[]
 function M.facts(run, width, words)
+  local id = visible(tostring(run.id or run.run_id or "?"))
+  local project = run.isolation == "project_worktree"
+  local name = project and ("rustbucket/" .. id) or id
   local fields = {
     { "agent", visible(tostring(run.agent_id or "?")) },
-    { "run", tostring(run.id or run.run_id or "?") .. (run.background == true and " · background" or "") },
+    { project and "branch" or "run", name .. (run.background == true and " · background" or "") },
   }
   if type(run.focus) == "string" and run.focus ~= "" then
     fields[#fields + 1] = { "focus", visible(run.focus) }

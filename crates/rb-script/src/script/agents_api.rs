@@ -193,20 +193,20 @@ pub(super) fn parse_agent(lua: &Lua, name: &str, tbl: &Table) -> Result<AgentDef
 }
 
 /// The workspace the agent's spawns run in unless a call names its own:
-/// `shared` (the parent's, the default) or `worktree` (a private copy of
-/// the parent's workspace root).
+/// shared, a private snapshot, or a linked project branch.
 fn parse_isolation(tbl: &Table) -> Result<SpawnIsolation> {
     match tbl.get::<Value>("isolation").map_err(map_lua)? {
         Value::Nil => Ok(SpawnIsolation::default()),
         Value::String(s) => match s.to_str().map_err(map_lua)?.to_string() {
             ref word if word == "shared" => Ok(SpawnIsolation::Shared),
             ref word if word == "worktree" => Ok(SpawnIsolation::Worktree),
+            ref word if word == "project_worktree" => Ok(SpawnIsolation::ProjectWorktree),
             other => Err(anyhow!(
-                "agent.isolation must be \"shared\" or \"worktree\", got {other:?}"
+                "agent.isolation must be \"shared\", \"worktree\" or \"project_worktree\", got {other:?}"
             )),
         },
         other => Err(anyhow!(
-            "agent.isolation must be \"shared\" or \"worktree\", got {:?}",
+            "agent.isolation must be \"shared\", \"worktree\" or \"project_worktree\", got {:?}",
             other.type_name()
         )),
     }

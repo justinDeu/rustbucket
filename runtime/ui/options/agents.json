@@ -37,11 +37,12 @@
     "values": "string",
     "default": {
       "wt": "wt",
+      "project": "git",
       "fork": "fork",
       "schema": "schema",
       "unapplied": "unapplied"
     },
-    "description": "The word each badge draws: an isolated (worktree) child, a fork, a schema run, and an isolated child whose changes are not applied yet. An empty word draws no badge of that kind."
+    "description": "The word each badge draws: an isolated copy, a project branch, a fork, a schema run, and an isolated child whose changes are not applied yet. An empty word draws no badge of that kind."
   },
   "text": {
     "type": "map",

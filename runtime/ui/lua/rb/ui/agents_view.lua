@@ -36,7 +36,7 @@ local FALLBACK = {
   columns = { "glyph", "name", "state", "badges", "model", "tokens", "time", "action" },
   glyphs = { running = "●", succeeded = "✓", failed = "✗", cancelled = "⊘", waiting = "⏸", branch = "└ " },
   indent = "  ",
-  badges = { wt = "wt", fork = "fork", schema = "schema", unapplied = "unapplied" },
+  badges = { wt = "wt", project = "git", fork = "fork", schema = "schema", unapplied = "unapplied" },
   text = {
     empty = "No agents. The session has no children yet; /agents types lists the definitions.",
     running = "running",
@@ -505,6 +505,30 @@ function M.open()
       return fn(tbl:selected(), wctx)
     end
   end
+  local actions = {
+    ["<CR>"] = { selected(keys_view.open), desc = "open" },
+    s = { selected(keys_view.steer), desc = "steer" },
+    x = { selected(keys_view.cancel), desc = "cancel" },
+    m = { selected(keys_view.mode), desc = "mode" },
+    r = { selected(keys_view.resume), desc = "resume" },
+    a = { selected(keys_view.apply) },
+    D = { selected(keys_view.discard) },
+  }
+  local function sync_actions()
+    local row = tbl:selected()
+    -- Only an owned, finished snapshot has apply and discard actions.
+    -- Keep the bindings so a key still explains why it cannot run.
+    local run = row and row.run
+    local copy = run and run.isolation == "worktree" and run.status ~= "running"
+      and (tonumber(run.depth) or 0) == 0 and type(run.changes) == "table" and not run.changes.applied
+    local discard = copy and "discard" or nil
+    local apply = copy and (tonumber(run.changes.files) or 0) > 0 and "apply" or nil
+    if actions.a.desc ~= apply or actions.D.desc ~= discard then
+      actions.a.desc, actions.D.desc = apply, discard
+      win:update({ keys = actions })
+    end
+  end
+  tbl:on("change", sync_actions)
   win = kit.Win.new({
     name = "agents",
     style = "float",
@@ -512,15 +536,7 @@ function M.open()
     redraw = "manual",
     refresh_ms = math.max(50, math.min(60000, tonumber(rb.ui.surface.opt("agents", "refresh_ms", {})) or 1000)),
     child = tbl,
-    keys = {
-      ["<CR>"] = { selected(keys_view.open), desc = "open" },
-      s = { selected(keys_view.steer), desc = "steer" },
-      x = { selected(keys_view.cancel), desc = "cancel" },
-      m = { selected(keys_view.mode), desc = "mode" },
-      r = { selected(keys_view.resume), desc = "resume" },
-      a = { selected(keys_view.apply), desc = "apply" },
-      D = { selected(keys_view.discard), desc = "discard" },
-    },
+    keys = actions,
     render = function(_, ctx)
       local width = ctx.area and ctx.area.width or 80
       revision = revision + 1
@@ -528,6 +544,7 @@ function M.open()
       tbl:set_rows(rows)
       local row, index = tbl:selected()
       index = index or 1
+      sync_actions()
       fetch_changes(row, ctx.session_id)
       -- A replacement first: it takes the whole window.
       local vm = { v = revision, rows = rows, selected = index }

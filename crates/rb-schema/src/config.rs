@@ -110,12 +110,19 @@ impl Default for SpawnOptions {
 // (`rb.opt.spawn.isolation`). The ignored build directories are copied into
 // the copy with reflinks when the filesystem makes them cheap; without
 // reflink support nothing is copied and the child builds from scratch.
-object!(SpawnIsolationOptions { copy: Vec<String> });
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SpawnIsolationOptions {
+    pub copy: Vec<String>,
+    /// Let spawn create branches in the user's Git repository.
+    pub project_worktrees: bool,
+}
 
 impl Default for SpawnIsolationOptions {
     fn default() -> Self {
         Self {
             copy: vec!["target/".to_string(), "node_modules/".to_string()],
+            project_worktrees: false,
         }
     }
 }

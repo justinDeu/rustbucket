@@ -63,6 +63,20 @@ impl LuaHost {
             .unwrap_or_default();
         for patch in &collected.patches {
             match patch.path.as_str() {
+                "spawn"
+                    if patch
+                        .value
+                        .pointer("/isolation/project_worktrees")
+                        .is_some()
+                        && !matches!(
+                            patch.origin.authority,
+                            ConfigAuthority::User | ConfigAuthority::Project
+                        ) =>
+                {
+                    return Err(anyhow!(
+                        "spawn.isolation.project_worktrees requires user or trusted project authority"
+                    ));
+                }
                 "tools" => {
                     if patch.value.get("max_result_chars").is_some() {
                         let value: ToolOptions =
@@ -254,6 +268,34 @@ mod tests {
         .unwrap();
         assert!(host.apply_options(&live.take()).is_err());
         assert_eq!(host.default_permission_mode().as_deref(), Some("auto"));
+    }
+
+    #[test]
+    fn a_plugin_cannot_enable_project_worktrees() {
+        let host = host();
+        host.set_hook_owner("plugin:unapproved");
+        let path = "unapproved/plugin/x.lua";
+        host.vm
+            .with_root(Root::new(Owner::Plugin("unapproved".into()), path), || {
+                host.vm.run_chunk(
+                    path,
+                    "rb.opt.spawn = { isolation = { project_worktrees = true } }",
+                    host.vm.budgets().load,
+                )
+            })
+            .unwrap();
+        let live = rb_lua::config::LiveOptions::of(host.lua()).unwrap();
+        let error = host.apply_options(&live.take()).unwrap_err().to_string();
+        assert!(
+            error.contains("spawn.isolation.project_worktrees"),
+            "{error}"
+        );
+        assert!(
+            !host
+                .configured_spawn(Default::default())
+                .isolation
+                .project_worktrees
+        );
     }
 
     #[test]

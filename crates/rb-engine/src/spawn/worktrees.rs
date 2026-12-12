@@ -1,5 +1,6 @@
-//! The isolated workspace copies of child agents: detached git worktrees of
-//! the parent's snapshot tree, under the data directory.
+//! Isolated checkouts for child agents. A `project_worktree` uses an actual
+//! project branch in a separate directory. It never enters the snapshot
+//! apply, staging, discard or forced removal paths.
 //!
 //! A spawn that asks for `worktree` isolation takes a fresh snapshot of the
 //! parent's workspace root, pins its tree as one commit under
@@ -22,7 +23,8 @@
 use crate::Engine;
 use rb_agent::agents::{ChildPlan, ChildWorktree, SpawnContext};
 use rb_schema::session::{RootAccess, SpawnIsolation, WorkspaceRoot};
-use std::path::PathBuf;
+use rb_tools::project_worktree::ProjectWorktree;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// The most files one run's `changes` payload lists; the rest are cut with
@@ -45,8 +47,10 @@ pub(crate) struct WorktreeMarker {
     /// the copy can be removed without resolving the workspace again.
     #[serde(default)]
     pub shadow: PathBuf,
-    /// The commit the copy is detached at, pinned by
-    /// `refs/rb/agents/<child id>`.
+    /// Present only for a real project branch. No shadow repository is used.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<ProjectWorktree>,
+    /// The commit at which the checkout began.
     pub base_commit: String,
     /// Paths the copy skipped making itself: a directory over the file cap
     /// of the reflink copies. They ride the `changes` payload's `skipped`
@@ -173,6 +177,17 @@ impl WorktreeLocks {
 }
 
 impl WorktreeMarker {
+    pub(super) fn checkout(&self) -> ChildWorktree {
+        ChildWorktree {
+            dir: self.dir.clone(),
+            source: self.workspace.clone(),
+            shadow: self.shadow.clone(),
+            project: self.project.clone(),
+            base_commit: self.base_commit.clone(),
+            skipped: self.skipped.clone(),
+        }
+    }
+
     /// A marker of a copy at `dir`, from `workspace`, in `shadow`, detached
     /// at `base`, made `created_at` unix seconds ago.
     #[cfg(test)]
@@ -189,6 +204,7 @@ impl WorktreeMarker {
             workspace: workspace.to_path_buf(),
             dir: dir.to_path_buf(),
             shadow: shadow.to_path_buf(),
+            project: None,
             base_commit: base_commit.to_string(),
             skipped: Vec::new(),
             applied: Vec::new(),
@@ -207,6 +223,19 @@ impl Engine {
         self.paths.data_dir.join("agent-worktrees").join(child_id)
     }
 
+    /// Separate from the shadow copies, whose unmarked directories the
+    /// engine can safely delete after a crash.
+    pub(crate) fn checkout_dir(&self, plan: &ChildPlan) -> PathBuf {
+        if plan.isolation == SpawnIsolation::ProjectWorktree {
+            self.paths
+                .data_dir
+                .join("project-worktrees")
+                .join(&plan.child_session_id)
+        } else {
+            self.worktree_dir(&plan.child_session_id)
+        }
+    }
+
     fn worktree_marker_path(&self, child_id: &str) -> PathBuf {
         self.paths
             .data_dir
@@ -220,7 +249,16 @@ impl Engine {
     pub(crate) fn read_worktree_marker(&self, child_id: &str) -> Option<WorktreeMarker> {
         let text = std::fs::read_to_string(self.worktree_marker_path(child_id)).ok()?;
         let mut marker: WorktreeMarker = serde_json::from_str(&text).ok()?;
-        if marker.shadow.as_os_str().is_empty() {
+        if marker.project.is_none()
+            && marker
+                .dir
+                .starts_with(self.paths.data_dir.join("project-worktrees"))
+        {
+            // A damaged project marker must never enter shadow staging
+            // or removal just because its project field is missing.
+            return None;
+        }
+        if marker.project.is_none() && marker.shadow.as_os_str().is_empty() {
             marker.shadow = self
                 .snapshots
                 .shadow_for(&marker.workspace)
@@ -269,7 +307,7 @@ impl Engine {
                 continue;
             };
             let mut marker = marker;
-            if marker.shadow.as_os_str().is_empty() {
+            if marker.project.is_none() && marker.shadow.as_os_str().is_empty() {
                 marker.shadow = self
                     .snapshots
                     .shadow_for(&marker.workspace)
@@ -344,6 +382,9 @@ impl Engine {
     /// workspace already gone), and a ref that cannot be dropped is logged,
     /// not fatal.
     async fn unpin_worktree_ref(&self, child_id: &str, marker: &WorktreeMarker) {
+        if marker.project.is_some() {
+            return;
+        }
         let shadow = if marker.shadow.as_os_str().is_empty() {
             match self.snapshots.shadow_for(&marker.workspace) {
                 Ok(shadow) => shadow,
@@ -393,7 +434,8 @@ impl Engine {
                 workspace.display()
             );
         }
-        if !self.snapshots.worktrees_supported().await {
+        if plan.isolation == SpawnIsolation::Worktree && !self.snapshots.worktrees_supported().await
+        {
             anyhow::bail!(
                 "the isolated workspace needs git 2.43 or newer (the apply's merge-tree call \
                  takes -X, which git merge-tree learned in 2.43), and this machine's git is \
@@ -409,17 +451,6 @@ impl Engine {
         // Copies nothing owns go first, so the cap counts what is really
         // held and a leak cannot eat it.
         self.sweep_worktree_markers().await;
-        // A workspace the snapshot store refuses gives no isolated copy:
-        // the spawn is refused with that reason, never silently run shared.
-        let config = self.snapshot_config(&parent.session_id).await;
-        let mut snapshot_options = rb_tools::snapshots::SnapshotOptions {
-            exclude: config.exclude.clone(),
-            max_files: config.max_files,
-            max_bytes: config.max_bytes,
-        };
-        // A nested isolated child works in a worktree whose `.git` is a
-        // file: it must not be copied into the grandchild's tree.
-        snapshot_options.exclude.push(".git".to_string());
         // The cap counts every copy of the root tree, finished ones too:
         // an unapplied child's changes are kept somewhere.
         let held = self.worktrees_of_root(&parent.root_session_id).len();
@@ -432,6 +463,41 @@ impl Engine {
             );
         }
         let child_id = plan.child_session_id.clone();
+        if plan.isolation == SpawnIsolation::ProjectWorktree {
+            self.check_project_workspace(parent, plan, &workspace, options)
+                .await?;
+            let dir = self.checkout_dir(plan);
+            let root = self.paths.data_dir.join("project-worktrees");
+            std::fs::create_dir_all(&root)?;
+            std::fs::create_dir_all(self.paths.data_dir.join("agent-worktrees"))?;
+            anyhow::ensure!(
+                root.canonicalize()? == root && !root.starts_with(&workspace),
+                "the project worktree directory must be outside the project and not a symlink"
+            );
+            let (project, base_commit) =
+                ProjectWorktree::create(&self.exec, &workspace, &dir, &child_id).await?;
+            let checkout = ChildWorktree {
+                dir,
+                source: workspace,
+                shadow: PathBuf::new(),
+                project: Some(project),
+                base_commit,
+                skipped: Vec::new(),
+            };
+            self.record_checkout(parent, plan, checkout).await?;
+            return Ok(());
+        }
+        // A workspace the snapshot store refuses gives no isolated copy:
+        // the spawn is refused with that reason, never silently run shared.
+        let config = self.snapshot_config(&parent.session_id).await;
+        let mut snapshot_options = rb_tools::snapshots::SnapshotOptions {
+            exclude: config.exclude.clone(),
+            max_files: config.max_files,
+            max_bytes: config.max_bytes,
+        };
+        // A nested isolated child works in a worktree whose `.git` is a
+        // file: it must not be copied into the grandchild's tree.
+        snapshot_options.exclude.push(".git".to_string());
         let shadow = self
             .snapshots
             .shadow_for(&workspace)
@@ -519,16 +585,78 @@ impl Engine {
         let worktree = ChildWorktree {
             dir: dir.clone(),
             source: workspace,
-            shadow: shadow.clone(),
+            shadow,
+            project: None,
             base_commit: base.commit,
             skipped,
         };
+        self.record_checkout(parent, plan, worktree).await
+    }
+
+    /// A project branch writes repository metadata. A default spawn grant
+    /// by itself never grants that authority. Check this on resume, too.
+    pub(super) async fn check_project_workspace(
+        &self,
+        parent: &SpawnContext,
+        plan: &ChildPlan,
+        workspace: &Path,
+        options: &rb_schema::config::SpawnOptions,
+    ) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            options.isolation.project_worktrees,
+            "project_worktree needs rb.opt.spawn.isolation.project_worktrees = true"
+        );
+        for mode in [&parent.mode, &plan.mode] {
+            anyhow::ensure!(
+                mode != "plan"
+                    && matches!(
+                        parent.modes.get(mode),
+                        Some(
+                            rb_agent::agents::ModeLeniency::Allow
+                                | rb_agent::agents::ModeLeniency::Ask
+                        )
+                    ),
+                "mode {mode} cannot create or resume a project worktree"
+            );
+        }
+        anyhow::ensure!(
+            plan.write_refusals.is_empty(),
+            "an isolated child cannot create another project worktree"
+        );
+        let cwd = match self
+            .get_runtime(&parent.session_id)
+            .await
+            .and_then(|rt| rt.working_dir.clone())
+        {
+            Some(dir) => dir,
+            None => self
+                .store
+                .peek(&parent.session_id)
+                .await?
+                .working_dir
+                .ok_or_else(|| anyhow::anyhow!("the parent has no project directory"))?,
+        };
+        anyhow::ensure!(
+            Path::new(&cwd).canonicalize()? == workspace,
+            "project_worktree must start at the parent's working directory"
+        );
+        Ok(())
+    }
+
+    async fn record_checkout(
+        &self,
+        parent: &SpawnContext,
+        plan: &mut ChildPlan,
+        worktree: ChildWorktree,
+    ) -> anyhow::Result<()> {
+        let child_id = &plan.child_session_id;
         let roots = isolated_roots_of(plan, &worktree);
         let marker = WorktreeMarker {
             root_session_id: parent.root_session_id.clone(),
             workspace: worktree.source.clone(),
             dir: worktree.dir.clone(),
-            shadow,
+            shadow: worktree.shadow.clone(),
+            project: worktree.project.clone(),
             base_commit: worktree.base_commit.clone(),
             skipped: worktree.skipped.clone(),
             applied: Vec::new(),
@@ -537,24 +665,51 @@ impl Engine {
                 .map(|at| at.as_secs())
                 .unwrap_or_default(),
         };
-        let marker_path = self.worktree_marker_path(&child_id);
-        if let Err(e) = std::fs::write(
-            &marker_path,
-            serde_json::to_vec(&marker).unwrap_or_default(),
-        ) {
-            // A copy nothing can find again is a leak twice over: it counts
-            // against the cap and holds the ref, so it goes now.
-            self.snapshots
-                .worktree_remove_in(&marker.shadow, &dir)
-                .await
-                .ok();
-            self.unpin_quietly(&marker.shadow, &child_id).await;
-            return Err(unpin(format!("noting the isolated workspace failed: {e}")));
+        let marker_path = self.worktree_marker_path(child_id);
+        if let Err(e) = serde_json::to_vec(&marker)
+            .map_err(std::io::Error::other)
+            .and_then(|bytes| std::fs::write(&marker_path, bytes))
+        {
+            if let Some(project) = &marker.project {
+                if let Err(reason) = project
+                    .remove_clean(&self.exec, &marker.workspace, &marker.dir)
+                    .await
+                {
+                    tracing::warn!(child = %child_id, "keeping project worktree: {reason}");
+                }
+            } else {
+                self.snapshots
+                    .worktree_remove_in(&marker.shadow, &marker.dir)
+                    .await
+                    .ok();
+                self.unpin_quietly(&marker.shadow, child_id).await;
+            }
+            anyhow::bail!("noting the isolated workspace failed: {e}");
         }
         plan.cwd = worktree.dir.clone();
         plan.workspace_roots = roots;
         plan.worktree = Some(worktree);
         Ok(())
+    }
+
+    /// Real checkouts have their own user-managed index. Only a snapshot
+    /// may stage files to list a child's work.
+    pub(super) async fn checkout_diff(
+        &self,
+        worktree: &ChildWorktree,
+    ) -> anyhow::Result<rb_tools::snapshots::WorktreeDiff> {
+        match &worktree.project {
+            Some(project) => {
+                project
+                    .changes(&self.exec, &worktree.dir, &worktree.base_commit)
+                    .await
+            }
+            None => self
+                .snapshots
+                .worktree_changes(&worktree.shadow, &worktree.dir, &worktree.base_commit)
+                .await
+                .map_err(anyhow::Error::msg),
+        }
     }
 
     /// The `changes` of an isolated child's run: its workspace, the files
@@ -575,13 +730,18 @@ impl Engine {
             }
         }
         let truncated = diff.files.len() > CHANGES_CAP || skipped.len() > CHANGES_CAP;
-        serde_json::json!({
+        let mut changes = serde_json::json!({
             "workspace": worktree.dir.display().to_string(),
             "files": diff.files.into_iter().take(CHANGES_CAP).collect::<Vec<_>>(),
             "skipped": skipped.into_iter().take(CHANGES_CAP).collect::<Vec<_>>(),
             "truncated": truncated,
             "applied": false,
-        })
+        });
+        if let Some(project) = &worktree.project {
+            changes["branch"] = serde_json::json!(project.branch);
+            changes["base_commit"] = serde_json::json!(worktree.base_commit);
+        }
+        changes
     }
 
     /// Remove `child_id`'s isolated workspace, the ref pinning its base and
@@ -607,6 +767,21 @@ impl Engine {
                 return;
             }
         };
+        if let Some(project) = &marker.project {
+            let expected = self.paths.data_dir.join("project-worktrees").join(child_id);
+            if marker.dir == expected
+                && marker.dir.is_dir()
+                && let Err(reason) = project
+                    .remove_clean(&self.exec, &marker.workspace, &marker.dir)
+                    .await
+            {
+                tracing::warn!(child = %child_id, dir = %marker.dir.display(), "keeping project worktree: {reason}");
+            }
+            // A retained checkout now belongs to the user. No later sweep
+            // may take it away just because the user committed its changes.
+            let _ = std::fs::remove_file(self.worktree_marker_path(child_id));
+            return;
+        }
         let shadow = marker.shadow.clone();
         let mut removed = true;
         if let Err(reason) = self
@@ -641,6 +816,18 @@ impl Engine {
 /// The note an isolated child's task opens with, naming both paths so the
 /// model works in the copy and not in the parent's real tree.
 pub(crate) fn isolation_note(worktree: &ChildWorktree) -> String {
+    if let Some(project) = &worktree.project {
+        return format!(
+            "Your workspace is {} on project branch {} from commit {}. Only committed files \
+             were checked out. Work in this checkout. The original {} is read-only for you. \
+             Git history, refs and remotes are shared. Keep this branch checked out and \
+             commit or push only as directed. Nothing is automatically merged.\n\n",
+            worktree.dir.display(),
+            project.branch,
+            worktree.base_commit,
+            worktree.source.display()
+        );
+    }
     format!(
         "Your workspace is {}. It is a copy of {}; the original is read-only for you, \
          so never write under {}. Work under {}. Nested repositories of the workspace \
@@ -680,5 +867,5 @@ pub(crate) fn isolated_roots_of(plan: &ChildPlan, worktree: &ChildWorktree) -> V
 
 /// Whether a plan runs isolated, for the places that only ask.
 pub(crate) fn isolated(plan: &ChildPlan) -> bool {
-    plan.isolation == SpawnIsolation::Worktree
+    plan.isolation != SpawnIsolation::Shared
 }

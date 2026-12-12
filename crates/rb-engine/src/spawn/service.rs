@@ -115,8 +115,7 @@ pub struct SpawnService {
 /// run for a resume.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct RunPlanFacts {
-    /// `Some("worktree")` when the child ran in an isolated copy of the
-    /// workspace.
+    /// The isolation label of a child that ran in its own checkout.
     pub isolation: Option<String>,
     /// The run started as a fork of its parent's context.
     pub fork: bool,
@@ -128,7 +127,10 @@ impl RunPlanFacts {
     /// The facts of `plan`, as a roster row holds them.
     pub(crate) fn of(plan: &rb_agent::agents::ChildPlan) -> Self {
         Self {
-            isolation: plan.worktree.is_some().then(|| "worktree".to_string()),
+            isolation: plan
+                .worktree
+                .is_some()
+                .then(|| plan.isolation.label().to_owned()),
             fork: plan.fork_parent.is_some(),
             schema: plan.output_schema.is_some(),
         }

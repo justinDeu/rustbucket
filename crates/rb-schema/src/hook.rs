@@ -456,9 +456,8 @@ pub struct SpawnCtx {
     /// or `fork` (the parent's messages up to this spawn call).
     #[serde(default = "default_spawn_context")]
     pub context: String,
-    /// The workspace the child runs in: `shared` (the parent's) or
-    /// `worktree` (a private copy of the parent's workspace root). The `cwd`
-    /// names the copy when it is `worktree`.
+    /// The child's workspace: shared, a private snapshot (`worktree`),
+    /// or a real Git branch (`project_worktree`). The `cwd` names the checkout.
     #[serde(default = "default_spawn_isolation")]
     pub isolation: String,
 }

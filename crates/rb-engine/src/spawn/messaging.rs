@@ -396,7 +396,7 @@ impl Engine {
             "task": request.message,
             "background": true,
         });
-        let descriptor = super::tools::spawn_descriptor(&[], true);
+        let descriptor = super::tools::spawn_descriptor(&[], true, false);
         rb_agent::executor::judge_proxied_call(
             runtime.engine.as_ref(),
             runtime.hooks.as_ref(),

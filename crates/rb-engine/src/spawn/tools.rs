@@ -50,7 +50,7 @@ fn permission(category: ToolCategory) -> ToolPermissionSpec {
 
 /// The input schema of `spawn`. Only the tool of a top-level session
 /// documents `background`, the one field a child may not use.
-fn spawn_schema(background: bool) -> serde_json::Value {
+fn spawn_schema(background: bool, project_worktrees: bool) -> serde_json::Value {
     let mut schema = serde_json::json!({
         "type": "object",
         "properties": {
@@ -86,6 +86,16 @@ fn spawn_schema(background: bool) -> serde_json::Value {
         },
         "required": ["task"]
     });
+    if project_worktrees {
+        schema["properties"]["isolation"] = serde_json::json!({
+            "type": "string",
+            "enum": ["shared", "worktree", "project_worktree"],
+            "description": "shared (default) works in the parent. worktree uses a private snapshot \
+             for spawn_apply. project_worktree creates a new Git branch from committed HEAD at \
+             the project root, excluding uncommitted files. Use Git or an MR for that branch. \
+             The agent's own setting stands unless given here."
+        });
+    }
     if background {
         schema["properties"]["background"] = serde_json::json!({
             "type": "boolean",
@@ -95,7 +105,11 @@ fn spawn_schema(background: bool) -> serde_json::Value {
     schema
 }
 
-pub(super) fn spawn_descriptor(agents: &[AgentDefinition], background: bool) -> ToolDescriptor {
+pub(super) fn spawn_descriptor(
+    agents: &[AgentDefinition],
+    background: bool,
+    project_worktrees: bool,
+) -> ToolDescriptor {
     let description = if background {
         format!(
             "Run a child agent on a focused sub-task and return its final text. Several \
@@ -116,7 +130,7 @@ pub(super) fn spawn_descriptor(agents: &[AgentDefinition], background: bool) -> 
     ToolDescriptor {
         name: SPAWN_TOOL_NAME.to_string(),
         description,
-        input_schema: spawn_schema(background),
+        input_schema: spawn_schema(background, project_worktrees),
         category: ToolCategory::Execute,
         // `rb.permissions.register_rule({ when = { tool = "spawn" } })` matches it.
         permission: permission(ToolCategory::Execute),
@@ -238,24 +252,13 @@ fn request_of(
             ));
         }
     };
-    let isolation = match input.get("isolation") {
-        None => None,
-        Some(word @ serde_json::Value::String(_)) => {
-            match serde_json::from_value::<rb_schema::session::SpawnIsolation>(word.clone()) {
-                Ok(isolation) => Some(isolation),
-                Err(_) => {
-                    return Err(ToolOutput::error(
-                        "spawn: isolation must be \"shared\" or \"worktree\"",
-                    ));
-                }
-            }
-        }
-        Some(_) => {
-            return Err(ToolOutput::error(
-                "spawn: isolation must be \"shared\" or \"worktree\"",
-            ));
-        }
-    };
+    let isolation = input
+        .get("isolation")
+        .map(|word| serde_json::from_value::<rb_schema::session::SpawnIsolation>(word.clone()))
+        .transpose()
+        .map_err(|_| {
+            ToolOutput::error("spawn: isolation must be shared, worktree or project_worktree")
+        })?;
     Ok(SpawnRequest {
         parent_session_id: parent.session_id.clone(),
         agent,
@@ -879,7 +882,11 @@ impl Engine {
             };
             extra.push(Arc::new(SpawnTool {
                 engine: self.clone(),
-                descriptor: spawn_descriptor(&agents, lead),
+                descriptor: spawn_descriptor(
+                    &agents,
+                    lead,
+                    self.spawns.options(host).isolation.project_worktrees,
+                ),
                 allow_background: lead,
             }));
             // Applying an isolated child's changes writes the parent's own

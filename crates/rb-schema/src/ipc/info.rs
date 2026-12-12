@@ -121,7 +121,7 @@ pub struct RunInfo {
     /// older daemons.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub depth: u32,
-    /// `"worktree"` when the child ran in an isolated copy of the
+    /// `worktree` or `project_worktree` for an isolated copy of the
     /// workspace. Absent for a shared-workspace child and on older daemons.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub isolation: Option<String>,
