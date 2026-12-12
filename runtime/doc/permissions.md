@@ -226,3 +226,33 @@ dangerous:deny({ id = "deny-git-push", when = { command = { program = "git", arg
 
 The component holds `permission_allow`: its rules allow the read tools. It owns
 the unprefixed tag families `effect.*` and `cmd.*`.
+
+## Searching the web
+
+Enable search by setting `BRAVE_SEARCH_API_KEY` in the daemon environment
+and adding this option to your `init.lua`. Restart the daemon to pick up a
+new environment variable. Keep the key out of the configuration file.
+
+```lua
+rb.opt.tools = { web_search = { enabled = true } }
+```
+
+`web_search` is off by default. It submits the explicit query and result
+count to the [Brave Web Search API](https://api-dashboard.search.brave.com/api-reference/web/search/post)
+and returns titles, URLs and short snippets. For example,
+`{"query":"Rust parser release notes","count":3}` requests three results.
+The default is five and the maximum is ten. Queries take one line with up
+to 600 characters and 75 words. A call times out after 20 seconds, and the
+tool rejects responses larger than 1 MiB.
+
+In `regular` mode the approval card shows the query before sending it.
+Check that the search terms are public. The tool adds no workspace files,
+transcript or other context to the query, but the agent can propose terms
+from the session. A session or project approval covers later searches.
+`auto` uses the configured reviewer, `plan` denies search, and
+`dangerous` lets it run without asking. Disabling `web_search` through
+`rb.opt.tools.disabled` also removes it from the session.
+
+Search snippets can be incomplete or outdated. Ask the agent to use
+`web_fetch` to verify a page before citing it. Each fetch has its own
+permission check. Search approval grants no access to the returned URLs.

@@ -1475,6 +1475,7 @@ fn describe_tool_call(name: &str, args: Option<&serde_json::Value>) -> String {
         )),
         "grep" | "glob" => Some(("Search", arg("path").map(str::to_string))),
         "web_fetch" => Some(("Fetch", arg("url").and_then(url_host))),
+        "web_search" => Some(("Web search", None)),
         "spawn" => Some(("Agent", arg("agent").map(str::to_string))),
         _ => None,
     };

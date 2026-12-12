@@ -259,7 +259,7 @@ fn check_scheme(url: &Url) -> Result<()> {
     }
 }
 
-fn check_url(url: &Url) -> Result<()> {
+pub(crate) fn check_url(url: &Url) -> Result<()> {
     check_scheme(url)?;
     if !url.username().is_empty() || url.password().is_some() {
         return Err(anyhow!(

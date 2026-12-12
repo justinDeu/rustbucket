@@ -874,6 +874,9 @@ impl Engine {
         if host.ask_tool_enabled() {
             extra.push(Arc::new(crate::ask::AskTool::new(self.clone())));
         }
+        if host.web_search_enabled() {
+            extra.push(Arc::new(rb_tools::web_search::WebSearchTool::default()));
+        }
         if context.can_spawn() {
             let agents = {
                 let registry = host.agents_registry();

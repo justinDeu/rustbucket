@@ -481,6 +481,30 @@ async fn tools_disabled_by_the_option_are_not_offered_and_their_calls_are_unknow
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn web_search_is_explicit_and_can_still_be_disabled() {
+    for (settings, enabled) in [
+        ("", false),
+        ("rb.opt.tools = { web_search = { enabled = true } }", true),
+        (
+            "rb.opt.tools = { web_search = { enabled = true }, disabled = { 'web_search' } }",
+            false,
+        ),
+    ] {
+        let (provider, requests) = FnProvider::new(|_, _| text("done"));
+        let s = test_session(fake_config(), provider, "regular", "").await;
+        install(&s, settings).await;
+        s.send("go", CancellationToken::new()).await;
+        let names = offered(&requests.lock().unwrap()[0]);
+        assert_eq!(
+            names.contains(&"web_search".to_owned()),
+            enabled,
+            "{settings}: {names:?}"
+        );
+        assert!(names.contains(&"web_fetch".to_owned()));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn without_the_option_the_tools_are_all_offered() {
     let (provider, requests) = FnProvider::new(|_, _| text("done"));
     let s = test_session(fake_config(), provider, "dangerous", "").await;

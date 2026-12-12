@@ -135,6 +135,15 @@ rule({
   reason = "web access is blocked in plan mode",
 })
 
+-- A search sends the query to Brave. Keep standing approvals from
+-- other modes and ordinary allow rules out of a planning session.
+rule({
+  id = "rule.deny-web-search-in-plan",
+  effect = "deny",
+  when = { tool = "web_search" },
+  reason = "web access is blocked in plan mode",
+})
+
 rule({
   id = "rule.ask-shell",
   effect = "ask",

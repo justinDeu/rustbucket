@@ -130,6 +130,7 @@ object!(ToolOptions {
     max_result_chars: usize,
     disabled: Vec<String>,
     ask: crate::config_tools::AskOptions,
+    web_search: crate::config_tools::WebSearchOptions,
     read_file: crate::config_tools::ReadFileOptions,
     use_skill: crate::config_tools::UseSkillOptions
 });

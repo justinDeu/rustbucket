@@ -40,6 +40,7 @@ mode("plan", {
     "rule.allow-mcp-read-only",
     "rule.ask-mcp-requires-user",
     "rule.deny-web-fetch-in-plan",
+    "rule.deny-web-search-in-plan",
   },
 })
 

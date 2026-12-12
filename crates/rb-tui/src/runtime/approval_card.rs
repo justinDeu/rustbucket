@@ -179,7 +179,7 @@ struct ArgTextVm {
 fn arg_texts(tool: &str, args: &serde_json::Value) -> Option<Vec<ArgTextVm>> {
     if matches!(
         tool,
-        "shell" | "web_fetch" | "edit_file" | "write_file" | "exit_plan"
+        "shell" | "web_fetch" | "web_search" | "edit_file" | "write_file" | "exit_plan"
     ) {
         return None;
     }

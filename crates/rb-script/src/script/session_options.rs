@@ -140,6 +140,11 @@ impl LuaHost {
         self.tools_patch().ask.enabled
     }
 
+    /// The user or trusted project must opt into the external search API.
+    pub fn web_search_enabled(&self) -> bool {
+        self.tools_patch().web_search.enabled
+    }
+
     /// The tools patch over the defaults, with `max_result_chars` unset.
     fn tools_patch(&self) -> rb_schema::config::ToolOptions {
         rb_schema::config::patch_typed(

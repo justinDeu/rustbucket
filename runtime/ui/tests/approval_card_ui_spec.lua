@@ -14,6 +14,17 @@ describe("native approval card", function()
     assert.equal(#u:sent(), 0)
   end)
 
+  it("shows the public query and the provider before sending anything", function()
+    local u = rb.test.ui({ size = { width = 72, height = 26 } })
+    u:receive({ BatchApprovalRequested = { session_id = "s-1", held_allow = {}, items = { {
+      approval_id = "search-1", tool_name = "web_search", args = { query = "Rust release notes", count = 3 },
+      reason = "Review this action", mode = "regular", matched_rules = {} } } } })
+    assert.matches(text(u), "Send to Brave Search")
+    assert.matches(text(u), "Rust release notes")
+    assert.matches(text(u), "Up to 3 results")
+    assert.equal(#u:sent(), 0)
+  end)
+
   local function review_card(u, review, reason)
     u:receive({ BatchApprovalRequested = { session_id = "s-1", held_allow = {}, items = { {
       approval_id = "call-1", tool_name = "shell", args = { command = "curl -s https://example.com" },

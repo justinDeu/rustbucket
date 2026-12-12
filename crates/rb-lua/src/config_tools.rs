@@ -44,6 +44,7 @@ mod tests {
         assert_eq!(tools["read_file"]["max_bytes"], 51_200);
         assert_eq!(tools["use_skill"]["max_loaded"], 16);
         assert_eq!(tools["ask"]["enabled"], true);
+        assert_eq!(tools["web_search"]["enabled"], false);
     }
 
     #[test]
@@ -100,6 +101,7 @@ mod tests {
             "{ read_file = { max_lines = -1 } }",
             "{ read_file = { typo = 1 } }",
             "{ use_skill = false }",
+            "{ web_search = { endpoint = 'https://example.com' } }",
             "{ typo = 1 }",
         ] {
             assert!(

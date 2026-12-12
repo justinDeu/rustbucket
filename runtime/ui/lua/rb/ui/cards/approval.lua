@@ -366,6 +366,17 @@ local function section_body(vm, o)
     end
     return rows, math.max(0, #wrapped - body_cap)
   end
+  if tool == "web_search" then
+    local query = str_arg(args, { "query" }) or "(missing query)"
+    local rows = exact_rows({ { text = "Send to Brave Search  ", style = "ui.approval.body" } },
+      query, "ui.approval.command", o.wrap_width)
+    local count = type(args.count) == "number" and args.count or 5
+    rows[#rows + 1] = row("Up to " .. count .. (count == 1 and " result" or " results"), "ui.approval.body")
+    if vm.grant then
+      rows[#rows + 1] = row("A standing approval covers future searches.", "ui.approval.body")
+    end
+    return rows, 0
+  end
   if tool == "web_fetch" then
     -- The address and the question, and what a session or project answer
     -- would cover — the host, not the tool.

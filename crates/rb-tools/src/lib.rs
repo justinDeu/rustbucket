@@ -32,6 +32,7 @@ pub mod small_model;
 pub mod snapshots;
 pub mod use_skill;
 pub mod web_fetch;
+pub mod web_search;
 pub mod workspace;
 pub mod write_file;
 

@@ -88,6 +88,13 @@ pub fn check_disabled(names: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// Explicit access to Brave Search, off in every session by default.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WebSearchOptions {
+    pub enabled: bool,
+}
+
 impl crate::config::ToolOptions {
     /// The options with `max_result_chars` set and every other field at its
     /// default.
@@ -96,6 +103,7 @@ impl crate::config::ToolOptions {
             max_result_chars,
             disabled: Vec::new(),
             ask: AskOptions::default(),
+            web_search: WebSearchOptions::default(),
             read_file: ReadFileOptions::default(),
             use_skill: UseSkillOptions::default(),
         }

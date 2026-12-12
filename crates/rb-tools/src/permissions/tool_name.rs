@@ -19,6 +19,7 @@ pub enum ToolName {
     Grep,
     Glob,
     WebFetch,
+    WebSearch,
     Other(String),
 }
 
@@ -42,6 +43,7 @@ impl ToolName {
             "grep" => ToolName::Grep,
             "glob" => ToolName::Glob,
             "web_fetch" => ToolName::WebFetch,
+            "web_search" => ToolName::WebSearch,
             other => ToolName::Other(other.to_string()),
         }
     }
@@ -57,6 +59,7 @@ impl ToolName {
             ToolName::Grep => "grep",
             ToolName::Glob => "glob",
             ToolName::WebFetch => "web_fetch",
+            ToolName::WebSearch => "web_search",
             ToolName::Other(s) => s,
         }
     }

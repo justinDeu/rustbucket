@@ -6,6 +6,12 @@
 local M = {}
 
 function M.install(T, dispatch, diff)
+  dispatch.summary.web_search = function(input)
+    if type(input) == "table" and type(input.query) == "string" then
+      return T.truncate_chars(input.query, 160)
+    end
+  end
+
   -- The URL leads, then the question put to the page or the format asked
   -- for, so the header reads `Fetch  https://docs.rs/serde  ask: ...`.
   dispatch.summary.web_fetch = function(input)

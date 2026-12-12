@@ -78,6 +78,16 @@ impl LuaHost {
                     ));
                 }
                 "tools" => {
+                    if patch.value.get("web_search").is_some()
+                        && !matches!(
+                            patch.origin.authority,
+                            ConfigAuthority::User | ConfigAuthority::Project
+                        )
+                    {
+                        return Err(anyhow!(
+                            "tools.web_search requires user or trusted project authority"
+                        ));
+                    }
                     if patch.value.get("max_result_chars").is_some() {
                         let value: ToolOptions =
                             serde_json::from_value(collected.effective["tools"].clone())?;
@@ -271,31 +281,36 @@ mod tests {
     }
 
     #[test]
-    fn a_plugin_cannot_enable_project_worktrees() {
-        let host = host();
-        host.set_hook_owner("plugin:unapproved");
-        let path = "unapproved/plugin/x.lua";
-        host.vm
-            .with_root(Root::new(Owner::Plugin("unapproved".into()), path), || {
-                host.vm.run_chunk(
-                    path,
-                    "rb.opt.spawn = { isolation = { project_worktrees = true } }",
-                    host.vm.budgets().load,
-                )
-            })
-            .unwrap();
-        let live = rb_lua::config::LiveOptions::of(host.lua()).unwrap();
-        let error = host.apply_options(&live.take()).unwrap_err().to_string();
-        assert!(
-            error.contains("spawn.isolation.project_worktrees"),
-            "{error}"
-        );
-        assert!(
-            !host
-                .configured_spawn(Default::default())
-                .isolation
-                .project_worktrees
-        );
+    fn a_plugin_cannot_enable_project_worktrees_or_search() {
+        for (source, field) in [
+            (
+                "rb.opt.spawn = { isolation = { project_worktrees = true } }",
+                "spawn.isolation.project_worktrees",
+            ),
+            (
+                "rb.opt.tools = { web_search = { enabled = true } }",
+                "tools.web_search",
+            ),
+        ] {
+            let host = host();
+            host.set_hook_owner("plugin:unapproved");
+            let path = "unapproved/plugin/x.lua";
+            host.vm
+                .with_root(Root::new(Owner::Plugin("unapproved".into()), path), || {
+                    host.vm.run_chunk(path, source, host.vm.budgets().load)
+                })
+                .unwrap();
+            let live = rb_lua::config::LiveOptions::of(host.lua()).unwrap();
+            let error = host.apply_options(&live.take()).unwrap_err().to_string();
+            assert!(error.contains(field), "{error}");
+            assert!(
+                !host
+                    .configured_spawn(Default::default())
+                    .isolation
+                    .project_worktrees
+            );
+            assert!(!host.web_search_enabled());
+        }
     }
 
     #[test]

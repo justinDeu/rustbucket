@@ -32,6 +32,43 @@ fn effect(engine: &PermissionEngine, mode: &str, url: &str) -> PermissionEffect 
 }
 
 #[test]
+fn web_search_has_its_own_approval_and_plan_deny() {
+    let (_host, engine) = bundled_engine();
+    let search = rb_tools::web_search::WebSearchTool::default();
+    let cwd = Path::new("/tmp/project");
+    let args = json!({"query":"public terms"});
+    let decide_search = |mode: &str| {
+        let request = build_permission_request(
+            "s1",
+            mode,
+            search.descriptor(),
+            &args,
+            cwd,
+            &rb_tools::scope::ScopeRoots::new(cwd, &[], None),
+        )
+        .unwrap();
+        assert_eq!(request.tool, ToolName::WebSearch);
+        engine.evaluate(request, mode).unwrap().effect
+    };
+    assert_eq!(decide_search("regular"), PermissionEffect::Ask);
+    assert_eq!(decide_search("dangerous"), PermissionEffect::Allow);
+    assert_eq!(decide_search("plan"), PermissionEffect::Deny);
+    engine.add_session_rule(PermissionEngine::synthesize_allow_rule(
+        &ToolName::WebSearch,
+        &args,
+        cwd,
+        AllowSource::Session,
+        rb_schema::approval::GrantBreadth::Exact,
+    ));
+    assert_eq!(decide_search("regular"), PermissionEffect::Allow);
+    assert_eq!(decide_search("plan"), PermissionEffect::Deny);
+    assert_eq!(
+        effect(&engine, "regular", "https://example.com/"),
+        PermissionEffect::Ask
+    );
+}
+
+#[test]
 fn plan_mode_denies_a_fetch_and_says_why() {
     let (_host, engine) = bundled_engine();
     let decision = decide(&engine, "plan", "https://example.com/");

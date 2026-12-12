@@ -4536,6 +4536,22 @@ fn grep_and_glob_cards_have_compact_labels_and_headers() {
 }
 
 #[test]
+fn web_search_card_names_the_query() {
+    let host = make_host();
+    host.load_stdlib().expect("load_stdlib ok");
+    let card = render_tool_use(
+        &host,
+        serde_json::json!({"query":"Rust release notes","count":3}),
+        "web_search",
+    );
+    assert!(
+        card.contains("Web search") && card.contains("Rust release notes"),
+        "{card}"
+    );
+    assert!(!card.contains("count"), "{card}");
+}
+
+#[test]
 fn web_fetch_card_has_a_label_and_leads_with_the_url() {
     let host = make_host();
     host.load_stdlib().expect("load_stdlib ok");

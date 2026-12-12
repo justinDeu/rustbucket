@@ -19,6 +19,7 @@ local LABELS = {
   monitor_register = "Monitor",
   exit_plan  = "Plan",
   web_fetch  = "Fetch",
+  web_search = "Web search",
 }
 
 for name, label in pairs(LABELS) do
