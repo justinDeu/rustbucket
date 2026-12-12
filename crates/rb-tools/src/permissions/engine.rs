@@ -701,6 +701,34 @@ impl PermissionEngine {
             .clone()
     }
 
+    /// What the reviewer of `mode` lacks before the mode may run: `provider`,
+    /// `model`, or both. Empty for a mode with no reviewer, or one that names
+    /// both. Nothing picks a reviewer the user did not name, so a mode that
+    /// lacks one does not run.
+    pub fn reviewer_missing(&self, mode: &str) -> Vec<&'static str> {
+        let Some(config) = self.auto_review_config(mode) else {
+            return Vec::new();
+        };
+        let mut missing = Vec::new();
+        if config.provider.is_none() {
+            missing.push("provider");
+        }
+        if config.model.is_none() {
+            missing.push("model");
+        }
+        missing
+    }
+
+    /// The label a mode shows (`Auto`), or its name when it has none.
+    pub fn mode_label(&self, mode: &str) -> String {
+        self.registry
+            .lock()
+            .ok()
+            .and_then(|r| r.mode(mode).ok().map(|m| m.label.clone()))
+            .filter(|label| !label.is_empty())
+            .unwrap_or_else(|| mode.to_string())
+    }
+
     /// The mode's `decide` function, when a script gave one.
     pub fn mode_decider(
         &self,

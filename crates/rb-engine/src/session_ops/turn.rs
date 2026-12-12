@@ -317,6 +317,9 @@ impl Engine {
             )
             .into());
         }
+        if let Some(mode) = &permission_mode {
+            crate::modes::reviewer_named(&runtime, mode)?;
+        }
         let agent = match agent {
             Some(name) => {
                 let definition = {
@@ -364,6 +367,11 @@ impl Engine {
                         ),
                     )
                     .into());
+                }
+                if let Some(mode) = &definition.permission.mode
+                    && !runtime.plugins.run.dangerous
+                {
+                    crate::modes::reviewer_named(&runtime, mode)?;
                 }
                 Some(definition)
             }

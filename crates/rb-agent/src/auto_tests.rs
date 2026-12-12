@@ -824,6 +824,53 @@ fn only_the_probe_holder_ends_the_probe() {
     assert_eq!(circuit.admit(1, due).gate, CircuitGate::Closed);
 }
 
+/// A reviewer that cannot be set up says so, apart from one that failed to
+/// answer, and keeps the error's text out of what it shows.
+#[tokio::test]
+async fn an_unresolvable_reviewer_is_its_own_cause() {
+    struct Unknown;
+    #[async_trait]
+    impl AutoReviewHost for Unknown {
+        fn config(&self, _: &str) -> Option<AutoReviewConfig> {
+            Some(Default::default())
+        }
+        async fn resolve(&self, _: &AutoReviewConfig) -> anyhow::Result<ReviewModel> {
+            Err(anyhow::anyhow!("unknown provider provider-private-name"))
+        }
+    }
+    let config = AutoReviewConfig {
+        provider: Some("review-provider".into()),
+        model: Some("review-model".into()),
+        ..Default::default()
+    };
+    let report = review_configured(
+        &AutoReviewHandle(Arc::new(Unknown)),
+        &config,
+        &["fix parser".into()],
+        &ReviewContext::owner(),
+        "shell",
+        &serde_json::json!({"command":"ls"}),
+        &CancellationToken::new(),
+    )
+    .await;
+    assert_eq!(report.verdict, Review::Unavailable);
+    assert_eq!(report.reason, ReviewReason::ReviewerUnresolved);
+    let prompt = AutoAuditRecord::reviewed(
+        "call",
+        "session",
+        "turn",
+        AuditScope::Turn,
+        "shell",
+        &config,
+        &report,
+        AuditCheckpoint::Applied,
+    )
+    .prompt_reason(None);
+    assert!(prompt.contains("could not be set up"), "{prompt}");
+    assert!(prompt.contains("review-provider/review-model"), "{prompt}");
+    assert!(!prompt.contains("provider-private-name"), "{prompt}");
+}
+
 #[tokio::test]
 async fn authentication_failure_is_reported_without_provider_error_text() {
     struct Broken;
@@ -1724,8 +1771,8 @@ async fn a_failed_review_says_what_happened_on_the_first_line() {
         (
             "unresolvable reviewer",
             AutoReviewHandle(Arc::new(Unresolvable)),
-            ReviewReason::ProviderUnavailable,
-            "Auto review unavailable: the reviewer's provider failed (the configured reviewer provider or model could not be set up)",
+            ReviewReason::ReviewerUnresolved,
+            "Auto review unavailable: the reviewer could not be set up (check the provider, model and sign-in in /settings)",
         ),
     ];
     for (case, host, reason, first_line) in cases {

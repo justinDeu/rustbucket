@@ -419,7 +419,8 @@ impl Engine {
             },
         )
         .await;
-        self.providers
+        let unsaved = self
+            .providers
             .record_selection(&provider, &default_model)
             .await;
 
@@ -432,6 +433,7 @@ impl Engine {
                 .model_catalog()
                 .context_window(&provider, &default_model),
         }];
+        events.extend(unsaved);
         if let Some(notice) = self
             .providers
             .context_window_notice(session_id, &provider, &default_model)
@@ -580,13 +582,15 @@ impl Engine {
             },
         )
         .await;
-        self.providers
+        let unsaved = self
+            .providers
             .record_selection(&provider_name, &model)
             .await;
         let mut events = vec![ServerEvent::ModelChanged {
             model: model.clone(),
             context_window: self.model_catalog().context_window(&provider_name, &model),
         }];
+        events.extend(unsaved);
         if let Some(notice) = self
             .providers
             .context_window_notice(session_id, &provider_name, &model)
@@ -648,7 +652,7 @@ impl Engine {
             },
         )
         .await;
-        self.providers.record_selection(provider, model).await;
+        let unsaved = self.providers.record_selection(provider, model).await;
 
         self.refresh_models(provider).await;
 
@@ -657,6 +661,7 @@ impl Engine {
             model: model.to_string(),
             context_window: self.model_catalog().context_window(provider, model),
         }];
+        events.extend(unsaved);
         if let Some(notice) = self
             .providers
             .context_window_notice(session_id, provider, model)

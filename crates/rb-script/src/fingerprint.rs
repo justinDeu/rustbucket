@@ -50,6 +50,17 @@ pub fn files_fingerprint(inputs: &FileInputs<'_>) -> String {
         &file_state(&inputs.config_dir.join("after/init.lua")),
     );
     part("lua", &tree_state(&inputs.config_dir.join("lua")));
+    // The values the UI saved over init.lua. The model last chosen is in
+    // the same file and loads no VM, so it does not count.
+    let saved = rb_lua::settings::read(inputs.config_dir)
+        .map(|file| {
+            file.get(rb_schema::settings::OPT)
+                .cloned()
+                .unwrap_or_default()
+        })
+        .map(|opt| opt.to_string())
+        .unwrap_or_else(|error| error);
+    part("settings", &saved);
     if let Some((cwd, globs)) = inputs.project {
         let code = ProjectCode::scan(cwd, globs);
         part(
@@ -237,6 +248,18 @@ mod tests {
         let one = files(&init, dir.path());
         std::fs::write(dir.path().join("lua/m.lua"), "return 2").unwrap();
         assert_ne!(files(&init, dir.path()), one);
+    }
+
+    #[test]
+    fn saved_settings_count_and_the_saved_model_does_not() {
+        let dir = TestDir::new();
+        let init = dir.path().join("init.lua");
+        let base = files(&init, dir.path());
+        let settings = dir.path().join("settings.json");
+        std::fs::write(&settings, r#"{"model":{"provider":"a","model":"m"}}"#).unwrap();
+        assert_eq!(files(&init, dir.path()), base, "the model loads no VM");
+        std::fs::write(&settings, r#"{"opt":{"themes":{"default":"nord"}}}"#).unwrap();
+        assert_ne!(files(&init, dir.path()), base);
     }
 
     #[test]

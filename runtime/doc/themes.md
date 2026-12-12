@@ -83,7 +83,9 @@ Set them as `rb.opt.themes`:
 A theme's styles and links are the theme layer of the highlight groups; a
 `rb.ui.hl.set` in `init.lua` beats them and survives every switch, and a
 switch fires the `colorscheme` UI event.
-`/theme` previews each theme live; `/highlight` browses the groups.
+`/theme` previews each theme live and saves the one you keep as
+`themes.default` in `settings.json`, which wins over `init.lua` (see
+[ui.md](ui.md#settings)); `/highlight` browses the groups.
 
 ## Surface groups
 

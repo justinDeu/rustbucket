@@ -312,7 +312,7 @@ pub(crate) use images::Attachment;
 mod autocomplete;
 pub(crate) use autocomplete::{AcContext, AcItem};
 mod actions;
-pub(crate) use actions::{is_owner_command, owner_only};
+pub(crate) use actions::{is_owner_command, owner_only, saves_settings};
 pub(crate) mod approval_card;
 mod convert;
 mod dictation;

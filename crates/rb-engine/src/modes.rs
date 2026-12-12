@@ -70,7 +70,7 @@ impl Engine {
         session_id: &str,
         mode: String,
     ) -> Result<rb_ipc::ModeStamp> {
-        self.set_mode_inner(session_id, mode, false).await
+        self.set_mode_inner(session_id, mode, Saved::Nothing).await
     }
 
     pub async fn set_permission_mode(
@@ -78,7 +78,25 @@ impl Engine {
         session_id: &str,
         mode: String,
     ) -> Result<Vec<ServerEvent>> {
-        let mode_stamp = self.set_mode_inner(session_id, mode.clone(), true).await?;
+        // A mode whose reviewer the user has not named does not run. The
+        // answer says so, and the session's mode stays.
+        if let Some(runtime) = self.get_runtime(session_id).await
+            && runtime.engine.has_mode(&mode)
+        {
+            let missing = runtime.engine.reviewer_missing(&mode);
+            if !missing.is_empty() {
+                return Ok(vec![ServerEvent::ModeUnavailable {
+                    session_id: session_id.to_string(),
+                    label: runtime.engine.mode_label(&mode),
+                    mode,
+                    fallback: None,
+                    missing: missing.into_iter().map(str::to_string).collect(),
+                }]);
+            }
+        }
+        let mode_stamp = self
+            .set_mode_inner(session_id, mode.clone(), Saved::Mode)
+            .await?;
         Ok(vec![ServerEvent::PermissionModeChanged {
             mode,
             session_id: Some(session_id.to_string()),
@@ -86,11 +104,44 @@ impl Engine {
         }])
     }
 
+    /// Run `session_id` in `fallback` because the mode the user chose,
+    /// `wanted`, lacks its reviewer. The choice of `wanted` is what the
+    /// session saves and keeps wanting (`lost_mode`), so a reload or a resume
+    /// that finds the reviewer named runs it. The events end with the
+    /// notice, after the mode change that would clear it.
+    pub(crate) async fn fall_back_for_reviewer(
+        &self,
+        session_id: &str,
+        wanted: &str,
+        fallback: &str,
+    ) -> Result<Vec<ServerEvent>> {
+        // One step under the mode lock: a switch the user makes meanwhile
+        // comes before or after it, never between its parts.
+        let mode_stamp = self
+            .set_mode_inner(
+                session_id,
+                fallback.to_string(),
+                Saved::Wanted(wanted.to_string()),
+            )
+            .await?;
+        let runtime = self
+            .get_runtime(session_id)
+            .await
+            .ok_or_else(|| anyhow!("unknown session"))?;
+        let mut events = vec![ServerEvent::PermissionModeChanged {
+            mode: fallback.to_string(),
+            session_id: Some(session_id.to_string()),
+            mode_stamp: Some(mode_stamp),
+        }];
+        events.extend(runtime.unavailable_notice(session_id).await);
+        Ok(events)
+    }
+
     async fn set_mode_inner(
         &self,
         session_id: &str,
         mode: String,
-        persist: bool,
+        saved: Saved,
     ) -> Result<rb_ipc::ModeStamp> {
         let operation = self.admit_operation()?;
         let lifecycle = self.sessions.mode_lock(session_id);
@@ -106,12 +157,18 @@ impl Engine {
             )
             .into());
         }
-        if persist {
-            self.store.set_permission_mode(session_id, &mode).await?;
+        reviewer_named(&runtime, &mode)?;
+        match &saved {
+            Saved::Nothing => {}
+            Saved::Mode => self.store.set_permission_mode(session_id, &mode).await?,
+            Saved::Wanted(wanted) => self.store.set_permission_mode(session_id, wanted).await?,
         }
         let from = runtime.current_mode().await;
         runtime.set_mode(mode.clone()).await;
-        *runtime.lost_mode.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        *runtime.lost_mode.lock().unwrap_or_else(|e| e.into_inner()) = match saved {
+            Saved::Wanted(wanted) => Some(wanted),
+            Saved::Nothing | Saved::Mode => None,
+        };
         let stamp = self.sessions.next_mode_stamp(session_id);
         self.update_status(session_id, |status| status.set_mode(&mode))
             .await;
@@ -437,9 +494,23 @@ impl Engine {
         let mut fell_back = None;
         self.load_persisted_rules(&fresh.engine, cwd.unwrap_or("."))
             .await;
-        if let Some(mode) = lost.or(preserved) {
+        // Whether the session already waited for a reviewer, so a reload that
+        // finds it still missing does not say so again.
+        let was_unreviewed = lost
+            .as_ref()
+            .is_some_and(|mode| !before.engine.reviewer_missing(mode).is_empty());
+        if let Some(mode) = lost.or(preserved.clone()) {
             if fresh.engine.has_mode(&mode) {
-                fresh.set_mode(mode).await;
+                // A mode whose reviewer is still unnamed stays wanted, and the
+                // session keeps the mode it ran in meanwhile.
+                if !fresh.take_mode_if_reviewed(mode).await
+                    && let Some(meanwhile) = preserved.filter(|meanwhile| {
+                        fresh.engine.has_mode(meanwhile)
+                            && fresh.engine.reviewer_missing(meanwhile).is_empty()
+                    })
+                {
+                    fresh.set_mode(meanwhile).await;
+                }
             } else {
                 // The mode was registered by a file that no longer loads:
                 // the session goes on in the default mode and the error
@@ -486,6 +557,10 @@ impl Engine {
         );
         fresh.mcp_snapshot = Some((mcp_specs, mcp_problems));
         let mode_for_event = fresh.current_mode().await;
+        let unavailable = match fresh.unavailable_notice(session_id).await {
+            Some(notice) if !was_unreviewed => Some(notice),
+            _ => None,
+        };
         let config_paths = fresh.loaded_config_paths.clone();
         let plugin_errors = fresh.plugin_errors.clone();
         let config_errors = fresh.config_errors.clone();
@@ -590,6 +665,7 @@ impl Engine {
             plugins,
             plugin_errors,
             config_errors,
+            unavailable,
         })
     }
 
@@ -768,6 +844,8 @@ pub(crate) struct Rebuilt {
     plugins: Arc<SessionPlugins>,
     plugin_errors: Vec<crate::script::entries::EntryFailure>,
     config_errors: Vec<crate::ConfigError>,
+    /// The mode the session wants lacks its reviewer, newly so.
+    unavailable: Option<ServerEvent>,
 }
 
 impl Rebuilt {
@@ -790,6 +868,22 @@ impl Rebuilt {
         ]
     }
 
+    /// The events of a reload no one asked for, such as one a saved setting
+    /// caused when nothing else changed: the mode the session runs in now,
+    /// with no "config reloaded" answer.
+    pub(crate) fn quiet_events(&self, session_id: &str) -> Vec<ServerEvent> {
+        // Only what a saved setting changes: the mode, and the card when the
+        // mode the session wants still cannot run. The files' notices were
+        // told when they loaded, and the lists did not change.
+        let mut events = vec![ServerEvent::PermissionModeChanged {
+            mode: self.mode.clone(),
+            session_id: Some(session_id.to_string()),
+            mode_stamp: Some(self.mode_stamp.clone()),
+        }];
+        events.extend(self.unavailable.clone());
+        events
+    }
+
     /// The system messages that follow the events: what the workspace trust
     /// says of the plugin directories and the plugins that failed to load.
     pub(crate) fn notices(&self) -> Vec<ServerEvent> {
@@ -808,8 +902,40 @@ impl Rebuilt {
             .map(|notice| ServerEvent::MessageAdded {
                 message: TranscriptMessage::system_text(notice),
             })
+            .chain(self.unavailable.clone())
             .collect()
     }
+}
+
+/// What a mode switch saves as the session's choice.
+enum Saved {
+    /// Nothing: a start mode, which the saved choice outranks.
+    Nothing,
+    /// The mode switched to: the user chose it.
+    Mode,
+    /// Another mode, which the session keeps wanting (`lost_mode`) while it
+    /// runs the one switched to.
+    Wanted(String),
+}
+
+/// Refuse `mode` when its reviewer names no provider or model: nothing picks
+/// one the user did not name, so the mode does not run.
+pub(crate) fn reviewer_named(runtime: &SessionRuntime, mode: &str) -> Result<()> {
+    let missing = runtime.engine.reviewer_missing(mode);
+    if missing.is_empty() {
+        return Ok(());
+    }
+    Err(crate::Refusal::new(
+        rb_ipc::ErrorCode::ReviewerNotConfigured,
+        format!(
+            "permission mode {mode} needs a reviewer: its {} {} not set. Name them in \
+             /settings, or in init.lua with rb.opt.permissions = {{ modes = {{ {mode} = {{ \
+             reviewer = {{ provider = \"...\", model = \"...\" }} }} }} }}",
+            missing.join(" and "),
+            if missing.len() == 1 { "is" } else { "are" },
+        ),
+    )
+    .into())
 }
 
 /// The error for a mode no registered mode matches. It names the file that

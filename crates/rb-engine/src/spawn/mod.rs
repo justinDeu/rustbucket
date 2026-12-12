@@ -746,6 +746,7 @@ impl Engine {
                 .map_err(|e| anyhow!("agents registry mutex poisoned: {e}"))?;
             authorize_spawn(&parent, &request, &registry)?
         };
+        reviewed_mode(&runtime, &mut plan);
         // The first run's schema, whatever the agent's definition says now:
         // `authorize_spawn` fell back to the definition's default only
         // because a request cannot say "no schema".
@@ -991,6 +992,7 @@ impl Engine {
                 .map_err(|e| anyhow!("agents registry mutex poisoned: {e}"))?;
             authorize_spawn(&parent, request, &registry)?
         };
+        reviewed_mode(&runtime, &mut plan);
         // The parent's zones carry to the child whatever asked for the spawn:
         // a request that names its own zones keeps them, and a Lua tool, a
         // hook or a team that names none gets the ones its session works
@@ -1511,6 +1513,18 @@ fn live_cap_refusal(live: usize, max_live: usize) -> String {
          of {max_live}. Wait for one to end with wait or stop one \
          with spawn_cancel before starting another."
     )
+}
+
+/// A child does not run a mode whose reviewer names no provider or model:
+/// its agent or its request may name one (`auto` under a `dangerous`
+/// parent), and it runs in `regular` instead.
+fn reviewed_mode(runtime: &SessionRuntime, plan: &mut ChildPlan) {
+    use crate::session_runtime::UNREVIEWED_FALLBACK;
+    if !runtime.engine.reviewer_missing(&plan.mode).is_empty()
+        && runtime.engine.has_mode(UNREVIEWED_FALLBACK)
+    {
+        plan.mode = UNREVIEWED_FALLBACK.to_string();
+    }
 }
 
 /// Give `plan` the write refusal zones `runtime`'s session works under, so a

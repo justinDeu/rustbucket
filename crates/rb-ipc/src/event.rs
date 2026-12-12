@@ -76,6 +76,8 @@ pub enum ErrorCode {
     /// No permission mode has the name the request gave, or the one the
     /// named agent starts in.
     UnknownPermissionMode,
+    /// The permission mode needs a reviewer the user has not named.
+    ReviewerNotConfigured,
     /// A daemon reload is in progress: admission is closed until it
     /// commits or reopens. The request can be sent again afterwards.
     HandoffInProgress,
@@ -380,6 +382,31 @@ pub enum ServerEvent {
         session_id: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         mode_stamp: Option<ModeStamp>,
+    },
+    /// The mode `mode` cannot run: its reviewer names no provider or model
+    /// (`missing` says which), and nothing picks one the user did not name.
+    /// With `fallback`, the session runs in that mode instead, and goes back
+    /// to `mode` once a reload finds the reviewer named; without, a switch
+    /// to `mode` was refused and the session's mode did not change.
+    ModeUnavailable {
+        session_id: String,
+        mode: String,
+        /// What the mode shows as its name (`Auto`).
+        label: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fallback: Option<String>,
+        missing: Vec<String>,
+    },
+    /// The answer to `GetSettings` and `SetSettings`.
+    Settings {
+        session_id: String,
+        /// The user's `settings.json`.
+        file: String,
+        fields: Vec<crate::SettingField>,
+        /// Why a change was refused (nothing was written), or why the file
+        /// could not be read.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
     },
     PermissionsReloaded {
         session_id: String,

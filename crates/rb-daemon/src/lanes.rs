@@ -118,6 +118,21 @@ impl Handler {
         reply.result(result);
     }
 
+    pub(crate) async fn get_settings(self, reply: ReplyTo, session_id: String, paths: Vec<String>) {
+        reply.result(self.app.get_settings(&session_id, paths).await);
+    }
+
+    pub(crate) async fn set_settings(
+        self,
+        reply: ReplyTo,
+        session_id: String,
+        changes: Vec<rb_ipc::SettingChange>,
+        paths: Vec<String>,
+    ) {
+        tracing::info!(session_id, changes = changes.len(), "saving settings");
+        reply.result(self.app.set_settings(&session_id, changes, paths).await);
+    }
+
     pub(crate) async fn trust_project(self, reply: ReplyTo, session_id: String) {
         tracing::info!(session_id, "trusting project config");
         reply.result(self.app.trust_project(&session_id).await);

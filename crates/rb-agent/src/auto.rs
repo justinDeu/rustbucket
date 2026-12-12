@@ -752,6 +752,9 @@ pub enum ReviewReason {
     /// The reviewer's provider throttled the request (HTTP 429 or an
     /// in-stream rate-limit error), or its usage allowance is spent.
     RateLimited,
+    /// The configured provider and model could not be set up: an unknown
+    /// provider, no sign-in or key, a driver that fails to build.
+    ReviewerUnresolved,
     AuthenticationFailed,
     TimedOut,
     DenialLimit,
@@ -779,6 +782,10 @@ impl ReviewReason {
             }
             Self::RateLimited => {
                 "Auto reviewer was rate limited by its provider; explicit approval is required"
+            }
+            Self::ReviewerUnresolved => {
+                "Auto reviewer could not be set up (unknown provider, no sign-in or key, or a \
+                 driver error; see /settings); explicit approval is required"
             }
             Self::AuthenticationFailed => {
                 "Auto reviewer authentication failed; explicit approval is required"
@@ -811,6 +818,9 @@ impl ReviewReason {
             Self::InvalidResponse => "the reviewer returned an invalid verdict",
             Self::IncompleteResponse => "the reviewer's answer was cut off",
             Self::ProviderUnavailable => "the reviewer's provider failed",
+            Self::ReviewerUnresolved => {
+                "the reviewer could not be set up (check the provider, model and sign-in in /settings)"
+            }
             Self::TooLongForModel => "the request is too long for the reviewer's model",
             Self::RateLimited => "the reviewer's provider is rate limiting requests",
             Self::AuthenticationFailed => "the reviewer's provider authentication failed",
@@ -1678,10 +1688,7 @@ impl Failure {
             .map(|status| format!("HTTP {status}"));
         let Some(typed) = typed else {
             return match self {
-                Self::Resolve(_) => (
-                    ReviewReason::ProviderUnavailable,
-                    Some("the configured reviewer provider or model could not be set up".into()),
-                ),
+                Self::Resolve(_) => (ReviewReason::ReviewerUnresolved, None),
                 Self::Provider(_) => (ReviewReason::ProviderUnavailable, None),
             };
         };

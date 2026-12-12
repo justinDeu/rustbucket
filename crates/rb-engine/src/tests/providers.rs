@@ -102,6 +102,32 @@ async fn list_models_of_one_provider_keys_details_by_the_bare_name() {
     assert!(listing.details.keys().all(|id| !id.contains('/')));
 }
 
+/// A settings file the user broke by hand is not replaced by a model pick:
+/// the switch holds for the session, and a notice names the file.
+#[tokio::test]
+async fn a_pick_over_a_settings_file_that_does_not_parse_is_not_saved() {
+    let config = fake_config();
+    let typo = r#"{ "opt": { "themes": { "default": "nord" }, } }"#;
+    std::fs::write(config.paths.settings_path(), typo).unwrap();
+    let app = Arc::new(build_engine(config.clone()).expect("build_engine"));
+    let events = app
+        .set_model("sess-typo", "openai-chatgpt/gpt-6-astra".to_string())
+        .await
+        .expect("the switch holds");
+    assert_eq!(app.session_selection("sess-typo").await.0, "openai-chatgpt");
+    assert!(
+        events.iter().any(
+            |event| matches!(event, ServerEvent::MessageAdded { message }
+            if format!("{:?}", message.content).contains("settings.json is not a JSON object"))
+        ),
+        "{events:?}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(config.paths.settings_path()).unwrap(),
+        typo
+    );
+}
+
 /// A provider-qualified `/model <provider>/<model>` switches BOTH the active
 /// provider and the model in one operation, and reports it via
 /// `ProviderChanged`.
@@ -614,7 +640,7 @@ async fn active_selection_for_unregistered_provider_falls_through() {
     // Only anthropic is registered (via init.lua). Pre-seed a selection for
     // zai, which is NOT registered.
     let config = fake_config_registering(&["anthropic"]);
-    RegistrationStore::record_selection(&config.paths.state_path, "zai", "glm-4.7").unwrap();
+    RegistrationStore::record_selection(&config.paths.settings_path(), "zai", "glm-4.7").unwrap();
 
     let app = Arc::new(build_engine(config).expect("boot"));
     // zai is unregistered, so the selection is dropped and boot falls through
@@ -626,15 +652,47 @@ async fn active_selection_for_unregistered_provider_falls_through() {
     );
 }
 
+/// A selection an older build kept in `state.json` moves to `settings.json`
+/// at boot, keeps what else the state holds, and is restored from there.
+#[tokio::test]
+async fn a_selection_in_state_json_moves_to_settings_json() {
+    let config = fake_config_registering(&["anthropic", "zai"]);
+    // zai's key from the store, not the environment: without one the
+    // selection cannot build and boot falls through to the default.
+    crate::testing::store_env_key(&config.paths, "ZAI_API_KEY", "test-key");
+    std::fs::create_dir_all(config.paths.state_path.parent().unwrap()).unwrap();
+    std::fs::write(
+        &config.paths.state_path,
+        r#"{ "selection": { "provider": "zai", "model": "glm-4.7" }, "trust": { "/w": {} } }"#,
+    )
+    .unwrap();
+    let app = Arc::new(build_engine(config.clone()).expect("boot"));
+    assert_eq!(app.session_selection("new").await.0, "zai");
+    let state: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&config.paths.state_path).unwrap()).unwrap();
+    assert!(state.get("selection").is_none(), "{state}");
+    assert!(state.get("trust").is_some(), "{state}");
+    let settings: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(config.paths.settings_path()).unwrap())
+            .unwrap();
+    assert_eq!(
+        settings["model"],
+        serde_json::json!({ "provider": "zai", "model": "glm-4.7" })
+    );
+}
+
 /// With no persisted selection, boot uses the normal default-resolution chain
 /// (Lua default_model / provider defaults), not a stored selection.
 #[tokio::test]
 async fn fresh_boot_uses_default_when_no_selection() {
     let config = fake_config(); // no selection written
     assert!(
-        crate::config::registration::RegistrationStore::load(&config.paths.state_path)
-            .selection
-            .is_none(),
+        crate::config::registration::RegistrationStore::load(
+            &config.paths.state_path,
+            &config.paths.settings_path()
+        )
+        .selection
+        .is_none(),
         "precondition: no selection on a fresh store"
     );
     let app = Arc::new(build_engine(config).expect("boot"));

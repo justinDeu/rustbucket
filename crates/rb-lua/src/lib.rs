@@ -58,6 +58,7 @@ pub mod plugin_options;
 pub mod plugin_spec;
 pub mod plugins;
 pub mod runtime_path;
+pub mod settings;
 mod shared;
 pub mod spec;
 pub mod types;

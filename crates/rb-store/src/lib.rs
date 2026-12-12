@@ -69,8 +69,14 @@ pub mod layout {
     pub const MIGRATED: &str = "migrated";
     /// `state.json`: `{ name: { auth } }`, the providers added in the app.
     pub const PROVIDERS: &str = "providers";
-    /// `state.json`: the provider and model last chosen.
+    /// `state.json`: the provider and model last chosen, as an older build
+    /// kept them. They live in the config dir's `settings.json` now, and the
+    /// first start moves them there.
     pub const SELECTION: &str = "selection";
+    /// `state.json`: the values of the config dir's `settings.json` that
+    /// hide one of `init.lua`, by `rb.opt` path, as the user was last told
+    /// of them.
+    pub const SETTINGS_HIDDEN_SHOWN: &str = "settings_hidden_shown";
     /// `state.json`: trusted workspaces, by directory.
     pub const TRUST: &str = "trust";
     /// `state.json`: the hash of the project files each project a
@@ -246,6 +252,27 @@ impl JsonFile {
         at: &[&str],
         edit: impl FnOnce(&mut T) -> R,
     ) -> std::io::Result<R> {
+        self.change(at, edit, false)
+    }
+
+    /// [`JsonFile::change_at`] that refuses, and writes nothing, when the
+    /// file holds something that does not parse as an object: a file a
+    /// person edits by hand keeps their typo for them to fix instead of
+    /// losing every other value to the write. The error names the file.
+    pub fn change_sound_at<T: Serialize + DeserializeOwned + Default, R>(
+        &self,
+        at: &[&str],
+        edit: impl FnOnce(&mut T) -> R,
+    ) -> std::io::Result<R> {
+        self.change(at, edit, true)
+    }
+
+    fn change<T: Serialize + DeserializeOwned + Default, R>(
+        &self,
+        at: &[&str],
+        edit: impl FnOnce(&mut T) -> R,
+        keep_unsound: bool,
+    ) -> std::io::Result<R> {
         let _turn = WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(dir) = self.path.parent() {
             std::fs::create_dir_all(dir)?;
@@ -255,6 +282,15 @@ impl JsonFile {
         let _lock = FileLock::take(&self.lock_path())?;
         let mut map = match self.read_all() {
             Loaded::Map(map) => map,
+            Loaded::Unparsed if keep_unsound => {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    format!(
+                        "{} is not a JSON object: fix it or remove it",
+                        self.path.display()
+                    ),
+                ));
+            }
             // The file holds something else than this program writes, and the
             // write replaces it: keep the bytes.
             Loaded::Unparsed => {

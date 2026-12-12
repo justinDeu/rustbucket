@@ -1,0 +1,18 @@
+{
+  "SetSettings": {
+    "session_id": "sess-1",
+    "changes": [
+      {
+        "path": "permissions.modes.auto.reviewer.model",
+        "value": "claude-haiku-4-5"
+      },
+      {
+        "path": "themes.default"
+      }
+    ],
+    "paths": [
+      "permissions.modes.auto.reviewer.model",
+      "themes.default"
+    ]
+  }
+}

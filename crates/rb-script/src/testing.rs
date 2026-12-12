@@ -127,7 +127,7 @@ pub fn fake_config_registering(providers: &[&str]) -> AppConfig {
     fake_config_in(&scratch_dir(), providers)
 }
 
-pub use crate::spec_fixtures::{fake_config_in, store_env_key};
+pub use crate::spec_fixtures::{REGULAR_WITH_REVIEWER, fake_config_in, store_env_key};
 
 /// The runtime components and the in-tree plugins, read from `runtime/` and
 /// `plugins/` of the repository: what a test gives the engine in place of the

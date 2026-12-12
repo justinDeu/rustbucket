@@ -5181,3 +5181,45 @@ async fn reload_requests_start_no_process() {
 mod live_tests;
 #[path = "session_lifetime_tests.rs"]
 mod session_lifetime_tests;
+
+/// `GetSettings` and `SetSettings` reach the engine and answer with
+/// `Settings`, a saved value showing in the second answer.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn settings_requests_answer_with_settings() {
+    let (provider, _) = FnProvider::new(|_, _| text("done"));
+    let s = rb_engine_testing::test_session(fake_config(), provider, "regular", "").await;
+    let mut client = Client::connect(&s.app);
+    client.attach(&s.id).await;
+    let path = "permissions.modes.auto.reviewer.effort".to_string();
+    client
+        .send(ClientRequest::GetSettings {
+            session_id: s.id.clone(),
+            paths: vec![path.clone()],
+        })
+        .await;
+    let (before, _) = client
+        .until("Settings", PROMPT, |e| match e {
+            ServerEvent::Settings { fields, .. } => Some(fields.clone()),
+            _ => None,
+        })
+        .await;
+    assert_eq!(before[0].saved, None);
+    client
+        .send(ClientRequest::SetSettings {
+            session_id: s.id.clone(),
+            changes: vec![rb_ipc::SettingChange {
+                path: path.clone(),
+                value: Some(serde_json::json!("high")),
+            }],
+            paths: vec![path],
+        })
+        .await;
+    let ((fields, error), _) = client
+        .until("Settings", PROMPT, |e| match e {
+            ServerEvent::Settings { fields, error, .. } => Some((fields.clone(), error.clone())),
+            _ => None,
+        })
+        .await;
+    assert_eq!(error, None);
+    assert_eq!(fields[0].saved, Some(serde_json::json!("high")));
+}

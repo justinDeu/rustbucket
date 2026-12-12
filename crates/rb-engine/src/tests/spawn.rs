@@ -5425,3 +5425,50 @@ async fn an_alias_of_two_saved_children_is_refused_with_both_named() {
         "{error:#}"
     );
 }
+
+/// A child under a `dangerous` parent that asks for `auto` does not get it
+/// while auto's reviewer is unnamed: it runs in `regular`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_child_asking_for_auto_without_a_reviewer_runs_in_regular() {
+    let backend = Arc::new(RecordingBackend::default());
+    let config = fake_config();
+    let app = Arc::new(
+        Engine::builder(config.paths, config.settings)
+            .bundled_plugins(crate::testing::bundled_plugins())
+            .spawn_backend(backend.clone())
+            .build()
+            .expect("build"),
+    );
+    let (provider, _) = FnProvider::new(|call, _| match call {
+        0 => tool_calls(&[(
+            "call-spawn",
+            "spawn",
+            json!({ "agent": "executor", "task": "do it", "mode": "auto" }),
+        )]),
+        _ => text("done"),
+    });
+    app.set_provider_for_test(provider).await;
+    let session = SessionRecord::new("anthropic", "claude-sonnet-4-5", "/tmp");
+    let id = session.id.clone();
+    app.insert_session_for_test(session).await;
+    // A runtime with no config: auto has no reviewer.
+    install_test_runtime(&app, &id).await;
+    let runtime = app.get_runtime(&id).await.unwrap();
+    assert!(!runtime.engine.reviewer_missing("auto").is_empty());
+    runtime.set_mode("dangerous".into()).await;
+    app.insert_bus_for_test(&id, Arc::new(SessionBus::new(&id)))
+        .await;
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    app.clone()
+        .send_message(
+            &id,
+            vec![ContentBlock::Text { text: "go".into() }],
+            tx,
+            CancellationToken::new(),
+        )
+        .await
+        .expect("send_message");
+    let plans = backend.plans.lock().unwrap().clone();
+    assert_eq!(plans.len(), 1);
+    assert_eq!(plans[0].mode, "regular");
+}

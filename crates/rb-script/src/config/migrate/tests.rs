@@ -179,10 +179,13 @@ fn registrations_and_the_selection_move_into_state() {
     let state = f.state();
     assert_eq!(state["providers"]["zai"]["auth"]["method"], "stored");
     assert_eq!(state["selection"]["model"], "glm-5");
-    // The registration store reads what the move wrote.
-    let store = rb_providers::registration::RegistrationStore::load(&f.paths.state_path);
+    // The registration store reads what the move wrote. The selection moves
+    // on to settings.json when the providers boot.
+    let store = rb_providers::registration::RegistrationStore::load(
+        &f.paths.state_path,
+        &f.paths.settings_path(),
+    );
     assert!(store.providers.contains_key("zai"));
-    assert_eq!(store.selection.unwrap().provider, "zai");
 }
 
 #[test]

@@ -19,6 +19,10 @@
 --
 -- `order` (default 50) places blocks, lower first, then by key. A block whose
 -- `render` fails is skipped, and the failure shows in `live.failures[key]`.
+-- `place = "lead"` draws the block under the last message and above the
+-- reply that streams (above the welcome screen when there is no message
+-- yet), for a notice that belongs where the session starts; the default
+-- `"tail"` draws it at the bottom.
 
 local M = {}
 
@@ -57,6 +61,9 @@ local function check_block(block, fn)
   end
   if block.order ~= nil and type(block.order) ~= "number" then
     error("rb.ui.live." .. fn .. ": order must be a number", 3)
+  end
+  if block.place ~= nil and block.place ~= "lead" and block.place ~= "tail" then
+    error("rb.ui.live." .. fn .. ": place must be lead or tail", 3)
   end
 end
 
@@ -203,13 +210,16 @@ local function spans_as_tables(node)
 end
 
 -- The render nodes to draw now, in order: `{ key = ..., node = ... }`.
--- `ctx` carries `state` and `width`.
-function M.nodes(ctx)
+-- `ctx` carries `state` and `width`. `place` keeps the blocks of one place
+-- (`lead` or `tail`); nil draws them all.
+function M.nodes(ctx, place)
   local out = {}
   for _, key in ipairs(M.keys()) do
     local block = blocks[key]
     local node
-    if block.render then
+    if place ~= nil and (block.place or "tail") ~= place then
+      -- Another place draws it.
+    elseif block.render then
       local ok, result = pcall(block.render, ctx)
       if ok then
         node = result

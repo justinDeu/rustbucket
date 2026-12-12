@@ -1188,17 +1188,17 @@ async fn assert_session_review_provider(daemon_registration: bool) {
     let runtime = engine.get_runtime(&id).await.unwrap();
     let state = engine.with_host_values(&id, &runtime).await;
     let reviewer = state.get::<rb_agent::auto::AutoReviewHandle>().unwrap();
-    for model in [None, Some("explicit-review-model".to_string())] {
+    for model in ["m-1", "explicit-review-model"] {
         let target = reviewer
             .0
             .resolve(&rb_schema::auto_review::AutoReviewConfig {
                 provider: Some("local".into()),
-                model: model.clone(),
+                model: Some(model.to_string()),
                 ..Default::default()
             })
             .await
             .unwrap();
-        assert_eq!(target.model, model.as_deref().unwrap_or("m-1"));
+        assert_eq!(target.model, model);
         match target.provider.list_models().await {
             rb_providers::ModelListing::Listed(list) => assert_eq!(list.slugs, ["from-project"]),
             other => panic!("review provider did not reach the session endpoint: {other:?}"),

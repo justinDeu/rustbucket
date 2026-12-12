@@ -141,8 +141,11 @@ async fn plan_mode_processes_run_git_without_the_repositorys_programs() {
     assert_ne!(protocol_allow(state).await, "never");
 }
 
+/// The reviewer is the provider and model the config names, and nothing
+/// else: a missing half is an error, never the acting model or a provider's
+/// default.
 #[tokio::test]
-async fn auto_reviewer_resolves_provider_only_default_and_explicit_model() {
+async fn auto_reviewer_resolves_only_the_named_provider_and_model() {
     let app = build_engine(fake_config()).unwrap();
     let init = app.paths.config_dir.join("init.lua");
     let runtime = SessionRuntime::new(&init, None).unwrap();
@@ -153,29 +156,32 @@ async fn auto_reviewer_resolves_provider_only_default_and_explicit_model() {
     let host = state.get::<rb_agent::auto::AutoReviewHandle>().unwrap();
     assert!(host.0.config("regular").is_none());
     assert!(host.0.config("auto").is_some());
-    let default = host.0.resolve(&Default::default()).await.unwrap();
-    assert_eq!(default.provider_name, parent.name);
-    assert_eq!(default.model, parent.model);
-    let providers = app.providers.registry().await;
-    let configured_default = providers
-        .iter()
-        .find(|p| p.name == parent.name)
-        .unwrap()
-        .default_model
-        .clone();
-    let config = rb_schema::auto_review::AutoReviewConfig {
+    let named = rb_schema::auto_review::AutoReviewConfig {
         provider: Some(parent.name.clone()),
+        model: Some(parent.model.clone()),
         ..Default::default()
     };
-    let target = host.0.resolve(&config).await.unwrap();
-    assert_eq!(target.model, configured_default);
-    let explicit = rb_schema::auto_review::AutoReviewConfig {
-        model: Some(parent.model.clone()),
-        ..config
-    };
-    assert_eq!(host.0.resolve(&explicit).await.unwrap().model, parent.model);
+    let target = host.0.resolve(&named).await.unwrap();
+    assert_eq!(
+        (target.provider_name, target.model),
+        (parent.name.clone(), parent.model.clone())
+    );
+    for half in [
+        rb_schema::auto_review::AutoReviewConfig::default(),
+        rb_schema::auto_review::AutoReviewConfig {
+            provider: Some(parent.name.clone()),
+            ..Default::default()
+        },
+        rb_schema::auto_review::AutoReviewConfig {
+            model: Some(parent.model.clone()),
+            ..Default::default()
+        },
+    ] {
+        assert!(host.0.resolve(&half).await.is_err(), "{:?}", half.provider);
+    }
     let unknown = rb_schema::auto_review::AutoReviewConfig {
         provider: Some("unknown-review-provider".into()),
+        model: Some("m".into()),
         ..Default::default()
     };
     assert!(host.0.resolve(&unknown).await.is_err());
@@ -327,7 +333,7 @@ async fn auto_reviewer_registry_failure_still_produces_an_outcome() {
     assert_eq!(report.verdict, rb_agent::auto::Review::Unavailable);
     assert_eq!(
         report.reason,
-        rb_agent::auto::ReviewReason::ProviderUnavailable
+        rb_agent::auto::ReviewReason::ReviewerUnresolved
     );
     assert!(report.provider.is_none());
 }

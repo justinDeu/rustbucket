@@ -1339,7 +1339,15 @@ async fn enter_on_a_theme_typed_in_full_runs_it_without_replacing_it() {
         shown.contains(&format!("Theme set to {first}")),
         "the named theme was set, with no picker: {shown}"
     );
-    assert!(nothing_sent(rx).await);
+    // The one request is the save of the choice.
+    let sent = tokio::time::timeout(Duration::from_secs(5), rx)
+        .await
+        .expect("a request")
+        .expect("sent");
+    assert!(
+        matches!(&sent, ClientRequest::SetSettings { changes, .. } if changes[0].path == "themes.default"),
+        "{sent:?}"
+    );
 }
 
 /// A command of the UI with two arguments that both complete, the first of

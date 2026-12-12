@@ -9,7 +9,8 @@
 //! The order inside the UI VM (overhaul decisions 3 to 5):
 //!
 //! 1. The user's `init.lua` and what it requires run first, in this VM, with
-//!    `rb.ui` live and the other VMs' namespaces present and inert.
+//!    `rb.ui` live and the other VMs' namespaces present and inert. The
+//!    values of the user's `settings.json` apply over it (`rb_lua::settings`).
 //! 2. The project's `.rustbucket/init.lua` and `.rustbucket/init.local.lua`, from the bytes
 //!    the daemon trusted, when the session has a trusted project.
 //! 3. Resolve. The daemon's plugin set stands; what this VM works out from
@@ -837,6 +838,23 @@ fn build(plan: &UiLoadPlan<'_>, read_only: bool) -> Result<UiLoaded> {
         Err(e) => problems.push(config_problem(
             Some(&init.to_string_lossy()),
             format!("{}: {e}", init.display()),
+        )),
+    }
+    // The values the UI saved, over the user's file and under the project's.
+    // The daemon says when one hides a value of `init.lua`.
+    match rb_lua::settings::read(plan.config_dir) {
+        Ok(file) => {
+            let path = rb_lua::settings::path(plan.config_dir);
+            for message in rb_lua::settings::apply(&host.options, &file).errors {
+                problems.push(config_problem(
+                    Some(&path.to_string_lossy()),
+                    format!("{}: {message}", path.display()),
+                ));
+            }
+        }
+        Err(message) => problems.push(config_problem(
+            Some(&rb_lua::settings::path(plan.config_dir).to_string_lossy()),
+            message,
         )),
     }
     // Without trust only the owner's untracked local file is the project's:

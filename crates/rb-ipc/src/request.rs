@@ -287,6 +287,21 @@ pub enum ClientRequest {
         session_id: String,
         mode: String,
     },
+    /// The values of `paths` (`rb.opt` paths) as the session's load left
+    /// them, with where each comes from. Answered with `Settings`.
+    GetSettings {
+        session_id: String,
+        paths: Vec<String>,
+    },
+    /// Save `changes` in the user's `settings.json` (in the config dir),
+    /// whose values win over `init.lua`. Every session loads again when one
+    /// reads a changed path. Answered with `Settings` for `paths`, which
+    /// carries the reason when a change was refused and nothing was written.
+    SetSettings {
+        session_id: String,
+        changes: Vec<crate::SettingChange>,
+        paths: Vec<String>,
+    },
     ReloadPermissions {
         session_id: String,
     },

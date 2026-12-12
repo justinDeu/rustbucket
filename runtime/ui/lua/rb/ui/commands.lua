@@ -336,6 +336,21 @@ rb.ui.command.register("config", {
   end,
 })
 
+rb.ui.command.register("settings", {
+  group       = "Config & health",
+  -- A window of the values the UI saves in settings.json, each with where it
+  -- comes from. A change is saved at once and wins over init.lua; `x` brings
+  -- what init.lua says back. Nothing writes init.lua.
+  description = "Change settings: default mode, auto review, theme",
+  palette     = true,
+  slash       = true,
+  during_turn = "run",
+  args        = {},
+  run = function(ctx)
+    require("rb.ui.settings").open(ctx.session_id)
+  end,
+})
+
 rb.ui.command.register("trust", {
   group       = "Config & health",
   description = "Trust this workspace's project code as it is now and load it",
@@ -468,9 +483,8 @@ rb.ui.command.register("prompt", {
 
 rb.ui.command.register("theme", {
   group       = "View",
-  -- The program never writes the user's Lua, so a switch lasts until the
-  -- client exits. The toast says so, and `/messages` holds the line that
-  -- keeps it.
+  -- The choice is saved in settings.json (never in the user's Lua), which
+  -- wins over init.lua, so it lasts past this client.
   description = "Pick a theme (live preview) or switch to a named theme",
   palette     = true,
   during_turn = "run",
@@ -479,10 +493,38 @@ rb.ui.command.register("theme", {
   run = function(ctx)
     local name = ctx.args[1]
     local ids = rb.ui.theme.list()
+    -- The choice is saved in settings.json, which wins over init.lua, so
+    -- it lasts past this client.
     local function switched(id)
+      if not ctx.session_id then
+        toast_with_detail(
+          string.format("Theme set to %s for this client", id),
+          "No session is open to save it with: it lasts until the client exits."
+        )
+        return
+      end
+      -- The answer says whether it was saved: a settings.json that does
+      -- not parse is left for the user to fix, and the theme holds for
+      -- this client only.
+      local handle
+      handle = rb.ui.on("server.event", function(event)
+        local answer = event.payload or {}
+        if event.type ~= "Settings" or answer.session_id ~= ctx.session_id then
+          return
+        end
+        handle:remove()
+        if answer.error then
+          rb.ui.notify({ text = "Theme not saved: " .. tostring(answer.error), level = "error" })
+        end
+      end, { types = { "Settings" } })
+      rb.ui.ipc.send("SetSettings", {
+        session_id = ctx.session_id,
+        changes = { { path = "themes.default", value = id } },
+        paths = { "themes.default" },
+      })
       toast_with_detail(
-        string.format("Theme set to %s for this session", id),
-        string.format('-- To keep it, put this in init.lua:\nrb.opt.themes.default = "%s"', id)
+        string.format("Theme set to %s", id),
+        "See /settings for the theme saved in settings.json."
       )
     end
     if name and name ~= "" then

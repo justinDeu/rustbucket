@@ -270,6 +270,75 @@ async fn rewind_interleaved_with_reload(restored: &str) {
     assert!(stamp.revision > reload_stamp.revision);
 }
 
+/// A rewind back to turns that ran in auto, once auto's reviewer is no
+/// longer named, keeps the session's mode, saves nothing new, and says why;
+/// the session wants auto again once the reviewer is named.
+#[tokio::test]
+async fn a_rewind_to_auto_without_a_reviewer_keeps_the_mode_and_says_why() {
+    let (s, _requests) = session().await;
+    let runtime = s.app.get_runtime(&s.id).await.unwrap();
+    s.app
+        .set_permission_mode(&s.id, "auto".into())
+        .await
+        .unwrap();
+    s.send("turn 1", CancellationToken::new()).await;
+    s.send("turn 2", CancellationToken::new()).await;
+    s.app
+        .set_permission_mode(&s.id, "plan".into())
+        .await
+        .unwrap();
+    s.send("turn 3", CancellationToken::new()).await;
+    // Auto's reviewer goes, as an edit to the config would take it.
+    runtime
+        .host
+        .registry()
+        .lock()
+        .unwrap()
+        .mode_mut("auto")
+        .unwrap()
+        .auto_review
+        .as_mut()
+        .unwrap()
+        .provider = None;
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    s.app.attach_writer(&s.id, tx).await.unwrap();
+
+    let (revision, listed) = turns(&s.app, &s.id).await;
+    s.app
+        .clone()
+        .rewind_session(
+            &s.id,
+            &listed[2].message_id,
+            revision,
+            rb_ipc::SnapshotRestore::Conversation,
+        )
+        .await
+        .unwrap();
+    assert_eq!(runtime.current_mode().await, "plan");
+    assert_eq!(
+        s.app
+            .store
+            .load(&s.id)
+            .await
+            .unwrap()
+            .permission_mode
+            .as_deref(),
+        Some("plan"),
+        "a mode that cannot run is not saved"
+    );
+    let mut told = String::new();
+    while let Ok(message) = rx.try_recv() {
+        told.push_str(&format!("{message:?}\n"));
+    }
+    assert!(told.contains("ModeUnavailable"), "{told}");
+    // A reload from the config, which names the reviewer, runs auto.
+    s.app.reload_permissions(&s.id).await.expect("reload");
+    assert_eq!(
+        s.app.get_runtime(&s.id).await.unwrap().current_mode().await,
+        "auto"
+    );
+}
+
 #[tokio::test]
 async fn a_rewind_that_cannot_restore_the_model_says_so_and_keeps_the_current_one() {
     // The session's registry does not register the provider turn 1 ran on.

@@ -98,6 +98,11 @@ impl Paths {
         )
     }
 
+    /// The user's `settings.json`: what the UI saves (`rb_schema::settings`).
+    pub fn settings_path(&self) -> PathBuf {
+        self.config_dir.join(rb_schema::settings::FILE)
+    }
+
     /// Path to the user's global `init.lua`.
     pub fn init_lua_path(&self) -> PathBuf {
         self.config_dir.join("init.lua")

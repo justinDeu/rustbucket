@@ -249,6 +249,11 @@ live.remove("index")
 | `remove(key)` | removes the block; `false` when there was none |
 | `get(key)`, `keys()` | a copy of a block, the keys in draw order |
 
+`place = "lead"` puts a block under the last message and above the reply
+that streams, or above the welcome screen when there is no message yet: a
+notice that belongs where the session starts. The default, `"tail"`, puts
+it at the bottom.
+
 A block holds exactly one of `text` (one line, with an optional `style`),
 `node` (any render node) or `render`, a function of `ctx` (`state`, `width`)
 called each frame that returns a node, or nil to draw nothing. A `render`
@@ -345,6 +350,49 @@ and answers `"run"` or `"queue"`. Every command the runtime ships says which.
 A plugin that wants a read of its own to run during a turn registers a UI
 command with `during_turn = "run"` over an `rb.rpc` handler, as the `git`
 plugin does for `/diff`.
+
+## Settings
+
+`/settings` opens a window of the values the UI saves: the default mode,
+the auto reviewer's model and effort, and the theme. Each row shows the
+value in effect and where it comes from: `default`, `init.lua:14`,
+`settings.json`, or `settings.json (overrides init.lua:14: dusk)` when the
+saved value hides another. Enter changes the value and saves it at once;
+`x` drops the saved value, so what `init.lua` or the default says shows
+again.
+
+The values go to `settings.json` in the config directory, written by the
+daemon and never by hand-edited Lua. Its `opt` section is a sparse tree of
+`rb.opt` paths, and `model` holds the provider and model `/model` last
+chose:
+
+```json
+{
+  "opt": {
+    "permissions": { "modes": { "auto": { "reviewer": { "provider": "anthropic", "model": "claude-haiku-4-5" } } } },
+    "themes": { "default": "nord" }
+  },
+  "model": { "provider": "anthropic", "model": "claude-sonnet-4-5" }
+}
+```
+
+Each VM applies the file right after the user's `init.lua`, as the user's
+own values, so a saved value wins over `init.lua` and a trusted project's
+files still apply after it (a project can only restrict). The user's
+`after/init.lua` runs later still. The first time a saved value hides a
+different `init.lua` value, a session's open says so once. A saved value
+that a session VM reads loads every session again; a theme only the UI
+reads.
+
+A later setting is a field in a section of `require("rb.ui.settings").sections`:
+its `rb.opt` paths and how it is changed (`choice`, `model`, `theme`).
+
+When the default mode needs a reviewer model nobody set, a card where the
+session starts (under the last message and above the reply to come, or above
+the welcome screen) says which mode the session runs in instead and how to
+set one (`rb.ui.mode_notice`). It goes when the mode changes or the user
+sends a line, a message or a command; a refused switch to the mode shows it
+again.
 
 ## Approval card
 

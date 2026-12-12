@@ -83,10 +83,19 @@ pub struct SessionRuntime {
     pub config_hash: String,
     /// Reload's winning specs and file diagnostics, resolved before publication.
     pub(crate) mcp_snapshot: Option<(Vec<rb_mcp::config::ServerSpec>, Vec<String>)>,
-    /// The mode the session had when no registered mode matched it, so the
-    /// session runs in the default mode meanwhile. A reload that finds the
-    /// mode registered again restores it; a mode the user sets clears it.
+    /// The mode the session would be in but cannot run: no registered mode
+    /// matches it, or its reviewer names no provider or model
+    /// (`PermissionEngine::reviewer_missing`). The session runs in the
+    /// default mode, or in `regular` for a mode that lacks its reviewer,
+    /// meanwhile. A reload that finds the mode able to run restores it; a mode
+    /// the user sets clears it.
     pub(crate) lost_mode: std::sync::Mutex<Option<String>>,
+    /// The VM's `rb.opt`: every value with the patches that set it, which
+    /// `/settings` reads. `None` for a child, whose parent holds them.
+    pub(crate) options: Option<rb_lua::config::LiveOptions>,
+    /// The values of the user's `settings.json` that hide a different one
+    /// the user's `init.lua` set.
+    pub(crate) settings_hidden: Vec<rb_lua::settings::Hidden>,
     /// What a non-interactive client set for this session's turns.
     ask: std::sync::Mutex<AskPolicy>,
     limits: std::sync::Mutex<TurnLimits>,
@@ -107,6 +116,14 @@ fn tool_state_for(plugins: &SessionPlugins) -> ToolState {
 }
 
 pub use rb_script::script::loader::ConfigError;
+
+/// The mode a session opens in when neither the user's files nor a saved
+/// choice name one.
+pub const SHIPPED_DEFAULT_MODE: &str = "auto";
+
+/// Where a session goes while the mode it wants lacks its reviewer: the
+/// shipped default before `auto` was.
+pub const UNREVIEWED_FALLBACK: &str = "regular";
 
 impl SessionRuntime {
     /// Build a fresh permission runtime from the session's plugins, then the
@@ -251,14 +268,29 @@ impl SessionRuntime {
         // permissions component is off or failed) the session still opens,
         // in a built-in mode that asks before every action, and says why.
         let mut config_errors = std::mem::take(&mut loaded.init_errors);
+        let mut unreviewed = None;
         let default_mode = {
             let engine = PermissionEngine::new(loaded.host.registry());
-            let wanted = loaded
-                .host
-                .default_permission_mode()
-                .unwrap_or_else(|| "regular".to_string());
-            if engine.has_mode(&wanted) {
+            let named = loaded.host.default_permission_mode();
+            let wanted = named
+                .clone()
+                .unwrap_or_else(|| SHIPPED_DEFAULT_MODE.to_string());
+            if engine.has_mode(&wanted) && !engine.reviewer_missing(&wanted).is_empty() {
+                // A mode whose reviewer the user has not named does not run:
+                // the session opens in `regular` and comes back to the mode
+                // once a reload finds the reviewer named.
+                unreviewed = Some(wanted);
+                if engine.has_mode(UNREVIEWED_FALLBACK) {
+                    UNREVIEWED_FALLBACK.to_string()
+                } else {
+                    fallback_mode(&loaded.host, &mut loaded.set, UNREVIEWED_FALLBACK)
+                }
+            } else if engine.has_mode(&wanted) {
                 wanted
+            } else if named.is_none() && engine.has_mode("regular") {
+                // The shipped default is gone (a replaced permissions
+                // component): the mode it replaced, quietly.
+                "regular".to_string()
             } else if engine.has_mode("regular") {
                 let why = if sealed.contains(&wanted) {
                     "is launch-only and this session is not unlocked: start it with \
@@ -276,13 +308,18 @@ impl SessionRuntime {
                 });
                 "regular".to_string()
             } else {
-                fallback_mode(&loaded.host, &mut loaded.set, &wanted)
+                // The shipped default is not the user's word: name the mode
+                // it replaced.
+                let named = named.as_deref().unwrap_or(UNREVIEWED_FALLBACK);
+                fallback_mode(&loaded.host, &mut loaded.set, named)
             }
         };
         // The plugins the VM was built from, with what loading them found,
         // and the project's trust as the load decided it.
         let plugins = Arc::new(plugins.with_set(&loaded));
         let host = loaded.host;
+        let options = rb_lua::config::LiveOptions::of(host.lua());
+        let settings_hidden = loaded.settings_hidden;
         let prompt_plan = Arc::new(loaded.prompt);
         let loaded_paths = loaded.loaded_paths;
         // The plugin scripts that failed, for the transcript.
@@ -322,6 +359,8 @@ impl SessionRuntime {
             ancestor_ids: Vec::new(),
             mode: Arc::new(std::sync::Mutex::new(default_mode)),
             retired: std::sync::atomic::AtomicBool::new(false),
+            options,
+            settings_hidden,
             loaded_config_paths: loaded_paths,
             config_errors,
             plugin_errors,
@@ -344,10 +383,47 @@ impl SessionRuntime {
             write_refusals: Default::default(),
             config_hash: String::new(),
             mcp_snapshot: None,
-            lost_mode: std::sync::Mutex::new(None),
+            lost_mode: std::sync::Mutex::new(unreviewed),
             ask: std::sync::Mutex::new(AskPolicy::default()),
             limits: std::sync::Mutex::new(TurnLimits::default()),
             lead_agent: std::sync::Mutex::new(None),
+        })
+    }
+
+    /// Settle `mode` as the session's mode when it can run: a mode whose
+    /// reviewer the user has not named stays wanted (`lost_mode`) and the
+    /// session keeps the mode it has. Whether the session took `mode`.
+    pub(crate) async fn take_mode_if_reviewed(&self, mode: String) -> bool {
+        if !self.engine.reviewer_missing(&mode).is_empty() {
+            *self.lost_mode.lock().unwrap_or_else(|e| e.into_inner()) = Some(mode);
+            return false;
+        }
+        *self.lost_mode.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        self.set_mode(mode).await;
+        true
+    }
+
+    /// The notice that the mode the session wants lacks its reviewer, and
+    /// which mode it runs in meanwhile. `None` when nothing waits for one.
+    pub(crate) async fn unavailable_notice(&self, session_id: &str) -> Option<ServerEvent> {
+        let wanted = self
+            .lost_mode
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()?;
+        if !self.engine.has_mode(&wanted) {
+            return None;
+        }
+        let missing = self.engine.reviewer_missing(&wanted);
+        if missing.is_empty() {
+            return None;
+        }
+        Some(ServerEvent::ModeUnavailable {
+            session_id: session_id.to_string(),
+            label: self.engine.mode_label(&wanted),
+            mode: wanted,
+            fallback: Some(self.current_mode().await),
+            missing: missing.into_iter().map(str::to_string).collect(),
         })
     }
 
@@ -419,6 +495,8 @@ impl SessionRuntime {
             config_hash: self.config_hash.clone(),
             mcp_snapshot: None,
             lost_mode: std::sync::Mutex::new(None),
+            options: None,
+            settings_hidden: Vec::new(),
             ask: std::sync::Mutex::new(self.ask_policy()),
             limits: std::sync::Mutex::new(TurnLimits::default()),
             lead_agent: std::sync::Mutex::new(None),

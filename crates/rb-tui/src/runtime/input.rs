@@ -331,6 +331,10 @@ impl TuiRuntime {
         if input.is_empty() {
             return Ok(LoopControl::Continue);
         }
+        // The notice that a mode lacks its reviewer has been read: the user
+        // answered with a line, a message or a command. A refused switch
+        // that line causes shows it again.
+        self.snapshot.permission.unavailable = None;
 
         // A chip with no picture behind it would reach the model as a name
         // for something it never gets, and nothing would say so. The message

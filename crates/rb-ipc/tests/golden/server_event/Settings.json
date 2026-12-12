@@ -1,0 +1,42 @@
+{
+  "Settings": {
+    "session_id": "sess-1",
+    "file": "/home/dev/.config/rustbucket/settings.json",
+    "fields": [
+      {
+        "path": "permissions.default_mode",
+        "value": "auto",
+        "sources": [],
+        "choices": [
+          {
+            "value": "auto",
+            "label": "Auto",
+            "description": "Review the rest against owner intent"
+          },
+          {
+            "value": "regular",
+            "label": "Regular"
+          }
+        ]
+      },
+      {
+        "path": "themes.default",
+        "value": "nord",
+        "saved": "nord",
+        "sources": [
+          {
+            "layer": "user",
+            "source": "/home/dev/.config/rustbucket/init.lua:14",
+            "value": "dusk"
+          },
+          {
+            "layer": "user",
+            "source": "settings.json",
+            "value": "nord"
+          }
+        ]
+      }
+    ],
+    "error": "rb.opt.permissions.default_mode: dangerous is not a mode a session starts in"
+  }
+}

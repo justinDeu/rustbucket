@@ -2,7 +2,8 @@
 //! `core/loader.lua` does it). Every VM runs the same steps:
 //!
 //! 1. Discover: the candidates, found with no Lua ([`Discovery`]).
-//! 2. The user's `init.lua` and what it requires, then, in a session's VM,
+//! 2. The user's `init.lua` and what it requires, then the values of the
+//!    user's `settings.json` over it (`rb_lua::settings`), then, in a session's VM,
 //!    the project's `.rustbucket/init.lua` when the user trusts the project, from the
 //!    bytes the trust check hashed, then `.rustbucket/init.local.lua`. Every file
 //!    runs top to bottom, once, in one environment. A namespace another VM
@@ -129,6 +130,9 @@ pub struct Loaded {
     /// The globs the plugins the user's files enable treat as project code:
     /// what the trust check hashed besides the project's own files.
     pub project_code: Vec<String>,
+    /// The values of the user's `settings.json` that hide a different one
+    /// the user's `init.lua` set.
+    pub settings_hidden: Vec<rb_lua::settings::Hidden>,
 }
 
 /// A diagnostic and the plugin it belongs to, `None` for the set.
@@ -1561,6 +1565,26 @@ fn pass(plan: &LoadPlan<'_>, bind: &dyn Fn(&LuaHost)) -> Result<Loaded> {
             &mut problems,
         );
     }
+    // The values the UI saved, over what the user's files set and under the
+    // project's.
+    let mut settings_hidden = Vec::new();
+    if let Some(dir) = &user_dir {
+        match rb_lua::settings::read(dir) {
+            Ok(file) => {
+                let applied = rb_lua::settings::apply(&live, &file);
+                let path = rb_lua::settings::path(dir).to_string_lossy().into_owned();
+                init_errors.extend(applied.errors.into_iter().map(|message| ConfigError {
+                    path: path.clone(),
+                    message,
+                }));
+                settings_hidden = applied.hidden;
+            }
+            Err(message) => init_errors.push(ConfigError {
+                path: rb_lua::settings::path(dir).to_string_lossy().into_owned(),
+                message,
+            }),
+        }
+    }
     let user_options = live.take();
     let (user_layer, mut extra) = fold_spec(
         &host,
@@ -1908,6 +1932,7 @@ fn pass(plan: &LoadPlan<'_>, bind: &dyn Fn(&LuaHost)) -> Result<Loaded> {
         prompt,
         trust,
         project_code,
+        settings_hidden,
     })
 }
 

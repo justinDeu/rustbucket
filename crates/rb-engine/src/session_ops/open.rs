@@ -332,7 +332,7 @@ impl Engine {
         if let Some(mode) = session.permission_mode.as_ref()
             && runtime.engine.has_mode(mode)
         {
-            runtime.set_mode(mode.clone()).await;
+            runtime.take_mode_if_reviewed(mode.clone()).await;
         }
         session.selfdev = if root_session {
             crate::selfdev::grant_at_open(
@@ -478,7 +478,7 @@ impl Engine {
         let mut fell_back = None;
         if resuming && let Some(mode) = self.store.saved_mode(&session_id).await? {
             if runtime.engine.has_mode(&mode) {
-                runtime.set_mode(mode).await;
+                runtime.take_mode_if_reviewed(mode).await;
             } else {
                 let fallback = runtime.current_mode().await;
                 let error =
@@ -490,6 +490,10 @@ impl Engine {
             }
         }
         let mode_for_event = runtime.current_mode().await;
+        // The mode the session wants but cannot run for lack of a reviewer.
+        let unavailable = runtime.unavailable_notice(&session_id).await;
+        // Saved settings that hide what the user's init.lua set, told once.
+        let hidden = runtime.settings_hidden.clone();
         let mode_stamp = self.sessions.next_mode_stamp(&session_id);
         self.sessions
             .insert_runtime(session_id.clone(), Arc::new(runtime))
@@ -670,6 +674,8 @@ impl Engine {
                 message: TranscriptMessage::system_text(format_config_errors(&config_errors)),
             });
         }
+        events.extend(self.settings_hidden_notice(&hidden));
+        events.extend(unavailable);
 
         // Warn when the backend serves this model with a smaller context window
         // than the registry advertises, so the meter reflects the real ceiling

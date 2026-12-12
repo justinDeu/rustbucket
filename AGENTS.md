@@ -21,7 +21,10 @@ defaults that are just scripts you can replace.
   the rest (`rb_engine::session_ops::transcript`).
 - Config: Lua only, in the Neovim style. Each VM loads the runtime, then the
   user's `~/.config/rustbucket/init.lua`, then a trusted project's
-  `.rustbucket/init.lua` and `.rustbucket/init.local.lua`, then the `after/` files. A broken
+  `.rustbucket/init.lua` and `.rustbucket/init.local.lua`, then the `after/` files. The
+  values the UI saves (`/settings`, `/theme`, the model picker) go to the config dir's
+  `settings.json`, which the daemon writes and both loaders apply right after the user's
+  `init.lua` (`rb_lua::settings`), so they win over it. A broken
   file raises a diagnostic and the rest still loads. `RUSTBUCKET_DATA_DIR`, `RUSTBUCKET_CONFIG_DIR` and
   `RUSTBUCKET_CACHE_DIR` move the three directories.
 - Extension language: Lua (mlua, Lua 5.4). The daemon and the TUI each host

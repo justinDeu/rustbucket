@@ -305,7 +305,23 @@ impl Engine {
                     } else {
                         REGULAR_MODE
                     };
-                    if runtime.engine.has_mode(mode) {
+                    // Auto without a reviewer the user named does not run:
+                    // the plan goes on in regular, the session keeps wanting
+                    // auto, and the card says why.
+                    if !runtime.engine.reviewer_missing(mode).is_empty()
+                        && runtime.engine.has_mode(REGULAR_MODE)
+                    {
+                        for event in self
+                            .fall_back_for_reviewer(session_id, mode, REGULAR_MODE)
+                            .await?
+                        {
+                            let _ = sink.send(event);
+                        }
+                        settlement.mode = Some(REGULAR_MODE.to_string());
+                        PlanOutcome::Approved {
+                            mode: REGULAR_MODE.to_string(),
+                        }
+                    } else if runtime.engine.has_mode(mode) {
                         for event in self
                             .set_permission_mode(session_id, mode.to_string())
                             .await?

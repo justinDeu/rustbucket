@@ -329,9 +329,16 @@ impl Engine {
         let mut notice = None;
         let mut slot = None;
         let mut mode = from_mode.clone();
+        // A mode the turns ran under whose reviewer is no longer named stays
+        // wanted, not run: the session keeps its mode meanwhile.
+        let mut unreviewed = None;
         if let Some(settings) = &rewound.settings {
             next.reasoning_effort = settings.reasoning_effort;
-            if runtime.engine.has_mode(&settings.mode) {
+            if runtime.engine.has_mode(&settings.mode)
+                && !runtime.engine.reviewer_missing(&settings.mode).is_empty()
+            {
+                unreviewed = Some(settings.mode.clone());
+            } else if runtime.engine.has_mode(&settings.mode) {
                 mode = settings.mode.clone();
             } else {
                 notice = Some(format!(
@@ -360,7 +367,11 @@ impl Engine {
             }
         }
 
-        next.permission_mode = Some(mode.clone());
+        // The mode the rewind goes back to is saved when it runs; a wanted
+        // one that cannot leaves the saved choice as it was.
+        if unreviewed.is_none() {
+            next.permission_mode = Some(mode.clone());
+        }
 
         // Saved first: a failed save leaves the live session untouched. The
         // entries the plugins wrote after the cut go with it, in the same
@@ -380,7 +391,17 @@ impl Engine {
         if let Some(slot) = slot {
             self.providers.select(session_id, slot).await;
         }
-        runtime.set_mode(mode.clone()).await;
+        match unreviewed {
+            Some(wanted) => {
+                *runtime.lost_mode.lock().unwrap_or_else(|e| e.into_inner()) = Some(wanted);
+            }
+            // Going back to another mode is a choice of it; the same mode
+            // leaves what the session waits for as it is.
+            None if mode != from_mode => {
+                runtime.take_mode_if_reviewed(mode.clone()).await;
+            }
+            None => runtime.set_mode(mode.clone()).await,
+        }
         self.update_status(session_id, |status| status.set_mode(&mode))
             .await;
         runtime.tool_state.forget_context().await;
@@ -412,12 +433,16 @@ impl Engine {
             notice: notice.or(restore_notice),
         };
         tracing::info!(session_id, removed, "session rewound");
+        let unavailable = runtime.unavailable_notice(session_id).await;
         let events = match self.get_bus(session_id).await {
             Some(bus) => {
                 bus.send(event);
+                if let Some(notice) = unavailable {
+                    bus.send(notice);
+                }
                 Vec::new()
             }
-            None => vec![event],
+            None => [event].into_iter().chain(unavailable).collect(),
         };
         self.announce_mode_change(&runtime, session_id, from_mode, mode)
             .await;

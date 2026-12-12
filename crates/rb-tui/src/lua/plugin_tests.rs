@@ -1069,6 +1069,20 @@ fn a_themes_default_configured_from_init_lua_is_the_theme_in_use() {
 }
 
 #[test]
+fn a_theme_settings_json_saved_wins_over_init_lua() {
+    let config = scratch();
+    write(&config, "init.lua", r#"rb.opt.themes.default = "nord""#);
+    write(
+        &config,
+        "settings.json",
+        r#"{ "opt": { "themes": { "default": "one-light" }, "permissions": { "default_mode": "auto" } } }"#,
+    );
+    let loaded = load_plan(&bundled(), &config);
+    assert_eq!(active_theme(&loaded.host).as_deref(), Some("one-light"));
+    assert!(loaded.problems.is_empty(), "{:?}", loaded.problems);
+}
+
+#[test]
 fn a_theme_init_lua_chose_wins_over_the_default_option() {
     let config = scratch();
     write(&config, "init.lua", "rb.ui.theme.set_theme('one-light')");
@@ -2994,4 +3008,34 @@ fn a_child_theme_that_overrides_a_palette_key_takes_the_entries_that_name_it() {
         themes.get("kid").unwrap().palette["accent"],
         crate::theme::UiColor::Hex("#00ff00".into())
     );
+}
+
+/// Only the owner's code writes the user's settings: a trusted project's
+/// UI Lua cannot send `SetSettings` (it could set auto's reviewer, which a
+/// project may not), and the user's own file can.
+#[test]
+fn a_project_cannot_write_the_users_settings_and_the_user_can() {
+    const SEND: &str = "local ok, err = pcall(rb.ui.ipc.send, 'SetSettings', { session_id = 's', \
+         changes = { { path = 'permissions.modes.auto.reviewer.model', value = 'm' } }, \
+         paths = { 'themes.default' } })";
+    let config = scratch();
+    write(
+        &config,
+        "init.lua",
+        &format!("{SEND}\nuser_sent, user_err = ok, err"),
+    );
+    let files = project(&[(
+        ".rustbucket/init.lua",
+        &format!("{SEND}\nproject_sent, project_err = ok, err"),
+    )]);
+    let loaded = load_with(&bundled(), &config, Some(files));
+    let globals = loaded.host.lua.globals();
+    assert!(
+        globals.get::<bool>("user_sent").unwrap(),
+        "{:?}",
+        globals.get::<Option<String>>("user_err").unwrap()
+    );
+    assert!(!globals.get::<bool>("project_sent").unwrap());
+    let error: String = globals.get("project_err").unwrap();
+    assert!(error.contains("writes the user's settings"), "{error}");
 }

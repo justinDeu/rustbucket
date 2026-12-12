@@ -1637,6 +1637,10 @@ impl TuiRuntime {
                             "only the owner can do that: type /selfdev or /swap cancel in the input box",
                         );
                     }
+                    // A command's result names no owner it can be held to.
+                    Ok(ref req) if saves_settings(req) => {
+                        self.notice("only /settings and /theme save settings");
+                    }
                     Ok(ClientRequest::SetPermissionMode { ref session_id, .. })
                         if self.snapshot.session_id.as_ref() != Some(session_id)
                             && !self
@@ -1940,6 +1944,14 @@ pub(crate) fn owner_only(request: &ClientRequest) -> bool {
             | ClientRequest::CancelSwap { .. }
             | ClientRequest::OpenSession { self_dev: true, .. }
     )
+}
+
+/// Whether `request` writes the user's `settings.json`, which a project's
+/// code may not send: it could set what a project may not, such as auto's
+/// reviewer, for every session. `rb.ui.ipc.send` checks who calls; a
+/// command's result, which names no caller, never sends it.
+pub(crate) fn saves_settings(request: &ClientRequest) -> bool {
+    matches!(request, ClientRequest::SetSettings { .. })
 }
 
 impl TuiRuntime {

@@ -4,6 +4,13 @@
 use crate::config::{AppConfig, Paths, Settings};
 use std::path::Path;
 
+/// The `init.lua` lines a test config carries: sessions open in `regular`,
+/// and `auto`'s reviewer is named (the model the runtime once shipped as its
+/// default), so a test may switch to `auto`. A test of what happens without
+/// a reviewer writes an `init.lua` of its own.
+pub const REGULAR_WITH_REVIEWER: &str = "rb.opt.permissions = { default_mode = \"regular\", \
+     modes = { auto = { reviewer = { provider = \"openai-chatgpt\", model = \"gpt-5.6-sol\" } } } }\n";
+
 /// [`fake_config_registering`] with its data and config in `dir`, so a test
 /// that holds `dir` as a `TestDir` leaves nothing behind.
 pub fn fake_config_in(dir: &Path, providers: &[&str]) -> AppConfig {
@@ -14,6 +21,10 @@ pub fn fake_config_in(dir: &Path, providers: &[&str]) -> AppConfig {
         for p in providers {
             init.push_str(&format!("rb.providers.register({p:?})\n"));
         }
+        // A test session opens in `regular`, as one did before `auto` became
+        // the default, and `auto` has a reviewer named, so a test may switch
+        // to it.
+        init.push_str(REGULAR_WITH_REVIEWER);
         std::fs::write(tmp.join("init.lua"), init).expect("write init.lua");
     }
     let paths = Paths::new(tmp.clone(), tmp.clone());

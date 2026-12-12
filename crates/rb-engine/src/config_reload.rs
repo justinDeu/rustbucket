@@ -11,6 +11,26 @@
 use crate::*;
 use std::sync::Arc;
 
+/// A session marked to reload at its next turn boundary.
+#[derive(Clone, Debug)]
+pub(crate) struct PendingReload {
+    /// The fingerprint the session's VM was built from.
+    pub(crate) built_from: String,
+    /// A saved setting asked for it, not a `/reload`: the session tells its
+    /// clients the mode it runs in, with no "config reloaded" notice, and
+    /// its MCP servers keep running.
+    pub(crate) quiet: bool,
+}
+
+impl From<String> for PendingReload {
+    fn from(built_from: String) -> Self {
+        Self {
+            built_from,
+            quiet: false,
+        }
+    }
+}
+
 /// The notice a reloaded session shows in its transcript.
 pub(crate) const RELOADED_NOTICE: &str = "config reloaded";
 
@@ -50,7 +70,7 @@ impl Engine {
         let slot = match runner.claim_checked(session_id).await {
             Ok(Some(slot)) => slot,
             Ok(None) => {
-                self.mark_pending(session_id).await;
+                self.mark_pending(session_id, false).await;
                 return Ok(None);
             }
             Err(error) => return Err(error.into()),
@@ -64,13 +84,22 @@ impl Engine {
     }
 
     /// Mark `session_id` to reload at its next turn boundary, whatever its
-    /// files say.
-    async fn mark_pending(&self, session_id: &str) {
+    /// files say. `quiet` for a saved setting: a `/reload` mark already
+    /// there stays one.
+    pub(crate) async fn mark_pending(&self, session_id: &str, quiet: bool) {
         if let Some(runtime) = self.get_runtime(session_id).await {
-            self.reload_pending
+            let mut pending = self
+                .reload_pending
                 .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .insert(session_id.to_string(), runtime.config_hash.clone());
+                .unwrap_or_else(|e| e.into_inner());
+            let quiet = quiet && pending.get(session_id).is_none_or(|mark| mark.quiet);
+            pending.insert(
+                session_id.to_string(),
+                PendingReload {
+                    built_from: runtime.config_hash.clone(),
+                    quiet,
+                },
+            );
         }
     }
 
@@ -146,7 +175,7 @@ impl Engine {
                 self.reload_pending
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
-                    .insert(id.clone(), built_from.clone());
+                    .insert(id.clone(), built_from.clone().into());
                 // It may have reloaded while its files were being hashed: a
                 // mark left behind would only wait for its next turn.
                 if self
@@ -235,7 +264,7 @@ impl Engine {
         let Ok(_operation) = self.admit_operation() else {
             return;
         };
-        let Some(built_from) = self
+        let Some(PendingReload { built_from, quiet }) = self
             .reload_pending
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -251,7 +280,15 @@ impl Engine {
         if runtime.config_hash != built_from {
             return;
         }
-        let events = match self.reload_session(session_id, true).await {
+        let reloaded = if quiet {
+            let cwd = runtime.working_dir.clone();
+            self.rebuild_runtime(session_id, cwd.as_deref(), true)
+                .await
+                .map(|rebuilt| rebuilt.quiet_events(session_id))
+        } else {
+            self.reload_session(session_id, true).await
+        };
+        let events = match reloaded {
             Ok(events) => events,
             Err(error) => {
                 tracing::warn!(session_id, %error, "the session could not follow the reload");

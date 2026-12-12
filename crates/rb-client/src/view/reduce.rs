@@ -448,6 +448,7 @@ pub fn reduce(snapshot: &mut SessionView, event: ServerEvent) -> anyhow::Result<
             snapshot.questions.clear();
             // The daemon answers the open with the new session's status.
             snapshot.status = StatusSnapshot::default();
+            snapshot.permission.unavailable = None;
             if snapshot.mode_authority.is_some()
                 && let Some(mode) = &snapshot.permission.current_mode
             {
@@ -962,8 +963,29 @@ pub fn reduce(snapshot: &mut SessionView, event: ServerEvent) -> anyhow::Result<
                 }
                 snapshot.permission.current_mode = Some(mode.clone());
                 snapshot.permission.auto_review_blocked = false;
+                snapshot.permission.unavailable = None;
                 snapshot.status.mode = mode.clone();
                 snapshot.daemon.status = format!("permission mode: {mode}");
+            }
+        }
+
+        // The answer of `/settings`, which its window reads.
+        ServerEvent::Settings { .. } => {}
+
+        ServerEvent::ModeUnavailable {
+            session_id,
+            mode,
+            label,
+            fallback,
+            missing,
+        } => {
+            if snapshot.session_id.as_deref() == Some(session_id.as_str()) {
+                snapshot.permission.unavailable = Some(ModeUnavailableView {
+                    mode,
+                    label,
+                    fallback,
+                    missing,
+                });
             }
         }
 
@@ -976,6 +998,14 @@ pub fn reduce(snapshot: &mut SessionView, event: ServerEvent) -> anyhow::Result<
             if snapshot.session_id.as_deref() == Some(session_id.as_str())
                 && accept_mode(snapshot, mode_stamp, false)
             {
+                if snapshot
+                    .permission
+                    .unavailable
+                    .as_ref()
+                    .is_some_and(|wanted| wanted.mode == mode)
+                {
+                    snapshot.permission.unavailable = None;
+                }
                 snapshot.permission.current_mode = Some(mode.clone());
                 snapshot.status.mode = mode.clone();
                 snapshot.daemon.status = format!("permissions reloaded (mode: {mode})");

@@ -122,6 +122,7 @@ pub(crate) mod testing;
 pub(crate) mod tests;
 mod tools;
 pub mod turns;
+mod user_settings;
 mod vm_watch;
 mod workspace;
 

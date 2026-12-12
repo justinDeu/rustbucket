@@ -290,12 +290,12 @@ async fn reload_permissions_waits_for_contended_session_lock_and_keeps_project_c
     let s = SessionRecord::new("anthropic", "claude-sonnet-4-5", &cwd);
     let sid = s.id.clone();
     app.insert_session_for_test(s).await;
-    // `reload_permissions` requires a runtime already in the registry.
-    let no_global_init = scratch_dir().join("init.lua");
+    // `reload_permissions` requires a runtime already in the registry. It
+    // runs in `regular` by the user's config, not for want of a reviewer.
     app.sessions
         .insert_runtime(
             sid.clone(),
-            Arc::new(SessionRuntime::new(&no_global_init, None).expect("runtime")),
+            Arc::new(SessionRuntime::new(&app.paths.init_lua_path(), None).expect("runtime")),
         )
         .await;
 

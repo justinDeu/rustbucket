@@ -141,17 +141,12 @@ impl rb_agent::auto::AutoReviewHost for PermissionReviewer {
             .providers
             .as_deref()
             .ok_or_else(|| anyhow!("session reviewer provider registry unavailable"))?;
-        let provider_name = config.provider.as_deref().unwrap_or(&self.parent.name);
-        let model = match &config.model {
-            Some(model) => model.clone(),
-            None if config.provider.is_some() => providers
-                .iter()
-                .find(|p| p.name == provider_name)
-                .ok_or_else(|| anyhow!("unknown review provider"))?
-                .default_model
-                .clone(),
-            None => self.parent.model.clone(),
+        // Nothing guesses the reviewer: a session whose reviewer names no
+        // provider or model does not open in its mode (`reviewer_gap`).
+        let (Some(provider_name), Some(model)) = (config.provider.as_deref(), &config.model) else {
+            return Err(anyhow!("the reviewer names no provider and model"));
         };
+        let model = model.clone();
         let provider = if provider_name == self.parent.name && model == self.parent.model {
             self.parent.provider.clone()
         } else {

@@ -1703,12 +1703,12 @@ end
 -- that change in place, such as the wait before a request is retried. They
 -- are status lines, as the spinner is, so they sit right under the streaming
 -- tail, and the run of them ends in the tail's one spacer.
-local function append_live_rows(rows, width, ctx)
+local function append_live_rows(rows, width, ctx, place)
   local live = rb.ui.live
   if type(live) ~= "table" or type(live.nodes) ~= "function" then
     return
   end
-  local entries = live.nodes(ctx_with(ctx, { width = width }))
+  local entries = live.nodes(ctx_with(ctx, { width = width }), place)
   if #entries == 0 then
     return
   end
@@ -2645,7 +2645,11 @@ local function prepare(ctx)
     -- read-only here so the cache stays intact between frames.
     local tail_rows = {}
     append_streaming_rows(tail_rows, streaming, content_width, ctx)
-    append_live_rows(tail_rows, content_width, ctx)
+    append_live_rows(tail_rows, content_width, ctx, "tail")
+    -- The lead blocks go under the last message and above the reply that
+    -- streams; in a session with nothing yet, above the welcome screen.
+    local lead_rows = {}
+    append_live_rows(lead_rows, content_width, ctx, "lead")
 
     -- Build the cards of what waits (messages the daemon holds for a turn,
     -- commands this terminal holds) and pin them to the bottom of the
@@ -2705,7 +2709,7 @@ local function prepare(ctx)
     local intrinsic_rows = #prefix_rows + #tail_rows + #queued_rows
     if #queued_rows > 0 then intrinsic_rows = intrinsic_rows + 1 end
     if #(streaming.live_output or {}) > 0 and #tail_rows > 0 and #prefix_rows > 0
-      and prefix_rows[#prefix_rows].kind == "spacer" then
+      and #lead_rows == 0 and prefix_rows[#prefix_rows].kind == "spacer" then
       intrinsic_rows = intrinsic_rows - 1
     end
     local welcome_node
@@ -2715,7 +2719,26 @@ local function prepare(ctx)
       local welcome_ctx = ctx_with(ctx, { area = { width = area.width,
         height = (tonumber(area.height) or 0) > 0 and area.height or 65535 } })
       welcome_node = rb.ui.welcome.render(welcome_ctx)
+      -- A lead block goes first: the welcome below it may be cut at the
+      -- bottom of a short screen, the notice may not.
+      if #lead_rows > 0 then
+        -- The welcome opens with a blank row of its own, which ends the
+        -- block in place of its spacer; one blank row heads the screen.
+        local children = { spacer(1) }
+        local last = #lead_rows
+        if lead_rows[last].kind == "spacer" then last = last - 1 end
+        for at = 1, last do
+          children[#children + 1] = lead_rows[at]
+        end
+        children[#children + 1] = welcome_node
+        welcome_node = { kind = "vstack", children = children }
+      end
       intrinsic_rows = rb.ui.renderer.height(welcome_node, area.width or 1)
+    elseif #lead_rows > 0 then
+      for at = #lead_rows, 1, -1 do
+        table.insert(tail_rows, 1, lead_rows[at])
+      end
+      intrinsic_rows = intrinsic_rows + #lead_rows
     end
 
     -- A partial local preview is not an intrinsic global content measurement.
@@ -2738,7 +2761,8 @@ local function prepare(ctx)
     local prefix_len = #prefix_rows
     -- A live tool tail reads as part of the call above it: take back the blank
     -- row that ends the committed message, so no gap separates them.
-    if #(streaming.live_output or {}) > 0 and #tail_rows > 0 and prefix_len > 0 then
+    if #(streaming.live_output or {}) > 0 and #tail_rows > 0 and prefix_len > 0
+      and #lead_rows == 0 then
       local last_prefix = prefix_rows[prefix_len]
       if type(last_prefix) == "table" and last_prefix.kind == "spacer" then
         prefix_len = prefix_len - 1

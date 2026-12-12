@@ -26,6 +26,9 @@ struct OptionObject {
 struct State {
     options: BTreeMap<String, OptionObject>,
     patches: Vec<ConfigPatch>,
+    /// Every patch that landed, oldest first. `take` leaves it: it answers
+    /// where a value came from ([`LiveOptions::history`]).
+    history: Vec<ConfigPatch>,
     /// Warnings the assignments made, each naming its path, oldest first.
     warnings: Vec<ConfigWarning>,
     /// Whether the files are loading: a write outside that window raises.
@@ -197,59 +200,86 @@ impl UserData for Node {
                 } else {
                     value
                 };
-                let mut patch = crate::json::from_lua(&value)?;
-                for part in inside.iter().rev() {
-                    patch = Json::Object([(part.clone(), patch)].into_iter().collect());
-                }
-                let mut found: Vec<ConfigWarning> = Vec::new();
-                {
-                    let object = state.options.get_mut(&root).expect("found above");
-                    normalize_empty_lists(&object.value, &mut patch);
-                    // The patch is recorded as written; the value the files read
-                    // back keeps the names a project cannot remove.
-                    let mut applied = patch.clone();
-                    if root == "permissions" && origin.authority != ConfigAuthority::User {
-                        keep_protected_names(&object.value, &mut applied);
-                        keep_read_deny_globs(&object.value, &mut applied);
-                    }
-                    if let Some(spec) = &spec {
-                        let candidate = patched(&object.value, &applied);
-                        let mut warnings = Vec::new();
-                        let checked = spec
-                            .check_option(&candidate, &root, &mut warnings)
-                            .map_err(|e| error_at(lua, e))?;
-                        found = warnings
-                            .into_iter()
-                            .map(|message| ConfigWarning {
-                                message,
-                                origin: origin.clone(),
-                            })
-                            .collect();
-                        object.value = checked;
-                    } else {
-                        if inside.is_empty() && object.value.is_object() && !patch.is_object() {
-                            return Err(error_at(lua, "option assignment must be an object"));
-                        }
-                        let candidate = if root == "mcp" {
-                            rb_schema::config_mcp::patched(&object.value, &applied)
-                        } else {
-                            patched(&object.value, &applied)
-                        };
-                        (object.validate)(&candidate, &origin).map_err(|e| error_at(lua, e))?;
-                        object.value = candidate;
-                    }
-                }
-                state.warnings.extend(found);
-                state.patch_count = state.patch_count.wrapping_add(1);
-                state.patches.push(ConfigPatch {
-                    path: root,
-                    value: patch,
-                    origin,
-                });
-                Ok(())
+                let patch = crate::json::from_lua(&value)?;
+                assign(&mut state, &root, &inside, patch, origin).map_err(|e| error_at(lua, e))
             },
         );
     }
+}
+
+/// Patch the option `root` at `inside` with `patch`, as `origin`: validated
+/// against the option as it is, applied, and recorded. Nothing changes on an
+/// error.
+fn assign(
+    state: &mut State,
+    root: &str,
+    inside: &[String],
+    patch: Json,
+    origin: ConfigOrigin,
+) -> Result<(), String> {
+    let (value, patch, found) = candidate(state, root, inside, patch, &origin)?;
+    state
+        .options
+        .get_mut(root)
+        .expect("a registered option")
+        .value = value;
+    state.warnings.extend(found);
+    state.patch_count = state.patch_count.wrapping_add(1);
+    let patch = ConfigPatch {
+        path: root.to_string(),
+        value: patch,
+        origin,
+    };
+    state.history.push(patch.clone());
+    state.patches.push(patch);
+    Ok(())
+}
+
+/// What the option `root` would hold with `patch` at `inside`, checked, the
+/// patch as it is recorded, and the warnings the check made. Nothing
+/// changes.
+fn candidate(
+    state: &State,
+    root: &str,
+    inside: &[String],
+    mut patch: Json,
+    origin: &ConfigOrigin,
+) -> Result<(Json, Json, Vec<ConfigWarning>), String> {
+    for part in inside.iter().rev() {
+        patch = Json::Object([(part.clone(), patch)].into_iter().collect());
+    }
+    let object = state.options.get(root).expect("a registered option");
+    normalize_empty_lists(&object.value, &mut patch);
+    // The patch is recorded as written; the value the files read back keeps
+    // the names a project cannot remove.
+    let mut applied = patch.clone();
+    if root == "permissions" && origin.authority != ConfigAuthority::User {
+        keep_protected_names(&object.value, &mut applied);
+        keep_read_deny_globs(&object.value, &mut applied);
+    }
+    if let Some(spec) = &object.spec {
+        let candidate = patched(&object.value, &applied);
+        let mut warnings = Vec::new();
+        let checked = spec.check_option(&candidate, root, &mut warnings)?;
+        let found = warnings
+            .into_iter()
+            .map(|message| ConfigWarning {
+                message,
+                origin: origin.clone(),
+            })
+            .collect();
+        return Ok((checked, patch, found));
+    }
+    if inside.is_empty() && object.value.is_object() && !patch.is_object() {
+        return Err("option assignment must be an object".into());
+    }
+    let candidate = if root == "mcp" {
+        rb_schema::config_mcp::patched(&object.value, &applied)
+    } else {
+        patched(&object.value, &applied)
+    };
+    (object.validate)(&candidate, origin)?;
+    Ok((candidate, patch, Vec::new()))
 }
 
 /// Prefix of the string that stands for a function in a recorded patch.
@@ -633,6 +663,63 @@ impl LiveOptions {
     /// patch, which is safe and rare.
     pub fn patch_generation(&self) -> u64 {
         self.state.lock().unwrap().patch_count
+    }
+
+    /// Assign `value` at `path` (`"themes.default"`, `"permissions"`) as
+    /// `origin`, as a file's `rb.opt.<path> = value` would: validated and
+    /// recorded as a patch, or refused with nothing changed. A path no
+    /// registered option holds is an error.
+    pub fn assign(&self, path: &str, value: Json, origin: ConfigOrigin) -> Result<(), String> {
+        let mut state = self.state.lock().unwrap();
+        if let Some(message) = state.removed.get(path) {
+            return Err(message.clone());
+        }
+        if !state.collecting {
+            return Err(
+                "rb.opt is set while the files load; the options are applied by now".into(),
+            );
+        }
+        let Some((root, inside)) =
+            Node::owner_of(&state, path).map(|(root, _, inside)| (root.clone(), inside))
+        else {
+            return Err(format!("unknown option {path}"));
+        };
+        assign(&mut state, &root, &inside, value, origin)
+    }
+
+    /// Whether `value` at `path` would be taken from `origin`, as
+    /// [`LiveOptions::assign`] checks it, while the files load or after.
+    /// Nothing changes.
+    pub fn check(&self, path: &str, value: Json, origin: ConfigOrigin) -> Result<(), String> {
+        let state = self.state.lock().unwrap();
+        if let Some(message) = state.removed.get(path) {
+            return Err(message.clone());
+        }
+        let Some((root, inside)) =
+            Node::owner_of(&state, path).map(|(root, _, inside)| (root.clone(), inside))
+        else {
+            return Err(format!("unknown option {path}"));
+        };
+        candidate(&state, &root, &inside, value, &origin).map(|_| ())
+    }
+
+    /// The value at `path` (`"themes.default"`), inside a registered
+    /// option. `None` when no option holds it or it holds null.
+    pub fn value(&self, path: &str) -> Option<Json> {
+        let state = self.state.lock().unwrap();
+        let (_, object, inside) = Node::owner_of(&state, path)?;
+        let value = at(&object.value, &inside);
+        (!value.is_null()).then(|| value.clone())
+    }
+
+    /// Every patch that landed in this VM, oldest first, with its origin.
+    pub fn history(&self) -> Vec<ConfigPatch> {
+        self.state.lock().unwrap().history.clone()
+    }
+
+    /// Whether `path` names a registered option or a place inside one.
+    pub fn holds(&self, path: &str) -> bool {
+        Node::owner_of(&self.state.lock().unwrap(), path).is_some()
     }
 
     /// Whether one option domain is registered at all (`"ui.spinner"`).

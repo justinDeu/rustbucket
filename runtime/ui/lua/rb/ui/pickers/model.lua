@@ -111,7 +111,9 @@ local function build_items(models, state)
     -- which provider's entry of that name is the current one. Without it,
     -- the name alone marks every entry that has it.
     local is_current
-    if state.current_provider ~= nil and state.current_provider ~= "" then
+    if state.chosen ~= nil then
+      is_current = id == state.chosen
+    elseif state.current_provider ~= nil and state.current_provider ~= "" then
       is_current = id == state.current
         or (provider == state.current_provider and name == state.current)
     else
@@ -238,17 +240,21 @@ end
 -- (provider-qualified ids, the cached aggregate), `current` and
 -- `context_window` (of the current model), `current_provider` (the
 -- session's provider, so a model name two providers share marks one row)
--- and `details` (the catalog's figures by qualified id).
+-- and `details` (the catalog's figures by qualified id). A caller may add
+-- `on_choose(model)` to take the choice itself instead of switching the
+-- session's model (`model` has `id`, `provider` and `name`), `chosen` (the
+-- qualified id it marks current) and `title`.
 local function open(opts)
   opts = opts or {}
   local columns = picker_opt("columns")
     or { "provider", "model", "context", "cost", "features" }
   local glyphs = rb.ui.surface.opt("picker", "glyphs", {}).model or {}
-  local title = picker_opt("titles") or "Models"
+  local title = opts.title or picker_opt("titles") or "Models"
   local hints = picker_opt("hints")
   local models = opts.models or {}
   local source = {
     current = opts.current,
+    chosen = opts.on_choose and (opts.chosen or "") or nil,
     current_provider = opts.current_provider,
     context_window = opts.context_window,
     details = opts.details,
@@ -293,6 +299,11 @@ local function open(opts)
     footer = hints ~= false,
     on_select = function(item)
       ended()
+      -- A caller that picks a model for something else than the session
+      -- (`/settings`, the reviewer) takes the choice itself.
+      if opts.on_choose then
+        return opts.on_choose(item.value)
+      end
       if not opts.session_id then
         rb.ui.notify({ text = "No session is open to set a model on.", level = "warn" })
         return
@@ -313,6 +324,7 @@ local function open(opts)
     local fresh = payload.models or {}
     local fresh_source = {
       current = payload.current,
+      chosen = source.chosen,
       current_provider = opts.current_provider,
       context_window = payload.context_window,
       details = payload.details,

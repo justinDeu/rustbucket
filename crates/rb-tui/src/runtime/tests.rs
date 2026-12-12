@@ -2457,7 +2457,7 @@ async fn theme_command_confirms_a_switch_and_names_the_themes_for_a_typo() {
     let msgs = msg_texts(&runtime);
     assert_eq!(
         msgs,
-        vec!["Theme set to one-light for this session".to_string()],
+        vec!["Theme set to one-light".to_string()],
         "one short sentence, with no code in it"
     );
 

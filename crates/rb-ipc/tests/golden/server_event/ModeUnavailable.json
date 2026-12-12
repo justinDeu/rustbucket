@@ -1,0 +1,12 @@
+{
+  "ModeUnavailable": {
+    "session_id": "s1",
+    "mode": "auto",
+    "label": "Auto",
+    "fallback": "regular",
+    "missing": [
+      "provider",
+      "model"
+    ]
+  }
+}

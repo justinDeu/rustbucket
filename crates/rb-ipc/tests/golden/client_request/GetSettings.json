@@ -1,0 +1,9 @@
+{
+  "GetSettings": {
+    "session_id": "sess-1",
+    "paths": [
+      "permissions.default_mode",
+      "themes.default"
+    ]
+  }
+}

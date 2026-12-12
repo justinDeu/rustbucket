@@ -296,6 +296,69 @@ async fn approving_a_plan_switches_the_mode_and_the_turn_goes_on() {
     }
 }
 
+/// Approve and run in auto, with no reviewer named: the plan goes on in
+/// `regular`, and the client is told why auto did not start.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn approving_a_plan_for_auto_without_a_reviewer_runs_it_in_regular() {
+    let (provider, _requests) = exit_plan_provider();
+    let s = test_session(fake_config(), provider, "plan", "").await;
+    // The session takes the user's config, which names no reviewer.
+    std::fs::write(
+        s.app.paths.init_lua_path(),
+        "rb.providers.register('anthropic')\nrb.opt.permissions = { default_mode = 'regular' }\n",
+    )
+    .unwrap();
+    s.app.reload_permissions(&s.id).await.expect("reload");
+    assert_eq!(mode_of(&s).await, "plan");
+    let events = s.send("plan it", CancellationToken::new()).await;
+    let item = plan_item(&events).clone();
+    let (result, events) = s
+        .answer(answer_with(
+            &item,
+            ApprovalDecision::choose(ApprovalChoice::PlanAuto),
+        ))
+        .await;
+    result.expect("answer");
+    assert_eq!(mode_of(&s).await, "regular");
+    // The notice comes after the mode change, which would clear it.
+    let notice = events.iter().rposition(|event| {
+        matches!(event,
+        ServerEvent::ModeUnavailable { mode, fallback: Some(fallback), missing, .. }
+            if mode == "auto" && fallback == "regular" && missing == &["provider", "model"])
+    });
+    let changed = events
+        .iter()
+        .rposition(|event| matches!(event, ServerEvent::PermissionModeChanged { .. }));
+    assert!(notice.is_some() && notice > changed, "{events:?}");
+    let (output, is_error) = s.result_of("call-plan").await;
+    assert!(!is_error, "{output}");
+    assert!(
+        output.contains("permission mode is now regular"),
+        "{output}"
+    );
+    // The choice of auto stands: naming a reviewer brings it.
+    assert_eq!(
+        s.app
+            .store
+            .load(&s.id)
+            .await
+            .unwrap()
+            .permission_mode
+            .as_deref(),
+        Some("auto")
+    );
+    std::fs::write(
+        s.app.paths.init_lua_path(),
+        format!(
+            "rb.providers.register('anthropic')\n{}",
+            crate::testing::REGULAR_WITH_REVIEWER
+        ),
+    )
+    .unwrap();
+    s.app.reload_permissions(&s.id).await.expect("reload");
+    assert_eq!(mode_of(&s).await, "auto");
+}
+
 /// Approve with a fresh session: the session that planned ends, a new empty
 /// one is saved beside it in the same directory, and the client is told to
 /// open it with the plan as its first message.

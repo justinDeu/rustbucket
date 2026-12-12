@@ -54,6 +54,7 @@ mod config_models;
 mod context_window;
 mod daemon_vm;
 mod dangerous_mode;
+mod default_mode;
 mod exec;
 mod grants;
 mod handoff_owners;
@@ -97,6 +98,7 @@ mod teams;
 mod tool_exec;
 mod trust;
 mod turn_loop;
+mod user_settings;
 mod workspace;
 mod worktrees;
 

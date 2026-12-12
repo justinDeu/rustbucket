@@ -19,6 +19,7 @@ mod input;
 pub mod live;
 mod provider;
 mod request;
+mod settings;
 pub mod stream;
 pub mod swap;
 mod team;
@@ -47,6 +48,7 @@ pub use rb_schema::ipc::{
 pub use request::{
     AskAction, ClientRequest, ImageInput, ImagePayload, SelectionOverride, SnapshotRestore,
 };
+pub use settings::{SettingChange, SettingChoice, SettingField, SettingSource};
 pub use team::{
     RuntimeTeamInfo, RuntimeTeamMemberInfo, TeamMemberSpec, TeamMessageKindSpec,
     TeamMessageRecipient, TeamMessageView,

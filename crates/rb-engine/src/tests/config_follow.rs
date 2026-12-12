@@ -366,7 +366,7 @@ async fn a_submit_in_the_slot_free_window_runs_on_the_new_config() {
         .reload_pending
         .lock()
         .unwrap()
-        .insert(fleet.ids[1].clone(), before.clone());
+        .insert(fleet.ids[1].clone(), before.clone().into());
     fleet.submit(1, "hi", "m1").await;
     let after = wait_for_change(&fleet, 1, &before).await;
     assert_ne!(after, before);
@@ -462,7 +462,7 @@ async fn a_closed_session_does_not_come_back_and_forgets_its_mark() {
         .reload_pending
         .lock()
         .unwrap()
-        .insert(id.clone(), before);
+        .insert(id.clone(), before.into());
     let cwd = fleet.dir.path().join("b").to_string_lossy().to_string();
     fleet.app.close_session(&id).await.expect("close");
     assert!(!fleet.app.is_reload_pending(&id), "close forgets the mark");
@@ -606,7 +606,7 @@ async fn marked_sessions_still_start_their_turns_while_another_runs_a_long_one()
             .reload_pending
             .lock()
             .unwrap()
-            .insert(fleet.ids[at].clone(), hash.clone());
+            .insert(fleet.ids[at].clone(), hash.clone().into());
         fleet.submit(at, "hi", &format!("m{at}")).await;
     }
     for (at, hash) in [(1, &b_before), (2, &c_before)] {
@@ -614,4 +614,150 @@ async fn marked_sessions_still_start_their_turns_while_another_runs_a_long_one()
     }
     std::fs::write(&gate, "").expect("open the gate");
     fleet.settle().await;
+}
+
+fn effort_change() -> Vec<rb_ipc::SettingChange> {
+    vec![rb_ipc::SettingChange {
+        path: "permissions.modes.auto.reviewer.effort".into(),
+        value: Some(json!("high")),
+    }]
+}
+
+/// A saved setting reloads every session, but not one paused on an
+/// approval: it is marked, and reloads, quietly, when a turn takes it on.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_saved_setting_waits_for_a_session_paused_on_an_approval() {
+    let scratch = TestDir::new();
+    let (started, gate) = (scratch.path().join("started"), scratch.path().join("gate"));
+    let dir = TestDir::new();
+    let mut fleet = Fleet::in_dir(dir, &started, &gate, &["a", "b"], "regular").await;
+    let before = fleet.hash(1).await;
+    fleet.hold(1).await;
+    let (app, id) = (fleet.app.clone(), fleet.ids[1].clone());
+    wait_until("no approval was asked", async || {
+        app.session_awaiting_approval(&id).await
+    })
+    .await;
+    fleet
+        .app
+        .set_settings(&fleet.ids[0], effort_change(), Vec::new())
+        .await
+        .expect("saved");
+    assert_eq!(fleet.hash(1).await, before, "paused is not idle");
+    assert!(fleet.app.reload_pending.lock().unwrap()[&fleet.ids[1]].quiet);
+    fleet
+        .submit_as(1, "next", "m2", rb_ipc::Delivery::Interrupt)
+        .await;
+    wait_for_change(&fleet, 1, &before).await;
+    fleet.settle().await;
+    assert_eq!(fleet.reloaded_notices(1), 0, "a setting is no /reload");
+}
+
+/// A session in a turn when a setting is saved reloads when the turn ends,
+/// with no "config reloaded" notice.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_saved_setting_reloads_a_busy_session_quietly_after_its_turn() {
+    let scratch = TestDir::new();
+    let (started, gate) = (scratch.path().join("started"), scratch.path().join("gate"));
+    let mut fleet = Fleet::new(&started, &gate).await;
+    let before = fleet.hash(2).await;
+    fleet.hold(2).await;
+    wait_for_file(&started).await;
+    fleet
+        .app
+        .set_settings(&fleet.ids[0], effort_change(), Vec::new())
+        .await
+        .expect("saved");
+    assert_eq!(fleet.hash(2).await, before, "a turn is not idle");
+    assert!(fleet.app.reload_pending.lock().unwrap()[&fleet.ids[2]].quiet);
+    std::fs::write(&gate, "").expect("gate");
+    wait_for_change(&fleet, 2, &before).await;
+    fleet.settle().await;
+    assert_eq!(fleet.reloaded_notices(2), 0, "a setting is no /reload");
+}
+
+/// A saved setting reloads an idle session quietly: the mode it runs in and
+/// nothing else, not the files' notices again, though its config has an
+/// error those notices told when it loaded.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_saved_setting_tells_an_idle_session_its_mode_and_no_notice() {
+    let scratch = TestDir::new();
+    let (started, gate) = (scratch.path().join("started"), scratch.path().join("gate"));
+    let dir = TestDir::new();
+    let mut fleet = Fleet::in_dir(dir, &started, &gate, &["a", "b"], "regular").await;
+    let loaded = fleet.hash(1).await;
+    fleet.edit_init("rb.opt.nope = 1");
+    fleet
+        .app
+        .reload_config(&fleet.ids[0])
+        .await
+        .expect("reload");
+    let before = wait_for_change(&fleet, 1, &loaded).await;
+    let app = fleet.app.clone();
+    wait_until("the follow never ended", async || {
+        app.reload_pending.lock().unwrap().is_empty()
+    })
+    .await;
+    fleet.settle().await;
+    let seen = fleet.events(1).len();
+    assert!(
+        fleet
+            .events(1)
+            .iter()
+            .any(|e| matches!(e, ServerEvent::MessageAdded { .. })),
+        "the error was told once: {:?}",
+        fleet.events(1)
+    );
+    fleet
+        .app
+        .set_settings(&fleet.ids[0], effort_change(), Vec::new())
+        .await
+        .expect("saved");
+    assert_ne!(fleet.hash(1).await, before, "it reloaded");
+    let after: Vec<ServerEvent> = fleet.events(1)[seen..].to_vec();
+    assert!(
+        after
+            .iter()
+            .any(|e| matches!(e, ServerEvent::PermissionModeChanged { .. })),
+        "{after:?}"
+    );
+    assert!(
+        !after.iter().any(|e| matches!(
+            e,
+            ServerEvent::MessageAdded { .. } | ServerEvent::PermissionsReloaded { .. }
+        )),
+        "{after:?}"
+    );
+}
+
+/// A session whose init.lua changed since it loaded is not reloaded quietly
+/// by a saved setting: that would take the edit and leave its clients with
+/// the old lists. It reloads in full, as `/reload` does.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_saved_setting_reloads_in_full_a_session_whose_files_changed() {
+    let scratch = TestDir::new();
+    let (started, gate) = (scratch.path().join("started"), scratch.path().join("gate"));
+    let dir = TestDir::new();
+    let mut fleet = Fleet::in_dir(dir, &started, &gate, &["a", "b"], "regular").await;
+    let seen = fleet.events(1).len();
+    fleet.edit_init("-- edited");
+    fleet
+        .app
+        .set_settings(&fleet.ids[0], effort_change(), Vec::new())
+        .await
+        .expect("saved");
+    let after: Vec<ServerEvent> = fleet.events(1)[seen..].to_vec();
+    assert!(
+        after
+            .iter()
+            .any(|e| matches!(e, ServerEvent::PermissionsReloaded { .. })),
+        "{after:?}"
+    );
+    assert!(
+        after
+            .iter()
+            .any(|e| matches!(e, ServerEvent::CommandList { .. }))
+    );
+    assert_eq!(notices_in(&after), 1, "the reload says so");
+    assert!(fleet.app.stale_since(&fleet.ids[1]).await.is_none());
 }

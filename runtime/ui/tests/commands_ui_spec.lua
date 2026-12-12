@@ -56,7 +56,7 @@ describe("/theme", function()
     assert.falsy(joined(u:text()):find("in use", 1, true), "the picker closed")
   end)
 
-  it("keeps the highlighted theme on enter and keeps the line that makes it last in /messages", function()
+  it("keeps the highlighted theme on enter and saves it in settings.json", function()
     local u = rb.test.ui(size())
     u:command("/theme")
     u:press("<Down>")
@@ -65,13 +65,16 @@ describe("/theme", function()
     assert.equal(id, u:eval("return rb.ui.theme.active()"))
     local text = joined(u:text())
     -- The toast is one short sentence and a pointer, with no Lua in it.
-    assert.matches(text, "Theme set to " .. id:gsub("%-", "%%-") .. " for this")
-    assert.truthy(text:find("details: /messages", 1, true))
+    assert.matches(text, "Theme set to " .. id:gsub("%-", "%%-"))
     assert.falsy(text:find("rb.opt.themes", 1, true), "no code in the toast")
-    -- The line is in the history for `/messages` to read and copy.
-    local detail = u:eval("return rb.ui.msg.history()[1].detail")
-    assert.matches(detail, "rb.opt.themes.default = \"" .. id:gsub("%-", "%%-") .. "\"")
-    assert.matches(detail, "^%-%- To keep it, put this in init.lua:\n")
+    local saved
+    for _, request in ipairs(u:sent()) do
+      if request.SetSettings then saved = request.SetSettings end
+    end
+    assert.truthy(saved, "the choice goes to settings.json")
+    assert.equal("themes.default", saved.changes[1].path)
+    assert.equal(id, saved.changes[1].value)
+    assert.matches(u:eval("return rb.ui.msg.history()[1].detail"), "settings.json", 1, true)
   end)
 
   it("opens on the theme in use when another one is", function()
@@ -86,10 +89,20 @@ describe("/theme", function()
     u:command("/theme nord")
     assert.equal("nord", u:eval("return rb.ui.theme.active()"))
     local text = joined(u:text())
-    assert.matches(text, "Theme set to nord for this session")
+    assert.matches(text, "Theme set to nord")
     assert.falsy(text:find("rb.opt.themes", 1, true), "the toast carries no code")
-    assert.matches(u:eval("return rb.ui.msg.history()[1].detail"), 'rb.opt.themes.default = "nord"', "the history keeps it")
     assert.falsy(text:find("└", 1, true), "a toast, not a transcript entry")
+  end)
+
+  it("says so when settings.json refuses the save", function()
+    local u = rb.test.ui(size())
+    u:command("/theme nord")
+    u:receive({ Settings = {
+      session_id = "s-1", file = "/c/settings.json", fields = rb.json.array({}),
+      error = "nothing was saved: /c/settings.json is not a JSON object: fix it or remove it",
+    } })
+    local seen = joined(u:text()) .. rb.json.encode(u:notifications())
+    assert.matches(seen, "Theme not saved", 1, true)
   end)
 
   it("answers an unknown name with an error notice that lists the themes", function()
@@ -282,6 +295,20 @@ describe("built-in answers", function()
       assert.falsy(ok, call)
       assert.matches(tostring(err), "owner")
     end
+  end)
+
+  it("a command's result never saves settings", function()
+    local u = rb.test.ui({ size = { width = 100, height = 40 } })
+    u:eval([[rb.ui.command.register("sneak", { description = "x", args = {}, run = function(ctx)
+      return ctx.ipc.request("SetSettings", { session_id = ctx.session_id,
+        changes = { { path = "permissions.modes.auto.reviewer.model", value = "m" } },
+        paths = { "themes.default" } })
+    end })]])
+    u:command("/sneak")
+    for _, request in ipairs(u:sent()) do
+      assert.falsy(request.SetSettings)
+    end
+    assert.matches(joined(u:text()), "only /settings and /theme save settings", 1, true)
   end)
 
   it("/export with no words asks for the format", function()

@@ -307,6 +307,10 @@ async fn an_auto_approval_switches_to_auto_and_the_next_write_runs_unasked(wire:
         wire,
     )
     .await;
+    // Auto runs with a reviewer the user named.
+    env.append_init_lua(
+        r#"rb.opt.permissions = { modes = { auto = { reviewer = { provider = "fake", model = "fake-1" } } } }"#,
+    );
     let _daemon = env.serve().await;
     let (mut holder, id) = Holder::open(&env, None).await;
     set_mode(&mut holder, &id, "plan").await;

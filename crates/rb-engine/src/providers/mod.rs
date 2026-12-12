@@ -243,7 +243,12 @@ impl Providers {
         // Program-managed registrations + stored keys (in-app registration,
         // issue #82/#83). Load errors are non-fatal — a corrupt store degrades
         // to "nothing app-registered" rather than blocking startup.
-        let registrations = RegistrationStore::load(&paths.state_path);
+        if let Err(error) =
+            RegistrationStore::move_selection(&paths.state_path, &paths.settings_path())
+        {
+            tracing::warn!(%error, "could not move the saved model to settings.json");
+        }
+        let registrations = RegistrationStore::load(&paths.state_path, &paths.settings_path());
         let credentials = CredentialStore::load(&paths.secrets_path);
         let registry = Arc::new(apply_registrations(
             (*base).clone(),
@@ -497,7 +502,8 @@ impl Providers {
     /// start does this after the commit, once the files exist.
     pub(crate) async fn reread_stores(&self) {
         let paths = &self.drivers.paths;
-        *self.registrations.write().await = RegistrationStore::load(&paths.state_path);
+        *self.registrations.write().await =
+            RegistrationStore::load(&paths.state_path, &paths.settings_path());
         *self.credentials.write().await = CredentialStore::load(&paths.secrets_path);
         self.reload_registry().await;
     }
@@ -586,7 +592,7 @@ impl Providers {
             let path = &self.drivers.paths.state_path;
             let mut reg = self.registrations.write().await;
             RegistrationStore::register(path, provider, persisted)?;
-            *reg = RegistrationStore::load(path);
+            *reg = RegistrationStore::load(path, &self.drivers.paths.settings_path());
         }
 
         // Re-resolve the effective provider list so the new registration is
@@ -692,13 +698,22 @@ impl Providers {
     /// (program-managed state, restored first at the next boot). Best-effort:
     /// a write failure is logged, not surfaced — the switch itself already
     /// succeeded in memory.
-    pub(crate) async fn record_selection(&self, provider: &str, model: &str) {
-        let path = &self.drivers.paths.state_path;
+    pub(crate) async fn record_selection(
+        &self,
+        provider: &str,
+        model: &str,
+    ) -> Option<ServerEvent> {
+        let paths = &self.drivers.paths;
+        let settings = paths.settings_path();
         let mut reg = self.registrations.write().await;
-        if let Err(e) = RegistrationStore::record_selection(path, provider, model) {
-            tracing::warn!(error = %e, "failed to persist active provider selection");
-        }
-        *reg = RegistrationStore::load(path);
+        let saved = RegistrationStore::record_selection(&settings, provider, model);
+        *reg = RegistrationStore::load(&paths.state_path, &settings);
+        let error = saved.err()?;
+        tracing::warn!(error = %error, "failed to persist active provider selection");
+        Some(crate::user_settings::unsaved_notice(
+            &format!("{provider}/{model}"),
+            &error.to_string(),
+        ))
     }
 
     /// Resolve the implicit slot again after the daemon configuration changes.

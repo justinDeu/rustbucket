@@ -91,7 +91,12 @@ async fn session_runtime_configures_default_permission_mode() {
     let init = tmp.join("init.lua");
     let regular = SessionRuntime::new(&init, None).unwrap();
     assert_eq!(regular.current_mode().await, "regular");
-    std::fs::write(&init, "default_permission_mode = 'auto'").unwrap();
+    // `auto` runs once its reviewer is named.
+    std::fs::write(
+        &init,
+        "default_permission_mode = 'auto'\nrb.opt.permissions = {modes={auto={reviewer={provider='p', model='m'}}}}",
+    )
+    .unwrap();
     let auto = SessionRuntime::new(&init, None).unwrap();
     assert_eq!(auto.current_mode().await, "auto");
     assert_eq!(auto.child(auto.mode_now()).current_mode().await, "auto");
@@ -110,7 +115,7 @@ async fn session_runtime_configures_default_permission_mode() {
     assert_eq!(project.current_mode().await, "plan");
     auto.set_mode("dangerous".into()).await;
     assert_eq!(auto.current_mode().await, "dangerous");
-    std::fs::write(&init, "default_permission_mode = 'plan'; rb.opt.permissions = {default_mode='auto'}; default_permission_mode = 'dangerous'").unwrap();
+    std::fs::write(&init, "default_permission_mode = 'plan'; rb.opt.permissions = {default_mode='auto', modes={auto={reviewer={provider='p', model='m'}}}}; default_permission_mode = 'dangerous'").unwrap();
     let nested = SessionRuntime::new(&init, None).unwrap();
     assert_eq!(nested.current_mode().await, "auto");
     std::fs::write(

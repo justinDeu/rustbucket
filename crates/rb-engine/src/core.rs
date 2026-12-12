@@ -52,7 +52,8 @@ pub struct Engine {
     /// Sessions whose files changed after another session's `/reload`, and
     /// that reload when no turn runs: see [`Engine::follow_reload`].
     /// Each maps to the fingerprint the session's VM was built from.
-    pub(crate) reload_pending: std::sync::Mutex<std::collections::HashMap<String, String>>,
+    pub(crate) reload_pending:
+        std::sync::Mutex<std::collections::HashMap<String, crate::config_reload::PendingReload>>,
     /// A test's gate in a rebuild, between building the fresh runtime and
     /// publishing it: the rebuild says it got there and waits to be let go.
     #[cfg(test)]

@@ -71,8 +71,21 @@ fn discovery_with(plugins: Option<&Path>) -> Discovery {
 /// Load a session VM with the user's `init.lua` `user` and, when given,
 /// the project of `cwd` as its trust store has it.
 fn load_in(discovery: &Discovery, user: &str, project: Option<(&Path, &TrustStore)>) -> Loaded {
+    load_saved(discovery, user, None, project)
+}
+
+/// [`load_in`] with the user's `settings.json` holding `settings`.
+fn load_saved(
+    discovery: &Discovery,
+    user: &str,
+    settings: Option<serde_json::Value>,
+    project: Option<(&Path, &TrustStore)>,
+) -> Loaded {
     let config = scratch();
     write(&config, "init.lua", user);
+    if let Some(settings) = settings {
+        write(&config, "settings.json", &settings.to_string());
+    }
     let init = config.join("init.lua");
     load(&LoadPlan {
         kind: rb_lua::doc::VmKind::Session,
@@ -1607,4 +1620,76 @@ rb.permissions.register_mode("hidden", rb.permissions.get_mode("dangerous"):clon
         loaded.host.seal_launch_modes(false),
         ["dangerous", "hidden"]
     );
+}
+
+#[test]
+fn settings_json_wins_over_init_lua_and_a_project_still_restricts() {
+    let user = r#"rb.opt.permissions = { default_mode = "regular", modes = { auto = { reviewer = { provider = "a", model = "one" } } } }"#;
+    let settings = json!({ "opt": { "permissions": {
+        "default_mode": "auto",
+        "modes": { "auto": { "reviewer": { "model": "two", "effort": "off" } } },
+    } } });
+    let loaded = load_saved(&discovery_with(None), user, Some(settings.clone()), None);
+    assert!(errors(&loaded).is_empty(), "{:?}", errors(&loaded));
+    assert_eq!(
+        loaded.host.default_permission_mode().as_deref(),
+        Some("auto")
+    );
+    let reviewer = engine(&loaded)
+        .auto_review_config("auto")
+        .expect("a reviewer");
+    assert_eq!(
+        reviewer.provider.as_deref(),
+        Some("a"),
+        "init.lua's where the file says nothing"
+    );
+    assert_eq!(reviewer.model.as_deref(), Some("two"));
+    let hidden: Vec<_> = loaded
+        .settings_hidden
+        .iter()
+        .map(|h| h.path.as_str())
+        .collect();
+    assert_eq!(
+        hidden,
+        [
+            "permissions.default_mode",
+            "permissions.modes.auto.reviewer.model"
+        ],
+        "effort hides nothing init.lua set"
+    );
+
+    let (project, store) = project(&[(
+        ".rustbucket/init.lua",
+        r#"rb.opt.permissions = { default_mode = "plan" }"#,
+    )]);
+    trust(&project, &store);
+    let loaded = load_saved(
+        &discovery_with(None),
+        user,
+        Some(settings),
+        Some((&project, &store)),
+    );
+    assert_eq!(
+        loaded.host.default_permission_mode().as_deref(),
+        Some("plan")
+    );
+}
+
+#[test]
+fn a_bad_settings_value_is_an_error_of_the_file_and_the_rest_applies() {
+    let settings = json!({ "opt": { "permissions": {
+        "default_mode": 7,
+        "modes": { "auto": { "reviewer": { "model": "two" } } },
+    } } });
+    let loaded = load_saved(&discovery_with(None), "", Some(settings), None);
+    let found = errors(&loaded);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(
+        found[0].contains("settings.json: rb.opt.permissions.default_mode"),
+        "{found:?}"
+    );
+    let reviewer = engine(&loaded)
+        .auto_review_config("auto")
+        .expect("a reviewer");
+    assert_eq!(reviewer.model.as_deref(), Some("two"));
 }

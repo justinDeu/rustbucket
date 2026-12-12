@@ -953,6 +953,7 @@ fn register_ipc(lua: &Lua, ui: &Table, registries: &UiRegistries) -> mlua::Resul
     let ipc = lua.create_table()?;
     let effects = registries.effects.clone();
     let callbacks = registries.callbacks.clone();
+    let roots = registries.plugin_roots.clone();
     bind(
         lua,
         &ipc,
@@ -998,6 +999,36 @@ fn register_ipc(lua: &Lua, ui: &Table, registries: &UiRegistries) -> mlua::Resul
                         "{name} is the owner's alone: type /selfdev or /swap cancel in the input box"
                     ),
                 ));
+            }
+            // The user's settings are the owner's code's to write: the
+            // shipped UI, the user's own files and the plugins the user
+            // chose, the host. Not a project's files or plugins, which may
+            // not set what a user's settings hold (auto's reviewer).
+            if crate::runtime::saves_settings(&parsed) {
+                use crate::claims::PluginRootKind;
+                let owner = rb_lua::attribution::effective(lua).owner;
+                let allowed = match &owner {
+                    rb_lua::Owner::Host | rb_lua::Owner::User => true,
+                    rb_lua::Owner::Plugin(plugin) => matches!(
+                        roots.lock().map_err(lock_err)?.get(plugin).copied(),
+                        Some(
+                            PluginRootKind::Bundled
+                                | PluginRootKind::User
+                                | PluginRootKind::Session
+                        )
+                    ),
+                    rb_lua::Owner::Project => false,
+                };
+                if !allowed {
+                    return Err(spec::error(
+                        who,
+                        format!(
+                            "{name} writes the user's settings: a project's code cannot send \
+                             it ({})",
+                            owner.key()
+                        ),
+                    ));
+                }
             }
             let claim = match opts {
                 None => None,

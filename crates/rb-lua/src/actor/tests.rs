@@ -67,6 +67,21 @@ impl Rig {
         }
     }
 
+    // declare() wakes pending calls before running the owner's handlers.
+    // Receiving a call error alone cannot tell us the handler ran.
+    fn death_notice(&self) -> impl std::future::Future<Output = Death> {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        self.actor.as_ref().unwrap().on_dead(move |death| {
+            let _ = tx.send(death.clone());
+        });
+        async move {
+            tokio::time::timeout(LONG, rx.recv())
+                .await
+                .expect("no death notice")
+                .expect("the actor dropped its handler")
+        }
+    }
+
     fn link(&self) -> ActorLink {
         self.actor.as_ref().expect("actor").link()
     }
@@ -394,13 +409,7 @@ async fn the_watchdog_declares_a_stuck_vm_dead_and_lets_the_thread_go() {
         name: "rb-lua-test".to_string(),
         grace: Duration::from_millis(100),
     });
-    let heard = Arc::new(Mutex::new(None));
-    {
-        let heard = heard.clone();
-        rig.actor.as_ref().unwrap().on_dead(move |death| {
-            *lock(&heard) = Some(death.label.clone());
-        });
-    }
+    let notice = rig.death_notice();
     rig.lua
         .load("function stuck() block(1500) end")
         .exec()
@@ -417,7 +426,7 @@ async fn the_watchdog_declares_a_stuck_vm_dead_and_lets_the_thread_go() {
     );
     let error = call.await.unwrap_err();
     assert_eq!(error, CallError::Dead("stuck".to_string()));
-    assert_eq!(lock(&heard).as_deref(), Some("stuck"));
+    assert_eq!(notice.await.label, "stuck");
     assert!(link.is_dead());
     assert!(health.is_stuck());
     // A dead VM takes no more work.
@@ -548,13 +557,7 @@ async fn a_host_function_that_panics_ends_the_vm_and_is_not_stuck() {
         name: "rb-lua-test".to_string(),
         grace: Duration::from_millis(50),
     });
-    let heard = Arc::new(Mutex::new(None));
-    {
-        let heard = heard.clone();
-        rig.actor.as_ref().unwrap().on_dead(move |death| {
-            *lock(&heard) = Some(death.clone());
-        });
-    }
+    let notice = rig.death_notice();
     rig.lua
         .globals()
         .set(
@@ -574,7 +577,7 @@ async fn a_host_function_that_panics_ends_the_vm_and_is_not_stuck() {
     // The callback parked beside it fails the same way. A hang is the test
     // runner's to report, not a wall-clock bound a loaded machine can pass.
     assert_eq!(parked.await, Err(CallError::Crashed("crash()".to_string())));
-    let death = lock(&heard).clone().expect("the owner heard of it");
+    let death = notice.await;
     assert_eq!(death.label, "crash()");
     assert_eq!(death.panic.as_deref(), Some("a binding bug"));
     let link = rig.link();

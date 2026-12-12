@@ -23,6 +23,7 @@ pub mod prompt;
 pub mod question;
 pub mod registry;
 pub mod session;
+pub mod settings;
 pub mod status;
 pub mod time;
 pub mod tool;

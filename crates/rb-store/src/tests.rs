@@ -214,3 +214,35 @@ fn a_file_that_cannot_be_read_is_never_written_over() {
         "the file is untouched"
     );
 }
+
+#[test]
+fn a_sound_change_leaves_a_file_that_does_not_parse_as_it_is() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    let typo = r#"{ "opt": { "themes": { "default": "nord" }, } }"#;
+    std::fs::write(&path, typo).unwrap();
+    let file = JsonFile::at(&path, "settings");
+    let error = file
+        .change_sound_at(&["model"], |slot: &mut Option<Entry>| {
+            *slot = Some(Entry { n: 1 })
+        })
+        .unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+    assert!(error.to_string().contains("settings.json"), "{error}");
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        typo,
+        "nothing written"
+    );
+    assert!(!dir.path().join("settings.json.bad").exists());
+    // A missing file and a sound one take the change.
+    std::fs::remove_file(&path).unwrap();
+    file.change_sound_at(&["model"], |slot: &mut Option<Entry>| {
+        *slot = Some(Entry { n: 2 })
+    })
+    .unwrap();
+    assert_eq!(
+        file.read_at::<Option<Entry>>(&["model"]),
+        Some(Entry { n: 2 })
+    );
+}

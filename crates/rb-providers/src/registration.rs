@@ -4,9 +4,12 @@
 //! a catalog entry and the daemon persists it under the **data dir** (never
 //! the user config dir, which holds hand-authored Lua):
 //!
-//! - `state.json`, sections `providers` and `selection`: which catalog
-//!   providers the user registered in-app, the auth method chosen, and the
-//!   provider and model last activated. Nothing secret.
+//! - `state.json`, section `providers`: which catalog providers the user
+//!   registered in-app and the auth method chosen. Nothing secret.
+//! - the config dir's `settings.json`, section `model`: the provider and
+//!   model last activated, with the other values the UI saves
+//!   (`rb_schema::settings`). An older build kept it in `state.json` under
+//!   `selection`; [`RegistrationStore::move_selection`] moves it.
 //! - `secrets.json`, section `providers` (see [`crate::stored`]): the
 //!   pasted API key of the "stored key" auth method. Written `0o600`; the key
 //!   material never leaves the file and is never logged.
@@ -23,6 +26,7 @@
 //! never undo each other.
 
 use crate::stored::{CredentialsFile, StoredCredential};
+use rb_schema::settings::{FILE as SETTINGS_FILE, MODEL};
 use rb_store::JsonFile;
 use rb_store::layout::{PROVIDERS, SELECTION, STATE_FILE};
 use serde::{Deserialize, Serialize};
@@ -57,8 +61,8 @@ pub struct ActiveSelection {
     pub model: String,
 }
 
-/// The registration part of `state.json`: app-registered providers keyed by
-/// name, plus the last active selection.
+/// The registrations of `state.json`, app-registered providers keyed by
+/// name, and the last active selection of `settings.json`.
 #[derive(Clone, Debug, Default)]
 pub struct RegistrationStore {
     pub providers: BTreeMap<String, RegistrationRecord>,
@@ -69,14 +73,37 @@ pub struct RegistrationStore {
 }
 
 impl RegistrationStore {
-    /// What the state file at `path` holds now. A missing file is an empty
-    /// store (first run).
-    pub fn load(path: &Path) -> Self {
-        let file = JsonFile::at(path, STATE_FILE);
+    /// What the state file at `state` and the settings file at `settings`
+    /// hold now. A missing file is an empty store (first run).
+    pub fn load(state: &Path, settings: &Path) -> Self {
+        let file = JsonFile::at(state, STATE_FILE);
         Self {
             providers: rb_store::decode_records(file.read_at(&[PROVIDERS]), PROVIDERS),
-            selection: file.read_at(&[SELECTION]),
+            selection: JsonFile::at(settings, SETTINGS_FILE).read_at(&[MODEL]),
         }
+    }
+
+    /// Move the selection an older build kept in `state.json` to
+    /// `settings.json`, unless the settings already hold one, and drop it
+    /// from `state.json`. Nothing to move does nothing.
+    pub fn move_selection(state: &Path, settings: &Path) -> std::io::Result<()> {
+        let file = JsonFile::at(state, STATE_FILE);
+        let Some(old) = file.read_at::<Option<ActiveSelection>>(&[SELECTION]) else {
+            return Ok(());
+        };
+        // A settings file that does not parse keeps the selection here, and
+        // keeps itself: the user fixes the typo, not a write.
+        JsonFile::at(settings, SETTINGS_FILE).change_sound_at(
+            &[MODEL],
+            |slot: &mut Option<ActiveSelection>| {
+                if slot.is_none() {
+                    *slot = Some(old);
+                }
+            },
+        )?;
+        file.change_at(&[SELECTION], |slot: &mut Option<ActiveSelection>| {
+            *slot = None
+        })
     }
 
     /// Record `provider` as app-registered with `auth`, replacing any prior
@@ -88,10 +115,12 @@ impl RegistrationStore {
         )
     }
 
-    /// Record the last explicitly activated provider/model.
-    pub fn record_selection(path: &Path, provider: &str, model: &str) -> std::io::Result<()> {
-        JsonFile::at(path, STATE_FILE).change_at(
-            &[SELECTION],
+    /// Record the last explicitly activated provider/model in the settings
+    /// file at `settings`. A file that does not parse is refused, not
+    /// replaced: the error names it.
+    pub fn record_selection(settings: &Path, provider: &str, model: &str) -> std::io::Result<()> {
+        JsonFile::at(settings, SETTINGS_FILE).change_sound_at(
+            &[MODEL],
             |slot: &mut Option<ActiveSelection>| {
                 *slot = Some(ActiveSelection {
                     provider: provider.to_string(),
@@ -144,9 +173,10 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
 
     #[test]
-    fn registrations_and_the_selection_round_trip_through_state_json() {
+    fn registrations_and_the_selection_round_trip_through_their_files() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("state.json");
+        let settings = dir.path().join("settings.json");
         RegistrationStore::register(&path, "zai", PersistedAuth::Stored).unwrap();
         RegistrationStore::register(
             &path,
@@ -157,9 +187,9 @@ mod tests {
         )
         .unwrap();
         RegistrationStore::register(&path, "openai-chatgpt", PersistedAuth::OAuth).unwrap();
-        RegistrationStore::record_selection(&path, "zai", "glm-5").unwrap();
+        RegistrationStore::record_selection(&settings, "zai", "glm-5").unwrap();
 
-        let loaded = RegistrationStore::load(&path);
+        let loaded = RegistrationStore::load(&path, &settings);
         assert_eq!(loaded.providers.len(), 3);
         assert_eq!(loaded.providers["zai"].auth, PersistedAuth::Stored);
         assert_eq!(
@@ -172,6 +202,55 @@ mod tests {
                 provider: "zai".into(),
                 model: "glm-5".into()
             })
+        );
+    }
+
+    #[test]
+    fn move_selection_moves_once_and_keeps_a_newer_choice() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join("state.json");
+        let settings = dir.path().join("settings.json");
+        let old = r#"{"selection":{"provider":"zai","model":"glm-5"},"trust":{}}"#;
+        std::fs::write(&state, old).unwrap();
+        RegistrationStore::move_selection(&state, &settings).unwrap();
+        let loaded = RegistrationStore::load(&state, &settings);
+        assert_eq!(loaded.selection.unwrap().model, "glm-5");
+        let text = std::fs::read_to_string(&state).unwrap();
+        assert!(
+            !text.contains("selection") && text.contains("trust"),
+            "{text}"
+        );
+        // A settings file that already holds a choice keeps it.
+        std::fs::write(&state, old).unwrap();
+        RegistrationStore::record_selection(&settings, "anthropic", "opus").unwrap();
+        RegistrationStore::move_selection(&state, &settings).unwrap();
+        let loaded = RegistrationStore::load(&state, &settings);
+        assert_eq!(loaded.selection.unwrap().provider, "anthropic");
+        // Nothing to move does nothing.
+        RegistrationStore::move_selection(&state, &settings).unwrap();
+    }
+
+    #[test]
+    fn a_settings_file_that_does_not_parse_is_left_for_the_user_to_fix() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join("state.json");
+        let settings = dir.path().join("settings.json");
+        let typo = r#"{"opt":{"themes":{"default":"nord"},}}"#;
+        std::fs::write(&settings, typo).unwrap();
+        let error = RegistrationStore::record_selection(&settings, "zai", "glm-5").unwrap_err();
+        assert!(error.to_string().contains("settings.json"), "{error}");
+        std::fs::write(
+            &state,
+            r#"{"selection":{"provider":"zai","model":"glm-5"}}"#,
+        )
+        .unwrap();
+        assert!(RegistrationStore::move_selection(&state, &settings).is_err());
+        assert_eq!(std::fs::read_to_string(&settings).unwrap(), typo);
+        assert!(
+            std::fs::read_to_string(&state)
+                .unwrap()
+                .contains("selection"),
+            "the selection stays where it was"
         );
     }
 
@@ -192,7 +271,7 @@ mod tests {
     fn missing_files_load_as_empty() {
         let dir = tempfile::tempdir().unwrap();
         let none = dir.path().join("nope.json");
-        assert!(RegistrationStore::load(&none).providers.is_empty());
+        assert!(RegistrationStore::load(&none, &none).providers.is_empty());
         assert!(CredentialStore::load(&none).keys.is_empty());
         assert!(!none.exists(), "reading creates nothing");
     }

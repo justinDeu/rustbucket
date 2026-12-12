@@ -20,7 +20,11 @@ async fn selected_modes_survive_loaded_cold_and_recent_resumes() {
     let config = crate::testing::fake_config_in(&dir, &["anthropic"]);
     std::fs::write(
         config.paths.init_lua_path(),
-        "rb.providers.register('anthropic')\nrb.permissions.register_mode('Auto', { default = 'ask', rules = {} })",
+        format!(
+            "{}\n{}",
+            "rb.providers.register('anthropic')\nrb.permissions.register_mode('Auto', { default = 'ask', rules = {} })",
+            crate::testing::REGULAR_WITH_REVIEWER
+        ),
     )
     .unwrap();
     let app = Arc::new(build_engine(config.clone()).unwrap());
@@ -134,7 +138,11 @@ async fn live_resume_uses_store_mode_not_stale_record_when_custom_mode_is_remove
     let config = crate::testing::fake_config_in(&dir, &["anthropic"]);
     std::fs::write(
         config.paths.init_lua_path(),
-        "rb.providers.register('anthropic')\nrb.permissions.register_mode('custom', { default = 'ask', rules = {} })",
+        format!(
+            "{}\n{}",
+            "rb.providers.register('anthropic')\nrb.permissions.register_mode('custom', { default = 'ask', rules = {} })",
+            crate::testing::REGULAR_WITH_REVIEWER
+        ),
     )
     .unwrap();
     let cwd = dir.to_string_lossy().into_owned();
@@ -158,7 +166,11 @@ async fn live_resume_uses_store_mode_not_stale_record_when_custom_mode_is_remove
     app.set_permission_mode(&id, "auto".into()).await.unwrap();
     std::fs::write(
         config.paths.init_lua_path(),
-        "rb.providers.register('anthropic')",
+        format!(
+            "{}\n{}",
+            "rb.providers.register('anthropic')",
+            crate::testing::REGULAR_WITH_REVIEWER
+        ),
     )
     .unwrap();
     let resumed = app

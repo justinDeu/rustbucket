@@ -32,8 +32,8 @@ use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
 pub use rb_script::testing::{
-    bundled_plugins, bundled_set, fake_config, fake_config_registering, scratch_dir, store_env_key,
-    trust_project,
+    REGULAR_WITH_REVIEWER, bundled_plugins, bundled_set, fake_config, fake_config_registering,
+    scratch_dir, store_env_key, trust_project,
 };
 
 /// The session plugins of [`bundled_set`], as a session opened with no
@@ -453,7 +453,9 @@ async fn test_session_with_init_unlocking(
     let hook_dir = data_dir.join("hook-config");
     let init = hook_dir.join("init.lua");
     std::fs::create_dir_all(&hook_dir).expect("hook config dir");
-    let mut source = format!("{init_lua}\n");
+    // Sessions open in `regular` and `auto` has a reviewer, as with every
+    // test config; `init_lua` may say otherwise.
+    let mut source = format!("{REGULAR_WITH_REVIEWER}{init_lua}\n");
     source.push_str(&format!(
         r#"
 local function log(line)

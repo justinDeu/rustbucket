@@ -857,6 +857,20 @@ impl<'a> Dispatcher<'a> {
                 admission,
                 self.owned().reload_permissions(reply, session_id),
             ),
+            ClientRequest::GetSettings { session_id, paths } => self.in_lane(
+                LaneKey::Session(session_id.clone()),
+                admission,
+                self.owned().get_settings(reply, session_id, paths),
+            ),
+            ClientRequest::SetSettings {
+                session_id,
+                changes,
+                paths,
+            } => self.in_lane(
+                LaneKey::Session(session_id.clone()),
+                admission,
+                self.owned().set_settings(reply, session_id, changes, paths),
+            ),
             ClientRequest::TrustProject { session_id } => self.in_lane(
                 LaneKey::Session(session_id.clone()),
                 admission,

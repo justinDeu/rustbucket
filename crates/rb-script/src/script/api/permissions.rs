@@ -2276,11 +2276,12 @@ mod tests {
         assert!(engine.auto_review_config("regular").is_none());
         assert!(engine.auto_review_config("unknown").is_none());
         let original = engine.auto_review_config("auto").unwrap();
-        assert_eq!(original.provider.as_deref(), Some("openai-chatgpt"));
-        assert_eq!(original.model.as_deref(), Some("gpt-5.6-sol"));
+        // No reviewer is guessed: the user names the provider and model.
+        assert_eq!(original.provider, None);
+        assert_eq!(original.model, None);
         let custom = engine.auto_review_config("custom").unwrap();
         assert_eq!(custom.model.as_deref(), Some("review-model"));
-        assert_eq!(custom.provider.as_deref(), Some("openai-chatgpt"));
+        assert_eq!(custom.provider, None);
         assert_eq!(custom.trusted_environment, vec!["isolated workspace"]);
         assert_eq!(original.policy, AutoReviewConfig::default().policy);
     }
@@ -2372,18 +2373,18 @@ mod tests {
                 reviewer={model='custom-model', max_attempts=2, effort='off'}
             })
             rb.opt.permissions = { default_mode='auto', modes={
-                auto={reviewer={max_output_tokens=256}},
+                auto={reviewer={max_output_tokens=256, provider='review-provider', model='review-model'}},
                 custom={reviewer={policy='Only requested work'}}
             }}
             rb.opt.permissions = { modes={auto={reviewer={retry_max_ms=3000}}} }
             assert(rb.opt.permissions.default_mode == 'auto')
             assert(rb.opt.permissions.modes.auto.reviewer.max_output_tokens == 256)
-            assert(rb.opt.permissions.modes.auto.reviewer.model == 'gpt-5.6-sol')
-            assert(rb.opt.permissions.modes.auto.reviewer.provider == 'openai-chatgpt')
+            assert(rb.opt.permissions.modes.auto.reviewer.model == 'review-model')
+            assert(rb.opt.permissions.modes.auto.reviewer.provider == 'review-provider')
             assert(rb.opt.permissions.modes.auto.reviewer.effort == 'low')
             local detached = rb.opt.permissions
             detached.modes.auto.reviewer.model = 'not-persisted'
-            assert(rb.opt.permissions.modes.auto.reviewer.model == 'gpt-5.6-sol')
+            assert(rb.opt.permissions.modes.auto.reviewer.model == 'review-model')
             assert(rb.opt.selfdev.enabled and rb.opt.ui.inspect.enabled)
             assert(not pcall(function() rb.opt.selfdev = {enabled=false} end))
             assert(not pcall(function() rb.opt.ui.inspect = {enabled=false} end))
@@ -2453,7 +2454,7 @@ mod tests {
                 .unwrap()
                 .model
                 .as_deref(),
-            Some("gpt-5.6-sol")
+            None
         );
     }
 

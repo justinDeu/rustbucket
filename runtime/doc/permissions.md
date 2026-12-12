@@ -8,17 +8,27 @@ If no mode is registered (the component is off or broken), the session still
 opens, in a built-in mode named `ask` that asks before every action and honors
 no standing allow. An error diagnostic names the cause.
 
-`regular` remains the shipped default. `auto` uses the independent reviewer
-`openai-chatgpt` / `gpt-5.6-sol`, never the acting model by default.
-Trusted callers can override `policy`,
+`auto` is the default mode, and it has no default reviewer. It runs only
+once the user names the reviewer's `provider` and `model` (`/settings`,
+Auto review, or `rb.opt.permissions.modes.auto.reviewer` in `init.lua`):
+models behave differently, and nothing guesses which one reviews. Until then
+a session that would open in `auto` (the default, a `default_mode`, or the
+mode a resumed session saved) opens in `regular` and the UI says why. The
+fallback is not saved as the session's choice: a reload or a later session
+that finds the reviewer named runs in `auto`, unless the user picked another
+mode meanwhile. A switch to `auto` without one is refused with the same
+reason, and so is a start mode a headless client asks for. Any mode with a
+reviewer works the same way. Trusted callers can
+override `policy`,
 `trusted_environment`, `provider`, `model`, `effort`,
 `max_input_bytes`, `max_output_tokens`, `max_response_bytes`,
 `max_consecutive_denials`, `max_total_denials`, `max_provider_failures`,
 `max_attempts`, `retry_base_ms`, `retry_max_ms`, `idle_timeout_ms` and
 `recent_calls`. Partial
 overrides retain
-other defaults, including provider and model. An unknown/unavailable provider
-fails review and defers to human approval; it does not select another provider.
+the other defaults. A named provider or model that cannot be set up (unknown,
+no sign-in or key) fails each review and defers to human approval with that
+cause on the card; it does not select another provider.
 No secret or
 API key belongs in this configuration. A plugin enabling or changing review
 needs `permission_allow`, including when the mode's default is `ask`. Auto

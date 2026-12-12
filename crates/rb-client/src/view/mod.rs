@@ -233,6 +233,23 @@ pub struct PermissionSnapshot {
     /// succeeds. Reset by every turn boundary and mode change.
     #[serde(default)]
     pub auto_review_blocked: bool,
+    /// A mode the session wants cannot run for want of a reviewer: the
+    /// daemon's `ModeUnavailable`. It goes when the mode changes or the user
+    /// sends a line (`rb-tui`'s submit).
+    #[serde(default)]
+    pub unavailable: Option<ModeUnavailableView>,
+}
+
+/// A mode that cannot run, and why (`ServerEvent::ModeUnavailable`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModeUnavailableView {
+    pub mode: String,
+    pub label: String,
+    /// The mode the session runs in meanwhile. `None`: a switch to `mode`
+    /// was refused and the mode did not change.
+    pub fallback: Option<String>,
+    /// What the reviewer lacks: `provider`, `model`.
+    pub missing: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
