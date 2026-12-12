@@ -29,6 +29,7 @@ require("rb.ui.inspect")
 require("rb.ui.agent_mentions")
 require("rb.ui.agent_steer_feedback")
 require("rb.ui.agent_list")
+require("rb.ui.panels.recap")
 require("rb.ui.layouts.default")
 require("rb.ui.layouts.focus")
 

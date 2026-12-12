@@ -2690,10 +2690,82 @@ fn request_with_tools(tools: Vec<rb_schema::tool::ToolDescriptor>) -> ProviderRe
 }
 
 #[test]
+fn the_injected_skill_catalog_is_distinct_from_other_notes() {
+    let mut skills = note("catalog");
+    let ContentBlock::Reminder { kind, key, .. } = &mut skills.content[0] else {
+        unreachable!()
+    };
+    *kind = "skills".into();
+    *key = "core.skills".into();
+    let catalog = tokens_for_chars(block_chars(&skills.content[0], &Cleared::new()));
+    let messages = vec![skills, note("status")];
+    let request = ProviderRequest {
+        messages: provider_messages(&messages),
+        ..Default::default()
+    };
+    let parts = request_breakdown(&request, &messages).parts.unwrap();
+    assert_eq!(parts.skill_list, catalog);
+    assert!(parts.notes > 0);
+    assert_eq!(parts.skills, 0);
+}
+
+#[test]
+fn context_separates_summary_skill_and_tool_content_without_counting_it_twice() {
+    let messages = vec![
+        marker(None),
+        user("test"),
+        call("a", "use_skill", serde_json::json!({})),
+        result_of("a", "use_skill", serde_json::json!({}), "list"),
+        call("b", "use_skill", serde_json::json!({"skill":"review"})),
+        result_of(
+            "b",
+            "use_skill",
+            serde_json::json!({"skill":"review"}),
+            "rule",
+        ),
+        TranscriptMessage::new(
+            Role::User,
+            vec![ContentBlock::SkillInvocation {
+                name: "check".into(),
+                args: String::new(),
+                prompt: "body".into(),
+            }],
+        ),
+        result("c", "read_file", "file"),
+    ];
+    let request = ProviderRequest {
+        messages: provider_messages(&messages),
+        ..Default::default()
+    };
+    let breakdown = request_breakdown(&request, &messages);
+    let parts = breakdown.parts.as_ref().unwrap();
+    assert_eq!(parts.user, 1);
+    assert_eq!(parts.skill_list, 1);
+    assert_eq!(parts.skills, 2);
+    assert_eq!(parts.tool_results, 1);
+    assert!(parts.tool_calls > 0 && parts.summary > 0);
+    assert_eq!(parts.framing, 8 * 6);
+    let expected = request
+        .messages
+        .iter()
+        .flat_map(|m| &m.content)
+        .map(|b| tokens_for_chars(block_chars(b, &Cleared::new())) + 6)
+        .sum::<u32>();
+    assert_eq!(parts.total(), expected);
+    assert_eq!(breakdown.messages, expected);
+    let without_boundary = request_breakdown(&request, &[]).parts.unwrap();
+    assert_eq!(without_boundary.summary, 0);
+    assert_eq!(without_boundary.user, parts.summary + 1);
+}
+
+#[test]
 fn the_request_breakdown_counts_each_category_where_the_request_is_assembled() {
-    let breakdown = request_breakdown(&request_with_tools(vec![tool_descriptor()]));
+    let breakdown = request_breakdown(&request_with_tools(vec![tool_descriptor()]), &[]);
     // The system prompt: 400 chars at four a token.
     assert_eq!(breakdown.system, 100);
+    let parts = breakdown.parts.as_ref().expect("detailed attribution");
+    assert_eq!((parts.user, parts.assistant, parts.framing), (20, 10, 20));
+    assert_eq!(parts.total(), breakdown.messages);
     // The messages: their text, with the framing the estimator adds — 4 a
     // message and 2 a block, the picture's own framing included — and the
     // system message left out.
@@ -2706,7 +2778,7 @@ fn the_request_breakdown_counts_each_category_where_the_request_is_assembled() {
     // The tool schemas: what their JSON costs, so what the provider sends.
     assert!(breakdown.tools > 0);
     assert_eq!(
-        request_breakdown(&request_with_tools(Vec::new())).tools,
+        request_breakdown(&request_with_tools(Vec::new()), &[]).tools,
         1,
         "an empty tool list still serializes as `[]`"
     );

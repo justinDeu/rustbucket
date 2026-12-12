@@ -144,6 +144,7 @@ shipped_ui_specs! {
     (shipped_ui_spec_picker, "picker_ui_spec.lua"),
     (shipped_ui_spec_question_ask, "question_ask_ui_spec.lua"),
     (shipped_ui_spec_question, "question_ui_spec.lua"),
+    (shipped_ui_spec_recap, "recap_ui_spec.lua"),
     (shipped_ui_spec_settings, "settings_ui_spec.lua"),
     (shipped_ui_spec_spawn_result, "spawn_result_ui_spec.lua"),
     (shipped_ui_spec_spinner_scrollbar, "spinner_scrollbar_ui_spec.lua"),

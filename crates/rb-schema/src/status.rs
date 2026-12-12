@@ -55,6 +55,45 @@ pub struct ContextBreakdown {
     /// The pictures the request carries.
     #[serde(default)]
     pub attachments: u32,
+    /// A partition of `messages`. Absent in records made by earlier builds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parts: Option<MessageTokens>,
+}
+
+/// Token estimates for the sent transcript. The content categories exclude
+/// framing, pictures and the tool definitions in the parent breakdown.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MessageTokens {
+    pub user: u32,
+    pub assistant: u32,
+    pub tool_calls: u32,
+    pub tool_results: u32,
+    pub skill_list: u32,
+    pub skills: u32,
+    pub summary: u32,
+    pub notes: u32,
+    pub mentions: u32,
+    pub framing: u32,
+}
+
+impl MessageTokens {
+    pub fn total(&self) -> u32 {
+        [
+            self.user,
+            self.assistant,
+            self.tool_calls,
+            self.tool_results,
+            self.skill_list,
+            self.skills,
+            self.summary,
+            self.notes,
+            self.mentions,
+            self.framing,
+        ]
+        .into_iter()
+        .fold(0, u32::saturating_add)
+    }
 }
 
 impl ContextBreakdown {

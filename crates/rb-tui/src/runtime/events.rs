@@ -513,6 +513,7 @@ impl TuiRuntime {
         ) {
             self.lua_ui.earlier.reset();
         }
+        self.surface.recap.observe(&event, Instant::now());
         let earlier_before = self.snapshot.transcript.earlier;
         reduce_server_event(&mut self.snapshot, &mut self.diagnostics, event)?;
         // The prompts of a page of earlier messages are older than every

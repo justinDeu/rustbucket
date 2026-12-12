@@ -319,6 +319,7 @@ impl TuiRuntime {
                 transcript_mouse_area: None,
                 transcript_jump_hint: None,
                 modal_stack: Vec::new(),
+                recap: Default::default(),
                 waiting_since: None,
                 transcript_scroll: None,
                 transcript_scroll_at: None,
@@ -512,6 +513,7 @@ impl TuiRuntime {
                 transcript_mouse_area: None,
                 transcript_jump_hint: None,
                 modal_stack: Vec::new(),
+                recap: Default::default(),
                 waiting_since: None,
                 transcript_scroll: None,
                 transcript_scroll_at: None,
@@ -820,7 +822,8 @@ impl TuiRuntime {
             let blink_tick = blink_period.is_some() && self.is_cursor_visible();
             let link_up = self.link_connected();
             let reconnecting = self.reconnecting();
-            let ui_wake = self.lua_ui.next_wake();
+            let recap_due = self.surface.recap.deadline();
+            let ui_wake = self.lua_ui.next_wake().into_iter().chain(recap_due).min();
             let request_deadline = self.lua.plugin_request_deadline();
             let blink_sleep = if let Some(period) = blink_period.filter(|_| blink_tick) {
                 let period = (period.as_millis() as u64).max(1);
@@ -863,6 +866,7 @@ impl TuiRuntime {
                     }
                 }, if ui_wake.is_some() => {
                     needs_redraw |= self.tick_lua_ui();
+                    needs_redraw |= recap_due.is_some_and(|t| Instant::now() >= t);
                     continue;
                 }
                 // A scan of the working directory finished: the popup may
@@ -986,6 +990,9 @@ impl TuiRuntime {
                             needs_redraw = true;
                         }
                         Some(Ok(Event::Mouse(m))) => {
+                            if m.kind != crossterm::event::MouseEventKind::Moved {
+                                needs_redraw |= self.surface.recap.activity(Instant::now());
+                            }
                             match self.handle_mouse(m).await {
                                 Ok(consumed) => needs_redraw |= consumed,
                                 Err(e) => {

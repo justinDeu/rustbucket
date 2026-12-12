@@ -1,12 +1,10 @@
 -- `/context`: where the model's context window goes, in a kit window. A
 -- gauge of the used share against the window, then a table of the categories
 -- the last request was assembled from: the system prompt, the tool schemas,
--- the transcript and the attachments.
+-- the transcript by role and content, and attachments.
 --
--- Everything comes from the status snapshot. The categories are estimates
--- made where the request is built, at the same four characters a token the
--- context figure estimates with, so the shares are a guide and not a bill;
--- a figure the daemon has not reported says so instead of showing a guess.
+-- The status snapshot holds estimates for the last request. A missing
+-- figure stays unknown. The provider can count tokens differently.
 --
 -- `rb.ui.context.rows(state, width)` returns the lines, so a panel or
 -- another window can show the same thing.
@@ -30,17 +28,41 @@ local function tokens(n)
   return tostring(n)
 end
 
--- The categories, in the order they are listed.
-local CATEGORIES = {
-  { "system", "system prompt" },
-  { "tools", "tools" },
-  { "messages", "transcript" },
-  { "attachments", "attachments" },
-}
+-- Preserve the original totals for older session records. New records
+-- divide the transcript into disjoint parts, without showing it twice.
+local function categories(breakdown)
+  local parts = breakdown.parts
+  if type(parts) ~= "table" then
+    return {
+      { "system prompt", breakdown.system },
+      { "tools", breakdown.tools },
+      { "transcript", breakdown.messages },
+      { "attachments", breakdown.attachments },
+    }
+  end
+  return {
+    { "system prompt", breakdown.system },
+    { "user", parts.user },
+    { "assistant", parts.assistant },
+    { "tool schemas", breakdown.tools },
+    { "tool calls", parts.tool_calls },
+    { "tool results", parts.tool_results },
+    { "skill catalog", parts.skill_list, true },
+    { "skills", parts.skills },
+    { "summary", parts.summary, true },
+    { "notes", parts.notes, true },
+    { "mentions", parts.mentions, true },
+    { "attachments", breakdown.attachments, true },
+    { "framing", parts.framing, true },
+  }
+end
 
 local function share(n, total)
   if total <= 0 then
     return "0%"
+  end
+  if n > 0 and n * 100 < total then
+    return "<1%"
   end
   return string.format("%d%%", math.floor(n * 100 / total + 0.5))
 end
@@ -55,20 +77,18 @@ end
 ---@return table node
 function M.breakdown_table(breakdown, width)
   local k = kit()
-  local values, total = {}, 0
-  for i, cat in ipairs(CATEGORIES) do
-    values[i] = tonumber(breakdown and breakdown[cat[1]]) or 0
-    total = total + values[i]
+  local rows, total = {}, 0
+  for _, cat in ipairs(categories(breakdown or {})) do
+    local value = tonumber(cat[2]) or 0
+    if value > 0 or not cat[3] then
+      rows[#rows + 1] = { category = cat[1], tokens = tokens(value), value = value }
+      total = total + value
+    end
   end
-  local rows = {}
-  for i, cat in ipairs(CATEGORIES) do
-    rows[#rows + 1] = {
-      category = cat[2],
-      tokens = tokens(values[i]),
-      share = share(values[i], total),
-    }
+  for _, row in ipairs(rows) do
+    row.share = share(row.value, total)
   end
-  rows[#rows + 1] = { category = "total", tokens = tokens(total), share = "100%", total = true }
+  rows[#rows + 1] = { category = "total", tokens = tokens(total), share = share(total, total), total = true }
   local tbl = k.Table.new({
     columns = {
       { key = "category", title = "category", style = total_style },
@@ -103,6 +123,9 @@ function M.rows(state, width)
       ratio = pct and pct / 100 or used / window,
       text = string.format("%d%%  %s / %s", math.floor((pct or used * 100 / window) + 0.5), tokens(used), tokens(window)),
     }):render({ area = { width = width } })
+    lines[#lines + 1] = text.line({
+      { text = tokens(math.max(0, window - used)) .. " tokens remaining", style = "ui.muted" },
+    })
   elseif used > 0 then
     lines[#lines + 1] = text.line({
       { text = tokens(used), style = "ui.kv.value" },
@@ -112,12 +135,12 @@ function M.rows(state, width)
     lines[#lines + 1] = text.line({ { text = "no response yet", style = "ui.muted" } })
   end
   lines[#lines + 1] = text.line("")
-  lines[#lines + 1] = text.rule(width, { text = "breakdown" })
+  lines[#lines + 1] = text.rule(width, { text = "last request · estimated breakdown" })
   local breakdown = type(status.breakdown) == "table" and status.breakdown or nil
   if breakdown then
     lines[#lines + 1] = M.breakdown_table(breakdown, width)
     lines[#lines + 1] = text.line({
-      { text = "estimated at four characters a token, as the last request was assembled", style = "ui.muted" },
+      { text = "estimated at four bytes a token · share of request", style = "ui.muted" },
     })
   else
     lines[#lines + 1] = text.line({

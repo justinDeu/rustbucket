@@ -253,6 +253,7 @@ impl HeadlessUi {
                 transcript_mouse_area: None,
                 transcript_jump_hint: None,
                 modal_stack: Vec::new(),
+                recap: Default::default(),
                 waiting_since: None,
                 transcript_scroll: None,
                 transcript_scroll_at: None,
@@ -646,6 +647,15 @@ impl HeadlessUi {
 
     /// The area `panel` has in the active layout, or the whole screen.
     fn rect_of(&self, panel: &str) -> Rect {
+        // Reuse the measured frame. A static solve reserves the maximum
+        // height of every fitted panel, even an empty one, clipping the
+        // transcript in tests. A panel outside the frame still needs a
+        // nominal area so a spec can render it against a synthetic state.
+        if let Some(rect) = self.rt.render_cache.areas.get(panel)
+            && !rect.is_empty()
+        {
+            return *rect;
+        }
         let area = Rect::new(0, 0, self.size.0, self.size.1);
         let layouts = self.rt.lua.registries.layouts.lock().unwrap();
         let active = layouts.active().to_string();

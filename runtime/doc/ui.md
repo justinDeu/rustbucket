@@ -160,21 +160,30 @@ when the log is empty. `2>&1` only joins the two streams.
 keys. `require("rb.ui.job_clock")` has `format`, `elapsed`, `describe` and
 `longest_running`, for a panel or a segment of your own.
 
+## Idle recap
+
+After a turn finishes and the keyboard and mouse have been idle for two
+minutes, the default layout shows a recap above the input. It extracts the outcome
+and a follow-up from a long answer locally, without a new model call.
+Typing or scrolling dismisses it. Short answers, approvals and questions
+don't need another row. The recap stays out of the transcript and model
+context. Focus mode keeps just the transcript and input. Other layouts can place the optional `recap` panel with
+`height = 2, fit_content = true`.
+
 ## Context
 
-`/context` opens where the model's context window goes in a kit window
-(`rb.ui.context`): a gauge of the used share against the window, then a
-table of the categories the last request was assembled from — the system
-prompt, the tool schemas, the transcript and the attachments — each with its
-tokens and its share of the estimate, and the total under them.
+`/context` is read-only. Its gauge shows window use and remaining space.
+The table estimates the last request by source. It lists system instructions,
+user and assistant content, tool schemas, calls and results, skill listings
+and loaded skills, summaries, notes, mentions, images and message framing.
+Rows show each source's share of the estimated request. An older record
+can show a single transcript row until the next response.
 
-The categories are estimates made where the request is built, at the same
-four characters a token the context figure estimates with, so the shares are
-a guide and not a bill. The daemon reports the breakdown with a response's
-usage; a compaction or a rewind clears it until the next request, and until
-the first response the window says so instead of showing zeros. A model
-whose window the catalog does not know shows the used tokens with no gauge
-and no percent. The window redraws when the status snapshot changes.
+The estimate uses about four bytes per token for text and image dimensions
+for pictures. It can differ from the provider's count. The daemon reports
+the breakdown with a response. A compaction or rewind clears it until the
+next request. Models with unknown windows show usage without a gauge.
+The window redraws when the status snapshot changes.
 `require("rb.ui.context").rows(state, width)` returns the lines, for a panel
 of your own.
 

@@ -16,6 +16,7 @@ pub mod lua;
 pub mod markdown;
 pub mod mention;
 pub mod panels;
+mod recap;
 pub mod recovery;
 pub mod render_tree;
 pub mod renderer;

@@ -40,8 +40,32 @@ describe("/context", function()
     end
     -- 15400 of 22100 is 70%; the shares are of the estimate, not the window.
     assert.truthy(text:find("%s70%%", 1, false), text)
-    assert.truthy(text:find("estimated at four characters a token", 1, true), text)
+    assert.truthy(text:find("estimated at four bytes a token", 1, true), text)
     assert.truthy(text:find("context%s+━"), text)
+  end)
+
+  it("shows the request by role and source, with a separate window remainder", function()
+    local u = ui()
+    u:receive(status({
+      context = { used = 6400, window = 10000, percent = 64 },
+      breakdown = {
+        system = 1000, tools = 500, messages = 3500, attachments = 0,
+        parts = {
+          user = 200, assistant = 800, tool_calls = 100, tool_results = 1000,
+          skill_list = 49, skills = 400, summary = 900, framing = 51,
+        },
+      },
+    }))
+    u:command("/context")
+    local text = screen(u)
+    for _, want in ipairs({
+      "3.6k tokens remaining", "user", "assistant", "tool schemas", "tool calls",
+      "tool results", "skill catalog", "<1%", "skills", "summary", "framing", "5k", "100%",
+    }) do
+      assert.truthy(text:find(want, 1, true), want .. "\n" .. text)
+    end
+    assert.falsy(text:find("transcript", 1, true))
+    assert.truthy(text:find("tool results%s+1k%s+20%%"), text)
   end)
 
   it("says what the daemon has not reported instead of making it up", function()

@@ -588,7 +588,7 @@ async fn run_loop(
             .await;
         // What the request holds, as it goes out: the last word on where
         // the context's tokens are, reported with the response's usage.
-        let breakdown = crate::context::compact::request_breakdown(&request);
+        let breakdown = crate::context::compact::request_breakdown(&request, &session.messages);
         // A cancel stops a request that has not answered yet, not only one
         // that streams: a provider that never answers cannot hold the turn.
         let send_result = match &cancel_token {

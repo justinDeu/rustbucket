@@ -44,7 +44,7 @@ use rb_providers::{
 use rb_schema::config_compaction as config;
 use rb_schema::event::TurnEvent;
 use rb_schema::hook::{CompactAfterCtx, CompactCtx, CompactDirective};
-use rb_schema::status::ContextBreakdown;
+use rb_schema::status::{ContextBreakdown, MessageTokens};
 use rb_schema::transcript::CompactionTrigger;
 use rb_schema::transcript::{ContentBlock, ImageRef, Role, TranscriptMessage, now_unix};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -189,12 +189,13 @@ fn tokens_for_chars(chars: usize) -> u32 {
     u32::try_from(chars.div_ceil(4)).unwrap_or(u32::MAX)
 }
 
-/// Where the tokens of a built request go: the system prompt, the tool
-/// schemas, the transcript messages and the pictures. The same four
-/// characters a token, and the same per-message framing, the context
-/// estimate counts, so the shares line up with the figure the provider
-/// reports.
-pub fn request_breakdown(request: &ProviderRequest) -> ContextBreakdown {
+/// Cost of the final request, after hooks and image preparation. A summary
+/// has the user's role on the wire. Check it against the stored boundary
+/// before attributing it separately from the user's own words.
+pub fn request_breakdown(
+    request: &ProviderRequest,
+    transcript: &[TranscriptMessage],
+) -> ContextBreakdown {
     let system = tokens_for_chars(request.system.iter().map(|b| b.text.len()).sum());
     // The JSON is what the provider sends, so it is what the tokens cost.
     let tools = tokens_for_chars(
@@ -202,31 +203,97 @@ pub fn request_breakdown(request: &ProviderRequest) -> ContextBreakdown {
             .unwrap_or_default()
             .len(),
     );
-    let mut messages = 0u32;
+    let mut parts = MessageTokens::default();
     let mut attachments = 0u32;
-    for message in &request.messages {
-        if matches!(message.role, Role::System) {
+    let cleared = Cleared::new();
+    for (index, message) in request.messages.iter().enumerate() {
+        if message.role == Role::System {
             continue;
         }
         let mut chars = 0usize;
-        let mut count = 0u32;
+        parts.framing = parts.framing.saturating_add(4);
         for block in &message.content {
-            if let ContentBlock::Image(image) = block {
-                attachments = attachments.saturating_add(image_tokens(image));
+            parts.framing = parts.framing.saturating_add(2);
+            let target = match block {
+                ContentBlock::Image(image) => {
+                    attachments = attachments.saturating_add(image_tokens(image));
+                    continue;
+                }
+                ContentBlock::ToolUse { .. } => &mut parts.tool_calls,
+                ContentBlock::ToolResult {
+                    tool_name,
+                    input,
+                    cleared_at: None,
+                    is_error: false,
+                    ..
+                } if tool_name.as_deref() == Some("use_skill") => {
+                    if input
+                        .as_ref()
+                        .and_then(|v| v.get("skill"))
+                        .and_then(|v| v.as_str())
+                        .is_some_and(|s| !s.is_empty())
+                    {
+                        &mut parts.skills
+                    } else {
+                        &mut parts.skill_list
+                    }
+                }
+                ContentBlock::ToolResult { .. } => &mut parts.tool_results,
+                ContentBlock::Reminder { source, kind, .. }
+                    if source == "core" && kind == "skills" =>
+                {
+                    &mut parts.skill_list
+                }
+                ContentBlock::SkillInvocation { .. } => &mut parts.skills,
+                ContentBlock::ResourceMention { .. } | ContentBlock::FileMention { .. } => {
+                    &mut parts.mentions
+                }
+                ContentBlock::Text { text }
+                    if index == 0
+                        && text.starts_with(SUMMARY_START)
+                        && transcript
+                            .iter()
+                            .rev()
+                            .find_map(boundary)
+                            .is_some_and(|b| summary_message_text(b) == *text) =>
+                {
+                    &mut parts.summary
+                }
+                ContentBlock::Text { .. } | ContentBlock::Thinking { .. } => match message.role {
+                    Role::User => &mut parts.user,
+                    Role::Assistant => &mut parts.assistant,
+                    Role::Tool => &mut parts.tool_results,
+                    _ => &mut parts.notes,
+                },
+                _ => &mut parts.notes,
+            };
+            // Round once per message, as the estimator does. Tool images
+            // move to attachments and never also count as result text.
+            let bytes = if let ContentBlock::ToolResult {
+                output,
+                images,
+                cleared_at: None,
+                ..
+            } = block
+            {
+                for image in images {
+                    attachments = attachments.saturating_add(image_tokens(image));
+                }
+                output.len()
             } else {
-                chars += block_chars(block, &Cleared::new());
-            }
-            count += 1;
+                block_chars(block, &cleared)
+            };
+            let before = tokens_for_chars(chars);
+            chars = chars.saturating_add(bytes);
+            *target = target.saturating_add(tokens_for_chars(chars) - before);
         }
-        // A few tokens of framing per message and per block, as the
-        // estimator adds them.
-        messages = messages.saturating_add(tokens_for_chars(chars).saturating_add(4 + 2 * count));
     }
     ContextBreakdown {
         system,
         tools,
-        messages,
+        messages: parts.total(),
         attachments,
+        parts: Some(parts),
     }
 }
 
@@ -460,14 +527,14 @@ pub fn summarized_region(messages: &[TranscriptMessage]) -> Option<std::ops::Ran
     Some(start.min(end)..end)
 }
 
-/// The text the next model reads in place of the summarized messages.
-fn summary_message_text(found: Boundary<'_>) -> String {
-    let mut text = String::from(
-        "This session continues an earlier conversation that grew too long for the \
+const SUMMARY_START: &str = "This session continues an earlier conversation that grew too long for the \
          context window. The summary below covers the earlier part. The messages after \
          it are verbatim. Continue the work from where it stands without asking the user \
-         to repeat what the summary already says.\n\n<summary>\n",
-    );
+         to repeat what the summary already says.\n\n<summary>\n";
+
+/// The text the next model reads in place of the summarized messages.
+fn summary_message_text(found: Boundary<'_>) -> String {
+    let mut text = String::from(SUMMARY_START);
     text.push_str(found.summary.trim());
     text.push_str("\n</summary>");
     if !found.files_modified.is_empty() {

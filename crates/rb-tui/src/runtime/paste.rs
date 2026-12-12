@@ -53,6 +53,7 @@ impl TuiRuntime {
     /// Put pasted text into whichever text field has the keyboard. Never
     /// submits, whatever the text contains.
     pub(crate) async fn handle_paste(&mut self, pasted: &str) -> Result<()> {
+        self.surface.recap.activity(std::time::Instant::now());
         // A paste is not part of a key sequence: drop any half-typed chord.
         self.reset_chord();
         // The active `input` node of the window or panel with the keys. A

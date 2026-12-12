@@ -743,6 +743,7 @@ pub(super) fn make_runtime_with_client(client: impl DaemonLink + 'static) -> Tui
             transcript_mouse_area: None,
             transcript_jump_hint: None,
             modal_stack: Vec::new(),
+            recap: Default::default(),
             waiting_since: None,
             transcript_scroll: None,
             transcript_scroll_at: None,

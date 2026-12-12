@@ -3,6 +3,9 @@ use super::*;
 
 impl TuiRuntime {
     pub(crate) async fn handle_key(&mut self, key: KeyEvent) -> Result<LoopControl> {
+        if key.kind != KeyEventKind::Release {
+            self.surface.recap.activity(Instant::now());
+        }
         if self.surface.input.text.is_empty() {
             self.lua_ui.lua_wrote_input = false;
         }

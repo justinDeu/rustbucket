@@ -346,6 +346,19 @@ impl TuiRuntime {
             }
         }
 
+        let available = !self.is_agent_running()
+            && self.snapshot.observation.is_none()
+            && self.snapshot.queued_messages.is_empty()
+            && self.snapshot.approval.batch.is_empty()
+            && self.snapshot.questions.is_empty()
+            && !self.snapshot.dictation.active
+            && self.surface.input.text.is_empty()
+            && self.surface.mode == "insert";
+        let recap = self.surface.recap.display(Instant::now(), available);
+        if self.snapshot.recap.as_deref() != recap {
+            self.snapshot.recap = recap.map(str::to_owned);
+        }
+
         // Keep committed-search highlights current as the transcript grows.
         // Only re-walks messages while a query is active; an idle session pays
         // nothing. It runs after the snapshot fields above are refreshed: it

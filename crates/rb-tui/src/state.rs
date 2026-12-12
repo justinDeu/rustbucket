@@ -39,6 +39,8 @@ pub struct TuiSnapshot {
     /// Native dictation (speech-to-text) status, surfaced to the statusline
     /// segment as `state.dictation`. Populated each frame in `draw()`.
     pub dictation: crate::dictation::DictationSnapshot,
+    /// A local extract while the idle recap is visible.
+    pub recap: Option<String>,
 }
 
 impl From<SessionView> for TuiSnapshot {
@@ -152,6 +154,9 @@ impl TuiSnapshot {
         json["transcript"]["queued_messages"] = serde_json::to_value(&self.queued_messages)?;
         json["daemon"]["connection"] = serde_json::to_value(&self.connection)?;
         json["dictation"] = serde_json::to_value(&self.dictation)?;
+        if let Some(text) = &self.recap {
+            json["recap"] = serde_json::Value::String(text.clone());
+        }
         Ok(json)
     }
 }
@@ -503,6 +508,7 @@ pub struct PendingSubmission {
 
 #[derive(Debug)]
 pub struct SurfaceState {
+    pub(crate) recap: crate::recap::Recap,
     /// The main session's draft while a child's view is open: the input
     /// belongs to the child then, and the draft comes back on return.
     pub parent_draft: Option<InputState>,
