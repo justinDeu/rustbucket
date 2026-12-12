@@ -308,7 +308,7 @@ describe("the ask card", function()
     assert.truthy(row and row:find("OAuth device flow", 1, true),
       "the preview's first row is the question's row")
     wide:press("<Down>") -- the API key has a description, no preview
-    assert.truthy(row_of(wide, "The key travels with the checkout"),
+    assert.truthy(row_of(wide, "The key travels"),
       "a description without a preview previews as one")
     local narrow = rb.test.ui({ size = { width = 80, height = 40 } })
     ask(narrow)
@@ -646,5 +646,292 @@ describe("the ask card as a surface", function()
     local sent = u:sent()
     assert.equal(1, #sent)
     assert.equal("decline", sent[1].Answer.choice, "the minimal card's Esc declines")
+  end)
+end)
+
+-- The card's box on the screen: the rows of its top and bottom border and
+-- its width in cells, nil when it does not draw.
+local function card_box(u)
+  local rows = u:text()
+  local top = index_of(rows, "╭Ask")
+  if top == nil then
+    return nil
+  end
+  local bottom
+  for at = top + 1, #rows do
+    if rows[at]:find("╰", 1, true) then
+      bottom = at
+      break
+    end
+  end
+  return {
+    top = top,
+    bottom = bottom,
+    height = bottom and (bottom - top + 1),
+    width = utf8.len(rows[top]:match("╭.*$")),
+  }
+end
+
+-- The rows inside the card's box, border columns and padding cut off.
+local function card_rows(u)
+  local box = card_box(u)
+  local out = {}
+  for at = box.top + 1, box.bottom - 1 do
+    out[#out + 1] = u:text()[at]
+  end
+  return out
+end
+
+-- The keys from the first tab to the Branch tab's input, which holds them.
+local function to_branch(u)
+  u:press("<Enter>") -- Auth: OAuth
+  u:press("<Space>") u:press("<Enter>") -- Extras: Tests
+  u:press("y") u:press("<Enter>") -- Ship: yes, on to Branch
+end
+
+local LONG = "the branch should carry the ticket number first, then a short dash "
+  .. "separated summary of the change, and never more than sixty characters"
+
+describe("the ask card's size", function()
+  it("draws most of a 120x40 terminal's width and a third of its height", function()
+    local u = rb.test.ui({ size = { width = 120, height = 40 } })
+    ask(u)
+    local box = card_box(u)
+    assert.equal(108, box.width, "90 percent of the width, under the 110 cap")
+    assert.truthy(box.height >= 20, "at least half the height, got " .. box.height)
+    assert.truthy(box.height <= 40)
+  end)
+
+  it("stops at the readable width on a wide terminal", function()
+    local u = rb.test.ui({ size = { width = 200, height = 50 } })
+    ask(u)
+    assert.equal(110, card_box(u).width)
+  end)
+
+  it("pads the content off the border and spaces its parts", function()
+    local u = rb.test.ui({ size = { width = 120, height = 40 } })
+    ask(u)
+    local rows = u:text()
+    local box = card_box(u)
+    assert.matches(rows[box.top + 1], "^%s*│%s+│$", "a blank row under the top border")
+    assert.matches(row_of(u, "The agent asks for input"), "│  The agent",
+      "two columns between the border and the text")
+    local question_at = index_of(rows, "Which login should the CLI use")
+    local first_option = index_of(rows, "› ◉ 1. OAuth")
+    assert.equal(2, first_option - question_at, "a blank row between question and options")
+    local note_at = index_of(rows, "n Add a note")
+    local last_option = index_of(rows, "○ Other…")
+    assert.equal(2, note_at - last_option, "and between the options and the note")
+  end)
+
+  it("fits a 60x20 terminal whole", function()
+    local u = rb.test.ui({ size = { width = 60, height = 20 } })
+    ask(u)
+    local box = card_box(u)
+    assert.truthy(box.bottom, "the bottom border draws")
+    assert.truthy(box.width <= 58 and box.width >= 50, "width " .. box.width)
+    assert.truthy(box.height <= 20)
+    assert.truthy(box.height >= 12, "the floor of 12 rows, got " .. box.height)
+    assert.matches(text(u), "Esc declines", "the footer is on screen")
+    assert.matches(text(u), "Which login should the CLI use%?")
+  end)
+
+  it("takes its size, padding and spacing from the options", function()
+    local u = rb.test.ui({
+      size = { width = 120, height = 40 },
+      files = {
+        ["init.lua"] = [[
+          rb.opt.ui.question = {
+            width = { min = 20, max = 70, ratio = 50 },
+            height = { min = 1, ratio = 0 },
+            padding = { x = 0, y = 0 },
+            spacing = 0,
+          }
+        ]],
+      },
+    })
+    ask(u)
+    local rows = u:text()
+    local box = card_box(u)
+    assert.equal(60, box.width, "half the width")
+    assert.truthy(box.height < 14, "no floor, no padding, no spacing: got " .. box.height)
+    assert.matches(row_of(u, "The agent asks for input"), "│The agent", "no padding")
+    local question_at = index_of(rows, "Which login should the CLI use")
+    assert.equal(1, index_of(rows, "› ◉ 1. OAuth") - question_at, "no blank row")
+  end)
+end)
+
+describe("the ask card's inputs wrap", function()
+  it("wraps a long text answer inside the box with the cursor in view", function()
+    local u = rb.test.ui({ size = { width = 90, height = 30 } })
+    ask(u)
+    to_branch(u)
+    typed(u, LONG)
+    local box = card_box(u)
+    local joined = {}
+    local cursor_row
+    for _, row in ipairs(card_rows(u)) do
+      local inner = row:match("│  │ (.-) +│  │$")
+      if inner and inner ~= "" then
+        joined[#joined + 1] = inner
+        if inner:find("▏", 1, true) then
+          cursor_row = inner
+        end
+      end
+    end
+    assert.truthy(#joined >= 2, "the answer spreads over rows, got " .. #joined)
+    assert.truthy(cursor_row, "the cursor is on a row inside the box")
+    assert.equal(joined[#joined], cursor_row, "on the last one")
+    assert.equal(LONG .. "▏", table.concat(joined, " "),
+      "every typed character shows, in order")
+    for _, row in ipairs(u:text()) do
+      if row:find("▏", 1, true) then
+        assert.truthy(utf8.len(row) <= 90)
+      end
+    end
+    assert.truthy(box.bottom)
+    u:press("<Enter>")
+    assert.equal(LONG, u:sent()[1].Answer.values.answers[4].answer, "the answer is whole")
+  end)
+
+  it("starts the box at its minimum and grows it with the text", function()
+    local u = rb.test.ui({ size = { width = 90, height = 40 } })
+    ask(u)
+    to_branch(u)
+    local function box_rows()
+      local n = 0
+      local inside = false
+      for _, row in ipairs(u:text()) do
+        if row:find("│  ╭", 1, true) then
+          inside = true
+        elseif row:find("│  ╰", 1, true) then
+          inside = false
+        elseif inside then
+          n = n + 1
+        end
+      end
+      return n
+    end
+    assert.equal(3, box_rows(), "three rows to start with")
+    typed(u, LONG)
+    local grown = box_rows()
+    assert.truthy(grown >= 3)
+    for _ = 1, 3 do
+      u:press("<S-Enter>")
+      typed(u, "more")
+    end
+    assert.truthy(box_rows() > grown, "more lines, a taller box")
+  end)
+
+  it("scrolls to the cursor past the cap", function()
+    local u = rb.test.ui({
+      size = { width = 90, height = 30 },
+      files = { ["init.lua"] = [[ rb.opt.ui.question = { input = { max_rows = 2 } } ]] },
+    })
+    ask(u)
+    to_branch(u)
+    typed(u, "first " .. LONG .. " last")
+    local screen = text(u)
+    assert.matches(screen, "last▏", "the cursor and the end of the text show")
+    assert.falsy(screen:find("first", 1, true), "the start has scrolled off")
+    local shown = 0
+    for _, row in ipairs(u:text()) do
+      if row:find("│  │ ", 1, true) then
+        shown = shown + 1
+      end
+    end
+    assert.equal(2, shown, "two rows, the cap")
+    u:press("<Enter>")
+    assert.equal("first " .. LONG .. " last", u:sent()[1].Answer.values.answers[4].answer)
+  end)
+
+  it("breaks a word wider than the box", function()
+    local u = rb.test.ui({ size = { width = 60, height = 30 } })
+    ask(u)
+    to_branch(u)
+    local word = string.rep("x", 100)
+    typed(u, word)
+    assert.matches(text(u), "x▏")
+    local count = 0
+    for _, row in ipairs(card_rows(u)) do
+      local inner = row:match("│  │ (.-) +│  │$")
+      if inner then
+        count = count + select(2, inner:gsub("x", ""))
+      end
+    end
+    assert.equal(100, count, "every x shows, in rows that stay inside the box")
+  end)
+
+  it("wraps the Other row's text under its label", function()
+    local u = rb.test.ui({ size = { width = 90, height = 30 } })
+    ask(u)
+    u:press("<Down>") u:press("<Down>") u:press("<Enter>") -- the Other input
+    typed(u, LONG)
+    local rows = card_rows(u)
+    local first = index_of(rows, "◉ Other…: the branch")
+    assert.truthy(first, "the label leads the first row")
+    local last = index_of(rows, "▏")
+    assert.truthy(last and last > first, "the text runs on to a later row, the cursor on it")
+    assert.matches(rows[last], "│%s+%S.*▏%s+│$", "the later rows hang under the label")
+    u:press("<Enter>") -- accept: Auth answered with the Other text
+    u:press("<Space>") u:press("<Enter>")
+    u:press("y") u:press("<Enter>")
+    typed(u, "b")
+    u:press("<Enter>")
+    assert.equal(LONG, u:sent()[1].Answer.values.answers[1].other)
+  end)
+
+  it("wraps a note", function()
+    local u = rb.test.ui({ size = { width = 90, height = 30 } })
+    ask(u)
+    u:press("n")
+    typed(u, LONG)
+    local rows = card_rows(u)
+    local first = index_of(rows, "Add a note: the branch")
+    assert.truthy(first)
+    local last = index_of(rows, "▏")
+    assert.truthy(last and last > first, "the note runs on to a later row")
+  end)
+
+  it("wraps a long answer on the review tab", function()
+    local u = rb.test.ui({ size = { width = 90, height = 30 } })
+    ask(u)
+    to_branch(u)
+    typed(u, LONG)
+    u:press("<Tab>") -- the Review tab
+    local joined = {}
+    for _, row in ipairs(card_rows(u)) do
+      local part = row:match("Branch: (.-) +│$") or (#joined > 0 and row:match("│%s+(%S.-) +│$"))
+      if part and #joined >= 0 and not row:find("Enter submits", 1, true) then
+        joined[#joined + 1] = part
+      end
+    end
+    assert.truthy(#joined >= 2, "the answer takes several rows, got " .. #joined)
+    assert.equal(LONG, table.concat(joined, " "))
+  end)
+
+  it("wraps a long option label under itself, the star on its last row", function()
+    local u = rb.test.ui({ size = { width = 72, height = 30 } })
+    local label = "A SQLite database in the data directory, shared by every worktree of the repository"
+    ask(u, { items = {
+      { header = "Storage", question = "Where?", type = "select",
+        options = {
+          { label = label, recommended = true },
+          { label = "Plain files" },
+        } },
+    } })
+    local rows = card_rows(u)
+    local first = index_of(rows, "› ◉ 1. A SQLite database")
+    assert.truthy(first)
+    local joined = {}
+    for at = first, first + 3 do
+      local part = rows[at]:match("^%s*│%s*(.-)%s*│$"):gsub("^› ◉ 1%. ", "")
+      joined[#joined + 1] = part
+    end
+    local flat = table.concat(joined, " ")
+    assert.matches(flat, "shared by every worktree of the repository ★",
+      "every word of the label shows, the star after the last")
+    assert.matches(rows[first + 1], "│%s%s%s%s%s%s%s%s%s%S", "the next row hangs under the label")
+    assert.truthy(index_of(rows, "2. Plain files"))
   end)
 end)

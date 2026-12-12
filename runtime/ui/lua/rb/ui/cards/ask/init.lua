@@ -36,6 +36,7 @@ local md = rb.ui.markdown
 
 local kit = require("rb.ui.cards.ask.kit")
 local visible = require("rb.ui.visible")
+local size = require("rb.ui.cards.size")
 local select_item = require("rb.ui.cards.ask.select")
 local multi_item = require("rb.ui.cards.ask.multi")
 local confirm_item = require("rb.ui.cards.ask.confirm")
@@ -174,13 +175,6 @@ local function mirror(vm, state, ctx)
     kit.bump(state)
   end
   return changed
-end
-
--- The card's width on a screen `screen_w` wide: the width the options
--- bound, never wider than the screen.
-local function card_width(bounds, screen_w)
-  local width = math.min(bounds.max, math.max(bounds.min, screen_w - 4))
-  return math.min(width, screen_w)
 end
 
 -- The answer entry of item `at` in the ask-core shape, or nil with the
@@ -517,21 +511,22 @@ local function tab_bar(vm, opts, room)
   return kit.row(spans)
 end
 
--- The note row under a list: the label, the note as it is typed, or the
--- hint that opens it.
-function M.note_row(vm, ctx, at)
+-- The note under a list: the label, the note as it is typed — wrapped, with
+-- the cursor — or the hint that opens it. `room` is the columns it draws in.
+function M.note_row(vm, ctx, at, room)
   local ui = vm.ui
   local text = ui.note[at] or ""
   local editing = ui.editing == "note"
   if text == "" and not editing then
     return kit.row({ kit.span("n " .. ctx.opts.text.note, "ui.question.note") })
   end
-  return kit.row({
-    kit.span(ctx.opts.text.note .. ": ", "ui.question.note"),
-    kit.span(
-      text .. (editing and "▏" or ""),
-      editing and "ui.question.option.selected" or "ui.question.note"),
-  })
+  return kit.stack(kit.input_rows(text, room, {
+    prefix = ctx.opts.text.note .. ": ",
+    style = "ui.question.note",
+    cursor_style = "ui.question.option.selected",
+    cursor = editing,
+    max_rows = ctx.opts.input.max_rows,
+  }))
 end
 
 -- The card the module ships: the title and who asks, the tab bar, the
@@ -541,8 +536,9 @@ local function builtin_card(vm, ctx, extra)
   local opts = ctx.opts
   local ui = vm.ui
   local items = vm.items
-  local width = card_width(opts.width, ctx.width)
-  local room = math.max(1, width - 4)
+  local width = size.width(opts.width, ctx.width)
+  local pad = opts.padding
+  local room = math.max(1, width - 2 - 2 * pad.x)
   local at = ui.tab <= #items and ui.tab or nil
   local item = at and items[at] or nil
 
@@ -556,12 +552,18 @@ local function builtin_card(vm, ctx, extra)
   if vm.source then
     children[#children + 1] = kit.row({ kit.span(vm.source, "ui.question.source") })
   end
+  local function push(list, node)
+    if node ~= nil then
+      list[#list + 1] = node
+    end
+  end
+  push(children, kit.gap(opts.spacing))
   children[#children + 1] = tab_bar(vm, opts, room)
   local err = ui.refusal or (at ~= nil and ui.errors[at]) or nil
   if err then
     children[#children + 1] = kit.row({ kit.span(err, "ui.question.field.error") })
   end
-  children[#children + 1] = kit.blank_row()
+  push(children, kit.gap(opts.spacing))
 
   -- The choice in focus's preview, and where it draws: beside the list on
   -- a screen wide enough, else below it.
@@ -588,7 +590,7 @@ local function builtin_card(vm, ctx, extra)
       })
     end
     if #qrows > 0 then
-      body[#body + 1] = kit.blank_row()
+      push(body, kit.gap(opts.spacing))
     end
     local drawer = item.type == "select" and select_item.rows
       or item.type == "multi" and multi_item.rows
@@ -600,10 +602,11 @@ local function builtin_card(vm, ctx, extra)
     -- A list item ends in its note row: the preview pane above carries the
     -- focused option's description when it has one.
     if item.type == "select" or item.type == "multi" then
-      body[#body + 1] = M.note_row(vm, ctx, at)
+      push(body, kit.gap(opts.spacing))
+      body[#body + 1] = M.note_row(vm, ctx, at, list_room)
     end
   else
-    for _, drawn in ipairs(review_tab.rows(vm, ctx, M.entry_of)) do
+    for _, drawn in ipairs(review_tab.rows(vm, ctx, M.entry_of, list_room)) do
       body[#body + 1] = drawn
     end
   end
@@ -650,7 +653,7 @@ local function builtin_card(vm, ctx, extra)
     title_style = "ui.question.title",
     footer = footer,
     footer_style = "ui.question.footer",
-    padding = { 0, 1, 0, 1 },
+    padding = { pad.y, pad.x, pad.y, pad.x },
     children = children,
   }
 end
@@ -684,16 +687,17 @@ function M.render(vm, ctx)
   if type(node) == "table" and node.kind == "float" then
     return node
   end
-  local width = card_width(rb.ui.surface.opt("question", "width", vm), ctx.width)
+  local width = size.width(rb.ui.surface.opt("question", "width", vm), ctx.width)
   local ok, height = pcall(rb.ui.renderer.height, node, width)
   if not ok then
     return nil
   end
+  height = size.height(height, rb.ui.surface.opt("question", "height", vm), ctx.height)
   return {
     kind = "float",
     anchor = "center",
     width = width,
-    height = math.min(height, ctx.height),
+    height = height,
     clear = true,
     child = node,
   }

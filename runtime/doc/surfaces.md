@@ -640,13 +640,33 @@ Hooks (version 1):
   selected, checked?, recommended?, other?, text?, editing? }`.
 
 The options (`rb.opt.ui.question`, `runtime/ui/options/question.json`):
-`border`, `width.min`, `width.max`, `tabs.show_done`, the `glyphs`
-(`radio_on`, `radio_off`, `check_on`, `check_off`, `switch_on`,
-`switch_off`, `recommended`), the `text` (`other`, `note`, `decline`,
-`submit`) and the `preview` (`side`, `min_width`, `max_rows`). The form
-card reads `border`, `width`, `glyphs.check_on`, `glyphs.check_off`,
-`glyphs.recommended`, `text.submit` and `text.decline`; the ask card
-reads them all.
+`border`, `width.min`, `width.max`, `width.ratio`, `height.min`,
+`height.ratio`, `padding.x`, `padding.y`, `spacing`, `input.min_rows`,
+`input.max_rows`, `tabs.show_done`, the `glyphs` (`radio_on`, `radio_off`,
+`check_on`, `check_off`, `switch_on`, `switch_off`, `recommended`), the
+`text` (`other`, `note`, `decline`, `submit`) and the `preview` (`side`,
+`min_width`, `max_rows`). The form card reads `border`, `width`,
+`glyphs.check_on`, `glyphs.check_off`, `glyphs.recommended`, `text.submit`
+and `text.decline`; the ask card reads them all.
+
+The ask card's size: its width is `width.ratio` percent of the screen (90),
+held between `width.min` (50) and `width.max` (110) and never past the screen
+less two cells. Its height is its content's, raised to a floor of
+`height.ratio` percent of the screen (50) and at least `height.min` rows
+(12), and never past the screen, so a short question still opens a roomy
+card. `padding.x` (2) and `padding.y` (1) set the blank room between the
+border and the content, and `spacing` (1) the blank rows between the header,
+the tabs, the question, the options and the note.
+
+The ask card's inputs wrap as the main input box does
+(`rb.ui.text.wrap_input`, which `input_layout::wrap` serves): a `text`
+item's answer sits in a bordered box that starts `input.min_rows` rows tall
+(3) and grows with the text to `input.max_rows` (8); the Other row's text
+wraps under its label and the note wraps under its own, to the same cap. The
+cursor is a glyph at the end of the text, wrapped with it, so it always
+lands on a row that shows. Past the cap an input that holds the keys scrolls
+to its last rows, one that does not shows its first rows and ends in `…`.
+The review tab wraps a long answer under its header.
 
 The groups (`rb.ui.hl.question`, one per part of the card): `border`,
 `title`, `source`, `body`, `option`, `option.selected`, `option.number`,

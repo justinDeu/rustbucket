@@ -27,6 +27,7 @@ local md = rb.ui.markdown
 
 -- Bidirectional controls in text the card did not write show as code points.
 local visible = require("rb.ui.visible")
+local size = require("rb.ui.cards.size")
 -- The model's `ask` card, drawn on this surface for the `model` kind.
 local ask = require("rb.ui.cards.ask")
 
@@ -190,13 +191,6 @@ local function notify(what, ...)
   end
 end
 
--- The card's width on a screen `screen_w` wide: the width the options
--- bound, never wider than the screen.
-local function card_width(bounds, screen_w)
-  local width = math.min(bounds.max, math.max(bounds.min, screen_w - 4))
-  return math.min(width, screen_w)
-end
-
 -- Step a boolean or choice field through its values.
 local function step_value(values, field, forward)
   local current = values[field.name] or ""
@@ -344,7 +338,7 @@ end
 local function builtin_card(vm, ctx, extra)
   local opts = ctx.opts
   local ui = vm.ui
-  local width = card_width(opts.width, ctx.width)
+  local width = size.width(opts.width, ctx.width)
   local room = math.max(1, width - 4)
   local fields = vm.fields or {}
   local children = {}
@@ -474,7 +468,7 @@ function M.render(vm, ctx)
   if type(node) == "table" and node.kind == "float" then
     return node
   end
-  local width = card_width(rb.ui.surface.opt("question", "width", vm), ctx.width)
+  local width = size.width(rb.ui.surface.opt("question", "width", vm), ctx.width)
   local ok, height = pcall(rb.ui.renderer.height, node, width)
   if not ok then
     return nil

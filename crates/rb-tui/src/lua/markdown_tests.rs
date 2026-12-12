@@ -775,6 +775,9 @@ fn text_helpers_measure_and_wrap_through_lua() {
         assert(plain[1] == "aaa" and plain[2] == "bbb")
         local chars = text.wrap_plain("a  b", 2, { mode = "char" })
         assert(chars[1] == "a " and chars[2] == " b")
+        local input = text.wrap_input("aaa bbb\nccc", 4)
+        assert(#input == 3 and input[1] == "aaa" and input[2] == "bbb" and input[3] == "ccc")
+        assert(#text.wrap_input("", 4) == 1)
         assert(text.hash("x") == text.hash("x") and text.hash("x") ~= text.hash("y"))
         return true
         "#,

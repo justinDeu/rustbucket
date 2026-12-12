@@ -15,17 +15,16 @@ local function builtin_option(held, ctx)
   local style = held.selected
     and "ui.question.option.selected"
     or "ui.question.option"
-  local spans = {
+  local lead = {
     kit.span(held.selected and "› " or "  ", style),
     kit.span(held.checked and glyphs.check_on or glyphs.check_off, style),
     kit.span(" " .. held.number .. ".", "ui.question.option.number"),
-    kit.span(" " .. held.label, style),
+    kit.span(" ", style),
   }
-  if held.recommended then
-    spans[#spans + 1] =
-      kit.span(" " .. glyphs.recommended, "ui.question.option.recommended")
-  end
-  return kit.row(spans)
+  local tail = held.recommended
+    and { text = glyphs.recommended, style = "ui.question.option.recommended" }
+    or nil
+  return kit.option_rows(lead, held.label, style, ctx.width, tail)
 end
 
 -- The Other row: a choice of one's own, checked like the rest, with the
@@ -33,20 +32,7 @@ end
 -- typed.
 local function builtin_other(held, ctx)
   local glyphs = ctx.opts.glyphs
-  local style = held.selected
-    and "ui.question.option.selected"
-    or "ui.question.other"
-  local label = held.label
-  if held.editing then
-    label = label .. ": " .. held.text .. "▏"
-  elseif held.text ~= "" then
-    label = label .. ": " .. held.text
-  end
-  return kit.row({
-    kit.span(held.selected and "› " or "  ", style),
-    kit.span(held.checked and glyphs.check_on or glyphs.check_off, style),
-    kit.span(" " .. label, style),
-  })
+  return kit.other_row(held, ctx, held.checked and glyphs.check_on or glyphs.check_off)
 end
 
 ---The rows of item `at`: its options, and the Other row when it takes one.

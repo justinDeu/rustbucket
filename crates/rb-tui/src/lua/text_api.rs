@@ -135,6 +135,20 @@ fn text_namespace(lua: &Lua) -> mlua::Result<Table> {
         )?,
     )?;
 
+    // rb.ui.text.wrap_input(text, width): the rows the main input box wraps
+    // `text` into (`input_layout::wrap`): a break at the last space that
+    // fits, inside a word wider than a row, and at each newline. Always at
+    // least one row. A card's own input draws these, so it wraps as the
+    // input does.
+    ns.set(
+        "wrap_input",
+        lua.create_function(|lua, (s, width): (mlua::LuaString, usize)| {
+            let s = s.to_str()?;
+            let rows = crate::input_layout::wrap(&s, width);
+            lua.create_sequence_from(rows.iter().map(|row| s[row.start..row.end].to_string()))
+        })?,
+    )?;
+
     Ok(ns)
 }
 

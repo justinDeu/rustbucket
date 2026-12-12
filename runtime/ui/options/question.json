@@ -17,13 +17,87 @@
       },
       "max": {
         "type": "integer",
-        "default": 100,
+        "default": 110,
         "min": 20,
         "max": 400,
         "description": "The widest the card draws on a large screen."
+      },
+      "ratio": {
+        "type": "integer",
+        "default": 90,
+        "min": 10,
+        "max": 100,
+        "description": "The share of the screen's width the card takes, in percent, before the bounds apply."
       }
     },
-    "description": "The card's width bounds, clamped to the screen."
+    "description": "The card's width: a share of the screen's width held between the bounds, two cells short of the screen at most."
+  },
+  "height": {
+    "type": "table",
+    "fields": {
+      "min": {
+        "type": "integer",
+        "default": 12,
+        "min": 1,
+        "max": 200,
+        "description": "The fewest rows the model's ask draws, however short its content."
+      },
+      "ratio": {
+        "type": "integer",
+        "default": 50,
+        "min": 0,
+        "max": 100,
+        "description": "The share of the screen's height the model's ask draws at least, in percent."
+      }
+    },
+    "description": "The model's ask card never draws shorter than the larger of the two, nor taller than the screen; long content grows it."
+  },
+  "padding": {
+    "type": "table",
+    "fields": {
+      "x": {
+        "type": "integer",
+        "default": 2,
+        "min": 0,
+        "max": 8,
+        "description": "Blank columns between the border and the content, each side."
+      },
+      "y": {
+        "type": "integer",
+        "default": 1,
+        "min": 0,
+        "max": 4,
+        "description": "Blank rows between the border and the content, top and bottom."
+      }
+    },
+    "description": "The room between the model's ask card's border and its content."
+  },
+  "spacing": {
+    "type": "integer",
+    "default": 1,
+    "min": 0,
+    "max": 3,
+    "description": "Blank rows between the parts of the model's ask card: the header, the tabs, the question, the options and the note."
+  },
+  "input": {
+    "type": "table",
+    "fields": {
+      "min_rows": {
+        "type": "integer",
+        "default": 3,
+        "min": 1,
+        "max": 20,
+        "description": "The rows a text answer's box starts with."
+      },
+      "max_rows": {
+        "type": "integer",
+        "default": 8,
+        "min": 1,
+        "max": 50,
+        "description": "The most rows an answer's input grows to; past it the input scrolls to keep the cursor in view."
+      }
+    },
+    "description": "The inputs of the model's ask: a text item's box, and the text of the Other row and of the note, which wrap."
   },
   "tabs": {
     "type": "table",

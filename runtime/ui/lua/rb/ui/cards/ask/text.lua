@@ -8,37 +8,45 @@ local kit = require("rb.ui.cards.ask.kit")
 
 local M = {}
 
--- The value's lines, one row each, the cursor on the last while the input
--- holds the keys. An empty value shows the item's placeholder.
-function M.rows(vm, ctx, at)
+-- The answer's box: the value wrapped to the box's width as the main input
+-- wraps, the cursor at its end while the input holds the keys. The box
+-- starts `input.min_rows` rows tall, grows with the text up to
+-- `input.max_rows`, and past that scrolls to keep the cursor's row in view.
+-- An empty value shows the item's placeholder.
+function M.rows(vm, ctx, at, room)
   local ui = vm.ui
   local item = vm.items[at]
-  local text = ui.values[at] or ""
+  local opts = ctx.opts
   local editing = ui.editing == "text"
-  local lines = {}
-  for line in text:gmatch("[^\n]+") do
-    lines[#lines + 1] = line
-  end
-  if text == "" or #lines == 0 then
-    local spans = {
-      kit.span("  " .. (item.placeholder or "text"), "ui.question.source"),
-    }
-    if editing then
-      spans[#spans + 1] = kit.span("▏", "ui.question.option.selected")
-    end
-    return { kit.row(spans) }
-  end
-  local out = {}
-  for i, line in ipairs(lines) do
-    local last = i == #lines
-    local style = editing and last
-      and "ui.question.option.selected"
-      or "ui.question.field.value"
-    out[#out + 1] = kit.row({
-      kit.span("  " .. line .. (editing and last and "▏" or ""), style),
-    })
-  end
-  return out
+  -- The border takes two columns, its padding two more.
+  local inner = math.max(1, room - 4)
+  local rows = kit.input_rows(ui.values[at] or "", inner, {
+    prefix = "",
+    style = "ui.question.field.value",
+    placeholder = item.placeholder or "text",
+    placeholder_style = "ui.question.source",
+    cursor = editing,
+    min_rows = opts.input.min_rows,
+    max_rows = opts.input.max_rows,
+  })
+  -- A card takes whatever room the ask card has left over, so the box is
+  -- pinned to its own height and the spare room falls under it.
+  return {
+    {
+      kind = "vstack",
+      constraints = { "fixed:" .. (#rows + 2), "grow:1" },
+      children = {
+        {
+          kind = "card",
+          border = "rounded",
+          style = editing and "ui.question.title" or "ui.question.border",
+          padding = { 0, 1, 0, 1 },
+          children = rows,
+        },
+        { kind = "spacer", height = 0 },
+      },
+    },
+  }
 end
 
 ---Take one key for the `text` item `at`: characters type (and take the

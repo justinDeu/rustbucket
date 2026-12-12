@@ -67,6 +67,11 @@ fn descriptors() -> Vec<FnDoc> {
         "Wrap one string into rows.",
     ));
     add(FnDoc::sig(
+        "rb.ui.text.wrap_input",
+        "fun(text: string, width: integer): string[]",
+        "Wrap text into the rows the main input box wraps it into: at the last space that fits, inside a word wider than a row, and at each newline. At least one row.",
+    ));
+    add(FnDoc::sig(
         "rb.ui.text.ellipsize",
         "fun(s: string, max: integer, from_start: boolean?): string",
         "Cut a string to `max` terminal cells with a `…` where text was left out. `from_start` cuts the front instead, so the end of a path stays.",
