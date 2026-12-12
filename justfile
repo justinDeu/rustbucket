@@ -115,10 +115,10 @@ hooks:
 # ── install ────────────────────────────────────────────────────
 
 # install release build to ~/.local/bin (overwrites existing)
-install: build-release (_install-bins "release")
+install: (build-release "-p rustbucket") (_install-bins "release")
 
 # install debug build to ~/.local/bin (overwrites existing)
-install-debug: build (_install-bins "debug")
+install-debug: (build "-p rustbucket") (_install-bins "debug")
 
 # copy the binary via temp file + rename so a running daemon (ETXTBSY)
 # can't fail the install, point the rbk link at it, then offer to

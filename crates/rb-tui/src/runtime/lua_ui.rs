@@ -877,6 +877,11 @@ impl LuaUi {
         self.frozen_now = Some(Instant::now());
     }
 
+    /// Whether a toast is on screen.
+    pub fn has_toasts(&self) -> bool {
+        !self.toasts.is_empty()
+    }
+
     #[cfg(test)]
     pub fn toast_texts(&self) -> Vec<String> {
         self.toasts.iter().map(|t| t.toast.text.clone()).collect()
@@ -1744,8 +1749,10 @@ impl TuiRuntime {
     }
 
     pub(super) fn add_toast(&mut self, toast: Toast) -> bool {
+        // On the UI's clock: a headless UI's toast lives as long as its
+        // time says, not the machine's.
         let expires =
-            Instant::now() + Duration::from_millis(toast.timeout_ms.unwrap_or(DEFAULT_TOAST_MS));
+            self.ui_now() + Duration::from_millis(toast.timeout_ms.unwrap_or(DEFAULT_TOAST_MS));
         let desktop = toast.desktop.then(|| toast.text.clone());
         let known = self
             .lua_ui

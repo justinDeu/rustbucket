@@ -1,19 +1,13 @@
 //! The runtime and the in-tree plugins, embedded in the binary.
 //!
-//! `build.rs` walks `runtime/` and `plugins/` and writes the table: one entry
-//! per file, the path `runtime/<name>/...` or `plugins/<name>/...`, and the
-//! file's text. Nothing is
-//! written to disk at run time. The daemon resolves the table as its lowest
+//! `rb-bundle` walks `runtime/` and `plugins/` at build time and writes the
+//! table: one entry per file, the path `runtime/<name>/...` or
+//! `plugins/<name>/...`, and the file's text. Nothing is written to disk at
+//! run time. The daemon resolves the table as its lowest
 //! plugin root (`EngineBuilder::bundle`) and the terminal UI loads the UI
 //! halves from it (`TuiStartArgs::bundle`).
 
-/// Every file of every runtime component and bundled plugin, as
-/// `runtime/<name>/<path>` or `plugins/<name>/<path>`.
-pub static FILES: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/bundle.rs"));
-
-/// The runtime's documentation, `runtime/doc/<name>.md`, which `rustbucket
-/// doc` prints.
-pub static DOCS: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/docs.rs"));
+pub use rb_bundle::{DOCS, FILES};
 
 #[cfg(test)]
 mod tests {

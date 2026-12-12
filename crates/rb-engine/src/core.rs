@@ -734,6 +734,13 @@ impl Engine {
         self.turn_slots.is_held(session_id)
     }
 
+    /// The `seq` of the last event `session_id`'s stream sent, `None` when
+    /// the session is not live. A client that read up to it has seen all
+    /// the session said so far.
+    pub async fn last_seq(&self, session_id: &str) -> Option<u64> {
+        Some(self.sessions.bus(session_id).await?.last_seq())
+    }
+
     /// How many sessions' turn slots are held.
     pub fn running_turns(&self) -> usize {
         self.turn_slots.len()

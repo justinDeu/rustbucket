@@ -242,7 +242,8 @@ impl Preview {
             config_dir: config_dir.clone(),
         };
         let wanted = plugins(&sources)?;
-        let mut ui = headless::HeadlessUi::configured(wanted, bundle, config_dir, (80, 24), true)?;
+        let mut ui =
+            headless::HeadlessUi::configured(wanted, bundle, config_dir, (80, 24), true, None)?;
         ui.rt.snapshot.transcript.messages = transcript.unwrap_or_else(demo);
         ui.rt.begin_lua_ui();
         ui.rt.lua.registries.effects.drain();

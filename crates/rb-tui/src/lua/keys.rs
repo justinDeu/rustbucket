@@ -4,7 +4,7 @@ use super::*;
 
 /// Convert a Lua key string (e.g. `<C-c>`, `<Enter>`, `<PageUp>`, `G`, `a`)
 /// to a `KeySequence`. Bare characters preserve their case (so `G` ≠ `g`).
-pub(super) fn parse_lua_key(lua_key: &str) -> Result<KeySequence> {
+pub(crate) fn parse_lua_key(lua_key: &str) -> Result<KeySequence> {
     use crate::keymap::KeyChord;
 
     let mut chords: Vec<KeyChord> = Vec::new();

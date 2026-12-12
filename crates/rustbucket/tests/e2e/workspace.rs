@@ -135,6 +135,9 @@ fn gate_runs_the_tests_under_the_leak_check() {
 /// collector also links the schema crate for data-only patches and provenance.
 const NORMAL_EDGES: &[(&str, &[&str])] = &[
     ("rb-agent", &["rb-providers", "rb-schema", "rb-tools"]),
+    // The runtime and the in-tree plugins as embedded text, std only, so
+    // `rustbucket` and `rb-harness` embed the same files.
+    ("rb-bundle", &[]),
     ("rb-client", &["rb-ipc", "rb-schema"]),
     ("rb-daemon", &["rb-engine", "rb-ipc", "rb-schema"]),
     (
@@ -163,6 +166,20 @@ const NORMAL_EDGES: &[(&str, &[&str])] = &[
             "rb-schema",
             "rb-script",
             "rb-tools",
+        ],
+    ),
+    // The TUI test harness, never shipped: the engine and the TUI in one
+    // process over a socket pair, the scripted fake as the model.
+    (
+        "rb-harness",
+        &[
+            "rb-bundle",
+            "rb-client",
+            "rb-daemon",
+            "rb-engine",
+            "rb-ipc",
+            "rb-providers",
+            "rb-tui",
         ],
     ),
     // The socket protocol stands on the shared data types. Only the crates
@@ -209,6 +226,7 @@ const NORMAL_EDGES: &[(&str, &[&str])] = &[
         "rustbucket",
         &[
             "rb-agent",
+            "rb-bundle",
             "rb-client",
             "rb-daemon",
             "rb-engine",
@@ -252,6 +270,7 @@ const DEV_EDGES: &[(&str, &[&str])] = &[
         ],
     ),
     ("rb-engine", &["rb-testing"]),
+    ("rb-harness", &["rb-testing"]),
     ("rb-mcp", &["rb-testing"]),
     ("rb-providers", &["rb-testing"]),
     ("rb-script", &["rb-testing"]),

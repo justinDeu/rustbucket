@@ -11,6 +11,7 @@ license = "MIT"
 
 [workspace.dependencies]
 rb-agent = { path = "crates/rb-agent" }
+rb-bundle = { path = "crates/rb-bundle" }
 rb-client = { path = "crates/rb-client" }
 rb-daemon = { path = "crates/rb-daemon" }
 rb-engine = { path = "crates/rb-engine" }

@@ -75,6 +75,12 @@ rb.providers.setup({
 Pick one with `/model` or `rustbucket run --provider flaky`. The reply is
 `options.reply`, by default a fixed sentence. The fake never calls a tool.
 
+A host can script the fake instead (`rb_providers::fake::Script`): its
+turns then take what the host queued, thinking, text, tool calls with any
+arguments, failures with a `retry-after`, and a request with nothing queued
+waits for more. Requests for model `fake-review` take the auto reviewer's
+next verdict. `rb-harness` drives its sessions this way.
+
 ## Options
 
 `rb.opt.providers = { enabled = true }`.

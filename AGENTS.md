@@ -80,6 +80,11 @@ crates/
                 host and the UI's plugin loader (`lua/`)
   rustbucket    the binary: command line, composition root, `run`, `send`,
                 `sessions`, `serve`
+  rb-bundle     the runtime and the in-tree plugins as embedded text (std only),
+                for every binary that hosts them
+  rb-harness    a test harness for the TUI, never shipped or installed: the
+                engine and the TUI in one process, the scripted fake as the
+                model, on a private tmpfs
   rb-testing    test support, a dev-dependency only
   rb-sweep      the sweep of the test temp parents (`rb-t<pid>` in the test
                 base, `rb-r<pid>` beside a run parent): the owner markers,
@@ -270,6 +275,70 @@ guide shows is `tests/fixtures/starter/`, and two tests load it.
   instead of dropping them.
 - Keep UI state in `SurfaceState` (`crates/rb-tui/src/state.rs`). The
   daemon's state arrives as a snapshot. Never store behavioral state.
+- Check a UI change on screen before review with `rb-harness`, not a
+  terminal or tmux. One process hosts the daemon's engine, the TUI linked
+  to it over a socket pair, and the `fake` provider scripted through a
+  direct handle, so cards, approvals, retries and auto-review verdicts come
+  from the real engine. It runs in user, mount and pid namespaces of its
+  own with a capped tmpfs over `/tmp` (`--tmp-size`, `--tmp-inodes`), which
+  holds its config, state and workspace and is gone when it exits, `kill
+  -9` included. It never reads `~/.config/rustbucket` or
+  `~/.local/state/rustbucket`. It needs unprivileged user namespaces.
+
+  ```sh
+  cargo build -p rb-harness
+  H=target/debug/rb-harness
+  $H start --headless --size 120x36       # --theme T, --mode auto
+  $H prompt 'Move the session index somewhere durable.'
+  $H ask @questions.json                  # the ask tool's input
+  $H key down enter                       # bare key names: enter, C-c, S-Tab
+  $H type a long answer
+  $H screen --region question             # --styles for colors
+  $H say 'Going with SQLite.'
+  $H stop
+  ```
+
+  `start` alone runs the TUI in this terminal; verbs from another shell
+  drive it meanwhile. With no `--name`, a harness belongs to the checkout
+  you run it in (the nearest directory up with a `.git`): `start` and every
+  verb from that checkout find it, and a harness started elsewhere refuses
+  them, so two agents in two worktrees never share one. Pass the same
+  `--name N` to `start` and to each verb for more than one harness in a
+  checkout. Verbs that script the model, each queued and taking
+  a turn if none runs (`--prompt` names the message that starts it):
+  `prompt <text>` (a real user message), `say <text> [--stream]`,
+  `think <text> [--stream]`, `tool <name> <json|@file> [--then <text>]`,
+  `ask <json|@file>`, `approve <tool> <json|@file>` (the model calls the
+  tool; the gate makes the card, so pick a mode that asks), `retry
+  <status|reset> [--times n] [--retry-after s]`, `job <command>` (a real
+  background shell job) and `review <allow|deny|defer> <reason>` (the auto
+  reviewer's next verdict) or `review fail <status|reset> [--times n]
+  [--retry-after s]` (its next requests fail). `file <path> <text|@file>` writes into the
+  workspace. UI verbs: `type`, `key`, `paste`, `cmd <line>` (type, then
+  Enter), `resize 72x26`, `theme <name>`, `wait [ms]` (bare: until the
+  engine rests; `--toasts` then also until no toast is up, such as the one
+  every start shows), `screen [--styles] [--region id]`, `state`,
+  `snapshot <file.svg|png>` and `stop`. The engine rests when the UI has
+  every reply and event it was sent and the turn is over, waits for the
+  script, waits out a retry or waits on the user. An action prints
+  nothing and returns once the engine rests, or after 10 s (30 s for a
+  model verb) while a tool runs; a failed verb says why and the harness
+  goes on. Snapshots are written, and `@file` content is read, where you
+  run the verb; only `ask`, `approve`, `tool`, `file` and `paste` read
+  `@file`, so `type @src/ma` types a mention. A headless harness ends on `stop` or
+  after 30 idle minutes. Not covered: the terminal's key encoding (except
+  in terminal mode) and the daemon's socket.
+- Attach screenshots of a UI change to its merge request:
+  1. `start --headless`, `wait --toasts`, then the verbs that reach the
+     state, and `screen` to check it.
+  2. `snapshot` it at two widths and on two themes: `theme rustbucket`,
+     `resize 120x36`, `snapshot shots/x-dark-120.png`, `resize 72x26`,
+     `snapshot shots/x-dark-72.png`, then the same after `theme github-light`.
+  3. Look at every picture before you post it.
+  4. `scripts/mr-upload.sh shots/*.png` uploads them to the project and
+     prints a Markdown line for each. Put those lines in the merge request's
+     description (`glab mr update <n> --description ...`).
+  5. `stop`.
 
 ### Daemon Commands
 
@@ -480,8 +549,9 @@ stable: a user's `require("rb.permissions.modes")` or
 `require("rb.ui.markdown")` keeps working, and a file of the same module path
 in the config directory replaces it.
 
-- `crates/rustbucket/build.rs` writes a table of every file under `runtime/` and
-  `plugins/` (but a plugin's `tests/`) into `OUT_DIR`, and `crates/rustbucket/src/bundle.rs` includes
+- `crates/rb-bundle/build.rs` writes a table of every file under `runtime/` and
+  `plugins/` (but a plugin's `tests/`) into `OUT_DIR`, `rb_bundle::FILES` includes it and
+  `crates/rustbucket/src/bundle.rs` re-exports
   it. The daemon takes it through `EngineBuilder::bundle` and the TUI through
   `TuiStartArgs::bundle`. Nothing is written to disk at run time.
   `runtime/doc/*.md` goes to a table of its own (`bundle::DOCS`), which

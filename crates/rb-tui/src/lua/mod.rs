@@ -100,6 +100,7 @@ pub use test_api::{UiSpecRun, run_ui_specs};
 
 use api::*;
 use json::*;
+pub(crate) use keys::parse_lua_key;
 use keys::*;
 pub(crate) use keys::{is_built_in_action, resolve_action};
 use measure::*;

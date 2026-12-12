@@ -123,7 +123,7 @@ async fn saved_sessions_here(client: &dyn DaemonLink) -> Result<usize> {
 }
 
 /// The request that opens the session the TUI starts on.
-fn open_session_request(
+pub(super) fn open_session_request(
     resume: Option<String>,
     provider: String,
     model: String,
@@ -653,7 +653,7 @@ impl TuiRuntime {
 
     /// Read the reply to the request [`send_open_session`] sent, up to the
     /// session it opened.
-    async fn await_session_opened(&mut self) -> Result<()> {
+    pub(super) async fn await_session_opened(&mut self) -> Result<()> {
         loop {
             if let Some(event) = self.client.next_event().await {
                 tracing::debug!(event = ?event, "received initial event");

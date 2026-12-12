@@ -435,6 +435,9 @@ pub struct DaemonClient {
     inbox: Arc<Inbox>,
     waiters: Waiters,
     next_id: Arc<AtomicU64>,
+    /// Replies the reader took, of any request. The daemon answers each
+    /// request exactly once.
+    answered: Arc<AtomicU64>,
     socket_path: PathBuf,
     launcher: Option<Launcher>,
     /// What the daemon reported at connect.
@@ -507,6 +510,19 @@ impl DaemonClient {
     /// [`DaemonClient::connect_as`] saying what `kind` of client this is.
     pub async fn connect_with(socket_path: &Path, name: &str, kind: ClientKind) -> Result<Self> {
         let stream = UnixStream::connect(socket_path).await?;
+        Self::connect_stream(stream, socket_path, name, kind).await
+    }
+
+    /// Say hello over `stream`, already connected to a daemon: one end of a
+    /// socket pair whose other end a daemon in this process serves.
+    /// `socket_path` is where a reconnect would look, for a client that has
+    /// one.
+    pub async fn connect_stream(
+        stream: UnixStream,
+        socket_path: &Path,
+        name: &str,
+        kind: ClientKind,
+    ) -> Result<Self> {
         let (read_half, mut write_half) = stream.into_split();
         let hello = ClientMessage::Hello(Hello {
             protocol: rb_ipc::PROTOCOL_VERSION,
@@ -529,11 +545,13 @@ impl DaemonClient {
         };
 
         let waiters: Waiters = Arc::default();
+        let answered = Arc::new(AtomicU64::new(0));
         let (feed, inbox) = Inbox::channel();
         tokio::spawn(read_messages(
             frames,
             feed,
             waiters.clone(),
+            answered.clone(),
             MAX_INBOUND_QUEUED,
         ));
         Ok(Self {
@@ -541,11 +559,19 @@ impl DaemonClient {
             inbox: Arc::new(inbox),
             waiters,
             next_id: Arc::new(AtomicU64::new(1)),
+            answered,
             socket_path: socket_path.to_path_buf(),
             launcher: None,
             handshake: Some(handshake),
             kind,
         })
+    }
+
+    /// Requests sent whose reply has not come yet. A reply's events reach
+    /// [`DaemonClient::next_event`] before the reply counts as come.
+    pub fn unanswered(&self) -> u64 {
+        let sent = self.next_id.load(Ordering::Acquire) - 1;
+        sent.saturating_sub(self.answered.load(Ordering::Acquire))
     }
 
     /// What this client told the daemon it is.
@@ -703,6 +729,7 @@ async fn read_messages(
     mut frames: Frames<OwnedReadHalf>,
     mut feed: Feed,
     waiters: Waiters,
+    answered: Arc<AtomicU64>,
     queue_cap: usize,
 ) {
     feed.cap = queue_cap;
@@ -728,9 +755,13 @@ async fn read_messages(
                     }
                 };
                 tracing::trace!(message = ?message, "received a message");
+                let reply = matches!(message, ServerMessage::Reply { .. });
                 if !route(message, &feed, &waiters) {
                     tracing::warn!("event channel closed, stopping read loop");
                     break;
+                }
+                if reply {
+                    answered.fetch_add(1, Ordering::Release);
                 }
                 if feed.backlog() > queue_cap {
                     tracing::warn!(
@@ -794,6 +825,7 @@ impl DaemonClient {
             inbox: Arc::new(Inbox::new(rx)),
             waiters: Arc::default(),
             next_id: Arc::new(AtomicU64::new(1)),
+            answered: Arc::default(),
             socket_path: PathBuf::new(),
             launcher: None,
             handshake: None,
@@ -821,6 +853,7 @@ mod tests {
             Frames::new(read_half, rb_ipc::MAX_FRAME_BYTES),
             Feed::new(tx, Arc::default()),
             waiters.clone(),
+            Arc::default(),
             MAX_INBOUND_QUEUED,
         ));
         (rx, waiters)
@@ -842,6 +875,7 @@ mod tests {
         let task = tokio::spawn(read_messages(
             Frames::new(read_half, frame),
             feed,
+            Arc::default(),
             Arc::default(),
             queue_cap,
         ));

@@ -13,7 +13,7 @@ use ratatui::layout::Rect;
 use rb_client::link::memory_link;
 use std::sync::{Arc, Mutex};
 
-const BUILD: &str = "rb-test";
+pub(super) const BUILD: &str = "rb-test";
 
 type Log = Arc<Mutex<Vec<serde_json::Value>>>;
 
@@ -140,7 +140,7 @@ impl HeadlessUi {
         config_dir: std::path::PathBuf,
         size: (u16, u16),
     ) -> Result<Self> {
-        let ui = Self::configured(plugins, bundle, config_dir, size, false)?;
+        let ui = Self::configured(plugins, bundle, config_dir, size, false, None)?;
         ui.rt.lua.eval_json(
             "rb.ui.history_slice_ms = rb.ui.history_slice_ms or math.huge; return true",
         )?;
@@ -153,6 +153,7 @@ impl HeadlessUi {
         config_dir: std::path::PathBuf,
         size: (u16, u16),
         read_only: bool,
+        daemon: Option<Box<dyn DaemonLink>>,
     ) -> Result<Self> {
         Self::validate_size(size)?;
         // Before anything loads: no init file or plugin may reach the real
@@ -164,44 +165,19 @@ impl HeadlessUi {
         } else {
             build_lua_host(&config_dir, &plugins)?
         };
-        let (link, mut daemon) = memory_link(BUILD);
         let sent: Log = Arc::default();
-        let link = RecordingLink {
-            inner: link,
-            log: sent.clone(),
-        };
-        // The daemon's end answers each request with no events.
-        let responder = tokio::spawn(async move {
-            while let Some((id, request)) = daemon.next_request().await {
-                // A resume is the one request the client waits on: the
-                // session opens, empty, so a spec sees the switch finish.
-                let events = match request {
-                    ClientRequest::OpenSession {
-                        resume: Some(session_id),
-                        ..
-                    } => vec![ServerEvent::SessionOpened {
-                        earlier: 0,
-                        session_id,
-                        messages: Vec::new(),
-                        permission_mode: "regular".into(),
-                        mode_stamp: None,
-                        usage_total: Default::default(),
-                        last_context_tokens: 0,
-                        session_cost: None,
-                        working_dir: None,
-                        provider: None,
-                        model: None,
-                        reasoning_effort: None,
-                        context_window: None,
-                        config_paths: Vec::new(),
-                        plugins: None,
-                        project: None,
-                    }],
-                    _ => Vec::new(),
+        let (link, responder): (Box<dyn DaemonLink>, _) = match daemon {
+            // A real daemon answers.
+            Some(link) => (link, tokio::spawn(async {})),
+            None => {
+                let (link, daemon) = memory_link(BUILD);
+                let link = RecordingLink {
+                    inner: link,
+                    log: sent.clone(),
                 };
-                daemon.reply(id, events);
+                (Box::new(link), Self::answer_nothing(daemon))
             }
-        });
+        };
         let mut diagnostics = UiDiagnostics::default();
         report_load_problems(&mut diagnostics, &loaded.problems);
         let lua = loaded.host;
@@ -233,7 +209,7 @@ impl HeadlessUi {
                 }));
         }
         let mut rt = TuiRuntime {
-            client: Box::new(link),
+            client: link,
             dictation_rx: tokio::sync::mpsc::unbounded_channel().1,
             dictation_tx: tokio::sync::mpsc::unbounded_channel().0,
             dictation_capture: None,
@@ -348,6 +324,42 @@ impl HeadlessUi {
         };
         ui.draw()?;
         Ok(ui)
+    }
+
+    /// The daemon's end of a memory link: it answers each request with no
+    /// events.
+    fn answer_nothing(mut daemon: rb_client::link::MemoryDaemon) -> tokio::task::JoinHandle<()> {
+        tokio::spawn(async move {
+            while let Some((id, request)) = daemon.next_request().await {
+                // A resume is the one request the client waits on: the
+                // session opens, empty, so a spec sees the switch finish.
+                let events = match request {
+                    ClientRequest::OpenSession {
+                        resume: Some(session_id),
+                        ..
+                    } => vec![ServerEvent::SessionOpened {
+                        earlier: 0,
+                        session_id,
+                        messages: Vec::new(),
+                        permission_mode: "regular".into(),
+                        mode_stamp: None,
+                        usage_total: Default::default(),
+                        last_context_tokens: 0,
+                        session_cost: None,
+                        working_dir: None,
+                        provider: None,
+                        model: None,
+                        reasoning_effort: None,
+                        context_window: None,
+                        config_paths: Vec::new(),
+                        plugins: None,
+                        project: None,
+                    }],
+                    _ => Vec::new(),
+                };
+                daemon.reply(id, events);
+            }
+        })
     }
 
     pub(crate) async fn start(&mut self) -> Result<()> {
@@ -538,6 +550,12 @@ impl HeadlessUi {
     /// Press one chord. `true` when the key asked the UI to quit.
     pub(crate) async fn press(&mut self, chord: &KeyChord) -> Result<bool> {
         let event = Self::key_event(chord)?;
+        self.press_event(event).await
+    }
+
+    /// Press a key as the terminal reported it. `true` when it asked the UI
+    /// to quit.
+    pub(crate) async fn press_event(&mut self, event: KeyEvent) -> Result<bool> {
         self.action_id += 1;
         // A spec presses keys with no user typing into the input, so a card
         // does not hold them back. The runtime tests cover the quiet window.
@@ -731,6 +749,40 @@ impl HeadlessUi {
         self.settle().await?;
         self.draw()?;
         Ok(value)
+    }
+
+    /// The whole screen as an SVG picture, `Reset` in the active theme's
+    /// palette colors.
+    pub(crate) fn snapshot_svg(&mut self) -> Result<String> {
+        self.draw()?;
+        let defaults = {
+            let themes = self
+                .rt
+                .lua
+                .registries
+                .themes
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let fallback = super::snapshot::Defaults::default();
+            super::snapshot::Defaults {
+                fg: themes.base_color("fg").unwrap_or(fallback.fg),
+                bg: themes.base_color("bg").unwrap_or(fallback.bg),
+            }
+        };
+        Ok(super::snapshot::svg(
+            self.terminal.backend().buffer(),
+            self.observation.cursor.as_ref(),
+            defaults,
+        ))
+    }
+
+    /// The last frame drawn, cell by cell, and where it put the cursor: what
+    /// a real terminal shows of this UI. Every action draws one.
+    pub(crate) fn last_frame(&self) -> (&Buffer, Option<rb_ipc::ui_inspection::UiCursor>) {
+        (
+            self.terminal.backend().buffer(),
+            self.observation.cursor.clone(),
+        )
     }
 
     /// The whole screen as text.

@@ -33,7 +33,7 @@ pub mod runtime_lease;
 mod server;
 
 pub use control::server::SwapProcesses;
-pub use server::run as serve;
+pub use server::{run as serve, serve_stream};
 
 use attach::*;
 use connection::*;

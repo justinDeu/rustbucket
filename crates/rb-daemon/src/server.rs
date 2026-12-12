@@ -18,6 +18,23 @@ fn is_transient_accept_error(err: &io::Error) -> bool {
     )
 }
 
+/// Serve one client on `stream`, the daemon's end of a socket pair: a
+/// client in the same process as the engine, with no socket file and no
+/// listener. It ends when the client hangs up.
+pub async fn serve_stream(stream: UnixStream, app: SharedApp, build_id: &str) -> Result<()> {
+    let (shutdown_tx, shutdown_rx) = watch::channel(false);
+    handle_connection(
+        stream,
+        app,
+        Arc::new(shutdown_tx),
+        shutdown_rx,
+        Arc::new(AtomicUsize::new(1)),
+        Arc::from(build_id),
+        ConnLimits::default(),
+    )
+    .await
+}
+
 pub async fn run(
     config: AppConfig,
     app: SharedApp,

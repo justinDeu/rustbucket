@@ -2118,6 +2118,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "rb-bundle"
+version = "0.1.0"
+
+[[package]]
 name = "rb-client"
 version = "0.1.0"
 dependencies = [
@@ -2218,6 +2222,30 @@ dependencies = [
  "serde_json",
  "tokio",
  "tokio-util",
+]
+
+[[package]]
+name = "rb-harness"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "clap",
+ "crossterm",
+ "futures-util",
+ "libc",
+ "ratatui",
+ "rb-bundle",
+ "rb-client",
+ "rb-daemon",
+ "rb-engine",
+ "rb-ipc",
+ "rb-providers",
+ "rb-testing",
+ "rb-tui",
+ "serde",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]
@@ -2680,6 +2708,7 @@ dependencies = [
  "minisign-verify",
  "mlua",
  "rb-agent",
+ "rb-bundle",
  "rb-client",
  "rb-daemon",
  "rb-engine",
