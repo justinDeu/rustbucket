@@ -24,6 +24,8 @@ pub(super) struct EarlierLoad {
     retry: bool,
     /// The reply of the request in flight.
     pub reply: Option<PendingReply>,
+    /// The search hit that still precedes the loaded transcript.
+    target: Option<String>,
 }
 
 impl EarlierLoad {
@@ -67,6 +69,76 @@ pub(super) async fn answer(
 }
 
 impl TuiRuntime {
+    /// Put the transcript cursor on a saved message. Reuse the ordinary
+    /// page requests, one at a time, instead of blocking input on the log.
+    pub(super) fn focus_saved_message(&mut self, message_id: String) {
+        self.clear_search();
+        self.surface.transcript_cursor = None;
+        self.surface.mode = "normal".into();
+        self.surface.focus = Some("transcript".into());
+        self.lua_ui.earlier.target = Some(message_id);
+        self.seek_saved_message();
+    }
+
+    fn seek_saved_message(&mut self) {
+        use rb_ipc::ContentBlock;
+        let Some(target) = self.lua_ui.earlier.target.take() else {
+            return;
+        };
+        if self.surface.mode != "normal"
+            || self.snapshot.observation.is_some()
+            || self.surface.transcript_cursor.is_some()
+        {
+            return;
+        }
+        let transcript = &self.snapshot.transcript;
+        let message = transcript.messages.iter().find(|m| m.id == target);
+        // Tool results are drawn inside the call. Its navigable item is
+        // the call id, and the call can be on the preceding page.
+        let call = message.and_then(|m| {
+            m.content.iter().find_map(|block| match block {
+                ContentBlock::ToolResult { tool_use_id, .. } => Some(tool_use_id.clone()),
+                _ => None,
+            })
+        });
+        let waiting = message.is_none()
+            || call.as_ref().is_some_and(|id| {
+                !transcript.messages.iter().any(|m| {
+                    m.content
+                        .iter()
+                        .any(|b| matches!(b, ContentBlock::ToolUse { id: tool, .. } if tool == id))
+                })
+            });
+        if waiting {
+            self.lua_ui.earlier.target = Some(target);
+            if transcript.earlier == 0 {
+                self.lost_saved_message();
+            } else {
+                self.lua_ui.earlier.wanted = true;
+            }
+            return;
+        }
+        if let Some(id) = &call {
+            self.surface.folds.insert(id.clone(), true);
+        }
+        let cursor = call.unwrap_or(target);
+        self.surface.transcript_cursor = Some(cursor.clone());
+        // The panel map still describes the previous transcript until draw.
+        self.surface.pending_cursor_visibility = Some(cursor);
+    }
+
+    fn lost_saved_message(&mut self) {
+        if self.lua_ui.earlier.target.take().is_some() {
+            self.host_notice(super::lua_ui::HostNotice::notify(crate::lua::Toast {
+                text: "Could not load that message. Search again to refresh the results.".into(),
+                level: crate::lua::ToastLevel::Warn,
+                timeout_ms: None,
+                desktop: false,
+                source: "ui".into(),
+            }));
+        }
+    }
+
     /// Send the request `rb.ui.transcript.load_earlier` asked for: the page
     /// of messages before the first one the transcript holds, unless one is
     /// in flight, that one was asked about already, or nothing comes before
@@ -88,10 +160,12 @@ impl TuiRuntime {
             None => (self.snapshot.session_id.clone(), &self.snapshot.transcript),
         };
         let (Some(session_id), Some(first)) = (session_id, transcript.messages.first()) else {
+            self.lost_saved_message();
             return;
         };
         let asking = (session_id, first.id.clone());
         if transcript.earlier == 0 || (earlier.asked.as_ref() == Some(&asking) && !earlier.retry) {
+            self.lost_saved_message();
             return;
         }
         let request = ClientRequest::LoadTranscript {
@@ -110,6 +184,9 @@ impl TuiRuntime {
             }
         }
         earlier.asked = Some(asking);
+        if earlier.reply.is_none() {
+            self.lost_saved_message();
+        }
     }
 
     /// The reply of the request for earlier messages came. A page goes
@@ -126,6 +203,7 @@ impl TuiRuntime {
             Err(_) => {
                 tracing::warn!("the link closed before the daemon sent earlier messages");
                 self.lua_ui.earlier.failed();
+                self.lost_saved_message();
                 return Ok(());
             }
         };
@@ -134,10 +212,19 @@ impl TuiRuntime {
                 // What was asked stays asked: a page the reducer took moved
                 // the first message, which asks anew; one it dropped as stale
                 // would only come again.
-                ServerEvent::TranscriptPage { .. } => self.handle_server_event(event).await?,
+                ServerEvent::TranscriptPage { .. } => {
+                    let before = self.snapshot.transcript.earlier;
+                    self.handle_server_event(event).await?;
+                    if self.snapshot.transcript.earlier < before {
+                        self.seek_saved_message();
+                    } else {
+                        self.lost_saved_message();
+                    }
+                }
                 ServerEvent::Error { .. } => {
                     tracing::warn!("the daemon refused to send earlier messages");
                     self.lua_ui.earlier.failed();
+                    self.lost_saved_message();
                 }
                 other => tracing::debug!(
                     event = other.kind_name(),

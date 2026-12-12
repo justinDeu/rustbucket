@@ -557,7 +557,7 @@ pub(super) struct LuaUi {
     /// `rb.ui.ipc.send` calls waiting for the loop, oldest first.
     ipc_requests: std::collections::VecDeque<(rb_ipc::ClientRequest, Option<crate::lua::IpcClaim>)>,
     /// `rb.ui.session.resume` calls waiting for the loop, oldest first.
-    session_resumes: std::collections::VecDeque<String>,
+    session_resumes: std::collections::VecDeque<(String, Option<String>)>,
     /// `rb.ui.session.attach` calls waiting for the loop, oldest first.
     session_attaches: std::collections::VecDeque<String>,
     /// `rb.ui.session.focus` calls waiting for the loop, oldest first.
@@ -1027,7 +1027,9 @@ impl TuiRuntime {
                 UiEffect::SendIpc(request, claim) => {
                     self.lua_ui.ipc_requests.push_back((request, claim));
                 }
-                UiEffect::ResumeSession(id) => self.lua_ui.session_resumes.push_back(id),
+                UiEffect::ResumeSession(id, message) => {
+                    self.lua_ui.session_resumes.push_back((id, message))
+                }
                 UiEffect::AttachSession(id) => self.lua_ui.session_attaches.push_back(id),
                 UiEffect::FocusChild(child) => self.lua_ui.focus_changes.push_back(child),
                 UiEffect::Resume { child_id, message } => {
@@ -1352,8 +1354,13 @@ impl TuiRuntime {
                 self.lua_ui.error_claims.push_back(claim);
             }
         }
-        while let Some(session_id) = self.lua_ui.session_resumes.pop_front() {
-            if let Err(e) = self.resume_session(session_id).await {
+        while let Some((session_id, message)) = self.lua_ui.session_resumes.pop_front() {
+            let result = if message.is_some() {
+                self.resume_at(session_id, message).await
+            } else {
+                self.resume_session(session_id).await
+            };
+            if let Err(e) = result {
                 self.report_callback_error("host", "rb.ui.session.resume", &e.to_string());
             }
             changed = true;
@@ -2563,6 +2570,8 @@ impl TuiRuntime {
     pub(super) fn claimed_reply(&mut self, event: &ServerEvent) -> bool {
         let name = match event {
             ServerEvent::SessionList { .. } => "ListSessions",
+            ServerEvent::TurnList { .. } => "ListTurns",
+            ServerEvent::SessionSearchResults { .. } => "SearchSessions",
             ServerEvent::SessionDeleted { .. } => "DeleteSession",
             ServerEvent::SessionExported { .. } => "ExportSession",
             _ => return false,

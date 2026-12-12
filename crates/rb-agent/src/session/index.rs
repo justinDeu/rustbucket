@@ -11,7 +11,7 @@ use crate::session::SessionRecord;
 use crate::session::text::{
     FIRST_PROMPT_MAX, derive_first_prompt, derive_preview, title_or_prompt,
 };
-use rb_schema::session::SessionTitle;
+use rb_schema::session::{SessionCheckout, SessionTitle};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::Path;
@@ -66,6 +66,10 @@ pub struct IndexEntry {
     /// The session this one was forked from.
     #[serde(default)]
     pub forked_from: Option<String>,
+    #[serde(default)]
+    pub copied_turns: Option<usize>,
+    #[serde(default)]
+    pub checkout: Option<SessionCheckout>,
     /// Whether the session's turn is parked on a call that waits for a
     /// daemon swap. `None` from an index written before the field: the
     /// record must be read to tell. Lets a daemon find the parked turns
@@ -96,6 +100,11 @@ impl IndexEntry {
                 .lineage
                 .as_ref()
                 .map(|lineage| lineage.parent_session_id.clone()),
+            copied_turns: record
+                .lineage
+                .as_ref()
+                .and_then(|lineage| lineage.copied_turns),
+            checkout: record.checkout.clone(),
             parked: Some(record.parked.is_some()),
             stamp,
         }

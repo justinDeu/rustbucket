@@ -281,6 +281,21 @@ fn canonical(path: &Path) -> String {
 }
 
 #[tokio::test]
+async fn starting_checkout_distinguishes_a_branch_from_detached_head() {
+    let base = TestDir::new();
+    let dir = repo(&base, "checkout");
+    let exec = hermetic(&base);
+    let on_branch = starting_checkout(&exec, &dir).await.unwrap();
+    assert_eq!(on_branch.root, canonical(&dir));
+    assert_eq!(on_branch.branch.as_deref(), Some("main"));
+    assert!(on_branch.revision.len() >= 40);
+    git(&dir, &["checkout", "--detach", "-q"]);
+    let detached = starting_checkout(&exec, &dir).await.unwrap();
+    assert_eq!(detached.revision, on_branch.revision);
+    assert_eq!(detached.branch, None);
+}
+
+#[tokio::test]
 async fn a_clean_repository() {
     let base = TestDir::new();
     let dir = repo(&base, "r");

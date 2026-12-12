@@ -162,6 +162,10 @@ async fn the_picker_counts_the_files_a_rewind_would_touch() {
     // touches both files.
     assert_eq!(listed[0].files_changed, 2, "{listed:?}");
     assert_eq!(listed[1].files_changed, 2, "{listed:?}");
+    assert_eq!(
+        listed[1].snapshot_paths.as_ref().unwrap(),
+        &["a.txt", "b.txt"]
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

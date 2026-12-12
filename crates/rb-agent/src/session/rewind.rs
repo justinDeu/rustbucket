@@ -82,6 +82,7 @@ pub fn user_turns(messages: &[TranscriptMessage]) -> Vec<TurnInfo> {
                 images: crate::images::attached_images(&message.content),
                 removed_messages: total - at,
                 files_changed: 0,
+                snapshot_paths: None,
             }
         })
         .collect()
@@ -256,6 +257,7 @@ pub fn fork(
     next.lineage = Some(SessionLineage {
         parent_session_id: record.id.clone(),
         cut_before_message_id: cut_before.map(str::to_string),
+        copied_turns: Some(next.messages.iter().filter(|m| is_user_turn(m)).count()),
         forked_at: now,
     });
     Ok(next)
@@ -560,6 +562,7 @@ mod tests {
         let lineage = copy.lineage.as_ref().unwrap();
         assert_eq!(lineage.parent_session_id, "parent");
         assert_eq!(lineage.cut_before_message_id.as_deref(), Some("u3"));
+        assert_eq!(copy.lineage.as_ref().unwrap().copied_turns, Some(2));
         assert_eq!(copy.model_name, "model-a");
         assert_eq!(copy.working_dir.as_deref(), Some("/work"));
         assert_eq!(copy.revision, 0);
@@ -572,6 +575,7 @@ mod tests {
         let copy = fork(&record, None).unwrap();
         assert_eq!(copy.messages.len(), record.messages.len());
         assert_eq!(copy.lineage.as_ref().unwrap().cut_before_message_id, None);
+        assert_eq!(copy.lineage.as_ref().unwrap().copied_turns, Some(4));
         assert_eq!(copy.model_name, "model-b");
         assert_eq!(copy.turn_settings.len(), 2);
     }

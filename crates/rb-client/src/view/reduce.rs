@@ -1226,6 +1226,10 @@ pub fn reduce(snapshot: &mut SessionView, event: ServerEvent) -> anyhow::Result<
             }
         }
 
+        // The search window consumes these excerpts. Do not retain them
+        // in the session snapshot or the transcript.
+        ServerEvent::SessionSearchResults { .. } => {}
+
         ServerEvent::TurnList {
             session_id,
             revision,

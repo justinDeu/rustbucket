@@ -20,6 +20,8 @@ fn summary(id: &str, title: &str, preview: &str, dir: &str, updated_at: u64) -> 
         preview: preview.to_string(),
         parent_id: None,
         forked_from: None,
+        copied_turns: None,
+        checkout: None,
         clients: 0,
     }
 }

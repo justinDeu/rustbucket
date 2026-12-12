@@ -349,7 +349,7 @@ and answers `"run"` or `"queue"`. Every command the runtime ships says which.
 | `/mode` `/permissions` `/providers` `/monitor` `/selfdev` `/swap` | settings and views that act on the running turn on purpose |
 | `/reload` `/trust` | the daemon reloads at once and the session reloads when its turn ends, which its notice says |
 | `/skills` `/sessions` `/rename` `/export` `/reconnect` `/restart-daemon` `/exit` `/new` | a read, a record the turn does not hold, or the end of the client |
-| `/rewind` `/undo` `/redo` `/fork` | the picker opens at once. The daemon refuses the change while a turn runs, and its notice says so |
+| `/tree` `/rewind` `/undo` `/redo` `/fork` | the picker opens at once. The daemon refuses the change while a turn runs, and its notice says so |
 
 | Waits for the turn | Why |
 |---|---|
@@ -359,6 +359,60 @@ and answers `"run"` or `"queue"`. Every command the runtime ships says which.
 A plugin that wants a read of its own to run during a turn registers a UI
 command with `during_turn = "run"` over an `rb.rpc` handler, as the `git`
 plugin does for `/diff`.
+
+### Session tree
+
+`/tree` lists conversations saved in the current folder. A fork appears
+under the session it came from. The marker `●` identifies the current
+session, with its numbered prompts underneath, newest first. A fork
+records how many turns it copied, even if its source is rewound later.
+If its parent was deleted, the fork still opens from the top level.
+
+| Key | Action |
+|---|---|
+| Up / Down or `k` / `j` | Move between sessions and prompts |
+| Left / Right or `h` / `l` | Collapse or expand a branch, or move to its parent or first child |
+| Enter | Resume another session, select the latest prompt in the current one, or fork before a numbered prompt |
+| `f` | Fork the highlighted conversation in full, or just the part before a highlighted prompt |
+| `r` | Review a rewind before the highlighted prompt in the current session |
+| Esc or `q` | Close the tree |
+
+A fork shares the folder. The starting Git branch and revision appear
+when available. A resume, fork or rewind leaves Git on its current branch.
+Sessions saved by older builds can lack a starting revision or fork point.
+
+A numbered prompt shows how many messages a rewind would remove. The
+file count and up to three paths compare the pre-turn snapshot with the
+latest one. A code restore can also affect edits made since the latest
+snapshot, including other edits in the same folder. With no matching
+snapshot the tree offers only a conversation rewind. The confirmation
+starts with no choice selected. External actions stay in effect. `/undo`
+steps back one prompt with its files, and `/redo` reverses a code restore
+without bringing back removed messages.
+
+### Search saved conversations
+
+`/search words to find` searches for that phrase anywhere in a saved
+prompt or assistant reply, ignoring case. `/search` alone asks for the
+phrase. The scope is the **current working directory**, the same as the
+session picker. A sibling directory in a Git repository is a different
+scope. Use `/search --all words to find` for all projects or
+`/search --tools words to find` to include tool output saved in the
+transcript. Combine both switches, or put `--` before a literal phrase
+that starts with a switch.
+
+Use `j`/`k` or the arrow keys to select an excerpt. `Enter` opens the
+saved session at that message, fetching earlier pages if needed.
+`n` and `p` show older and newer results. `Esc` closes the window.
+A rewind can remove a message between searching and opening it. In that
+case the client warns and leaves the cursor unset.
+
+A page scans up to 64 saved conversations or 32 MiB and returns at most
+30 matching messages. Empty pages advance automatically while the window
+is open. **Skipped** counts logs over 32 MiB, logs changed since the list
+was read, and unreadable logs. The search covers resumable sessions and
+excludes child agents, instructions, reasoning and external output files.
+It reads local logs without keeping a second index of their contents.
 
 ## Settings
 

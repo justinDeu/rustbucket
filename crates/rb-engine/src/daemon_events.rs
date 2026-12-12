@@ -513,7 +513,15 @@ impl Engine {
                     first_prompt: String::new(),
                     preview: String::new(),
                     parent_id: None,
-                    forked_from: None,
+                    forked_from: record
+                        .lineage
+                        .as_ref()
+                        .map(|lineage| lineage.parent_session_id.clone()),
+                    copied_turns: record
+                        .lineage
+                        .as_ref()
+                        .and_then(|lineage| lineage.copied_turns),
+                    checkout: record.checkout.clone(),
                 },
                 active: true,
             });

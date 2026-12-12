@@ -962,6 +962,32 @@ rb.ui.command.register("new", {
   end,
 })
 
+rb.ui.command.register("search", {
+  session     = true,
+  group       = "Session",
+  description = "Search saved conversations in this directory (--all, --tools)",
+  during_turn = "run",
+  palette     = true,
+  slash       = true,
+  args        = { { name = "text", required = false } },
+  run = function(ctx)
+    require("rb.ui.transcript_search").open(ctx.args[1] or "", ctx.state and ctx.state.working_dir)
+  end,
+})
+
+rb.ui.command.register("tree", {
+  session     = true,
+  group       = "Session",
+  description = "Browse session branches, fork or rewind at a prompt",
+  during_turn = "run",
+  palette     = true,
+  slash       = true,
+  args        = {},
+  run = function(ctx)
+    require("rb.ui.session_tree").open(ctx.session_id, ctx.state and ctx.state.working_dir)
+  end,
+})
+
 rb.ui.command.register("rewind", {
   -- It changes the attached session: refused in a child's view.
   session     = true,

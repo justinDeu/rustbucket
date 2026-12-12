@@ -195,6 +195,14 @@ pub enum ServerEvent {
     SessionList {
         sessions: Vec<SessionSummary>,
     },
+    /// One bounded page. `next` is the first message not yet searched.
+    SessionSearchResults {
+        request_id: u64,
+        hits: Vec<crate::SearchHit>,
+        scanned: usize,
+        skipped: usize,
+        next: Option<crate::SearchCursor>,
+    },
     SessionRenamed {
         session_id: String,
         title: String,

@@ -28,6 +28,7 @@ fn passes_handoff_fence(request: &ClientRequest) -> bool {
             | ClientRequest::GetSessionStatus { .. }
             | ClientRequest::CostReport { .. }
             | ClientRequest::ListSessions { .. }
+            | ClientRequest::SearchSessions { .. }
             | ClientRequest::ListQueue { .. }
             // A client that reconnects or switches its view during a long
             // drain still sees its sessions.
@@ -743,6 +744,28 @@ impl<'a> Dispatcher<'a> {
                         }
                     }
                     reply.result(app.transcript_page(&session_id, &before, max_bytes).await);
+                });
+            }
+            ClientRequest::SearchSessions {
+                request_id,
+                query,
+                directory,
+                include_tools,
+                cursor,
+            } => {
+                // A scan must not delay input, cancellation or an approval.
+                let app = h.app.clone();
+                spawn_admitted(admission, async move {
+                    reply.result(
+                        app.search_sessions(
+                            request_id,
+                            &query,
+                            directory.as_deref(),
+                            include_tools,
+                            cursor,
+                        )
+                        .await,
+                    );
                 });
             }
             ClientRequest::ListTurns { session_id } => {

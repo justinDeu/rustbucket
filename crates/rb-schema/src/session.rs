@@ -250,6 +250,17 @@ pub struct ParkedCall {
     pub generation: Option<u64>,
 }
 
+/// The Git checkout observed when a conversation started. Resuming a
+/// conversation never checks this revision out or moves a branch.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionCheckout {
+    pub root: String,
+    /// Absent at a detached HEAD.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    pub revision: String,
+}
+
 /// Where a forked session came from.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionLineage {
@@ -259,6 +270,10 @@ pub struct SessionLineage {
     /// when the whole conversation was copied.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cut_before_message_id: Option<String>,
+    /// Number of user turns inherited at fork time, even if the source
+    /// was later rewound or the fork copied the whole conversation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copied_turns: Option<usize>,
     pub forked_at: u64,
 }
 
@@ -358,6 +373,8 @@ pub struct SessionRecord {
     /// Set for a session made by forking another.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lineage: Option<SessionLineage>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkout: Option<SessionCheckout>,
     /// How many times the transcript was cut back by a rewind. See
     /// [`SessionRecord::history_revision`].
     #[serde(default, skip_serializing_if = "is_zero_u64")]
@@ -464,6 +481,7 @@ impl SessionRecord {
             parent_id: None,
             event_epoch: 0,
             lineage: None,
+            checkout: None,
             revision: 0,
             turn_settings: Vec::new(),
             note_render: BTreeMap::new(),
@@ -596,6 +614,10 @@ pub struct SessionSummary {
     /// The session this one was forked from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub forked_from: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copied_turns: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkout: Option<SessionCheckout>,
     /// How many interactive clients are attached to it now: a terminal UI or
     /// another client with a person at it, not a headless run. Zero for a
     /// session the daemon has not open.

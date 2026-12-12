@@ -738,6 +738,7 @@ async fn a_fork_continues_on_its_own_and_names_its_parent() {
         .unwrap();
     let summary = summaries.iter().find(|x| x.id == fork_id).unwrap();
     assert_eq!(summary.forked_from.as_deref(), Some(s.id.as_str()));
+    assert_eq!(summary.copied_turns, Some(2));
     let title = summary.title.as_ref().expect("a fork has a title");
     assert!(title.text.ends_with("(fork)"), "{title:?}");
 

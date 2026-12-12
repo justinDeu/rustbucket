@@ -1,0 +1,12 @@
+{
+  "SearchSessions": {
+    "request_id": 7,
+    "query": "retry fetch",
+    "directory": "/home/dev/shop",
+    "include_tools": true,
+    "cursor": {
+      "session_id": "sess-1",
+      "message_id": "m-8"
+    }
+  }
+}

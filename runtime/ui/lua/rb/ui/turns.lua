@@ -138,10 +138,14 @@ end
 -- A rewind asks again before it cuts. Only `y` cuts, so a habitual Enter is
 -- safe. When files changed since the turn, the question says what happens
 -- to them: the default brings them back with the conversation.
-local function confirm_rewind(turn, revision)
+function M.confirm_rewind(turn, revision, tree_session)
   local removed = tonumber(turn.removed_messages) or 0
   local files = tonumber(turn.files_changed) or 0
   local function rewind(restore, ctx)
+    if tree_session and tree_session ~= ctx.session_id then
+      rb.ui.notify({ text = "Session changed. Open /tree again.", level = "warn" })
+      return nil
+    end
     return ctx.ipc.request("RewindSession", {
       session_id = ctx.session_id,
       message_id = turn.message_id,
@@ -150,11 +154,14 @@ local function confirm_rewind(turn, revision)
     })
   end
   if files == 0 then
+    local workspace = "No workspace files changed since, and shell effects stay as they are."
+    if tree_session then
+      workspace = "Workspace files and shell effects stay as they are."
+    end
     rb.ui.confirm({
       title = "Rewind",
       message = string.format(
-        "Rewind to before turn %s? %d message%s leave the conversation. "
-          .. "No workspace files changed since, and shell effects stay as they are.",
+        "Rewind to before turn %s? %d message%s leave the conversation. " .. workspace,
         tostring(turn.index), removed, plural(removed)
       ),
       choices = { "&Yes, rewind", "&No, keep" },
@@ -166,12 +173,17 @@ local function confirm_rewind(turn, revision)
     end)
     return
   end
+  local question = string.format(
+    "Rewind to before turn %s? %d message%s leave the conversation and %d file%s changed since.",
+    tostring(turn.index), removed, plural(removed), files, plural(files)
+  )
+  if tree_session then
+    question = question .. " A code restore also replaces newer edits in the shared folder. Shell effects stay."
+  end
   rb.ui.confirm({
     title = "Rewind",
-    message = string.format(
-      "Rewind to before turn %s? %d message%s leave the conversation and %d file%s changed since.",
-      tostring(turn.index), removed, plural(removed), files, plural(files)
-    ),
+    message = question,
+    default = tree_session and 0 or 1,
     -- Distinct hotkeys: `c` is the conversation, so code takes `e` and the
     -- way out `n` (Esc closes too). The four buttons are wider than a
     -- dialog's usual cap, so the row is given room.
@@ -202,7 +214,7 @@ local function open_picker(mode, revision, turns)
       local value = item.value or {}
       if rewind then
         if value.turn then
-          confirm_rewind(value.turn, revision)
+          M.confirm_rewind(value.turn, revision)
         end
         return nil
       end

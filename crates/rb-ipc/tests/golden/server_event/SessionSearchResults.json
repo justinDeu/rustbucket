@@ -1,0 +1,22 @@
+{
+  "SessionSearchResults": {
+    "request_id": 7,
+    "hits": [
+      {
+        "session_id": "sess-1",
+        "title": "Network failures",
+        "working_dir": "/home/dev/shop",
+        "turn": 2,
+        "role": "Assistant",
+        "message_id": "m-6",
+        "excerpt": "Retry fetch once the service is available."
+      }
+    ],
+    "scanned": 12,
+    "skipped": 1,
+    "next": {
+      "session_id": "sess-2",
+      "message_id": null
+    }
+  }
+}

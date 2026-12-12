@@ -805,6 +805,7 @@ async fn coverage_setup(runtime: &mut TuiRuntime, case: CoverageCase, items: usi
                     images: vec![],
                     removed_messages: 2,
                     files_changed: 0,
+                    snapshot_paths: None,
                 })
                 .collect();
             runtime

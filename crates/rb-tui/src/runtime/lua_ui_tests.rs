@@ -3177,6 +3177,27 @@ async fn a_claimed_error_goes_to_its_function_and_stays_out_of_the_transcript() 
 }
 
 #[tokio::test]
+async fn a_tree_turn_list_releases_its_claim_before_the_next_operation() {
+    let (_dir, mut runtime, _log) = make_runtime_logging().await;
+    run(
+        &runtime,
+        r#"rb.ui.ipc.send("ListTurns", { session_id = "s-1" }, { claim_error = function() end })"#,
+    );
+    settle(&mut runtime).await;
+    runtime
+        .handle_server_event(ServerEvent::TurnList {
+            session_id: "s-1".into(),
+            revision: 1,
+            turns: vec![],
+            snapshot_refusal: None,
+        })
+        .await
+        .unwrap();
+    error_event(&mut runtime, "fork refused").await;
+    assert!(last_line(&runtime).contains("fork refused"));
+}
+
+#[tokio::test]
 async fn the_matching_reply_releases_a_claim_and_stays_out_of_the_transcript() {
     let (_dir, mut runtime, _log) = make_runtime_logging().await;
     run(
@@ -3247,6 +3268,46 @@ async fn one_claim_stands_per_request_name_and_a_wrong_option_is_refused() {
 }
 
 // --- rb.ui.session.resume ---------------------------------------------------
+
+#[tokio::test]
+async fn a_saved_search_hit_pages_back_to_its_id_and_never_substitutes_another_turn() {
+    use rb_ipc::TranscriptMessage;
+    let (_dir, mut runtime, _log) = make_runtime_logging().await;
+    runtime.surface.input.text = "draft".into();
+    let last = TranscriptMessage::user_text("a later prompt");
+    let mut desired = TranscriptMessage::assistant_text("old answer");
+    desired.id = "old-reply".into();
+    runtime.snapshot.transcript.messages = vec![last.clone()];
+    runtime.snapshot.transcript.earlier = 1;
+    run(&runtime, r#"rb.ui.session.resume("s-1", "old-reply")"#);
+    settle(&mut runtime).await;
+    assert!(runtime.lua_ui.earlier.reply.is_some());
+    assert!(runtime.surface.transcript_cursor.is_none());
+    runtime
+        .earlier_answered(Ok(vec![ServerEvent::TranscriptPage {
+            session_id: "s-1".into(),
+            before: last.id,
+            messages: vec![desired],
+            earlier: 0,
+            missing: false,
+        }]))
+        .await
+        .unwrap();
+    assert_eq!(
+        runtime.surface.transcript_cursor.as_deref(),
+        Some("old-reply")
+    );
+    assert_eq!(
+        runtime.surface.pending_cursor_visibility.as_deref(),
+        Some("old-reply")
+    );
+    assert_eq!(runtime.surface.input.text, "draft");
+    run(&runtime, r#"rb.ui.session.resume("s-1", "deleted")"#);
+    settle(&mut runtime).await;
+    assert!(runtime.surface.transcript_cursor.is_none());
+    assert!(runtime.surface.pending_cursor_visibility.is_none());
+    assert!(runtime.lua_ui.earlier.reply.is_none());
+}
 
 #[tokio::test]
 async fn session_resume_queues_and_the_loop_opens_the_session() {

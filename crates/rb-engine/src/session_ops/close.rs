@@ -243,6 +243,8 @@ impl Engine {
                 preview: entry.preview,
                 parent_id: entry.parent_id,
                 forked_from: entry.forked_from,
+                copied_turns: entry.copied_turns,
+                checkout: entry.checkout,
             });
         }
         Ok(summaries)

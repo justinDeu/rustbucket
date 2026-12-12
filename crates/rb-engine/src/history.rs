@@ -681,7 +681,7 @@ impl Engine {
                 STALE,
             ));
         }
-        let Ok(copy) = rewind::fork(&record, message_id) else {
+        let Ok(mut copy) = rewind::fork(&record, message_id) else {
             return Ok(refused(
                 session_id,
                 op,
@@ -693,6 +693,11 @@ impl Engine {
             return Err(anyhow!(
                 "nothing to fork: the conversation has no messages before that turn"
             ));
+        }
+        // The new branch shares the workspace as it is now. A fork does
+        // not move Git back to the source's starting revision.
+        if let Some(dir) = copy.working_dir.as_deref() {
+            copy.checkout = rb_tools::git_status::starting_checkout(&self.exec, dir.as_ref()).await;
         }
         self.log.save(&copy).await?;
         // The copy refers to the pictures of its parent by hash. They come

@@ -67,6 +67,7 @@ mod handoff;
 mod handoff_continuation;
 mod handoff_owners;
 mod history;
+mod transcript_search;
 pub use handoff::{
     AdmissionError, HandoffBlocker, HandoffRefusal, Operation, SelfdevRequest, SwapHost,
 };

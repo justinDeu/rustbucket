@@ -178,6 +178,46 @@ pub async fn root_of(exec: &Exec, dir: &Path) -> Root {
     }
 }
 
+/// A conversation's starting checkout. Read the full oid and branch in
+/// one bounded probe, without walking the index or the work tree. Older
+/// sessions and directories with no commit have no starting revision.
+pub async fn starting_checkout(
+    exec: &Exec,
+    cwd: &Path,
+) -> Option<rb_schema::session::SessionCheckout> {
+    if !cwd.ancestors().any(|dir| dir.join(".git").exists()) {
+        return None;
+    }
+    let mut spec = git_spec(
+        cwd,
+        [
+            "rev-parse",
+            "--show-toplevel",
+            "HEAD",
+            "--abbrev-ref",
+            "HEAD",
+        ],
+    );
+    spec.max_output_bytes = 16 * 1024;
+    let ExecOutcome::Completed(out) = exec.capture(spec, None).await.ok()? else {
+        return None;
+    };
+    if !out.exit.success() || out.stdout.truncated {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout.bytes);
+    let mut lines = text.lines();
+    let (root, revision, head) = (lines.next()?, lines.next()?, lines.next()?);
+    if lines.next().is_some() {
+        return None;
+    }
+    Some(rb_schema::session::SessionCheckout {
+        root: root.to_owned(),
+        branch: (head != "HEAD").then(|| head.to_owned()),
+        revision: revision.to_owned(),
+    })
+}
+
 /// The state of the repository `cwd` is in. `exec` starts the git runs, so a
 /// sandbox wrapper the host set applies; the repository-program guard is added
 /// here for the one run that needs it.

@@ -268,6 +268,10 @@ pub struct TurnInfo {
     /// session's workspace has no file snapshots.
     #[serde(default)]
     pub files_changed: u32,
+    /// A short sample of paths changed between the turn and the latest
+    /// workspace snapshot. None when no snapshot pair was available.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snapshot_paths: Option<Vec<String>>,
 }
 
 /// What a request to change a session's history asked for.

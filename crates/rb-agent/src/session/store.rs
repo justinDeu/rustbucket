@@ -907,6 +907,54 @@ impl SessionStore {
         Ok(self.read(session_id, &dir).await?.0)
     }
 
+    /// Discover logs by metadata alone, in a blocking worker. The normal
+    /// session list repairs a cold or stale index by reading entire logs,
+    /// which would bypass a transcript search's page budget.
+    pub fn logs_for_search(&self, directory: Option<&str>) -> Result<Vec<SearchLog>> {
+        let workspace =
+            directory.map(|dir| self.sessions_dir.join(layout::workspace_key(Some(dir))));
+        let mut logs: Vec<_> = scan(&self.sessions_dir)?
+            .into_iter()
+            .filter(|(_, file)| {
+                workspace
+                    .as_ref()
+                    .is_none_or(|root| file.dir.parent() == Some(root.as_path()))
+            })
+            .map(|(id, file)| SearchLog {
+                id,
+                stamp: file.stamp,
+                path: file.dir.join(LOG_FILE),
+            })
+            .collect();
+        logs.sort_unstable_by(|a, b| {
+            b.stamp
+                .mtime_ns
+                .cmp(&a.stamp.mtime_ns)
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        Ok(logs)
+    }
+
+    /// A lock-free peek at a discovered log from a blocking worker. Read at
+    /// most the bytes the caller budgeted, even if a turn is still appending.
+    /// Reject a changed log instead of searching a prefix of a replacement.
+    pub fn peek_search_log(&self, entry: &SearchLog) -> Result<SessionRecord> {
+        use std::io::Read;
+        if let Some(probe) = &self.probe {
+            probe.log_opened(&entry.path);
+        }
+        let file = std::fs::File::open(&entry.path)?;
+        if Stamp::of(&file.metadata()?) != entry.stamp {
+            bail!("the session changed");
+        }
+        let mut bytes = Vec::new();
+        file.take(entry.stamp.len).read_to_end(&mut bytes)?;
+        if bytes.len() as u64 != entry.stamp.len {
+            bail!("the session changed");
+        }
+        Ok(log::replay(&entry.id, &bytes)?.record)
+    }
+
     /// The permission mode the log holds for `session_id`. A session this
     /// store tracks answers from what it last read or wrote, under the
     /// session's slot, so the answer orders with `set_permission_mode` and
@@ -1542,6 +1590,15 @@ fn new_log_with(record: &SessionRecord, entries: &str) -> String {
     body
 }
 
+/// One candidate for a bounded transcript search. The store supplies the
+/// path. A client cursor only ever selects from these discovered files.
+#[derive(Clone)]
+pub struct SearchLog {
+    pub id: String,
+    pub stamp: Stamp,
+    path: PathBuf,
+}
+
 /// A session log found by `scan`.
 #[derive(Clone)]
 struct FoundFile {
@@ -1775,6 +1832,7 @@ mod tests {
             parent_id: None,
             event_epoch: 0,
             lineage: None,
+            checkout: None,
             revision: 0,
             turn_settings: Vec::new(),
             note_render: Default::default(),

@@ -21,6 +21,7 @@ fn turn(index: usize, prompt: &str) -> TurnInfo {
         images: Vec::new(),
         removed_messages: 8 - 2 * index + 2,
         files_changed: 0,
+        snapshot_paths: None,
     }
 }
 

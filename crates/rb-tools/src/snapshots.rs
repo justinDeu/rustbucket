@@ -387,6 +387,8 @@ struct RedoEntry {
 pub struct ChainEntry {
     pub subject: String,
     pub files_changed: u32,
+    /// A bounded sample for the turn preview. Only the counts are exhaustive.
+    pub paths: Vec<String>,
 }
 
 /// What a session's snapshot chain looks like, for the turns a picker
@@ -3160,43 +3162,64 @@ impl Snapshots {
         let Some(top) = commits.first().map(|commit| commit.tree.clone()) else {
             return ChainState::Empty;
         };
-        let mut memo: HashMap<String, u32> = HashMap::new();
+        // Keep the samples bounded even in a session with thousands of
+        // turns. A comparison already lists every path to count it.
+        let mut budget = 64 * 1024;
+        let mut memo: HashMap<String, (u32, Vec<String>)> = HashMap::new();
         let mut entries = Vec::new();
         for commit in &commits {
             if SPECIAL_SUBJECTS.contains(&commit.subject.as_str()) {
                 continue;
             }
-            let changed = match memo.get(&commit.tree) {
-                Some(count) => *count,
-                None => {
-                    let count = if commit.tree == top {
-                        0
-                    } else {
-                        match self
-                            .git(
-                                &shadow,
-                                &canonical,
-                                &["diff", "--name-only", &commit.tree, &top],
-                                None,
-                            )
-                            .await
-                        {
-                            Ok(out) => out
-                                .stdout
-                                .bytes
-                                .split(|b| *b == b'\n')
-                                .filter(|line| !line.is_empty())
-                                .count() as u32,
-                            Err(_) => return ChainState::Empty,
-                        }
+            if !memo.contains_key(&commit.tree) {
+                let mut count = 0;
+                let mut paths = Vec::new();
+                if commit.tree != top {
+                    let Ok(out) = self
+                        .git(
+                            &shadow,
+                            &canonical,
+                            &[
+                                "diff",
+                                "--no-renames",
+                                "--name-only",
+                                "-z",
+                                &commit.tree,
+                                &top,
+                            ],
+                            None,
+                        )
+                        .await
+                    else {
+                        return ChainState::Empty;
                     };
-                    memo.insert(commit.tree.clone(), count);
-                    count
+                    for path in out
+                        .stdout
+                        .bytes
+                        .split(|b| *b == 0)
+                        .filter(|p| !p.is_empty())
+                    {
+                        count += 1;
+                        if paths.len() < 3 && path.len() <= 256 && budget > 0 {
+                            paths.push(lossy(path));
+                        }
+                    }
                 }
-            };
+                memo.insert(commit.tree.clone(), (count, paths));
+            }
+            let (files_changed, sample) = &memo[&commit.tree];
+            let mut paths = Vec::new();
+            for path in sample {
+                if path.len() > budget {
+                    break;
+                }
+                budget -= path.len();
+                paths.push(path.clone());
+            }
             entries.push(ChainEntry {
                 subject: commit.subject.clone(),
-                files_changed: changed,
+                files_changed: *files_changed,
+                paths,
             });
         }
         ChainState::Chain(entries)
@@ -4674,6 +4697,8 @@ mod tests {
         let m1 = chain.iter().rev().find(|e| e.subject == "m1").unwrap();
         let m2 = chain.iter().rev().find(|e| e.subject == "m2").unwrap();
         assert_eq!(m1.files_changed, 2);
+        assert_eq!(m1.paths, ["a.txt", "b.txt"]);
+        assert!(m2.paths.is_empty());
         assert_eq!(m2.files_changed, 0);
         // Another session in the workspace has no chain of its own.
         assert!(matches!(

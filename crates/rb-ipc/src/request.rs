@@ -170,6 +170,17 @@ pub enum ClientRequest {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         updated_to: Option<u64>,
     },
+    /// Find saved conversation text, newest sessions first. The directory
+    /// is the project's working directory, or `None` for every project.
+    /// Replies `SessionSearchResults`.
+    SearchSessions {
+        request_id: u64,
+        query: String,
+        directory: Option<String>,
+        #[serde(default)]
+        include_tools: bool,
+        cursor: Option<crate::SearchCursor>,
+    },
     /// Name a session. Works on a session the daemon has open and on one
     /// that is only on disk. Replies `SessionRenamed`.
     RenameSession {

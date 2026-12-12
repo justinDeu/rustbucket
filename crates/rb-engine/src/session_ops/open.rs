@@ -134,6 +134,8 @@ impl Engine {
                 .ok_or_else(|| anyhow!("no sessions found for {}", cwd))?,
             None => {
                 let mut record = SessionRecord::new(&provider, &model, &cwd);
+                record.checkout =
+                    rb_tools::git_status::starting_checkout(&self.exec, cwd.as_ref()).await;
                 if let Some(id) = new_id {
                     record.id = id;
                 }

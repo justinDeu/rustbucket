@@ -150,9 +150,18 @@ impl Engine {
         let workspace = workspace?;
         match self.snapshots.chain_state(session_id, workspace).await {
             rb_tools::snapshots::ChainState::Chain(chain) => {
+                let mut snapshots = std::collections::HashMap::new();
+                // The chain is newest first. Keep that snapshot when a
+                // retry recorded the same key more than once.
+                for entry in chain {
+                    snapshots
+                        .entry(entry.subject)
+                        .or_insert((entry.files_changed, entry.paths));
+                }
                 for turn in turns.iter_mut() {
-                    if let Some(entry) = chain.iter().find(|e| e.subject == turn.message_id) {
-                        turn.files_changed = entry.files_changed;
+                    if let Some((count, paths)) = snapshots.remove(&turn.message_id) {
+                        turn.files_changed = count;
+                        turn.snapshot_paths = Some(paths);
                     }
                 }
             }

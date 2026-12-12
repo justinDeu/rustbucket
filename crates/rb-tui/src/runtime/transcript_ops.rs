@@ -550,7 +550,7 @@ impl TuiRuntime {
 
     /// Reset all search state. Used on Esc and when the transcript changes out
     /// from under a committed query.
-    fn clear_search(&mut self) {
+    pub(super) fn clear_search(&mut self) {
         self.surface.pending_cursor_visibility = None;
         self.surface.search_input.clear();
         self.surface.search_query = None;

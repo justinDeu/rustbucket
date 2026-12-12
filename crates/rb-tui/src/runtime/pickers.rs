@@ -25,7 +25,7 @@ pub(crate) enum LeaveThen {
     /// `/new`.
     New,
     /// A saved session picked to resume.
-    Resume(String),
+    Resume(String, Option<String>),
     /// The copy a fork made, with the prompt it puts back in the input.
     Fork {
         session_id: String,
@@ -173,7 +173,7 @@ impl TuiRuntime {
     async fn leave_for(&mut self, then: LeaveThen) -> Result<()> {
         match then {
             LeaveThen::New => self.open_new_session_now().await,
-            LeaveThen::Resume(session_id) => self.resume_now(session_id).await,
+            LeaveThen::Resume(session_id, message) => self.resume_now(session_id, message).await,
             LeaveThen::Fork {
                 session_id,
                 prompt,
@@ -359,6 +359,7 @@ impl TuiRuntime {
         switched: bool,
     ) -> Result<()> {
         self.surface.abandoned_open = None;
+        self.lua_ui.earlier.reset();
         self.leave_session(previous).await?;
         if switched {
             // The launch's unlock covered the session left, not this one.
@@ -484,22 +485,42 @@ impl TuiRuntime {
     /// view keeps its session. The session on show, picked again, is opened
     /// again in place.
     pub(crate) async fn resume_session(&mut self, session_id: String) -> Result<LoopControl> {
+        self.resume_at(session_id, None).await
+    }
+
+    pub(super) async fn resume_at(
+        &mut self,
+        session_id: String,
+        message: Option<String>,
+    ) -> Result<LoopControl> {
         let same = self.snapshot.session_id.as_deref() == Some(session_id.as_str());
+        if same && let Some(id) = message {
+            // Already in this transcript. Keep unsent input and loaded pages.
+            self.focus_saved_message(id);
+            return Ok(LoopControl::Continue);
+        }
         if !same
             && !self
-                .may_leave(LeaveThen::Resume(session_id.clone()), false)
+                .may_leave(
+                    LeaveThen::Resume(session_id.clone(), message.clone()),
+                    false,
+                )
                 .await?
         {
             return Ok(LoopControl::Continue);
         }
-        self.resume_now(session_id).await?;
+        self.resume_now(session_id, message).await?;
         Ok(LoopControl::Continue)
     }
 
-    async fn resume_now(&mut self, session_id: String) -> Result<()> {
+    async fn resume_now(&mut self, session_id: String, message: Option<String>) -> Result<()> {
         // Only a session picked from the startup picker is the launch's.
         let launch = std::mem::take(&mut self.launch_wait) == LaunchWait::Picked;
-        self.switch_session(session_id, launch).await?;
+        if self.switch_session(session_id, launch).await?
+            && let Some(id) = message
+        {
+            self.focus_saved_message(id);
+        }
         Ok(())
     }
 

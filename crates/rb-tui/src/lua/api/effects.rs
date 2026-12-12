@@ -72,8 +72,8 @@ pub enum UiEffect {
     /// reply and the events it causes arrive as `server.event` handlers.
     SendIpc(rb_ipc::ClientRequest, Option<IpcClaim>),
     /// `rb.ui.session.resume`: open the saved session and switch to it,
-    /// when the loop can wait.
-    ResumeSession(String),
+    /// optionally at the message a transcript search found.
+    ResumeSession(String, Option<String>),
     /// `rb.ui.session.attach`: switch to another live tree, guarded as a
     /// resume is, when the loop can wait.
     AttachSession(String),
@@ -930,14 +930,17 @@ fn register_session(lua: &Lua, ui: &Table, registries: &UiRegistries) -> mlua::R
         &session,
         ui_doc(
             "rb.ui.session.resume",
-            "fun(session_id: string)",
-            "Open the saved session `session_id` and switch to it, when the loop can wait: the daemon attaches this client to it and the transcript is replaced. Selecting the session that is already open attaches to it again.",
+            "fun(session_id: string, message_id?: string)",
+            "Open the saved session `session_id` and switch to it, when the loop can wait: the daemon attaches this client to it and the transcript is replaced. An optional message_id focuses that message, loading earlier pages as needed. Without it selecting the session already open attaches to it again.",
         ),
-        move |_, session_id: String| {
+        move |_, (session_id, message_id): (String, Option<String>)| {
             if session_id.trim().is_empty() {
                 return Err(spec::error("rb.ui.session.resume", "session_id is empty"));
             }
-            effects.push(UiEffect::ResumeSession(session_id));
+            if message_id.as_ref().is_some_and(|id| id.trim().is_empty()) {
+                return Err(spec::error("rb.ui.session.resume", "message_id is empty"));
+            }
+            effects.push(UiEffect::ResumeSession(session_id, message_id));
             Ok(())
         },
     )?;
@@ -960,7 +963,7 @@ fn register_ipc(lua: &Lua, ui: &Table, registries: &UiRegistries) -> mlua::Resul
         ui_doc(
             "rb.ui.ipc.send",
             "fun(name: string, payload: table?, opts: { claim_error: fun(message: string) }?)",
-            "Send a client request to the daemon, when the loop can wait: `rb.ui.ipc.send(\"ListModels\")`, or `rb.ui.ipc.send(\"SetModel\", { session_id = \"…\", model = \"zai/glm-5\" })`. The name is the request variant (`rb-ipc`'s `ClientRequest`, PascalCase), the payload its fields. An unknown name or a wrong payload is a Lua error at the call. The reply and the events it causes arrive through `rb.ui.on(\"server.event\", fn, { types = { \"ModelList\" } })`; a handler that wants them must list the variants. `opts.claim_error` takes the request's failure: until the matching reply event arrives (`SessionList` for `ListSessions`, `SessionDeleted` for `DeleteSession`, `SessionExported` for `ExportSession`) or the first `Error` event does, an `Error` event is kept out of the transcript and `claim_error(message)` is called with its text instead. The reply of a claimed request stays out of the transcript too: the caller says what it means. One claim stands per request name; a newer send replaces it.",
+            "Send a client request to the daemon, when the loop can wait: `rb.ui.ipc.send(\"ListModels\")`, or `rb.ui.ipc.send(\"SetModel\", { session_id = \"…\", model = \"zai/glm-5\" })`. The name is the request variant (`rb-ipc`'s `ClientRequest`, PascalCase), the payload its fields. An unknown name or a wrong payload is a Lua error at the call. The reply and the events it causes arrive through `rb.ui.on(\"server.event\", fn, { types = { \"ModelList\" } })`; a handler that wants them must list the variants. `opts.claim_error` takes the request's failure: until the matching reply event arrives (`SessionList` for `ListSessions`, `TurnList` for `ListTurns`, `SessionSearchResults` for `SearchSessions`, `SessionDeleted` for `DeleteSession`, `SessionExported` for `ExportSession`) or the first `Error` event does, an `Error` event is kept out of the transcript and `claim_error(message)` is called with its text instead. The reply of a claimed request stays out of the transcript too: the caller says what it means. One claim stands per request name; a newer send replaces it.",
         ),
         move |lua, (name, payload, opts): (String, Option<Table>, Option<Table>)| {
             let who = "rb.ui.ipc.send";
