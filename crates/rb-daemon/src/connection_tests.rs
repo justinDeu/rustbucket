@@ -18,6 +18,11 @@ use tokio::net::unix::OwnedReadHalf;
 /// How long a reply that needs no long work may take.
 const PROMPT: Duration = Duration::from_secs(2);
 
+/// How long a test waits for what a reload or a registration ends in: the
+/// engine builds its scripts again, which takes a second in a debug build
+/// and more on a busy machine. Only a hang reaches it.
+const RELOAD: Duration = Duration::from_secs(30);
+
 /// How long a teardown that ends a session may take: the close stops the
 /// session's turn and runs its end hooks, which on a loaded machine takes
 /// seconds. A hang still fails, a slow but working close does not.
@@ -602,21 +607,21 @@ async fn registry_mutations_invalidate_other_attached_clients() {
         let before = s.app.provider_usage_epoch();
         requester.send(request).await;
         let (epoch, _) = observer
-            .until("observer invalidation", PROMPT, |e| match e {
+            .until("observer invalidation", RELOAD, |e| match e {
                 ServerEvent::ProviderUsageInvalidated { epoch } if *epoch > before => Some(*epoch),
                 _ => None,
             })
             .await;
         assert_eq!(epoch, s.app.provider_usage_epoch());
         let (requester_epoch, _) = requester
-            .until("requester invalidation", PROMPT, |e| match e {
+            .until("requester invalidation", RELOAD, |e| match e {
                 ServerEvent::ProviderUsageInvalidated { epoch } if *epoch > before => Some(*epoch),
                 _ => None,
             })
             .await;
         assert_eq!(requester_epoch, epoch);
         let (other_epoch, _) = other_observer
-            .until("other session invalidation", PROMPT, |e| match e {
+            .until("other session invalidation", RELOAD, |e| match e {
                 ServerEvent::ProviderUsageInvalidated { epoch } if *epoch > before => Some(*epoch),
                 _ => None,
             })

@@ -139,6 +139,13 @@ impl Injects {
             .remove(session_id);
     }
 
+    /// How many wakes of `session_id` the last hour holds.
+    #[cfg(test)]
+    pub(crate) fn wakes_in_the_hour(&self, session_id: &str) -> usize {
+        let wakes = self.wakes.lock().unwrap_or_else(|e| e.into_inner());
+        wakes.get(session_id).map_or(0, |log| log.len())
+    }
+
     /// Count a wake of `session_id` against `per_hour`. False when the
     /// session is over it: the wake does not happen.
     pub(crate) fn admit_wake(&self, session_id: &str, per_hour: u32, now: Instant) -> bool {

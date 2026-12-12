@@ -1249,6 +1249,24 @@ async fn a_child_is_told_to_use_spawn_to_resume_its_own_child() {
     }
 }
 
+/// The run of `child` has ended and its end has reached the parent, so the
+/// child can be resumed. The note that wakes the parent carries it, and
+/// nothing here waits for that note: the next resume would refuse ("the
+/// parent has not heard") whenever it went out first. The test reports the
+/// end itself, as `wait` or `spawn_cancel` would, and waits for the child's
+/// teardown.
+async fn the_parent_hears_the_end_of(app: &Arc<Engine>, child: &str) {
+    until("the run's outcome", || {
+        app.spawns
+            .view(child)
+            .is_some_and(|view| view.outcome.is_some())
+    })
+    .await;
+    app.spawns
+        .claim_report_of(child, app.spawns.generation(child));
+    until_forgotten(app, child).await;
+}
+
 /// A stop that arrives while the resumed run is live is the run's own: the
 /// resume settles the old stop before the run exists, and nothing of the run
 /// erases a newer one.
@@ -1285,6 +1303,7 @@ async fn an_owner_stop_of_a_resumed_run_is_kept() {
     })
     .await;
     assert!(app.owner_stopped(&child).await);
+    the_parent_hears_the_end_of(&app, &child).await;
 
     // The owner's resume settles the old stop before the run is started.
     // This is the regression guard: a clear that ran only once the run was
@@ -1323,6 +1342,7 @@ async fn an_owner_stop_of_a_resumed_run_is_kept() {
     })
     .await;
     assert!(app.owner_stopped(&child).await, "the run did not erase it");
+    the_parent_hears_the_end_of(&app, &child).await;
     let error = app
         .agent_send(&parent_id, queue_to(&child, "model-asks", "again"))
         .await

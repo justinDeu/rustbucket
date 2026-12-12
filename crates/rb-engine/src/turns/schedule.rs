@@ -122,16 +122,20 @@ impl Engine {
             return Started::Nothing;
         }
         // The claims settle now: a job whose end the model already heard of
-        // is no reason for a turn, and uses up no wake.
-        let taken = notes.take();
-        if taken.is_empty() {
+        // is no reason for a turn, and uses up no wake. The notes stay in the
+        // queue meanwhile, for whoever looks at it.
+        notes.settle_claims();
+        // What a turn would deliver: a note, or a delegation message that
+        // does not name the turn that just ended.
+        if !notes.has_queued_notes() && !notes.has_actionable_message() {
             return Started::Nothing;
         }
-        notes.restore(taken);
         if !self
             .injects
             .admit_wake(session_id, per_hour, Instant::now())
         {
+            // Over the hour's cap the notes wait for the next turn.
+            notes.demote_wakes();
             return Started::Nothing;
         }
         let Some(slot) = slots.claim(
@@ -144,6 +148,10 @@ impl Engine {
             return Started::Nothing;
         };
         drop(slots);
+        // The wake is spent. A turn that ends before its first request (the
+        // workspace is busy, the session lost its runtime, the turn was
+        // cancelled) must not leave the notes asking for another.
+        notes.demote_wakes();
         let runner = TurnRunner::new(self.clone());
         let session_id = session_id.to_string();
         tokio::spawn(async move {

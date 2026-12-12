@@ -543,6 +543,16 @@ impl InjectQueue {
             .collect()
     }
 
+    /// The queued notes stop asking to wake the session: they wait for its
+    /// next turn. The messages a delegation tracks keep their own wake.
+    pub fn demote_wakes(&self) {
+        let mut entries = self.lock();
+        for queued in entries.iter_mut() {
+            queued.wake = false;
+        }
+        self.persist(&entries);
+    }
+
     /// Put notes already taken back in front, for the turn that is about to
     /// deliver them. Their claims were settled when they were taken.
     pub fn restore(&self, notes: Vec<Note>) {
@@ -581,6 +591,11 @@ impl InjectQueue {
                 && counts(&queued.note)
                 && queued.claim.as_ref().is_none_or(Claim::is_pending)
         })
+    }
+
+    /// Whether a note is queued, a delegation message not counted.
+    pub fn has_queued_notes(&self) -> bool {
+        !self.lock().is_empty()
     }
 
     pub fn is_empty(&self) -> bool {

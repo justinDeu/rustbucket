@@ -1928,7 +1928,7 @@ async fn cancelling_the_turn_stops_a_wait() {
     // loaded machine can outlast.
     let release = scratch_dir().join("release");
     let wait = release.to_string_lossy().into_owned();
-    let (provider, requests) = per_agent(move |who, n, _| match (who, n) {
+    let (provider, _requests) = per_agent(move |who, n, _| match (who, n) {
         ("lead", 0) => tool_calls(&[(
             "call-spawn",
             "spawn",
@@ -1952,6 +1952,8 @@ async fn cancelling_the_turn_stops_a_wait() {
     let slot = runner.claim(&s.id).await.expect("the slot is free");
     let cancel = slot.token().clone();
     let bus = s.app.get_bus(&s.id).await.expect("bus");
+    let (tx, mut events) = tokio::sync::mpsc::unbounded_channel();
+    s.app.attach_writer(&s.id, tx).await.expect("attach");
     let id = s.id.clone();
     let turn = tokio::spawn(async move {
         runner
@@ -1963,10 +1965,24 @@ async fn cancelling_the_turn_stops_a_wait() {
             )
             .await;
     });
-    until("the wait runs", || {
-        requests_of(&requests, "lead").len() == 2
+    // The wait call is in the transcript: a cancel before that has no call to
+    // end, and the request for it being sent says only that its reply is on
+    // the way. From there a cancel stubs the call or stops it where it runs.
+    tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            let message = events.recv().await.expect("the bus stays open");
+            if let rb_ipc::ServerMessage::Event(event) = message.as_ref()
+                && let rb_ipc::stream::Event::AssistantMessage { message } = &event.event
+                && message.content.iter().any(
+                    |block| matches!(block, ContentBlock::ToolUse { id, .. } if id == "call-wait"),
+                )
+            {
+                return;
+            }
+        }
     })
-    .await;
+    .await
+    .expect("the wait call was recorded");
     // The scout holds the wait open, so the cancel is what ends it.
     cancel.cancel();
     turn.await.expect("the turn ends");

@@ -191,6 +191,81 @@ async fn past_the_wake_cap_a_note_starts_no_turn() {
     assert!(!s.app.inject_queue(&s.id).is_empty(), "the note waits");
 }
 
+/// A wake turn that ends before its first request (here the session has no
+/// permission runtime) used up the wake: the notes it was for no longer ask
+/// for another, and the hour holds one wake, not one for every release of the
+/// slot.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_wake_turn_that_fails_before_its_first_request_is_not_woken_again() {
+    let (s, requests) = session("").await;
+    // A session with a record and a bus and no runtime: its turn cannot
+    // start a request.
+    let record = rb_agent::session::SessionRecord::new(
+        "anthropic",
+        "claude-sonnet-4-5",
+        &s.work.to_string_lossy(),
+    );
+    let id = record.id.clone();
+    s.app.insert_session_for_test(record).await;
+    s.app
+        .insert_bus_for_test(&id, Arc::new(crate::bus::SessionBus::new(&id)))
+        .await;
+    s.app
+        .inject(
+            &id,
+            &owner(),
+            NoteSpec::new("one", "first"),
+            true,
+            Framing::Reminder,
+        )
+        .await
+        .unwrap();
+    // Whichever decision starts the wake, it starts one.
+    tokio::time::timeout(HANG_LIMIT, async {
+        while s.app.injects.wakes_in_the_hour(&id) == 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the note woke the session");
+    tokio::time::timeout(HANG_LIMIT, async {
+        while s.app.turn_running(&id) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the wake turn ended");
+
+    // The slot is free and the note waits for the next turn.
+    assert_eq!(s.app.schedule_now(&id).await, Started::Nothing);
+    assert_eq!(s.app.injects.wakes_in_the_hour(&id), 1);
+    assert!(!s.app.inject_queue(&id).is_empty(), "the note waits");
+    assert_eq!(requests.len(), 0);
+}
+
+/// A delegation message for the next turn that names the turn that just
+/// ended starts no wake: the turn that follows delivers it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_waking_message_for_the_next_turn_waits_for_the_turn_after_this_one() {
+    let (s, mut requests) = session("").await;
+    let queue = s.app.inject_queue(&s.id);
+    queue.begin_turn("just-ended");
+    queue.push_message(
+        rb_schema::hook::Note::core(NoteSpec::new("child.msg", "from the child")),
+        true,
+        true,
+        Arc::new(|| true),
+    );
+    assert_eq!(s.app.schedule_now(&s.id).await, Started::Nothing);
+    assert_eq!(requests.len(), 0);
+
+    // A turn that is not the one it names takes it.
+    queue.begin_turn("the-next");
+    assert_eq!(s.app.schedule_now(&s.id).await, Started::Wake);
+    requests.reach(1).await;
+    assert!(requests.carries(0, "from the child"));
+}
+
 /// A held slot starts nothing: the turn that holds it reads the queues, and
 /// its release decides again.
 #[tokio::test]

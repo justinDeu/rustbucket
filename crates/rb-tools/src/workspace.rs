@@ -356,7 +356,12 @@ mod tests {
     fn with_neither_the_directory_itself_is_the_root() {
         let tmp = dirs(&["loose/dir"]);
         let cwd = tmp.path().join("loose/dir");
-        assert_eq!(project_root_below(&cwd, None), cwd);
+        // The walk ends at the temp dir, not at the filesystem root: what
+        // the host keeps above it (a `.git` in `/tmp`) is no part of the test.
+        assert_eq!(
+            project_root_below(&cwd, Some(tmp.path().to_path_buf())),
+            cwd
+        );
     }
 
     #[test]
@@ -407,7 +412,10 @@ mod tests {
         )
         .unwrap();
         let cwd = loose.path().join("x/y");
-        assert_eq!(project_root_below(&cwd, None), cwd);
+        assert_eq!(
+            project_root_below(&cwd, Some(loose.path().to_path_buf())),
+            cwd
+        );
     }
 
     #[test]
