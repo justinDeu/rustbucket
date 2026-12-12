@@ -69,7 +69,10 @@ pub(crate) fn create_provider(
 /// registration is the primary path, issue #82/#83). Callers pass the registry
 /// resolved for the session so a project-level `rb.providers.register` is
 /// honored.
-pub(crate) fn check_switchable(providers: &[ProviderConfig], provider: &str) -> Result<()> {
+pub(crate) fn check_switchable<'a>(
+    providers: &'a [ProviderConfig],
+    provider: &str,
+) -> Result<&'a ProviderConfig> {
     match providers.iter().find(|p| p.name == provider) {
         None => Err(anyhow!("unknown provider: {}", provider)),
         Some(cfg) if !cfg.registered => Err(anyhow!(
@@ -77,7 +80,7 @@ pub(crate) fn check_switchable(providers: &[ProviderConfig], provider: &str) -> 
              (or add {} to your init.lua).",
             crate::config::providers::register_hint(provider)
         )),
-        Some(_) => Ok(()),
+        Some(cfg) => Ok(cfg),
     }
 }
 
@@ -1062,30 +1065,45 @@ impl Providers {
         provider: Option<&str>,
         session_id: Option<&str>,
     ) -> Result<ModelListing> {
+        let registry = self.registry().await;
+        self.list_models_in(provider, session_id, &registry).await
+    }
+
+    pub(crate) async fn list_models_in(
+        &self,
+        provider: Option<&str>,
+        session_id: Option<&str>,
+        registry: &[ProviderConfig],
+    ) -> Result<ModelListing> {
         let (active_provider, active_model) = self.listing_selection(session_id).await;
-        let provider_name = match provider {
-            Some(p) => p.to_string(),
-            None => active_provider.clone(),
-        };
+        let provider_name = provider.unwrap_or(&active_provider).to_string();
         // An explicit `/model <provider>` (or a raw ListModels IPC) must not
         // enumerate an unregistered catalog provider's static model list —
         // gate it with the same actionable error as switching (issue #82/#83).
         // The aggregated (`None`) path already filters to registered providers
         // upstream, and the active provider is always registered.
-        if provider.is_some() {
-            let providers = self.registry().await;
-            check_switchable(&providers, &provider_name)?;
-        }
-        let (models, source) = self.menu(&provider_name).await;
-        if models.is_empty() {
-            return Err(anyhow!("unknown provider: {}", provider_name));
-        }
-
-        let current = if provider_name == active_provider {
-            active_model
-        } else {
-            crate::config::default_model_for_provider(&provider_name)
+        let entry = provider
+            .map(|name| check_switchable(registry, name))
+            .transpose()?;
+        let current = match entry {
+            Some(cfg) if provider_name != active_provider => cfg.default_model.clone(),
+            _ => active_model,
         };
+        let (mut models, source) = self.menu(&provider_name).await;
+        // A custom endpoint can declare a default without listing any
+        // other models. A served menu, even if filtered, stays authoritative.
+        if models.is_empty()
+            && source == ModelListSource::Configured
+            && let Some(cfg) = entry
+            && cfg.models.is_empty()
+            && cfg.model_overrides.is_empty()
+            && !cfg.default_model.is_empty()
+        {
+            models.push(cfg.default_model.clone());
+        }
+        if models.is_empty() {
+            return Err(anyhow!("provider {provider_name} lists no models"));
+        }
 
         let context_window = self.catalog().context_window(&provider_name, &current);
         let details = self.model_details(&provider_name, &models, "");
@@ -1160,7 +1178,10 @@ impl Providers {
                 );
                 continue;
             }
-            match self.list_models(Some(&cfg.name), session_id).await {
+            match self
+                .list_models_in(Some(&cfg.name), session_id, &providers)
+                .await
+            {
                 Ok(ModelListing {
                     provider,
                     models,

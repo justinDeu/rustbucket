@@ -263,6 +263,36 @@ lint
 expect "a move against the merge base is called a move" 1 "this is a move or a split"
 lint --update
 expect "--update accepts a move against the merge base" 0 "baseline written"
+lint
+expect "the updated move also passes the normal CI check" 0 "test-lint: ok"
+fixture c "$tok_fn"
+lint
+expect "a second destination cannot reuse the same fall" 1 "rose from 0 to 1"
+
+# Rewriting only the destination or leaving old allowances must fail.
+new_repo
+fixture a '    #[test]
+    fn t() {
+        std::thread::sleep(d);
+        std::thread::sleep(d);
+    }'
+rm "$repo/scripts/test-lint.baseline"
+lint --update
+main_commit "two calls"
+branch_off
+fixture a "$sleep_fn"
+fixture b "$sleep_fn"
+printf 'crates/a/src/b.rs thread-sleep 1\n' >>"$repo/scripts/test-lint.baseline"
+lint
+expect "a split needs an exact baseline for the moved rule" 1 "rose from 0 to 1"
+lint --update
+expect "update records the split" 0 "baseline written"
+lint
+expect "the updated split passes CI" 0 "test-lint: ok"
+fixture a "$clean_fn"
+fixture b "$tok_fn"
+lint
+expect "a fall in another rule cannot fund a new hit" 1 "tokio-sleep"
 
 # A fall made on the branch funds a rise elsewhere.
 new_repo
@@ -276,6 +306,8 @@ fixture x "$clean_fn"
 fixture y "$tok_fn"
 lint --update
 expect "a fall on the branch funds a rise elsewhere" 0 "baseline written"
+lint
+expect "the updated funded move passes CI" 0 "test-lint: ok"
 
 # --- elapsed-lt: a HANG_LIMIT backstop is not a budget
 new_repo

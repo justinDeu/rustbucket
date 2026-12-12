@@ -70,6 +70,84 @@ fn body_text(request: &RecordedRequest) -> String {
     request.body.to_string()
 }
 
+/// Exercise the actual CLI, socket and daemon log formatters with markers
+/// that must reach their recipients without landing in diagnostic output.
+#[tokio::test]
+async fn diagnostics_identify_operations_without_logging_their_payloads() {
+    for filter in [None, Some("rustbucket=trace,rb=trace")] {
+        let env = Env::new(
+            Script::new()
+                .tool("call_1", "read_file", json!({"path": "note.txt"}))
+                .text("answer-marker-4632"),
+        )
+        .await;
+        env.write_file("note.txt", "tool-marker-2721");
+        let mut command = env.command(&["run", "prompt-marker-7852"]);
+        if let Some(filter) = filter {
+            command.env("RUST_LOG", filter);
+        }
+        let out = collect(command.spawn().unwrap()).await;
+        assert_eq!(out.code, OK, "{}", out.stderr);
+        assert!(out.stdout.contains("answer-marker-4632"));
+        let requests = env.server.recorded();
+        assert!(body_text(&requests[0]).contains("prompt-marker-7852"));
+        assert!(body_text(&requests[1]).contains("tool-marker-2721"));
+        let path = env.daemon_paths().log_path;
+        let log = std::fs::read_to_string(&path).unwrap();
+        assert!(log.contains("rustbucket starting"));
+        assert!(log.contains("parsed request"));
+        assert!(log.contains("SendMessage"));
+        for marker in [
+            "prompt-marker-7852",
+            "answer-marker-4632",
+            "tool-marker-2721",
+        ] {
+            assert!(
+                !log.contains(marker),
+                "{marker} leaked with filter {filter:?}"
+            );
+        }
+        assert_eq!(path.metadata().unwrap().permissions().mode() & 0o077, 0);
+    }
+}
+
+/// The catalog declares the key and model. Only replace the host so the
+/// real CLI and daemon exercise a complete, local tool exchange.
+#[tokio::test]
+async fn chat_presets_use_their_own_keys_and_defaults_through_tool_round_trips() {
+    for (name, model, key) in [
+        ("openai-platform", "gpt-5.4-mini", "fixture-platform"),
+        ("synthetic", "hf:zai-org/GLM-4.7-Flash", "fixture-synthetic"),
+    ] {
+        let env = Env::new(
+            Script::new()
+                .tool("read_1", "read_file", json!({"path": "note.txt"}))
+                .text("done"),
+        )
+        .await;
+        env.write_file("note.txt", "fixture-tool-result");
+        env.append_init_lua(&format!(
+            r#"rb.providers.register("{name}", {{ base_url = "{}" }})"#,
+            env.server.base_url(env.wire),
+        ));
+        let mut command = env.command(&["run", "--provider", name, "read note.txt"]);
+        command
+            .env("OPENAI_API_KEY", "fixture-platform")
+            .env("SYNTHETIC_API_KEY", "fixture-synthetic");
+        let out = collect(command.spawn().unwrap()).await;
+        assert_eq!(out.code, OK, "{name}: {}", out.stderr);
+        assert_eq!(out.stdout, "done\n");
+        let recorded = env.server.recorded();
+        assert_eq!(recorded.len(), 2);
+        for call in &recorded {
+            assert_eq!(credential(call).as_deref(), Some(key));
+            assert_eq!(call.body["model"], model);
+            assert_eq!(call.body["stream"], true);
+        }
+        assert!(body_text(&recorded[1]).contains("fixture-tool-result"));
+    }
+}
+
 async fn plain_text(wire: Wire) {
     let env = Env::with_wire(Script::new().text("Hello from the fake model"), wire).await;
 

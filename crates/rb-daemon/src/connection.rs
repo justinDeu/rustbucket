@@ -66,7 +66,7 @@ impl ReplyTo {
                 self.send(events);
             }
             Err(e) => {
-                tracing::error!(error = %e, "request processing failed");
+                tracing::error!(id = self.id, "request processing failed");
                 self.refused(e);
             }
         }
@@ -559,7 +559,7 @@ pub(crate) async fn handle_connection(
             tracing::debug!(line_len = line.len(), "received request line");
             let (id, request) = match decode_line::<ClientMessage>(&line) {
                 Ok(ClientMessage::Request { id, request }) => {
-                    tracing::info!(id, request = ?request, "parsed request");
+                    tracing::info!(id, request = request.kind_name(), "parsed request");
                     (id, request)
                 }
                 Ok(ClientMessage::Hello(_)) => {
@@ -572,7 +572,7 @@ pub(crate) async fn handle_connection(
                     continue;
                 }
                 Err(e) => {
-                    tracing::error!(error = %e, "failed to parse request");
+                    tracing::error!(kind = ?e.classify(), line = e.line(), column = e.column(), "failed to parse request");
                     push(
                         &conn_tx,
                         ServerEvent::Error {

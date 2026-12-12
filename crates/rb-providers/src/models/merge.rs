@@ -990,9 +990,9 @@ fn is_chat_capable(info: &ModelInfo) -> bool {
 fn registry_id_for_provider(name: &str) -> Option<&'static str> {
     match name {
         "anthropic" => Some("anthropic"),
-        // The ChatGPT/Codex OAuth provider is driven by the same models the
-        // registry files under "openai".
-        "openai-chatgpt" => Some("openai"),
+        // The two accounts share registry metadata, not credentials or menus.
+        "openai-chatgpt" | "openai-platform" => Some("openai"),
+        "synthetic" => Some("synthetic"),
         // Both z.ai endpoints share Zhipu's model metadata.
         "zai" | "zai-coding" => Some("zhipuai"),
         // Identity: a provider named exactly like a registry key uses it.
@@ -1408,7 +1408,8 @@ mod tests {
             .iter()
             .map(|p| p.name.as_str())
             .collect();
-        for required in ["anthropic", "openai-chatgpt", "zai", "zai-coding"] {
+        for cfg in lua_providers() {
+            let required = cfg.name.as_str();
             assert!(names.contains(&required), "missing {required}");
         }
     }

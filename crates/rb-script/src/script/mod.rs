@@ -1260,7 +1260,8 @@ mod tests {
         let registry = host.providers_registry();
         let locked = registry.lock().unwrap();
         let names = locked.names();
-        for required in ["zai", "zai-coding", "openai-chatgpt", "anthropic"] {
+        for entry in rb_providers::config::builtin_catalog() {
+            let required = &entry.name;
             assert!(
                 names.iter().any(|n| n == required),
                 "built-in provider {required} registered by stdlib"

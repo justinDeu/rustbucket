@@ -25,7 +25,8 @@ workflow:
 # key and starts from empty. Bump the prefix together with the image tag.
 cache:
   key:
-    prefix: rust-1.93.0
+    # Parallel checks produce different target trees. Keep their writers separate.
+    prefix: "rust-1.93.0-$CI_JOB_NAME"
     files:
       - Cargo.lock
       - Cargo.toml
@@ -42,6 +43,7 @@ stages:
 
 fmt:
   stage: check
+  cache: []
   before_script:
     - rustup component add rustfmt
   script:
@@ -86,6 +88,9 @@ build-release:
 
 test:
   stage: test
+  # Tests build from source and consume no artifacts. Run alongside Clippy
+  # and the clean release build. Publish still waits for both stages.
+  needs: []
   script:
     # Skipped here: rb-harness's `userns::` tests need unprivileged user
     # namespaces, which this runner's container is not known to allow. They

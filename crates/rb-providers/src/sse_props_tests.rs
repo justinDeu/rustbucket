@@ -4,14 +4,14 @@
 use crate::sse::{SseDecoder, SseEvent};
 use proptest::prelude::*;
 
-fn decode(chunks: &[&[u8]]) -> Vec<SseEvent> {
+fn decode(chunks: &[&[u8]]) -> Result<Vec<SseEvent>, std::str::Utf8Error> {
     let mut decoder = SseDecoder::new();
     let mut events = Vec::new();
     for chunk in chunks {
-        events.extend(decoder.feed(chunk));
+        events.extend(decoder.feed(chunk)?);
     }
-    events.extend(decoder.finish());
-    events
+    events.extend(decoder.finish()?);
+    Ok(events)
 }
 
 /// `bytes` cut at the given positions, taken modulo the length. Equal
@@ -174,7 +174,7 @@ proptest! {
         cuts in prop::collection::vec(any::<usize>(), 0..12),
     ) {
         let wire = encode(&events, &ends, tight, noise, bom);
-        prop_assert_eq!(decode(&cut(wire.as_bytes(), &cuts)), expected(&events));
+        prop_assert_eq!(decode(&cut(wire.as_bytes(), &cuts)), Ok(expected(&events)));
     }
 
     /// A body that closes before the blank line that ends its last event
@@ -193,7 +193,7 @@ proptest! {
         wire.truncate(wire.len() - dropped);
         prop_assert_eq!(
             decode(&cut(wire.as_bytes(), &cuts)),
-            expected(&events),
+            Ok(expected(&events)),
         );
     }
 }

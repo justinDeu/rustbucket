@@ -135,11 +135,14 @@ impl TuiRuntime {
                 // the first message, which asks anew; one it dropped as stale
                 // would only come again.
                 ServerEvent::TranscriptPage { .. } => self.handle_server_event(event).await?,
-                ServerEvent::Error { message, .. } => {
-                    tracing::warn!(%message, "the daemon refused to send earlier messages");
+                ServerEvent::Error { .. } => {
+                    tracing::warn!("the daemon refused to send earlier messages");
                     self.lua_ui.earlier.failed();
                 }
-                other => tracing::debug!(event = ?other, "unexpected answer to LoadTranscript"),
+                other => tracing::debug!(
+                    event = other.kind_name(),
+                    "unexpected answer to LoadTranscript"
+                ),
             }
         }
         Ok(())

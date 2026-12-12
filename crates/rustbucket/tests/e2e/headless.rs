@@ -977,9 +977,40 @@ async fn model_and_provider_flags_reach_the_request() {
     assert_eq!(provider.code, OK, "stderr: {}", provider.stderr);
     let requests = env.server.requests();
     assert_eq!(requests[0]["model"], "other-model");
-    // Naming the provider alone takes that provider's own first model.
+    // Naming the active provider preserves its selected model.
     assert_eq!(requests[1]["model"], "fake-1");
     assert_eq!(provider.json()["model"], "fake-1");
+}
+
+#[tokio::test]
+async fn a_provider_switch_never_silently_selects_the_first_model() {
+    for (models, explicit, expected) in [
+        ("'a', 'b'", false, Some("b")),
+        ("'a', 'b'", true, Some("a")),
+        ("'a'", false, None),
+        ("", false, Some("b")),
+    ] {
+        let env = Env::new(Script::new().text("ok")).await;
+        env.append_init_lua(&format!(
+            r#"rb.providers.add({{ name = "second", kind = "openai-compat",
+                 base_url = "{}", default_model = "b", models = {{ {models} }} }})"#,
+            env.server.base_url(env.wire),
+        ));
+        let mut args = vec!["run", "--provider", "second"];
+        if explicit {
+            args.extend(["--model", "a"]);
+        }
+        args.push("hi");
+        let out = env.rb(&args).await;
+        if let Some(model) = expected {
+            assert_eq!(out.code, OK, "{}", out.stderr);
+            assert_eq!(env.server.requests()[0]["model"], model);
+        } else {
+            assert_eq!(out.code, USAGE, "{}", out.stderr);
+            assert!(out.stderr.contains("--model"), "{}", out.stderr);
+            assert_eq!(env.server.request_count(), 0);
+        }
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

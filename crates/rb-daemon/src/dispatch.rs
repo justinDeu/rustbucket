@@ -592,7 +592,7 @@ impl<'a> Dispatcher<'a> {
                 dangerous,
                 unlock,
             } => {
-                tracing::info!(resume = ?resume, provider = %provider, model = %model, cwd = %cwd, "opening session");
+                tracing::info!(resuming = resume.is_some(), provider = %provider, model = %model, "opening session");
                 let options = rb_engine::OpenOptions {
                     add_dirs,
                     plugin_dirs,
@@ -635,7 +635,11 @@ impl<'a> Dispatcher<'a> {
                 updated_from,
                 updated_to,
             } => {
-                tracing::info!(directory = ?directory, text = ?text, "listing sessions");
+                tracing::info!(
+                    by_directory = directory.is_some(),
+                    by_text = text.is_some(),
+                    "listing sessions"
+                );
                 let filter = rb_engine::SessionFilter {
                     directory,
                     text,

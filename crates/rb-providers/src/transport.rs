@@ -172,7 +172,7 @@ pub async fn ensure_success(
         .ok()
         .and_then(Result::ok)
         .unwrap_or_default();
-    tracing::error!(provider, status = %status, body = %body, "provider returned an error status");
+    tracing::error!(provider, status = %status, body_bytes = body.len(), "provider returned an error status");
     Err(ProviderError::from_status(
         provider, status, &headers, &body,
     ))

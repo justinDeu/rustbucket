@@ -148,19 +148,26 @@ pub(crate) fn route(message: ServerMessage, feed: &Feed, waiters: &Waiters) -> b
     }
 }
 
+/// Carry the exact byte count reserved on admission. Draining an event
+/// should never have to serialize the payload again.
+struct Queued {
+    message: Incoming,
+    bytes: usize,
+}
+
 /// What the read task hands messages to: the inbox's channel, plus the count
 /// of what it holds. The count is what bounds the connection: a consumer
 /// that stops draining is disconnected (and replays after reconnecting)
 /// instead of buffering the daemon's output without end.
 pub(crate) struct Feed {
-    tx: std::sync::Mutex<Option<mpsc::UnboundedSender<Incoming>>>,
+    tx: std::sync::Mutex<Option<mpsc::UnboundedSender<Queued>>>,
     backlog: Arc<AtomicUsize>,
     bytes: Arc<AtomicUsize>,
     cap: usize,
 }
 
 impl Feed {
-    pub(crate) fn new(tx: mpsc::UnboundedSender<Incoming>, backlog: Arc<AtomicUsize>) -> Self {
+    fn new(tx: mpsc::UnboundedSender<Queued>, backlog: Arc<AtomicUsize>) -> Self {
         Self {
             tx: std::sync::Mutex::new(Some(tx)),
             backlog,
@@ -191,7 +198,13 @@ impl Feed {
                 self.backlog.fetch_sub(1, Ordering::Relaxed);
                 return Err(());
             }
-            if tx.send(incoming).is_err() {
+            if tx
+                .send(Queued {
+                    message: incoming,
+                    bytes: size,
+                })
+                .is_err()
+            {
                 self.backlog.fetch_sub(1, Ordering::Relaxed);
                 self.bytes.fetch_sub(size, Ordering::Relaxed);
                 return Err(());
@@ -296,7 +309,7 @@ impl<R: tokio::io::AsyncRead + Unpin> Frames<R> {
 /// What a link received and has not handed out yet, and the last stream
 /// event it handed out of each session.
 pub(crate) struct Inbox {
-    incoming: Mutex<mpsc::UnboundedReceiver<Incoming>>,
+    incoming: Mutex<mpsc::UnboundedReceiver<Queued>>,
     reading: std::sync::Mutex<Reading>,
     /// Messages the feed queued but the consumer has not taken. The read task
     /// holds the other side of the count.
@@ -311,16 +324,6 @@ struct Reading {
 }
 
 impl Inbox {
-    #[cfg(test)]
-    pub(crate) fn new(rx: mpsc::UnboundedReceiver<Incoming>) -> Self {
-        Self {
-            incoming: Mutex::new(rx),
-            reading: std::sync::Mutex::default(),
-            backlog: Arc::new(AtomicUsize::new(0)),
-            bytes: Arc::default(),
-        }
-    }
-
     /// The feed that fills an inbox, and the inbox itself, sharing the count
     /// of what is queued.
     pub(crate) fn channel() -> (Feed, Self) {
@@ -344,45 +347,24 @@ impl Inbox {
     }
 
     pub(crate) async fn next_message(&self) -> Option<Incoming> {
-        let message = self.incoming.lock().await.recv().await?;
-        self.backlog
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
-                Some(n.saturating_sub(1))
-            })
-            .ok();
-        let size = incoming_size(&message).unwrap_or(0);
-        self.bytes
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
-                Some(n.saturating_sub(size))
-            })
-            .ok();
-        self.note(&message);
-        Some(message)
+        let queued = self.incoming.lock().await.recv().await?;
+        Some(self.take(queued))
     }
 
     pub(crate) async fn try_next_message(&self) -> Option<Incoming> {
-        let message = self.incoming.lock().await.try_recv().ok()?;
-        self.backlog
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
-                Some(n.saturating_sub(1))
-            })
-            .ok();
-        let size = incoming_size(&message).unwrap_or(0);
-        self.bytes
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
-                Some(n.saturating_sub(size))
-            })
-            .ok();
-        self.note(&message);
-        Some(message)
+        let queued = self.incoming.lock().await.try_recv().ok()?;
+        Some(self.take(queued))
     }
 
-    fn note(&self, message: &Incoming) {
-        if let Incoming::Session(event) = message {
+    fn take(&self, queued: Queued) -> Incoming {
+        self.backlog.fetch_sub(1, Ordering::Relaxed);
+        self.bytes.fetch_sub(queued.bytes, Ordering::Relaxed);
+        if let Incoming::Session(event) = &queued.message {
             self.reading()
                 .last_seq
                 .insert(event.session_id.clone(), event.seq);
         }
+        queued.message
     }
 
     pub(crate) fn last_seq(&self, session_id: &str) -> Option<u64> {
@@ -638,13 +620,13 @@ impl DaemonClient {
     }
 
     async fn write(&self, id: u64, request: ClientRequest) -> Result<()> {
-        tracing::debug!(id, request = ?request, "sending request");
+        let kind = request.kind_name();
         let message = ClientMessage::Request { id, request };
-        rb_ipc::frame_size(&message, rb_ipc::MAX_FRAME_BYTES)?;
-        let line = encode_line(&message)?;
+        let line = rb_ipc::encode_frame(&message, rb_ipc::MAX_FRAME_BYTES)?;
+        tracing::debug!(id, request = kind, bytes = line.len(), "sending request");
         let mut writer = self.writer.lock().await;
         writer
-            .write_all(line.as_bytes())
+            .write_all(&line)
             .await
             .map_err(|e| anyhow!("not connected to the daemon: {e}"))?;
         writer
@@ -750,11 +732,18 @@ async fn read_messages(
                         None => continue,
                     },
                     Err(error) => {
-                        tracing::debug!(error = %error, line = %line, "skipped a message this client cannot read");
+                        tracing::debug!(
+                            kind = ?error.classify(), line = error.line(), column = error.column(),
+                            bytes = line.len(), "skipped a message this client cannot read"
+                        );
                         continue;
                     }
                 };
-                tracing::trace!(message = ?message, "received a message");
+                tracing::trace!(
+                    message = message.kind_name(),
+                    bytes = line.len(),
+                    "received a message"
+                );
                 let reply = matches!(message, ServerMessage::Reply { .. });
                 if !route(message, &feed, &waiters) {
                     tracing::warn!("event channel closed, stopping read loop");
@@ -819,10 +808,10 @@ impl DaemonClient {
     /// Build a client around an already-split writer and a hand-fed
     /// receiver, bypassing the socket handshake so the non-blocking drain can
     /// be exercised in isolation.
-    fn from_parts(writer: OwnedWriteHalf, rx: mpsc::UnboundedReceiver<Incoming>) -> Self {
+    fn from_parts(writer: OwnedWriteHalf, rx: Inbox) -> Self {
         Self {
             writer: Arc::new(Mutex::new(writer)),
-            inbox: Arc::new(Inbox::new(rx)),
+            inbox: Arc::new(rx),
             waiters: Arc::default(),
             next_id: Arc::new(AtomicU64::new(1)),
             answered: Arc::default(),
@@ -843,15 +832,14 @@ mod tests {
     use tokio::net::{UnixListener, UnixStream};
 
     /// Start the read loop on the client end of a socket pair, with the
-    /// production bounds. The test reads the channel directly; nothing
-    /// decrements the backlog, so tests here must stay under the cap.
-    fn read_from(client: UnixStream) -> (mpsc::UnboundedReceiver<Incoming>, Waiters) {
+    /// production bounds and the same inbox the client would drain.
+    fn read_from(client: UnixStream) -> (Inbox, Waiters) {
         let (read_half, _write_half) = client.into_split();
-        let (tx, rx) = mpsc::unbounded_channel();
+        let (tx, rx) = Inbox::channel();
         let waiters: Waiters = Arc::default();
         tokio::spawn(read_messages(
             Frames::new(read_half, rb_ipc::MAX_FRAME_BYTES),
-            Feed::new(tx, Arc::default()),
+            tx,
             waiters.clone(),
             Arc::default(),
             MAX_INBOUND_QUEUED,
@@ -865,16 +853,12 @@ mod tests {
         client: UnixStream,
         frame: usize,
         queue_cap: usize,
-    ) -> (
-        mpsc::UnboundedReceiver<Incoming>,
-        tokio::task::JoinHandle<()>,
-    ) {
+    ) -> (Inbox, tokio::task::JoinHandle<()>) {
         let (read_half, _write_half) = client.into_split();
-        let (tx, rx) = mpsc::unbounded_channel();
-        let feed = Feed::new(tx, Arc::new(AtomicUsize::new(0)));
+        let (tx, rx) = Inbox::channel();
         let task = tokio::spawn(read_messages(
             Frames::new(read_half, frame),
-            feed,
+            tx,
             Arc::default(),
             Arc::default(),
             queue_cap,
@@ -898,14 +882,14 @@ mod tests {
             ),
         ] {
             let (mut peer, client) = UnixStream::pair().unwrap();
-            let (mut rx, task) = read_bounded(client, frame, cap);
+            let (rx, task) = read_bounded(client, frame, cap);
             peer.write_all(&data).await.unwrap();
             tokio::time::timeout(Duration::from_secs(2), task)
                 .await
                 .unwrap()
                 .unwrap();
-            assert!(rx.recv().await.is_some());
-            assert!(rx.recv().await.is_none());
+            assert!(rx.next_message().await.is_some());
+            assert!(rx.next_message().await.is_none());
         }
     }
 
@@ -930,6 +914,31 @@ mod tests {
             );
         }
         assert_eq!(feed.backlog(), 2);
+    }
+
+    #[tokio::test]
+    async fn both_inbox_reads_release_exactly_the_bytes_the_feed_reserved() {
+        let (feed, inbox) = Inbox::channel();
+        let info = |message: &str| {
+            Incoming::Server(ServerEvent::Info {
+                message: message.into(),
+            })
+        };
+        let large = info(&"λ\n".repeat(4096));
+        let small = info("small");
+        let remaining = incoming_size(&small).unwrap();
+        let total = incoming_size(&large).unwrap() + remaining;
+        feed.send(large).unwrap();
+        feed.send(small).unwrap();
+        assert_eq!(feed.bytes.load(Ordering::Relaxed), total);
+        assert!(inbox.try_next_message().await.is_some());
+        assert_eq!(feed.bytes.load(Ordering::Relaxed), remaining);
+        assert_eq!(feed.backlog(), 1);
+        assert!(inbox.next_message().await.is_some());
+        assert_eq!(feed.bytes.load(Ordering::Relaxed), 0);
+        assert_eq!(feed.backlog(), 0);
+        assert!(inbox.try_next_message().await.is_none());
+        assert_eq!(feed.bytes.load(Ordering::Relaxed), 0);
     }
 
     fn line(message: &ServerMessage) -> Vec<u8> {
@@ -975,15 +984,15 @@ mod tests {
         peer.write_all(&line(&stream_event(2, "a"))).await.unwrap();
         peer.shutdown().await.unwrap();
 
-        let (mut rx, _) = read_from(client);
-        let Some(Incoming::Session(event)) = rx.recv().await else {
+        let (rx, _) = read_from(client);
+        let Some(Incoming::Session(event)) = rx.next_message().await else {
             panic!("the event after the header");
         };
         assert_eq!(event.seq, 2);
         assert_eq!(event.v, rb_ipc::EVENT_VERSION);
         assert_eq!(event.session_id, "s1");
         assert_eq!(event.turn_id.as_deref(), Some("t1"));
-        assert!(rx.recv().await.is_none(), "the orphan was skipped");
+        assert!(rx.next_message().await.is_none(), "the orphan was skipped");
     }
 
     // Regression: a socket read error (here invalid UTF-8, a stand-in for a
@@ -991,7 +1000,7 @@ mod tests {
     // Previously `while let Ok(Some(line)) = lines.next_line().await` treated
     // the Err the same as a clean EOF, so the channel closed with no event and
     // callers of next_event() saw None — indistinguishable from a graceful
-    // shutdown. This test fails on the old code (rx.recv() returns None) and
+    // shutdown. This test fails on the old code (rx.next_message() returns None) and
     // passes once the error is surfaced.
     #[tokio::test]
     async fn read_events_surfaces_read_error_instead_of_swallowing() {
@@ -1002,8 +1011,11 @@ mod tests {
             .expect("write bad bytes");
         peer.flush().await.expect("flush");
 
-        let (mut rx, _) = read_from(client);
-        let event = rx.recv().await.expect("expected an error event, not None");
+        let (rx, _) = read_from(client);
+        let event = rx
+            .next_message()
+            .await
+            .expect("expected an error event, not None");
         match event {
             Incoming::Server(ServerEvent::Error { message, .. }) => {
                 assert!(
@@ -1023,7 +1035,7 @@ mod tests {
     async fn try_next_event_drains_queued_events_then_returns_none() {
         let (peer, _keepalive) = UnixStream::pair().expect("socket pair");
         let (_read_half, write_half) = peer.into_split();
-        let (tx, rx) = mpsc::unbounded_channel();
+        let (tx, rx) = Inbox::channel();
         let client = DaemonClient::from_parts(write_half, rx);
 
         // Nothing queued yet.
@@ -1062,13 +1074,13 @@ mod tests {
         .expect("write line");
         peer.shutdown().await.expect("clean shutdown");
 
-        let (mut rx, _) = read_from(client);
-        let first = rx.recv().await.expect("expected the Info event");
+        let (rx, _) = read_from(client);
+        let first = rx.next_message().await.expect("expected the Info event");
         assert!(matches!(first, Incoming::Server(ServerEvent::Info { .. })));
 
         // Clean EOF: channel closes, no Error event synthesised.
         assert!(
-            rx.recv().await.is_none(),
+            rx.next_message().await.is_none(),
             "clean EOF must not emit a ServerEvent::Error"
         );
     }
@@ -1088,12 +1100,12 @@ mod tests {
         peer.write_all(&line(&stream_event(2, "b"))).await.unwrap();
         peer.shutdown().await.unwrap();
 
-        let (mut rx, _) = read_from(client);
-        let Some(Incoming::Session(event)) = rx.recv().await else {
+        let (rx, _) = read_from(client);
+        let Some(Incoming::Session(event)) = rx.next_message().await else {
             panic!("the known event");
         };
         assert_eq!(event.seq, 2);
-        assert!(rx.recv().await.is_none(), "nothing fabricated");
+        assert!(rx.next_message().await.is_none(), "nothing fabricated");
     }
 
     /// A reply someone waits for goes to them alone. Other replies come out
@@ -1101,7 +1113,7 @@ mod tests {
     #[tokio::test]
     async fn a_reply_goes_to_its_waiter_or_into_the_queue() {
         let (mut peer, client) = UnixStream::pair().expect("socket pair");
-        let (mut rx, waiters) = read_from(client);
+        let (rx, waiters) = read_from(client);
         let (tx, waited) = oneshot::channel();
         waiters.lock().unwrap().insert(7, tx);
         let info = |m: &str| ServerEvent::Info {
@@ -1122,7 +1134,8 @@ mod tests {
         let waited = waited.await.unwrap();
         assert!(matches!(&waited[..], [ServerEvent::Info { message }] if message == "mine"));
         for want in ["one", "two"] {
-            let Some(Incoming::Server(ServerEvent::Info { message })) = rx.recv().await else {
+            let Some(Incoming::Server(ServerEvent::Info { message })) = rx.next_message().await
+            else {
                 panic!("a queued reply event");
             };
             assert_eq!(message, want);
@@ -1135,7 +1148,7 @@ mod tests {
     async fn next_event_reads_the_stream_in_protocol_1_shape_and_keeps_its_seq() {
         let (peer, _keepalive) = UnixStream::pair().expect("socket pair");
         let (_read_half, write_half) = peer.into_split();
-        let (tx, rx) = mpsc::unbounded_channel();
+        let (tx, rx) = Inbox::channel();
         let client = DaemonClient::from_parts(write_half, rx);
         let ServerMessage::Event(event) = stream_event(41, "hi") else {
             unreachable!()

@@ -163,16 +163,10 @@ impl Engine {
             let model = if let Some(model) = override_model {
                 model
             } else if provider_explicit {
-                let listing = self.list_models(Some(&provider), None).await?;
-                if listing.models.contains(&listing.current) {
-                    listing.current
-                } else {
-                    listing
-                        .models
-                        .into_iter()
-                        .next()
-                        .ok_or_else(|| anyhow!("provider {provider} lists no model"))?
-                }
+                let registry = self.providers.registry().await;
+                crate::providers::check_switchable(&registry, &provider)?
+                    .default_model
+                    .clone()
             } else {
                 session.model_name.clone()
             };

@@ -1268,9 +1268,9 @@ The ratchet has two halves.
     per-file rise when no rule's total over all files rose against the tree at
     the merge base with `origin/main`. Only a fall made on your branch can
     fund a rise. The baseline is not the reference, because it can carry
-    headroom from an MR that fixed sites and skipped `--update`. The same
-    bound holds per file: a count above the merge-base count fails even when
-    the baseline allows it. The script cannot tell a move from one site fixed
+    headroom from an MR that fixed sites and skipped `--update`. A per-file
+    rise needs the updated baseline to match every file for that rule, with
+    no net increase. The script cannot tell a move from one site fixed
     in one file and a new one added in another, so read the baseline diff.
     Without an `origin/main` ref the script uses the baseline and the headroom
     is open. CI clones in full and fetches `origin/main` for this.

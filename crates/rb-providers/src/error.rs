@@ -178,6 +178,15 @@ impl ProviderError {
         )
     }
 
+    /// Do not echo the payload or retry a protocol mismatch. A broken
+    /// delta may have arrived in the middle of tool arguments.
+    pub(crate) fn malformed_stream(provider: &str) -> Self {
+        Self::new(
+            ProviderErrorKind::Fatal,
+            format!("the stream from {provider} contained a malformed data event"),
+        )
+    }
+
     /// Classify an error object a provider sent inside the stream. `code` is
     /// the provider's machine-readable error type or code.
     pub fn from_stream_error(code: Option<&str>, message: String) -> Self {

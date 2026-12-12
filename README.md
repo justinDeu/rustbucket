@@ -75,9 +75,11 @@ ends its session. The daemon keeps running.
 
 - Tools: read, search, edit and write files, run shell commands, fetch
   web pages, run background jobs and watch them.
-- Permissions: `plan`, `regular`, opt-in `auto` and launch-only `dangerous` modes, rules in Lua, standing
-  allows, workspace roots. In plan mode the model reads and writes a plan,
-  and you approve it before anything changes.
+- Permissions use Lua rules, standing approvals and workspace roots.
+  The default mode is `auto`. Choose a reviewer under `/settings` → Auto review
+  → Model. Until you choose one, sessions open in `regular` and explain why.
+  In `plan` mode you approve a plan before work starts. The `dangerous` mode
+  requires an explicit launch option.
 - Sessions: every session is a file. Resume it, rewind to an earlier
   prompt, fork it, export it as Markdown. Long sessions compact
   automatically.

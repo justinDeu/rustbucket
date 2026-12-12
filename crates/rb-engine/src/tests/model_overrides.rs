@@ -32,6 +32,48 @@ fn engine_with_init(init: &str) -> (Arc<Engine>, AppConfig) {
     (engine, config)
 }
 
+#[tokio::test]
+async fn switching_uses_the_registered_default_independent_of_catalog_order() {
+    let (engine, _config) = engine_with_init(
+        r#"rb.providers.add {
+            name = "custom", kind = "fake", default_model = "model-b",
+            models = { "model-a", "model-b" },
+        }"#,
+    );
+    engine
+        .providers
+        .record_model_listing(
+            "custom",
+            false,
+            rb_providers::ModelListing::Listed(ModelList {
+                slugs: vec!["model-a".into(), "model-b".into()],
+                ..Default::default()
+            }),
+        )
+        .await;
+    let listing = engine.list_models(Some("custom"), None).await.unwrap();
+    assert_eq!(listing.models, ["model-a", "model-b"]);
+    assert_eq!(listing.current, "model-b");
+    let events = engine.set_provider("s", "custom".into()).await.unwrap();
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, ServerEvent::ProviderChanged { model, .. } if model == "model-b"))
+    );
+    assert_eq!(engine.providers.selection("s").await.model, "model-b");
+}
+
+#[tokio::test]
+async fn an_empty_model_filter_does_not_restore_the_registered_default() {
+    let (engine, _config) = engine_with_init(
+        r#"rb.providers.add {
+            name = "custom", kind = "fake", default_model = "model-b",
+            models = function(_) return {} end,
+        }"#,
+    );
+    assert!(engine.list_models(Some("custom"), None).await.is_err());
+}
+
 async fn until<T>(what: &str, mut probe: impl FnMut() -> Option<T>) -> T {
     for _ in 0..200 {
         if let Some(found) = probe() {

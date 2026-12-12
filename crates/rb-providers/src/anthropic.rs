@@ -1185,9 +1185,7 @@ impl AnthropicStream {
     /// Apply one server-sent event. Returns `true` on `message_stop`, the
     /// end of the response.
     fn handle(&mut self, event: &SseEvent, tx: &EventSender) -> Result<bool> {
-        let Ok(data) = serde_json::from_str::<Value>(&event.data) else {
-            return Ok(false);
-        };
+        let data = event.json(PROVIDER)?;
         // The payload repeats the event name in `type`. Fall back to it
         // when a proxy dropped the `event:` line.
         let kind = event

@@ -170,8 +170,13 @@ async fn run(cli: cli::Cli) -> Result<()> {
     let _ = logging::init(&config.paths.logs_dir);
 
     tracing::info!(
-        command = ?cli.command,
-        resume = ?cli.resume,
+        command = match &cli.command {
+            None => "tui",
+            Some(cli::Command::Run(_)) => "run",
+            Some(cli::Command::Serve { .. }) => "serve",
+            Some(_) => "other",
+        },
+        resuming = cli.resume.is_some(),
         ?config_loaded,
         "rustbucket starting"
     );

@@ -521,18 +521,45 @@ mod tests {
     use super::*;
 
     #[test]
-    fn built_in_providers_resolve_to_four_defaults() {
-        // Equivalent to the pre-refactor static TOML literal. Order follows
-        // Lua table iteration (unordered) and is asserted as a set — only the
-        // merge semantics (override-by-name, add-new) are order-sensitive.
+    fn built_in_providers_resolve_to_the_catalog_defaults() {
         let providers = builtin_catalog();
         let mut names: Vec<&str> = providers.iter().map(|p| p.name.as_str()).collect();
         names.sort_unstable();
         assert_eq!(
             names,
-            ["anthropic", "openai-chatgpt", "zai", "zai-coding"],
-            "same four built-in providers as before the TOML removal"
+            [
+                "anthropic",
+                "openai-chatgpt",
+                "openai-platform",
+                "synthetic",
+                "zai",
+                "zai-coding"
+            ]
         );
+
+        for (name, url, key, model) in [
+            (
+                "openai-platform",
+                "https://api.openai.com/v1",
+                "OPENAI_API_KEY",
+                "gpt-5.4-mini",
+            ),
+            (
+                "synthetic",
+                "https://api.synthetic.new/openai/v1",
+                "SYNTHETIC_API_KEY",
+                "hf:zai-org/GLM-4.7-Flash",
+            ),
+        ] {
+            let entry = providers.iter().find(|p| p.name == name).unwrap();
+            assert_eq!(entry.kind, ProviderKind::OPENAI_COMPAT);
+            assert_eq!(entry.api_key_env(), Some(key));
+            assert_eq!(entry.base_url.as_deref(), Some(url));
+            assert_eq!(entry.default_model, model);
+            assert!(entry.models.contains(&entry.default_model));
+            assert_eq!(entry.billing, ProviderBilling::PerToken);
+            assert!(!entry.registered);
+        }
 
         let zai = providers.iter().find(|p| p.name == "zai").unwrap();
         assert_eq!(zai.kind, ProviderKind::OPENAI_COMPAT);

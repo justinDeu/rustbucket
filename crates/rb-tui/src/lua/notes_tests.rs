@@ -6,6 +6,13 @@ use super::*;
 fn host() -> UiLuaHost {
     let host = UiLuaHost::new().expect("UiLuaHost::new ok");
     host.load_stdlib().expect("load_stdlib ok");
+    // These assertions inspect the finished layout. A busy host can use
+    // the entire 20 ms history slice between two messages. Freeze only the
+    // Lua slice clock, as in history_loading_tests; the host watchdog stays on.
+    host.lua
+        .load("rb.ui.monotonic_ms = function() return 0 end")
+        .exec()
+        .unwrap();
     host
 }
 

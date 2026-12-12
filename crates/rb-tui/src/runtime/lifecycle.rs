@@ -380,7 +380,7 @@ impl TuiRuntime {
         }
 
         tracing::info!(
-            resume = ?args.resume,
+            resuming = args.resume.is_some(),
             provider = %args.provider,
             model = %args.model,
             "tui runtime starting"
@@ -656,7 +656,7 @@ impl TuiRuntime {
     pub(super) async fn await_session_opened(&mut self) -> Result<()> {
         loop {
             if let Some(event) = self.client.next_event().await {
-                tracing::debug!(event = ?event, "received initial event");
+                tracing::debug!(event = event.kind_name(), "received initial event");
                 // The daemon refuses an open it cannot make (not for config:
                 // a config error never refuses) with an error: the start
                 // ends and prints it, as there is no session to show it in.
@@ -1021,7 +1021,7 @@ impl TuiRuntime {
                 }
                 maybe_server = self.client.next_event(), if link_up => {
                     if let Some(event) = maybe_server {
-                        tracing::debug!(event = ?event, "server event");
+                        tracing::debug!(event = event.kind_name(), "server event");
                         #[cfg(test)]
                         if let Some(probe) = latency_probe.as_mut() {
                             probe.server_event(&event);
@@ -1041,7 +1041,7 @@ impl TuiRuntime {
                         // closed queue ends the drain; a disconnect is observed
                         // on the next blocking `next_event()`.
                         while let Some(next) = self.client.try_next_event().await {
-                            tracing::trace!(event = ?next, "coalesced server event");
+                            tracing::trace!(event = next.kind_name(), "coalesced server event");
                             #[cfg(test)]
                             if let Some(probe) = latency_probe.as_mut() {
                                 probe.server_event(&next);

@@ -688,15 +688,14 @@ impl Run {
                 },
             )
             .await?;
-        // `current` is the built-in default and means nothing for a provider
-        // declared in init.lua. The provider's own list then leads.
-        if models.contains(&current) {
-            Ok(current)
-        } else {
-            models.into_iter().next().ok_or_else(|| {
-                Stop::usage(format!("provider {provider} lists no model; pass --model"))
-            })
+        // Discovery order is not a model preference. A different model
+        // might cost more or have different capabilities.
+        if !models.contains(&current) {
+            return Err(Stop::usage(format!(
+                "provider {provider} does not list its default model '{current}'. Pass --model explicitly"
+            )));
         }
+        Ok(current)
     }
 
     /// The saved session `--resume` or `--continue` names, as the daemon
@@ -916,7 +915,7 @@ impl Run {
                             refused = Some(message);
                             grace.get_or_insert(Instant::now() + REFUSAL_GRACE);
                         } else {
-                            tracing::warn!(%message, "the daemon refused a request");
+                            tracing::warn!("the daemon refused a request");
                         }
                     }
                     Incoming::Server(event) => {

@@ -1,10 +1,10 @@
 -- The built-in provider catalog: declared, not registered. A catalog entry
 -- is known to the session but unusable until the user registers it.
 
-local CATALOG = { "anthropic", "openai-chatgpt", "zai", "zai-coding" }
+local CATALOG = { "anthropic", "openai-chatgpt", "openai-platform", "synthetic", "zai", "zai-coding" }
 
 describe("the catalog", function()
-  it("holds the four built-in entries in a session", function()
+  it("holds the built-in entries in a session", function()
     local s = rb.test.session()
     for _, name in ipairs(CATALOG) do
       local entry = s:eval("return rb.providers.get('" .. name .. "')")
@@ -45,7 +45,7 @@ describe("the catalog", function()
       for _ in pairs(require("rb.providers").catalog) do count = count + 1 end
       return count
     ]])
-    assert.equal(n, 4)
+    assert.equal(n, #CATALOG)
   end)
 
   it("lets the user register one from init.lua", function()
@@ -58,7 +58,7 @@ end)
 
 -- The daemon's own VM declares the same catalog, from the service half.
 describe("the daemon VM", function()
-  it("holds the same four entries", function()
+  it("holds the same entries", function()
     local s = rb.test.session()
     local names = s:daemon_eval([[
       local out = {}

@@ -19,8 +19,8 @@
 # another commit). So a move or a split needs only `--update`, and only a fall
 # made on this branch can fund a rise. The baseline is not the reference: it
 # can carry headroom from an MR that fixed sites without `--update`. A net
-# rise is refused. The same bound holds for a single file: a count above its
-# merge-base count fails even when the baseline still allows it. With no merge
+# rise is refused. A per-file rise needs an exact updated baseline across
+# that rule, with no net rise against the merge base. With no merge
 # base (no origin/main ref, a shallow clone) the baseline is the reference and
 # that headroom is open. CI fetches full history for this reason. (The check
 # cannot tell a move from "fixed one site here, added one there" in a
@@ -306,28 +306,35 @@ if [ "$ref_from" = baseline ] && [ -n "${CI:-}" ]; then
 fi
 [ "$ref_from" != baseline ] || ref=$base
 
-# `file<TAB>rule<TAB>baseline<TAB>reference<TAB>current` for every key.
+# Each row holds file, rule, baseline, reference, current and whether
+# the entire rule matches a funded move. Checking both ends prevents
+# stale baseline headroom from paying for an additional hit.
 joined=$(
   {
     printf '%s\n' "$base" | awk -F'\t' 'NF == 3 { print "B\t" $0 }'
     printf '%s\n' "$ref" | awk -F'\t' 'NF == 3 { print "R\t" $0 }'
     printf '%s\n' "$current" | awk -F'\t' 'NF == 3 { print "C\t" $0 }'
   } | awk -F'\t' '
-    { k = $2 "\t" $3; keys[k] = 1 }
+    { k = $2 "\t" $3; rule[k] = $3 }
     $1 == "B" { b[k] = $4 }
-    $1 == "R" { r[k] = $4 }
-    $1 == "C" { c[k] = $4 }
+    $1 == "R" { r[k] = $4; before[$3] += $4 }
+    $1 == "C" { c[k] = $4; after[$3] += $4 }
     END {
-      for (k in keys) print k "\t" (k in b ? b[k] : 0) "\t" (k in r ? r[k] : 0) "\t" (k in c ? c[k] : 0)
+      for (k in rule) if (b[k]+0 != c[k]+0) stale[rule[k]] = 1
+      for (k in rule) {
+        name = rule[k]
+        funded = !stale[name] && after[name]+0 <= before[name]+0
+        print k "\t" b[k]+0 "\t" r[k]+0 "\t" c[k]+0 "\t" funded
+      }
     }' | LC_ALL=C sort
 )
 
 rose=0
 fell=0
-while IFS=$'\t' read -r file rule b r c; do
+while IFS=$'\t' read -r file rule b r c funded; do
   [ -n "$file" ] || continue
   limit=$b
-  [ "$r" -ge "$limit" ] || limit=$r
+  if [ "$funded" != 1 ] && [ "$r" -lt "$limit" ]; then limit=$r; fi
   if [ "$c" -gt "$limit" ]; then
     rose=1
     if [ "$limit" -lt "$b" ]; then
@@ -347,7 +354,7 @@ done <<<"$joined"
 # with no net rise is a move or a split.
 net_rose=$(
   printf '%s\n' "$joined" | awk -F'\t' '
-    NF == 5 { b[$2] += $4; c[$2] += $5 }
+    NF == 6 { b[$2] += $4; c[$2] += $5 }
     END { for (r in c) if (c[r] > b[r]) print r " (" b[r] " -> " c[r] ")" }' | LC_ALL=C sort
 )
 

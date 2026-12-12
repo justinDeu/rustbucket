@@ -40,18 +40,20 @@ pub struct OpenAiCompatProvider {
     headers: BTreeMap<String, String>,
     /// Names the endpoint in error messages: the host of `base_url`.
     label: String,
-    /// The vendor's reasoning parameters, decided by `base_url`.
+    /// The vendor's request parameters, decided by `base_url`.
     dialect: ChatDialect,
     /// Remembers a `response_format` the endpoint refused with a 400.
     format: FormatGate,
 }
 
-/// The reasoning parameters a chat-completions vendor documents. A vendor
+/// The request parameters a chat-completions vendor documents. A vendor
 /// not listed gets none: its `reasoning_content` is shown but not sent
 /// back, and no reasoning field is added to requests.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ChatDialect {
     Generic,
+    /// OpenAI Platform Chat Completions uses `max_completion_tokens`.
+    OpenAi,
     /// z.ai (Zhipu GLM). Documents `thinking: {"type": "enabled" |
     /// "disabled"}`, and requires the complete, unmodified
     /// `reasoning_content` back in assistant messages during tool calls.
@@ -65,7 +67,9 @@ impl ChatDialect {
             .and_then(|url| url.host_str().map(str::to_ascii_lowercase))
             .unwrap_or_default();
         let on = |domain: &str| host == domain || host.ends_with(&format!(".{domain}"));
-        if on("z.ai") || on("bigmodel.cn") {
+        if host == "api.openai.com" {
+            Self::OpenAi
+        } else if on("z.ai") || on("bigmodel.cn") {
             Self::Zai
         } else {
             Self::Generic
@@ -78,7 +82,7 @@ impl ChatDialect {
     /// output, with the shape left to the prompt.
     fn response_format(self, format: &JsonSchemaFormat) -> Value {
         match self {
-            Self::Generic => json!({
+            Self::Generic | Self::OpenAi => json!({
                 "type": "json_schema",
                 "json_schema": {
                     "name": format.name,
@@ -93,7 +97,7 @@ impl ChatDialect {
     /// What [`Provider::response_format_support`] reports for this dialect.
     fn response_format_support(self) -> ResponseFormatSupport {
         match self {
-            Self::Generic => ResponseFormatSupport::Schema,
+            Self::Generic | Self::OpenAi => ResponseFormatSupport::Schema,
             Self::Zai => ResponseFormatSupport::JsonOnly,
         }
     }
@@ -663,7 +667,11 @@ pub fn build_chat_completions_body(
         body["temperature"] = Value::from(temp);
     }
     if let Some(max_tokens) = req.max_tokens {
-        body["max_tokens"] = Value::from(max_tokens);
+        let field = match dialect {
+            ChatDialect::OpenAi => "max_completion_tokens",
+            ChatDialect::Generic | ChatDialect::Zai => "max_tokens",
+        };
+        body[field] = Value::from(max_tokens);
     }
     if !tool_specs.is_empty() {
         body["tools"] = Value::Array(tool_specs);
@@ -738,7 +746,8 @@ impl ChatStream {
     /// Apply one server-sent event. Returns `true` on the `[DONE]` sentinel.
     /// The finish reason does not end the stream: the usage chunk follows it.
     fn handle(&mut self, event: &SseEvent, tx: &EventSender, provider: &str) -> Result<bool> {
-        for value in event.json() {
+        let (documents, done) = event.chat_documents(provider)?;
+        for value in documents {
             // Servers report a failure that happens after the `200` as an
             // error object in the stream.
             if let Some(error) = value.get("error").filter(|e| !e.is_null()) {
@@ -772,9 +781,7 @@ impl ChatStream {
             emit_chat_tool_call_deltas(delta, tx, &mut self.tool_calls);
         }
 
-        if event.is_done_sentinel() {
-            self.done = true;
-        }
+        self.done = done;
         Ok(self.done)
     }
 }
@@ -983,6 +990,31 @@ mod tests {
         assert_eq!(tools.len(), 1);
         assert_eq!(tools[0]["function"]["name"], "read_file");
         assert_eq!(body["tool_choice"], "auto");
+    }
+
+    #[test]
+    fn chat_presets_use_their_endpoint_token_limit_and_keep_model_ids_intact() {
+        for (url, id, field, absent) in [
+            (
+                "https://api.openai.com/v1",
+                "gpt-5.4-mini",
+                "max_completion_tokens",
+                "max_tokens",
+            ),
+            (
+                "https://api.synthetic.new/openai/v1",
+                "hf:zai-org/GLM-4.7-Flash",
+                "max_tokens",
+                "max_completion_tokens",
+            ),
+        ] {
+            let dialect = ChatDialect::for_base_url(url);
+            let body = build_chat_completions_body(&make_request(id), "fallback", dialect, None);
+            assert_eq!(body["model"], id);
+            assert_eq!(body[field], 512);
+            assert!(body.get(absent).is_none());
+            assert_eq!(body["tools"][0]["function"]["name"], "read_file");
+        }
     }
 
     #[test]
@@ -1314,6 +1346,26 @@ mod tests {
         let (events, error) = parse(chunked_response(vec![body.into_bytes()]), None).await;
         assert!(error.is_none(), "unexpected error: {error:?}");
         assert_eq!(text_of(&events), "hello");
+    }
+
+    #[tokio::test]
+    async fn broken_tool_arguments_do_not_emit_a_tool_stop() {
+        let start = serde_json::json!({"choices": [{"delta": {"tool_calls": [{
+            "index": 0, "id": "read", "type": "function",
+            "function": {"name": "read_file", "arguments": "{"}
+        }]}}]});
+        let body = format!("data: {start}\n\ndata: {{broken\n\ndata: [DONE]\n\n");
+        let (events, error) = parse(chunked_response(vec![body.into_bytes()]), None).await;
+        assert!(error.is_some());
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, ProviderEvent::ToolUseStart { .. }))
+        );
+        assert!(!events.iter().any(|e| matches!(
+            e,
+            ProviderEvent::ToolUseStop { .. } | ProviderEvent::MessageStop { .. }
+        )));
     }
 
     /// Some servers put several `data:` lines in one event, with no blank

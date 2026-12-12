@@ -717,12 +717,10 @@ impl CodexStream {
     /// Apply one server-sent event. Returns `true` on the event that ends
     /// the response.
     fn handle(&mut self, event: &SseEvent, tx: &EventSender) -> Result<bool> {
-        if event.is_done_sentinel() {
+        if event.data.trim() == "[DONE]" {
             return Ok(false);
         }
-        let Ok(value) = serde_json::from_str::<Value>(&event.data) else {
-            return Ok(false);
-        };
+        let value = event.json(PROVIDER)?;
         let Some(event_type) = value.get("type").and_then(|v| v.as_str()) else {
             return Ok(false);
         };

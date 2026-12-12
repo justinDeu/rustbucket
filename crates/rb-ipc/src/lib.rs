@@ -13,6 +13,7 @@
 
 mod codec;
 pub mod development;
+mod diagnostics;
 pub use development::*;
 mod event;
 mod input;

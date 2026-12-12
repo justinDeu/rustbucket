@@ -21,27 +21,48 @@ pub struct SseEvent {
     pub data: String,
 }
 
+/// Unknown event types are forward compatible. Unreadable events are
+/// different: a missing delta could change the meaning of a tool call.
+fn json_object(data: &str, provider: &str) -> Result<Value, ProviderError> {
+    serde_json::from_str::<Value>(data)
+        .ok()
+        .filter(Value::is_object)
+        .ok_or_else(|| ProviderError::malformed_stream(provider))
+}
+
 impl SseEvent {
-    /// The JSON documents this event carries.
-    ///
-    /// A conforming server sends one document per event. Some
-    /// OpenAI-compatible servers send several `data:` lines back to back
-    /// with no blank line between them, so when the joined payload is not
-    /// one document each line is tried on its own. Text that is not JSON
-    /// (such as the `[DONE]` sentinel) yields nothing.
-    pub fn json(&self) -> Vec<Value> {
-        if let Ok(value) = serde_json::from_str::<Value>(&self.data) {
-            return vec![value];
-        }
-        self.data
-            .lines()
-            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-            .collect()
+    /// A Messages or Responses event has a single JSON object.
+    pub(crate) fn json(&self, provider: &str) -> Result<Value, ProviderError> {
+        json_object(&self.data, provider)
     }
 
-    /// Whether the event carries the OpenAI `[DONE]` end-of-stream sentinel.
-    pub fn is_done_sentinel(&self) -> bool {
-        self.data.lines().any(|line| line.trim() == "[DONE]")
+    /// Some Chat Completions endpoints omit the blank line between
+    /// documents. Preserve pretty-printed JSON first. On the fallback,
+    /// validate every line before emitting any part of this event.
+    pub(crate) fn chat_documents(
+        &self,
+        provider: &str,
+    ) -> Result<(Vec<Value>, bool), ProviderError> {
+        let data = self.data.trim();
+        if data == "[DONE]" {
+            return Ok((Vec::new(), true));
+        }
+        let (body, done) = match data.rsplit_once('\n') {
+            Some((body, last)) if last.trim() == "[DONE]" => (body, true),
+            _ => (data, false),
+        };
+        if !body.contains('\n') {
+            return Ok((vec![json_object(body, provider)?], done));
+        }
+        if let Ok(value) = json_object(body, provider) {
+            return Ok((vec![value], done));
+        }
+        let values = body
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .map(|line| json_object(line, provider))
+            .collect::<Result<_, _>>()?;
+        Ok((values, done))
     }
 }
 
@@ -80,7 +101,7 @@ impl SseDecoder {
     }
 
     /// Add a chunk and return every event it completed.
-    pub fn feed(&mut self, chunk: &[u8]) -> Vec<SseEvent> {
+    pub fn feed(&mut self, chunk: &[u8]) -> Result<Vec<SseEvent>, std::str::Utf8Error> {
         self.buf.extend_from_slice(chunk);
         let mut events = Vec::new();
         let mut start = 0;
@@ -100,7 +121,7 @@ impl SseDecoder {
             };
             let end = from + offset;
             self.skip_lf = self.buf[end] == b'\r';
-            let line = String::from_utf8_lossy(&self.buf[start..end]).into_owned();
+            let line = std::str::from_utf8(&self.buf[start..end])?.to_owned();
             start = end + 1;
             self.scanned = start;
             if let Some(event) = self.line(&line) {
@@ -110,23 +131,23 @@ impl SseDecoder {
         self.buf.drain(..start);
         // Everything left is one unterminated line that has been searched.
         self.scanned = self.buf.len();
-        events
+        Ok(events)
     }
 
     /// Flush at end of stream. A server that closes without the final blank
     /// line still gets its last event delivered.
-    pub fn finish(&mut self) -> Option<SseEvent> {
+    pub fn finish(&mut self) -> Result<Option<SseEvent>, std::str::Utf8Error> {
         let rest = std::mem::take(&mut self.buf);
         self.scanned = 0;
         self.skip_lf = false;
         let trailing = if rest.is_empty() {
             None
         } else {
-            self.line(&String::from_utf8_lossy(&rest))
+            self.line(std::str::from_utf8(&rest)?)
         };
         // A blank trailing line already dispatched. Otherwise dispatch
         // what has accumulated.
-        trailing.or_else(|| self.dispatch())
+        Ok(trailing.or_else(|| self.dispatch()))
     }
 
     fn line(&mut self, line: &str) -> Option<SseEvent> {
@@ -221,13 +242,21 @@ where
                 None => self.stream.next().await,
             };
             match next {
-                Some(Ok(chunk)) => self.ready.extend(self.decoder.feed(chunk.as_ref())),
+                Some(Ok(chunk)) => self.ready.extend(
+                    self.decoder
+                        .feed(chunk.as_ref())
+                        .map_err(|_| ProviderError::malformed_stream(&self.provider))?,
+                ),
                 Some(Err(error)) => {
                     return Err(ProviderError::from_transport(&self.provider, error));
                 }
                 None => {
                     self.ended = true;
-                    self.ready.extend(self.decoder.finish());
+                    self.ready.extend(
+                        self.decoder
+                            .finish()
+                            .map_err(|_| ProviderError::malformed_stream(&self.provider))?,
+                    );
                 }
             }
         }
@@ -271,7 +300,9 @@ where
         let Some(event) = event else {
             return Ok(PumpEnd::Eof);
         };
-        if on_event(event)? {
+        // An empty data line can be a heartbeat. A nonempty payload
+        // must be understood by the driver before it may continue.
+        if !event.data.trim().is_empty() && on_event(event)? {
             return Ok(PumpEnd::Terminal);
         }
     }
@@ -351,9 +382,9 @@ mod tests {
         let mut decoder = SseDecoder::new();
         let mut events = Vec::new();
         for chunk in chunks {
-            events.extend(decoder.feed(chunk));
+            events.extend(decoder.feed(chunk).unwrap());
         }
-        events.extend(decoder.finish());
+        events.extend(decoder.finish().unwrap());
         events
     }
 
@@ -400,14 +431,74 @@ mod tests {
     fn json_falls_back_to_one_document_per_line() {
         let joined = event(None, "{\"a\":1}\n{\"b\":2}\n[DONE]");
         assert_eq!(
-            joined.json(),
-            vec![serde_json::json!({"a": 1}), serde_json::json!({"b": 2})]
+            joined.chat_documents("test").unwrap(),
+            (
+                vec![serde_json::json!({"a": 1}), serde_json::json!({"b": 2})],
+                true
+            )
         );
-        assert!(joined.is_done_sentinel());
 
         let pretty = event(None, "{\n  \"a\": 1\n}");
-        assert_eq!(pretty.json(), vec![serde_json::json!({"a": 1})]);
-        assert!(!pretty.is_done_sentinel());
+        assert_eq!(
+            pretty.chat_documents("test").unwrap(),
+            (vec![serde_json::json!({"a": 1})], false)
+        );
+    }
+
+    /// A damaged event between valid data and a terminal event cannot
+    /// turn into a successful message, even with back-to-back data lines.
+    #[tokio::test]
+    async fn malformed_data_fails_all_three_drivers_before_the_terminal_event() {
+        use crate::ProviderEvent;
+        for (driver, terminal) in [
+            ("messages", r#"{"type":"message_stop"}"#),
+            (
+                "responses",
+                r#"{"type":"response.completed","response":{"status":"completed"}}"#,
+            ),
+            ("chat", "[DONE]"),
+        ] {
+            let body = format!(
+                ": heartbeat\n\ndata: {{\"type\":\"unknown_future_event\"}}\n\ndata: {{\"private-fragment\":\n\ndata: {terminal}\n\n"
+            );
+            for chunks in every_two_way_split(body.as_bytes()) {
+                let response = chunked_response(chunks);
+                let (tx, mut rx) = mpsc::unbounded_channel();
+                let result = match driver {
+                    "messages" => crate::anthropic::parse_anthropic_sse(response, &tx, None).await,
+                    "responses" => crate::openai::parse_codex_sse(response, &tx, None).await,
+                    _ => {
+                        crate::openai_compat::parse_chat_completions_sse(
+                            response, &tx, "test", None,
+                        )
+                        .await
+                    }
+                };
+                let error = result.unwrap_err().downcast::<ProviderError>().unwrap();
+                assert_eq!(error.kind, ProviderErrorKind::Fatal);
+                assert!(!error.message.contains("private-fragment"));
+                assert!(matches!(rx.try_recv(), Ok(Ok(ProviderEvent::MessageStart))));
+                assert!(rx.try_recv().is_err());
+            }
+        }
+    }
+
+    #[test]
+    fn chat_does_not_discard_a_bad_middle_line_or_accept_data_after_done() {
+        for data in ["{}\ninvalid\n{}\n[DONE]", "{}\n[DONE]\n{}", "null", "[]"] {
+            assert!(event(None, data).chat_documents("test").is_err());
+        }
+    }
+
+    #[tokio::test]
+    async fn malformed_utf8_inside_a_json_string_is_a_stream_error() {
+        for end in ["", "\n\n"] {
+            let mut body = b"data: {\"text\":\"\xff\"}".to_vec();
+            body.extend_from_slice(end.as_bytes());
+            let (events, error) = read_all(chunked_response(vec![body]), None).await;
+            assert!(events.is_empty());
+            assert_eq!(error.unwrap().kind, ProviderErrorKind::Fatal);
+        }
     }
 
     async fn read_all(

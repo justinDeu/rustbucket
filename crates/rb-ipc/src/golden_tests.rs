@@ -6,8 +6,8 @@
 //! session goldens are `rb-schema`'s.
 //!
 //! Golden files alone catch changes to existing variants only. The three
-//! `match` functions have no wildcard arm, so a variant added later does not
-//! compile until it is named here, and the variant lists read back from serde
+//! protocol name functions in diagnostics have no wildcard arm. A new
+//! variant must have a name to compile, and the lists read back from serde
 //! fail the test until its file exists.
 
 use crate::stream::{Event, EventMapper, Mapped, Resolver, SessionEvent, StreamHeader};
@@ -70,268 +70,6 @@ fn variant_tags<T: DeserializeOwned>(probe: Value) -> Vec<String> {
     tags
 }
 
-fn request_file(request: &ClientRequest) -> &'static str {
-    match request {
-        ClientRequest::DevelopmentSubmit { .. } => "DevelopmentSubmit",
-        ClientRequest::DevelopmentStatus { .. } => "DevelopmentStatus",
-        ClientRequest::DevelopmentCancel { .. } => "DevelopmentCancel",
-        ClientRequest::WatchChild { .. } => "WatchChild",
-        ClientRequest::UnwatchChild { .. } => "UnwatchChild",
-        ClientRequest::OpenSession { .. } => "OpenSession",
-        ClientRequest::LoadTranscript { .. } => "LoadTranscript",
-        ClientRequest::CloseSession { .. } => "CloseSession",
-        ClientRequest::ListSessions { .. } => "ListSessions",
-        ClientRequest::RenameSession { .. } => "RenameSession",
-        ClientRequest::DeleteSession { .. } => "DeleteSession",
-        ClientRequest::ExportSession { .. } => "ExportSession",
-        ClientRequest::SendMessage { .. } => "SendMessage",
-        ClientRequest::ListProviderUsage { .. } => "ListProviderUsage",
-        ClientRequest::ListProviders => "ListProviders",
-        ClientRequest::SetProvider { .. } => "SetProvider",
-        ClientRequest::VerifyProviders => "VerifyProviders",
-        ClientRequest::ProviderLogin { .. } => "ProviderLogin",
-        ClientRequest::RegisterProvider { .. } => "RegisterProvider",
-        ClientRequest::ListModels { .. } => "ListModels",
-        ClientRequest::SetModel { .. } => "SetModel",
-        ClientRequest::SetReasoningEffort { .. } => "SetReasoningEffort",
-        ClientRequest::BatchApprovalResponse { .. } => "BatchApprovalResponse",
-        ClientRequest::AddDir { .. } => "AddDir",
-        ClientRequest::ListDirs { .. } => "ListDirs",
-        ClientRequest::CancelTurn { .. } => "CancelTurn",
-        ClientRequest::ListPermissionModes { .. } => "ListPermissionModes",
-        ClientRequest::SetPermissionMode { .. } => "SetPermissionMode",
-        ClientRequest::ReloadPermissions { .. } => "ReloadPermissions",
-        ClientRequest::GetSettings { .. } => "GetSettings",
-        ClientRequest::SetSettings { .. } => "SetSettings",
-        ClientRequest::TrustProject { .. } => "TrustProject",
-        ClientRequest::SetRunOptions { .. } => "SetRunOptions",
-        ClientRequest::SetSelfDev { .. } => "SetSelfDev",
-        ClientRequest::ListAgents { .. } => "ListAgents",
-        ClientRequest::GetPrompt { .. } => "GetPrompt",
-        ClientRequest::ListPipelines { .. } => "ListPipelines",
-        ClientRequest::ListRuns { .. } => "ListRuns",
-        ClientRequest::CancelAgent { .. } => "CancelAgent",
-        ClientRequest::CancelMonitor { .. } => "CancelMonitor",
-        ClientRequest::CancelSwap { .. } => "CancelSwap",
-        ClientRequest::AttachSession { .. } => "AttachSession",
-        ClientRequest::Subscribe { .. } => "Subscribe",
-        ClientRequest::DetachSession { .. } => "DetachSession",
-        ClientRequest::ListLive { .. } => "ListLive",
-        ClientRequest::ListClients { .. } => "ListClients",
-        ClientRequest::DetachClient { .. } => "DetachClient",
-        ClientRequest::ResolveSession { .. } => "ResolveSession",
-        ClientRequest::GetSessionStatus { .. } => "GetSessionStatus",
-        ClientRequest::RefreshGitStatus { .. } => "RefreshGitStatus",
-        ClientRequest::Returning => "Returning",
-        ClientRequest::CostReport { .. } => "CostReport",
-        ClientRequest::ListTeams { .. } => "ListTeams",
-        ClientRequest::CreateTeamFromTemplate { .. } => "CreateTeamFromTemplate",
-        ClientRequest::AddTeamMember { .. } => "AddTeamMember",
-        ClientRequest::DropTeamMember { .. } => "DropTeamMember",
-        ClientRequest::AssignTeamMember { .. } => "AssignTeamMember",
-        ClientRequest::SendTeamMessage { .. } => "SendTeamMessage",
-        ClientRequest::ListJobs { .. } => "ListJobs",
-        ClientRequest::KillJob { .. } => "KillJob",
-        ClientRequest::GetVersion => "GetVersion",
-        ClientRequest::RefineDictation { .. } => "RefineDictation",
-        ClientRequest::Shutdown => "Shutdown",
-        ClientRequest::ListTurns { .. } => "ListTurns",
-        ClientRequest::RewindSession { .. } => "RewindSession",
-        ClientRequest::RedoRestore { .. } => "RedoRestore",
-        ClientRequest::ApplyChildChanges { .. } => "ApplyChildChanges",
-        ClientRequest::ListChildChanges { .. } => "ListChildChanges",
-        ClientRequest::ForkSession { .. } => "ForkSession",
-        ClientRequest::McpStatus { .. } => "McpStatus",
-        ClientRequest::McpServerAction { .. } => "McpServerAction",
-        ClientRequest::ListMcpResources { .. } => "ListMcpResources",
-        ClientRequest::McpAuthCallback { .. } => "McpAuthCallback",
-        ClientRequest::Inject { .. } => "Inject",
-        ClientRequest::ListPlugins { .. } => "ListPlugins",
-        ClientRequest::ListServedTools { .. } => "ListServedTools",
-        ClientRequest::CallServedTool { .. } => "CallServedTool",
-        ClientRequest::CancelServedTool { .. } => "CancelServedTool",
-        ClientRequest::WatchServedTools { .. } => "WatchServedTools",
-        ClientRequest::CloseSessionOnDisconnect { .. } => "CloseSessionOnDisconnect",
-        ClientRequest::ChildSteer { .. } => "ChildSteer",
-        ClientRequest::ResumeChild { .. } => "ResumeChild",
-        ClientRequest::SubmitInput { .. } => "SubmitInput",
-        ClientRequest::ListQueue { .. } => "ListQueue",
-        ClientRequest::EditQueued { .. } => "EditQueued",
-        ClientRequest::RemoveQueued { .. } => "RemoveQueued",
-        ClientRequest::RunQueue { .. } => "RunQueue",
-        ClientRequest::InterruptForQueue { .. } => "InterruptForQueue",
-        ClientRequest::Answer { .. } => "Answer",
-        ClientRequest::ListCommands { .. } => "ListCommands",
-        ClientRequest::RunCommand { .. } => "RunCommand",
-        ClientRequest::PluginRequest { .. } => "PluginRequest",
-        ClientRequest::ReloadDaemonScripts => "ReloadDaemonScripts",
-    }
-}
-
-fn event_file(event: &ServerEvent) -> &'static str {
-    match event {
-        ServerEvent::DevelopmentStatus { .. } => "DevelopmentStatus",
-        ServerEvent::ChildObservation { .. } => "ChildObservation",
-        ServerEvent::ChildObservationRejected { .. } => "ChildObservationRejected",
-        ServerEvent::SessionOpened { .. } => "SessionOpened",
-        ServerEvent::TranscriptPage { .. } => "TranscriptPage",
-        ServerEvent::SessionClosed { .. } => "SessionClosed",
-        ServerEvent::SessionList { .. } => "SessionList",
-        ServerEvent::SessionRenamed { .. } => "SessionRenamed",
-        ServerEvent::SessionDeleted { .. } => "SessionDeleted",
-        ServerEvent::SessionExported { .. } => "SessionExported",
-        ServerEvent::MessageAdded { .. } => "MessageAdded",
-        ServerEvent::AssistantMessageStart => "AssistantMessageStart",
-        ServerEvent::AssistantTextDelta { .. } => "AssistantTextDelta",
-        ServerEvent::AssistantThinkingDelta { .. } => "AssistantThinkingDelta",
-        ServerEvent::AssistantToolUseStart { .. } => "AssistantToolUseStart",
-        ServerEvent::AssistantToolUseDelta { .. } => "AssistantToolUseDelta",
-        ServerEvent::AssistantToolUseStop { .. } => "AssistantToolUseStop",
-        ServerEvent::AssistantMessageFinished { .. } => "AssistantMessageFinished",
-        ServerEvent::UsageUpdated { .. } => "UsageUpdated",
-        ServerEvent::CostReport { .. } => "CostReport",
-        ServerEvent::SubscriptionUsageUpdated { .. } => "SubscriptionUsageUpdated",
-        ServerEvent::CompactionStarted { .. } => "CompactionStarted",
-        ServerEvent::CompactionFinished { .. } => "CompactionFinished",
-        ServerEvent::CompactionFailed { .. } => "CompactionFailed",
-        ServerEvent::ProviderUsageList { .. } => "ProviderUsageList",
-        ServerEvent::ProviderUsageInvalidated { .. } => "ProviderUsageInvalidated",
-        ServerEvent::ProviderUsageFailed { .. } => "ProviderUsageFailed",
-        ServerEvent::ProviderList { .. } => "ProviderList",
-        ServerEvent::ProviderChanged { .. } => "ProviderChanged",
-        ServerEvent::ProviderLoginUrl { .. } => "ProviderLoginUrl",
-        ServerEvent::ProviderLoginResult { .. } => "ProviderLoginResult",
-        ServerEvent::ProviderVerificationDone => "ProviderVerificationDone",
-        ServerEvent::ModelList { .. } => "ModelList",
-        ServerEvent::ModelChanged { .. } => "ModelChanged",
-        ServerEvent::ReasoningEffortChanged { .. } => "ReasoningEffortChanged",
-        ServerEvent::PermissionModeList { .. } => "PermissionModeList",
-        ServerEvent::PermissionModeChanged { .. } => "PermissionModeChanged",
-        ServerEvent::ModeUnavailable { .. } => "ModeUnavailable",
-        ServerEvent::Settings { .. } => "Settings",
-        ServerEvent::PermissionsReloaded { .. } => "PermissionsReloaded",
-        ServerEvent::RunOptionsSet { .. } => "RunOptionsSet",
-        ServerEvent::WorkspaceRoots { .. } => "WorkspaceRoots",
-        ServerEvent::AgentList { .. } => "AgentList",
-        ServerEvent::PromptReport { .. } => "PromptReport",
-        ServerEvent::PipelineList { .. } => "PipelineList",
-        ServerEvent::RunList { .. } => "RunList",
-        ServerEvent::ToolExecuted { .. } => "ToolExecuted",
-        ServerEvent::ToolError { .. } => "ToolError",
-        ServerEvent::ToolDenied { .. } => "ToolDenied",
-        ServerEvent::ToolReviewStarted { .. } => "ToolReviewStarted",
-        ServerEvent::AutoReviewCircuit { .. } => "AutoReviewCircuit",
-        ServerEvent::AutoReviewNotice { .. } => "AutoReviewNotice",
-        ServerEvent::ProviderRetry { .. } => "ProviderRetry",
-        ServerEvent::ToolOutputDelta { .. } => "ToolOutputDelta",
-        ServerEvent::JobUpdated { .. } => "JobUpdated",
-        ServerEvent::JobList { .. } => "JobList",
-        ServerEvent::BatchApprovalRequested { .. } => "BatchApprovalRequested",
-        ServerEvent::BatchApprovalResolved { .. } => "BatchApprovalResolved",
-        ServerEvent::TurnCancelled { .. } => "TurnCancelled",
-        ServerEvent::TurnLimitReached { .. } => "TurnLimitReached",
-        ServerEvent::TeamList { .. } => "TeamList",
-        ServerEvent::TeamCreated { .. } => "TeamCreated",
-        ServerEvent::TeamMemberAdded { .. } => "TeamMemberAdded",
-        ServerEvent::TeamMemberDropped { .. } => "TeamMemberDropped",
-        ServerEvent::TeamMemberAssigned { .. } => "TeamMemberAssigned",
-        ServerEvent::TeamMessageAdded { .. } => "TeamMessageAdded",
-        ServerEvent::ChildSpawned { .. } => "ChildSpawned",
-        ServerEvent::ChildFinished { .. } => "ChildFinished",
-        ServerEvent::AttachAccepted { .. } => "AttachAccepted",
-        ServerEvent::AttachRejected { .. } => "AttachRejected",
-        ServerEvent::Subscribed { .. } => "Subscribed",
-        ServerEvent::SessionStatus { .. } => "SessionStatus",
-        ServerEvent::DetachAcknowledged { .. } => "DetachAcknowledged",
-        ServerEvent::LiveSessions { .. } => "LiveSessions",
-        ServerEvent::ClientList { .. } => "ClientList",
-        ServerEvent::SessionResolved { .. } => "SessionResolved",
-        ServerEvent::ClientAttached { .. } => "ClientAttached",
-        ServerEvent::ClientDetached { .. } => "ClientDetached",
-        ServerEvent::ClientFocused { .. } => "ClientFocused",
-        ServerEvent::Detached { .. } => "Detached",
-        ServerEvent::InputOwnerChanged { .. } => "InputOwnerChanged",
-        ServerEvent::SessionLive { .. } => "SessionLive",
-        ServerEvent::SessionEnded { .. } => "SessionEnded",
-        ServerEvent::TurnReady { .. } => "TurnReady",
-        ServerEvent::VersionInfo { .. } => "VersionInfo",
-        ServerEvent::Info { .. } => "Info",
-        ServerEvent::Error { .. } => "Error",
-        ServerEvent::DictationRefined { .. } => "DictationRefined",
-        ServerEvent::TurnList { .. } => "TurnList",
-        ServerEvent::SessionRewound { .. } => "SessionRewound",
-        ServerEvent::SessionForked { .. } => "SessionForked",
-        ServerEvent::HistoryRefused { .. } => "HistoryRefused",
-        ServerEvent::ChildChangesApplied { .. } => "ChildChangesApplied",
-        ServerEvent::ChildChangesListed { .. } => "ChildChangesListed",
-        ServerEvent::PlanHandoff { .. } => "PlanHandoff",
-        ServerEvent::McpServers { .. } => "McpServers",
-        ServerEvent::McpServerStatus { .. } => "McpServerStatus",
-        ServerEvent::McpResources { .. } => "McpResources",
-        ServerEvent::McpAuthUrl { .. } => "McpAuthUrl",
-        ServerEvent::MessageInjected { .. } => "MessageInjected",
-        ServerEvent::HookPatched { .. } => "HookPatched",
-        ServerEvent::StatusChanged { .. } => "StatusChanged",
-        ServerEvent::PluginList { .. } => "PluginList",
-        ServerEvent::ServedTools { .. } => "ServedTools",
-        ServerEvent::ServedToolsChanged { .. } => "ServedToolsChanged",
-        ServerEvent::ServedToolResult { .. } => "ServedToolResult",
-        ServerEvent::ServedToolProgress { .. } => "ServedToolProgress",
-        ServerEvent::ChildSteerReceipt { .. } => "ChildSteerReceipt",
-        ServerEvent::InputAdmitted { .. } => "InputAdmitted",
-        ServerEvent::DaemonSwap { .. } => "DaemonSwap",
-        ServerEvent::Update { .. } => "Update",
-        ServerEvent::Restarting { .. } => "Restarting",
-        ServerEvent::InputRejected { .. } => "InputRejected",
-        ServerEvent::InputAdmissionUncertain { .. } => "InputAdmissionUncertain",
-        ServerEvent::InputQueue { .. } => "InputQueue",
-        ServerEvent::InputDelivered { .. } => "InputDelivered",
-        ServerEvent::InputRemoved { .. } => "InputRemoved",
-        ServerEvent::Question { .. } => "Question",
-        ServerEvent::QuestionClosed { .. } => "QuestionClosed",
-        ServerEvent::CommandList { .. } => "CommandList",
-        ServerEvent::CommandReply { .. } => "CommandReply",
-        ServerEvent::CommandDone { .. } => "CommandDone",
-        ServerEvent::Plugin { .. } => "Plugin",
-        ServerEvent::PluginReply { .. } => "PluginReply",
-        ServerEvent::DaemonScriptsReloaded { .. } => "DaemonScriptsReloaded",
-        ServerEvent::PluginNotice { .. } => "PluginNotice",
-    }
-}
-
-fn stream_file(event: &Event) -> &'static str {
-    match event {
-        Event::UserMessage { .. } => "user_message",
-        Event::SystemMessage { .. } => "system_message",
-        Event::AssistantStart => "assistant_start",
-        Event::TextDelta { .. } => "text_delta",
-        Event::ThinkingDelta { .. } => "thinking_delta",
-        Event::ToolUseStart { .. } => "tool_use_start",
-        Event::ToolUseDelta { .. } => "tool_use_delta",
-        Event::ToolUseStop { .. } => "tool_use_stop",
-        Event::AssistantMessage { .. } => "assistant_message",
-        Event::ToolResult { .. } => "tool_result",
-        Event::ToolProgress { .. } => "tool_progress",
-        Event::ApprovalRequested { .. } => "approval_requested",
-        Event::ApprovalResolved { .. } => "approval_resolved",
-        Event::Subagent { .. } => "subagent",
-        Event::Usage { .. } => "usage",
-        Event::RateLimit { .. } => "rate_limit",
-        Event::Compaction { .. } => "compaction",
-        Event::State { .. } => "state",
-        Event::Notice { .. } => "notice",
-        Event::Retry { .. } => "retry",
-        Event::Error { .. } => "error",
-        Event::Result(_) => "result",
-        Event::Rewound { .. } => "rewound",
-        Event::NoteMessage { .. } => "note_message",
-        Event::MessageInjected { .. } => "message_injected",
-        Event::HookPatched { .. } => "hook_patched",
-        Event::Status { .. } => "status",
-        Event::Init(_) => "init",
-    }
-}
-
 /// Every variant of `T` has a file in `dir`, the file parses as that
 /// variant, writes back to the same JSON, and no file is left over.
 fn check_enum<T: Serialize + DeserializeOwned>(
@@ -362,12 +100,20 @@ fn check_enum<T: Serialize + DeserializeOwned>(
 
 #[test]
 fn every_client_request_variant_has_a_golden_file() {
-    check_enum::<ClientRequest>("client_request", json!({ "__probe__": null }), request_file);
+    check_enum::<ClientRequest>(
+        "client_request",
+        json!({ "__probe__": null }),
+        ClientRequest::kind_name,
+    );
 }
 
 #[test]
 fn every_server_event_variant_has_a_golden_file() {
-    check_enum::<ServerEvent>("server_event", json!({ "__probe__": null }), event_file);
+    check_enum::<ServerEvent>(
+        "server_event",
+        json!({ "__probe__": null }),
+        ServerEvent::kind_name,
+    );
 }
 
 /// A send request that uploads images, one that sends a stored picture back
@@ -518,7 +264,7 @@ fn every_stream_event_variant_has_a_golden_file() {
         let parsed: SessionEvent = serde_json::from_str(&text)
             .unwrap_or_else(|e| panic!("event/{tag}.json does not parse: {e}"));
         assert_eq!(parsed.v, crate::EVENT_VERSION);
-        assert_eq!(stream_file(&parsed.event), tag, "event/{tag}.json");
+        assert_eq!(Event::kind_name(&parsed.event), tag, "event/{tag}.json");
         assert_eq!(parsed.ts.is_none(), parsed.event.is_delta(), "{tag}: ts");
         assert_eq!(serde_json::to_value(&parsed).unwrap(), literal, "{tag}");
     }
@@ -862,7 +608,7 @@ fn every_turn_event_converts_to_its_server_event_golden() {
             .unwrap_or_else(|e| panic!("server_event/{tag}.json is not a turn event: {e}"));
         let forwarded = ServerEvent::from(event);
         assert_eq!(
-            event_file(&forwarded),
+            ServerEvent::kind_name(&forwarded),
             tag,
             "{tag} converts to another variant"
         );

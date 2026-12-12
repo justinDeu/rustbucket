@@ -394,9 +394,9 @@ impl Engine {
     ) -> Result<Vec<ServerEvent>> {
         let _operation = self.admit_operation()?;
         let providers = self.providers_for_session(session_id).await?;
-        check_switchable(&providers, &provider)?;
-
-        let default_model = crate::config::default_model_for_provider(&provider);
+        let default_model = check_switchable(&providers, &provider)?
+            .default_model
+            .clone();
         let (from_provider, _) = self.session_selection(session_id).await;
         tracing::info!(
             session_id,
@@ -490,6 +490,13 @@ impl Engine {
         provider: Option<&str>,
         session_id: Option<&str>,
     ) -> Result<ModelListing> {
+        if let (Some(_), Some(id)) = (provider, session_id) {
+            let registry = self.providers_for_session(id).await?;
+            return self
+                .providers
+                .list_models_in(provider, session_id, &registry)
+                .await;
+        }
         self.providers.list_models(provider, session_id).await
     }
 

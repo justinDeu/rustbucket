@@ -1,5 +1,6 @@
 use anyhow::Result;
 use std::fs::OpenOptions;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use tracing_subscriber::{EnvFilter, layer::SubscriberExt, util::SubscriberInitExt};
 
@@ -8,6 +9,7 @@ pub fn init(log_dir: &Path) -> Result<()> {
 
     let log_file = OpenOptions::new()
         .create(true)
+        .mode(0o600)
         .append(true)
         .open(log_dir.join("rustbucket.log"))?;
 

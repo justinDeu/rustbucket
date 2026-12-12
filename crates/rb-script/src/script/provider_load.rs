@@ -62,7 +62,7 @@ mod tests {
     #[test]
     fn the_daemon_vm_declares_every_builtin_provider() {
         // The providers plugin registers the catalog; a user init.lua (if
-        // present) may add more, but the four built-ins must always resolve.
+        // present) may add more, but the built-ins must always resolve.
         let dir = crate::testing::scratch_dir();
         let vm = DaemonVm::build(
             &crate::config::Paths::new(dir.clone(), dir),
@@ -71,7 +71,8 @@ mod tests {
         )
         .expect("the daemon VM builds");
         let names: Vec<String> = vm.providers().iter().map(|p| p.name.clone()).collect();
-        for required in ["zai", "zai-coding", "openai-chatgpt", "anthropic"] {
+        for entry in rb_providers::config::builtin_catalog() {
+            let required = &entry.name;
             assert!(
                 names.iter().any(|n| n == required),
                 "built-in provider {required} missing after registry load"

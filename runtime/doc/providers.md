@@ -1,7 +1,8 @@
 # providers
 
 A runtime component. It registers the built-in provider catalog: known endpoints, kinds, model hints
-and auth methods for `zai`, `zai-coding`, `openai-chatgpt` and `anthropic`.
+and auth methods for `zai`, `zai-coding`, `openai-chatgpt`, `openai-platform`,
+`synthetic` and `anthropic`.
 Catalog entries are not usable until the user registers them, which is the
 consent step:
 
@@ -14,6 +15,28 @@ The module `rb.providers` returns `{ catalog }`, the entries it declared.
 The catalog is declared in two VMs: each session's VM, and the daemon's VM,
 where the entries you register from `init.lua` become the daemon-wide list the
 pickers show before any session opens. Both halves require the same module.
+
+## API keys for OpenAI Platform and Synthetic
+
+Register only the accounts you want in your `init.lua`. Make the corresponding
+variable available to the daemon. Each of these profiles uses Chat Completions.
+
+| Register | Environment variable | Default model |
+| --- | --- | --- |
+| `rb.providers.register("openai-platform")` | `OPENAI_API_KEY` | `gpt-5.4-mini` |
+| `rb.providers.register("synthetic")` | `SYNTHETIC_API_KEY` | `hf:zai-org/GLM-4.7-Flash` |
+
+The [OpenAI API](https://developers.openai.com/api/docs/models/gpt-5.4-mini)
+uses separate billing from ChatGPT sign-in (`openai-chatgpt`). The two
+registrations are independent. A failed sign-in never selects the API key.
+Only select models that support Chat Completions and tool calls. A general
+account model list may include models intended for other APIs.
+
+[Synthetic](https://dev.synthetic.new/docs/openai/chat-completions) accepts
+full model IDs, including the `hf:` prefix. For a flat plan you can change
+how Rust Bucket displays cost with
+`rb.providers.register("synthetic", { billing = "subscription" })`.
+This changes the display only. The account determines the actual charges.
 
 ## Mutual TLS
 

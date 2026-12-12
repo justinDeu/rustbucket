@@ -758,7 +758,7 @@ mod tests {
         // override replaced the whole entry: models reset to the override's
         assert!(anthropic.models.is_empty());
         // count unchanged — override-by-name, not append
-        assert_eq!(providers.len(), 4);
+        assert_eq!(providers.len(), builtin_catalog().len());
     }
 
     #[test]
@@ -780,7 +780,11 @@ mod tests {
         .expect("add mine");
 
         let providers = registry.lock().unwrap().all();
-        assert_eq!(providers.len(), 5, "new name appended");
+        assert_eq!(
+            providers.len(),
+            builtin_catalog().len() + 1,
+            "new name appended"
+        );
         let mine = providers.iter().find(|p| p.name == "mine").unwrap();
         assert_eq!(mine.kind, ProviderKind::OPENAI_COMPAT);
         assert_eq!(mine.base_url.as_deref(), Some("https://example.test/v1"));
@@ -793,10 +797,9 @@ mod tests {
         let (lua, registry) = vm_with_builtin_providers();
         let mut names = registry.lock().unwrap().names();
         names.sort_unstable();
-        assert_eq!(
-            names,
-            ["anthropic", "openai-chatgpt", "zai", "zai-coding"].map(String::from)
-        );
+        let mut expected: Vec<_> = builtin_catalog().into_iter().map(|p| p.name).collect();
+        expected.sort_unstable();
+        assert_eq!(names, expected);
 
         // get() returns the registered spec.
         let zai = registry.lock().unwrap().get("zai").unwrap().clone();
@@ -822,7 +825,8 @@ mod tests {
     fn catalog_entries_start_unregistered() {
         let (_lua, registry) = vm_with_builtin_providers();
         let locked = registry.lock().unwrap();
-        for name in ["zai", "zai-coding", "openai-chatgpt", "anthropic"] {
+        for entry in builtin_catalog() {
+            let name = &entry.name;
             let cfg = locked.get(name).expect("catalog entry present");
             assert!(
                 !cfg.registered,

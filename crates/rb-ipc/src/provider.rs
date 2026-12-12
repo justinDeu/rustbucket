@@ -85,9 +85,8 @@ pub enum KeyCheck {
 
 /// The auth method the user picked when registering a provider in-app.
 ///
-/// `Debug` is hand-written to redact the pasted key: the daemon logs every
-/// parsed `ClientRequest` via `Debug`, so a derived impl would print the secret
-/// verbatim to the log before any redaction-aware handler runs.
+/// Diagnostic logs use only the request name. Keep pasted keys out of
+/// debug output too, including assertion failures.
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "method", rename_all = "snake_case")]
 pub enum RegisterAuthChoice {

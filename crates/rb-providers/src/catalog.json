@@ -61,5 +61,24 @@
       "claude-haiku-4-5-20251001"
     ],
     "billing": "per-token"
+  },
+  {
+    "name": "openai-platform",
+    "kind": "openai-compat",
+    "base_url": "https://api.openai.com/v1",
+    "auth": { "kind": "env", "var": "OPENAI_API_KEY" },
+    "default_model": "gpt-5.4-mini",
+    "models": ["gpt-5.4-mini"],
+    "registry_filter": { "prefixes": ["gpt-5.4-mini"] },
+    "billing": "per-token"
+  },
+  {
+    "name": "synthetic",
+    "kind": "openai-compat",
+    "base_url": "https://api.synthetic.new/openai/v1",
+    "auth": { "kind": "env", "var": "SYNTHETIC_API_KEY" },
+    "default_model": "hf:zai-org/GLM-4.7-Flash",
+    "models": ["hf:zai-org/GLM-4.7-Flash"],
+    "billing": "per-token"
   }
 ]
