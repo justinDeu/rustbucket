@@ -155,5 +155,21 @@
       }
     },
     "description": "The transcript's scrollbar, painted by the runtime."
+  },
+  "jump_hint": {
+    "type": "table",
+    "fields": {
+      "enabled": {
+        "type": "boolean",
+        "default": true,
+        "description": "Show the pill while the transcript is scrolled away from the live bottom."
+      },
+      "text": {
+        "type": "string",
+        "default": "\u2193 {rows} more rows \u00b7 {key}",
+        "description": "The pill's words. {rows} is the rows below the viewport, {key} the key bound to transcript.scroll_bottom."
+      }
+    },
+    "description": "The pill that says the transcript is not following live output. Clicking it, or its key, jumps to the bottom."
   }
 }

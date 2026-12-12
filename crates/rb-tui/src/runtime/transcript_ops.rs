@@ -1,6 +1,35 @@
 use super::*;
 
 impl TuiRuntime {
+    /// Follow the live output again: the transcript's offset goes to 0, the
+    /// bottom, where it stays pinned as output arrives.
+    pub(crate) fn jump_transcript_bottom(&mut self) {
+        if let Some(offset) = self.surface.scroll_offsets.get_mut("transcript") {
+            *offset = 0;
+        }
+    }
+
+    /// The key that jumps the transcript to its bottom, as the hint shows it
+    /// (`Ctrl-End`): the first binding of `transcript.scroll_bottom` in
+    /// insert mode, else in normal mode. `None` when no key is bound to it.
+    pub(crate) fn transcript_bottom_key(&self) -> Option<String> {
+        let keymaps = self.lua.registries.keymaps.lock().ok()?;
+        let bindings = keymaps.bindings();
+        ["insert", "normal"].into_iter().find_map(|mode| {
+            bindings
+                .iter()
+                .filter(|b| b.key.mode == mode && b.key.context.is_none())
+                .find(|b| {
+                    matches!(&b.action, UiAction::Scroll { panel, rows }
+                        if panel == "transcript" && *rows == i16::MIN)
+                })
+                .and_then(|b| match b.key.sequence.0.as_slice() {
+                    [chord] => Some(chord.label()),
+                    _ => None,
+                })
+        })
+    }
+
     pub(super) fn transcript_mouse_blocked(&self) -> bool {
         !self.surface.modal_stack.is_empty()
             || self.lua_overlay_open()
@@ -36,6 +65,16 @@ impl TuiRuntime {
                 true
             }
             MouseEventKind::Down(MouseButton::Left) if mouse.modifiers.is_empty() => {
+                // The "more rows below" pill sits over the last row: a click
+                // on it follows the live output again.
+                if self.surface.transcript_jump_hint.is_some_and(|hint| {
+                    hint.contains(ratatui::layout::Position::new(mouse.column, mouse.row))
+                }) {
+                    self.jump_transcript_bottom();
+                    self.surface.transcript_jump_hint = None;
+                    self.surface.transcript_mouse_area = None;
+                    return true;
+                }
                 let Some(panel) = self.surface.panel_state.get("transcript") else {
                     return false;
                 };

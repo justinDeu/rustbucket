@@ -381,6 +381,8 @@ mod image_tests;
 #[cfg(test)]
 mod inspect_tests;
 #[cfg(test)]
+mod jump_bottom_tests;
+#[cfg(test)]
 mod keymap_action_tests;
 #[cfg(test)]
 mod live_tests;

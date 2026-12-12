@@ -291,7 +291,8 @@ function option sees is one message's, a plain table:
 **Groups** (`ui.transcript.` prefix): `user`, `user.prefix`, `user.band`,
 `assistant`, `assistant.prefix`, `assistant.band`, `system`, `glyph`,
 `thinking`, `thinking.label`, `gutter.cursor`, `cursor.line`, `queued` (and
-the scrollbar's own `scrollbar`, `scrollbar.thumb`). Defaults link them into
+the scrollbar's own `scrollbar`, `scrollbar.thumb`, and the `jump_hint`
+pill). Defaults link them into
 the theme (`runtime/ui/lua/rb/ui/hl/transcript.lua`).
 
 **Options** (`rb.opt.ui.transcript`, declared in
@@ -309,6 +310,8 @@ function holds them):
   (`" "`), one cell each.
 - `spacing` — `between_messages` (0–8 blank rows, 1 by default).
 - `scrollbar` — the transcript's own scrollbar (already shipped).
+- `jump_hint` — `enabled` and `text` of the pill shown while the transcript is
+  scrolled away from the bottom (see `ui.md`, "Following live output").
 
 **Hook** `transcript.role`, class `row`, keys `user`, `assistant`,
 `thinking`: the decoration of one role. The built-in answers from the

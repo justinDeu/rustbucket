@@ -557,6 +557,9 @@ pub struct SurfaceState {
     /// Transcript geometry from the last completed, unobscured frame. Cleared
     /// when geometry or folds change so clicks never use a provisional viewport.
     pub transcript_mouse_area: Option<ratatui::layout::Rect>,
+    /// Where the last frame painted the "jump to the bottom" hint over the
+    /// transcript, when it did. A click inside it resumes following.
+    pub transcript_jump_hint: Option<ratatui::layout::Rect>,
     pub modal_stack: Vec<String>,
     pub waiting_since: Option<Instant>,
     /// The transcript panel's last `scroll` report: rows of content, rows of

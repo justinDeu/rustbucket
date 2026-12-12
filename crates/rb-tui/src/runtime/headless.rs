@@ -275,6 +275,7 @@ impl HeadlessUi {
                 scroll_offsets: BTreeMap::new(),
                 panel_state: BTreeMap::new(),
                 transcript_mouse_area: None,
+                transcript_jump_hint: None,
                 modal_stack: Vec::new(),
                 waiting_since: None,
                 transcript_scroll: None,

@@ -21,6 +21,7 @@ M.defaults = {
   ["ui.transcript.retry"] = { fg = "warn" },
   ["ui.transcript.scrollbar"] = "ui.scrollbar",
   ["ui.transcript.scrollbar.thumb"] = "ui.scrollbar.thumb",
+  ["ui.transcript.jump_hint"] = { fg = "bg", bg = "accent", bold = true },
 }
 
 ---Declare every default of `M.defaults`.

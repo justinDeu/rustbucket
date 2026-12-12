@@ -718,10 +718,31 @@ impl Default for TranscriptScrollbarOptions {
     }
 }
 
+/// `rb.opt.ui.transcript.jump_hint`: the pill over the transcript's last row
+/// while it is scrolled away from the live bottom, painted by Rust.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TranscriptJumpHintOptions {
+    /// Whether the pill shows at all. On by default.
+    pub enabled: bool,
+    /// Its words. `{rows}` is the rows below the viewport and `{key}` the key
+    /// bound to `transcript.scroll_bottom` (nothing when none is).
+    pub text: String,
+}
+
+impl Default for TranscriptJumpHintOptions {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            text: "\u{2193} {rows} more rows \u{b7} {key}".into(),
+        }
+    }
+}
+
 /// `rb.opt.ui.transcript` as the runtime uses it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TranscriptOptions {
     pub scrollbar: TranscriptScrollbarOptions,
+    pub jump_hint: TranscriptJumpHintOptions,
 }
 
 /// The column names `rb.opt.ui.autocomplete.columns` knows.

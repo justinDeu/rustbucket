@@ -242,3 +242,28 @@ describe("the forms set and unset replaced", function()
     assert.matches(source, "`source` is gone")
   end)
 end)
+
+describe("the jump to the bottom", function()
+  it("is Ctrl-End while typing and in navigation, under the transcript's own action", function()
+    local u = rb.test.ui()
+    for _, mode in ipairs({ "insert", "normal" }) do
+      local row = slot(u, mode, "<C-End>")
+      assert.truthy(row, mode .. " binds <C-End>")
+      assert.equal("transcript.scroll_bottom", row.action)
+      assert.matches(row.desc, "bottom")
+    end
+    -- G keeps jumping to the last item in navigation mode.
+    assert.equal("transcript.cursor_last", slot(u, "normal", "G").action)
+  end)
+
+  it("has a pill that is on, worded from the rows and the key, and styled by its own group", function()
+    local u = rb.test.ui()
+    assert.equal(true, u:eval("return rb.opt.ui.transcript.jump_hint.enabled"))
+    assert.matches(u:eval("return rb.opt.ui.transcript.jump_hint.text"), "{rows}.*{key}")
+    assert.truthy(u:eval([[return rb.ui.hl.inspect("ui.transcript.jump_hint") ~= nil]]))
+    local off = rb.test.ui({
+      files = { ["init.lua"] = "rb.opt.ui.transcript.jump_hint = { enabled = false }" },
+    })
+    assert.equal(false, off:eval("return rb.opt.ui.transcript.jump_hint.enabled"))
+  end)
+end)

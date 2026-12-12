@@ -261,6 +261,7 @@ impl TuiRuntime {
 
     fn draw_frame(&mut self, frame: &mut ratatui::Frame, screen: Rect) -> Result<()> {
         self.surface.transcript_mouse_area = None;
+        self.surface.transcript_jump_hint = None;
         self.lua.approval_begin_frame();
         // `/inspect` records the frame's paints into a grid; every other
         // frame's paints fall straight through the recording's `None`.
@@ -964,6 +965,56 @@ impl TuiRuntime {
         })
     }
 
+    /// Paint the pill over the transcript's last row while it is scrolled
+    /// away from the live bottom, right-aligned: the rows below and the key
+    /// that returns. The cells are recorded in `transcript_jump_hint`, so a
+    /// click on them follows the output again. Painted here and not in Lua
+    /// for the scrollbar's reasons: no layout change, no round trip.
+    fn paint_transcript_jump_hint(&mut self, frame: &mut ratatui::Frame, rect: Rect) {
+        use unicode_width::UnicodeWidthStr;
+
+        let Some((offset, _, _)) = self.surface.transcript_scroll else {
+            return;
+        };
+        if offset == 0 || rect.height < 2 {
+            return;
+        }
+        let hint = match self.lua.registries.options.lock() {
+            Ok(options) => options.transcript.jump_hint.clone(),
+            Err(_) => return,
+        };
+        if !hint.enabled {
+            return;
+        }
+        let key = self.transcript_bottom_key();
+        let text = hint.text.replace("{rows}", &offset.to_string());
+        // Without a bound key the separator that led to it goes too.
+        let text = match key {
+            Some(key) => text.replace("{key}", &key),
+            None => text.replace(" \u{b7} {key}", "").replace("{key}", ""),
+        };
+        let text = format!(" {} ", text.trim());
+        let width = UnicodeWidthStr::width(text.as_str());
+        // One column stays clear on the right, where the scrollbar draws.
+        let room = usize::from(rect.width).saturating_sub(1);
+        if width == 0 || width > room {
+            return;
+        }
+        let style = self
+            .lua
+            .registries
+            .themes
+            .lock()
+            .unwrap()
+            .to_ratatui_style("ui.transcript.jump_hint");
+        let width = width as u16;
+        let pill = Rect::new(rect.right() - 1 - width, rect.bottom() - 1, width, 1);
+        frame
+            .buffer_mut()
+            .set_stringn(pill.x, pill.y, &text, usize::from(width), style);
+        self.surface.transcript_jump_hint = Some(pill);
+    }
+
     /// Paint the transcript's scrollbar: one column over the panel's rows,
     /// drawn here and not in Lua, so a scroll step costs no round trip. The
     /// panel's `scroll` report says where the viewport stands; the glyphs come
@@ -1227,6 +1278,7 @@ impl TuiRuntime {
                 // not re-wrap when the bar appears or hides.
                 if panel_id == "transcript" {
                     self.paint_transcript_scrollbar(frame, rect);
+                    self.paint_transcript_jump_hint(frame, rect);
                 }
                 // Not while an approval or a question holds the keys: the
                 // card's own cursor stays.

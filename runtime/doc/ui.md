@@ -66,6 +66,29 @@ total, viewport }` (rows; the offset is 0 at the live bottom), and the
 runtime derives the share the statusline's scroll segment reads from
 `state.transcript.scroll_pct`.
 
+### Following live output
+
+The transcript follows the newest output while its offset is 0. The wheel,
+`PageUp` and the like scroll it up and leave it there, and you can keep
+typing: new output grows the rows below and the window holds still. While it
+is away, a one-row pill sits at the right of the transcript's last row, `↓ 42
+more rows · Ctrl-End`, and the number counts the rows below the window.
+
+Three things return to the bottom and follow again:
+
+- `<C-End>`, in insert and in normal mode, the action
+  `transcript.scroll_bottom` (the pill shows whichever key you bound to it).
+  `G` in normal mode moves the navigation cursor to the last item.
+- Sending input: `input.submit`, `input.queue` and `input.send_now` snap the
+  transcript to the bottom, as does running a slash command.
+- Clicking the pill, or turning the wheel down to the bottom.
+
+The pill is painted by the runtime, like the scrollbar, and appears only
+while the offset is above 0. `rb.opt.ui.transcript.jump_hint` holds `enabled`
+(on by default) and `text`, the words, where `{rows}` is the rows below and
+`{key}` the key bound to `transcript.scroll_bottom` (the ` · {key}` part
+drops when none is). The style is the `ui.transcript.jump_hint` group.
+
 ## Status
 
 `/status` opens the session at a glance in a kit window (`rb.ui.status`):

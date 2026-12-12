@@ -229,6 +229,16 @@ impl UiLuaHost {
                     ui.transcript.scrollbar.auto_hide_ms = ms.min(60_000);
                 }
             }
+            if options.get("transcript").is_some()
+                && let Some(hint) = effective["ui.transcript"].get("jump_hint")
+            {
+                if let Some(enabled) = hint.get("enabled").and_then(|v| v.as_bool()) {
+                    ui.transcript.jump_hint.enabled = enabled;
+                }
+                if let Some(text) = hint.get("text").and_then(|v| v.as_str()) {
+                    ui.transcript.jump_hint.text = text.to_string();
+                }
+            }
             if options.get("picker").is_some() {
                 let value = &effective["ui.picker"];
                 // Longer than eight characters is cut, not refused; a function

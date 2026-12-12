@@ -118,6 +118,10 @@ rb.ui.keymap.set("insert", "<PageDown>", "transcript.page_down", {
   desc = "Scroll transcript down by one page",
 })
 
+rb.ui.keymap.set("insert", "<C-End>", "transcript.scroll_bottom", {
+  desc = "Jump the transcript to the bottom and follow live output",
+})
+
 
 -- Enter normal (transcript navigation) mode from insert -----------------------
 
@@ -166,6 +170,10 @@ rb.ui.keymap.set("normal", "<PageDown>", "transcript.page_down", {
 
 rb.ui.keymap.set("normal", "<PageUp>", "transcript.page_up", {
   desc = "Scroll transcript up by one page",
+})
+
+rb.ui.keymap.set("normal", "<C-End>", "transcript.scroll_bottom", {
+  desc = "Jump the transcript to the bottom and follow live output",
 })
 
 rb.ui.keymap.set("normal", "za", "transcript.toggle_fold", {

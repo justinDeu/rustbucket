@@ -363,6 +363,7 @@ impl TuiRuntime {
             self.surface.history.push(input.clone());
         }
         if is_command {
+            self.jump_transcript_bottom();
             self.lua_ui.owner_line = owner.then(|| input.clone());
             let result = self.run_or_defer(input).await;
             self.lua_ui.owner_line = None;
@@ -371,6 +372,8 @@ impl TuiRuntime {
         let Some(input) = self.apply_submit_hooks(input).await? else {
             return Ok(LoopControl::Continue);
         };
+        // A hook can consume a submission without sending anything.
+        self.jump_transcript_bottom();
         self.send_input(input, delivery).await
     }
 
@@ -393,6 +396,7 @@ impl TuiRuntime {
             }
             crate::lua::SubmitOutcome::Steer { child_id, message } => {
                 self.send_child_steer(&child_id, &message).await?;
+                self.jump_transcript_bottom();
                 Ok(None)
             }
         }
