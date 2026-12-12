@@ -271,6 +271,10 @@ pub enum ApprovalDirectoryAccess {
 /// A single item within a batch approval request.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct BatchApprovalItem {
+    /// The exact call behind this decision, even without an edit preview.
+    /// Reply with `approval_id`. Never guess the call from matching arguments.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_use_id: Option<String>,
     /// Authoritative only for `args`; absent on older daemons and plan cards.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grants: Option<ApprovalGrants>,
@@ -551,6 +555,7 @@ mod tests {
     #[test]
     fn command_prefix_grant_round_trips() {
         let item = BatchApprovalItem {
+            tool_use_id: None,
             grants: Some(ApprovalGrants {
                 tool: Some(ApprovalToolGrant::CommandPrefix {
                     tool: "shell".into(),

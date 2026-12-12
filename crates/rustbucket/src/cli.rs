@@ -147,6 +147,16 @@ pub enum Command {
     /// runs the checks of the runtime and of every plugin that ships one, and
     /// closes it. Prints the report and exits 1 when a check reports an error.
     Health(HealthArgs),
+    /// Speak Agent Client Protocol over stdio. By default serve the local
+    /// daemon to an editor. Use `acp client` to prompt another agent.
+    Acp {
+        /// Permit a matching stdio server from this trusted plugin.
+        /// Repeat for each plugin. Use an absolute path outside projects.
+        #[arg(long, value_name = "DIR")]
+        mcp_plugin: Vec<PathBuf>,
+        #[command(subcommand)]
+        action: Option<AcpAction>,
+    },
     /// MCP: serve a session's tools to an MCP client.
     Mcp {
         #[command(subcommand)]
@@ -180,6 +190,20 @@ pub enum Command {
     /// a server of their own. Not for people.
     #[command(name = "mcp-test-server", hide = true)]
     McpTestServer,
+}
+
+#[derive(Debug, Clone, Subcommand)]
+pub enum AcpAction {
+    /// Read a prompt from stdin and stream a trusted local agent's answer.
+    /// A terminal reads one line. A pipe reads up to EOF. The agent runs
+    /// with your OS privileges. Put its command after --.
+    Client {
+        /// Offer one-time permissions interactively. By default deny all.
+        #[arg(long)]
+        ask: bool,
+        #[arg(last = true, required = true, num_args = 1.., value_name = "COMMAND")]
+        command: Vec<OsString>,
+    },
 }
 
 #[derive(Debug, Clone, Subcommand)]

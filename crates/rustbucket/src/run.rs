@@ -277,6 +277,16 @@ async fn run(cli: cli::Cli) -> Result<()> {
             }
         },
         Some(cli::Command::Update(args)) => crate::update::run(paths, args).await,
+        Some(cli::Command::Acp { action, mcp_plugin }) => {
+            anyhow::ensure!(
+                cli.resume.is_none()
+                    && cli.plugin_dir.is_empty()
+                    && cli.add_dir.is_empty()
+                    && !cli.self_dev,
+                "acp uses the working directory of each new session and accepts no session overrides"
+            );
+            cmd::acp::run(&config, &paths, action, mcp_plugin).await
+        }
         Some(cli::Command::Mcp { action }) => {
             cmd::mcp::run(
                 &config,
@@ -509,7 +519,7 @@ pub(crate) fn daemon_launcher() -> DaemonLauncher {
 /// backend unless they opt in themselves. Every process it starts carries
 /// the tool marker, so `rustbucket serve restart` and friends know they run inside
 /// this daemon.
-fn production_exec(data_dir: &Path) -> Result<Exec> {
+pub(crate) fn production_exec(data_dir: &Path) -> Result<Exec> {
     #[cfg(target_os = "linux")]
     let exec = {
         let own = daemon_exe(std::env::current_exe()?, |path| path.exists());

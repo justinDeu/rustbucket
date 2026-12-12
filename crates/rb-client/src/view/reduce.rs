@@ -2851,6 +2851,7 @@ mod tests {
             ServerEvent::BatchApprovalRequested {
                 session_id: "s-1".into(),
                 items: vec![BatchApprovalItem {
+                    tool_use_id: None,
                     grants: None,
                     cwd: None,
                     approval_id: "ap-1".into(),
@@ -3002,6 +3003,7 @@ mod tests {
                 session_id: "s-1".into(),
                 items: vec![
                     BatchApprovalItem {
+                        tool_use_id: None,
                         grants: None,
                         cwd: None,
                         approval_id: "ap-1".into(),
@@ -3018,6 +3020,7 @@ mod tests {
                         auto_review: None,
                     },
                     BatchApprovalItem {
+                        tool_use_id: None,
                         grants: None,
                         cwd: None,
                         approval_id: "ap-2".into(),
@@ -4250,6 +4253,7 @@ mod tests {
 
     fn approval(id: &str, served: bool) -> BatchApprovalItem {
         BatchApprovalItem {
+            tool_use_id: None,
             grants: None,
             cwd: None,
             approval_id: id.into(),

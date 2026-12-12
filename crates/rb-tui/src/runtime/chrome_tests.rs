@@ -815,6 +815,7 @@ fn an_id_counts_toward_the_text_budget() {
 
 pub(super) fn approval_item() -> rb_ipc::BatchApprovalItem {
     rb_ipc::BatchApprovalItem {
+        tool_use_id: None,
         grants: None,
         cwd: None,
         approval_id: "ap-1".into(),

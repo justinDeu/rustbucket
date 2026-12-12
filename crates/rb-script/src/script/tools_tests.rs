@@ -1029,6 +1029,33 @@ fn command_tool(name: &str, command: &str, extra: &str) -> String {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_process_tool_pipes_a_string_without_putting_it_in_its_command_line() {
+    let host = host();
+    load(
+        &host,
+        "user",
+        &command_tool("pipe", r#"{ program = "cat", stdin_param = "word" }"#, ""),
+    );
+    let dir = TestDir::new();
+    let pipe = tool(&host, "pipe");
+    assert!(
+        pipe.descriptor()
+            .permission
+            .params
+            .iter()
+            .any(|p| matches!(p,
+                PermissionParamSpec::Process { program, args } if program=="cat" && args.is_empty()
+            ))
+    );
+    let text = "--help\nno argument";
+    assert_eq!(
+        pipe.run(json!({"word":text}), &ctx(&dir)).await,
+        ToolOutput::ok(text)
+    );
+    assert!(pipe.run(json!({}), &ctx(&dir)).await.is_error);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_process_tool_runs_its_program_in_the_session_directory() {
     let host = host();
     load(

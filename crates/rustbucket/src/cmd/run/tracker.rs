@@ -297,6 +297,7 @@ mod tests {
 
     fn item(id: &str) -> BatchApprovalItem {
         BatchApprovalItem {
+            tool_use_id: None,
             grants: None,
             cwd: None,
             approval_id: id.to_string(),

@@ -40,6 +40,8 @@ pub struct CommandSpec {
     pub program: String,
     pub args: Args,
     pub env: BTreeMap<String, String>,
+    /// Pipe this string input to the process instead of including it in argv.
+    pub stdin_param: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -151,7 +153,7 @@ impl ToolSpec {
                     "a tool needs run or command".to_string()
                 });
             }
-            (false, Some(command)) => Action::Command(parse_command(command, fns)?),
+            (false, Some(command)) => Action::Command(parse_command(command, fns, &input_schema)?),
         };
         let is_command = matches!(action, Action::Command(_));
 
@@ -364,14 +366,14 @@ fn parse_permission(value: &Value, schema: &Value, is_command: bool) -> Result<P
     Ok(permission)
 }
 
-fn parse_command(value: &Value, fns: LuaFns) -> Result<CommandSpec, String> {
+fn parse_command(value: &Value, fns: LuaFns, schema: &Value) -> Result<CommandSpec, String> {
     let Some(map) = value.as_object() else {
         return Err("command: must be a table".to_string());
     };
     for key in map.keys() {
-        if !["program", "args", "env"].contains(&key.as_str()) {
+        if !["program", "args", "env", "stdin_param"].contains(&key.as_str()) {
             return Err(format!(
-                "command: unknown key {key:?} (known: program, args, env)"
+                "command: unknown key {key:?} (known: program, args, env, stdin_param)"
             ));
         }
     }
@@ -409,7 +411,19 @@ fn parse_command(value: &Value, fns: LuaFns) -> Result<CommandSpec, String> {
             env.insert(name.clone(), value.to_string());
         }
     }
-    Ok(CommandSpec { program, args, env })
+    let stdin_param = if map.contains_key("stdin_param") {
+        let name = string(map, "stdin_param").map_err(|e| format!("command.{e}"))?;
+        string_property(schema, &name).map_err(|e| format!("command.stdin_param: {e}"))?;
+        Some(name)
+    } else {
+        None
+    };
+    Ok(CommandSpec {
+        program,
+        args,
+        env,
+        stdin_param,
+    })
 }
 
 /// A list from Lua: an array, or the empty table Lua cannot tell from `{}`.
@@ -502,6 +516,23 @@ mod tests {
         assert_eq!(spec.timeout, COMMAND_TIMEOUT);
         assert_eq!(spec.max_output_bytes, Some(COMMAND_OUTPUT_BYTES));
         assert!(spec.nonzero_is_error);
+    }
+
+    #[test]
+    fn process_stdin_is_an_explicit_string_input() {
+        let mut value = run_spec();
+        value["command"] = json!({"program":"cat","stdin_param":"line"});
+        let spec = ToolSpec::parse(&value, LuaFns::default()).unwrap();
+        let Action::Command(command) = spec.action else {
+            panic!("a command")
+        };
+        assert_eq!(command.stdin_param.as_deref(), Some("line"));
+        value["command"]["stdin_param"] = json!("missing");
+        assert!(
+            ToolSpec::parse(&value, LuaFns::default())
+                .unwrap_err()
+                .contains("command.stdin_param")
+        );
     }
 
     #[test]

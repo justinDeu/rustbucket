@@ -21,7 +21,7 @@ mod control;
 mod input;
 mod output;
 mod schema;
-mod tracker;
+pub(super) mod tracker;
 
 use crate::cli::{InputFormat, OnAsk, OutputFormat, RunArgs};
 use command::Outgoing;

@@ -809,6 +809,7 @@ pub(super) async fn run_batch(
                         .unwrap_or_else(|| "approval required".to_string());
                     asks.push(AskCall {
                         item: BatchApprovalItem {
+                            tool_use_id: Some(id.clone()),
                             grants: rb_tools::permissions::PermissionEngine::approval_grants(
                                 &rb_tools::permissions::ToolName::from_str(name),
                                 input,

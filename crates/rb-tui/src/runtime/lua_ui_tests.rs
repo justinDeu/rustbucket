@@ -2214,6 +2214,7 @@ fn pending_approval() -> ServerEvent {
     ServerEvent::BatchApprovalRequested {
         session_id: "s-1".into(),
         items: vec![BatchApprovalItem {
+            tool_use_id: None,
             grants: None,
             cwd: None,
             approval_id: "ap-1".into(),

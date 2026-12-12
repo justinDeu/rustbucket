@@ -1,8 +1,9 @@
 # rustbucket
 
-A runtime component that ships skills about rustbucket itself. It has no
-Lua. Its skills live in `runtime/rustbucket/skills/` and are read from the
-binary.
+A runtime component that ships skills about RustBucket and a helper to
+register an external ACP agent as a tool. See `rustbucket doc acp` for
+`require("rb.acp").register` and the stdio commands. Its skills live in
+`runtime/rustbucket/skills/` and are read from the binary.
 
 ## Skills
 

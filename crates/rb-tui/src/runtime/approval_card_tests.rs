@@ -54,6 +54,7 @@ fn key(code: KeyCode) -> KeyEvent {
 /// line (both scopes offered).
 pub(super) fn shell_item(id: &str) -> BatchApprovalItem {
     BatchApprovalItem {
+        tool_use_id: None,
         grants: Some(rb_schema::approval::ApprovalGrants {
             tool: Some(rb_schema::approval::ApprovalToolGrant::CommandPrefix {
                 tool: "shell".to_string(),

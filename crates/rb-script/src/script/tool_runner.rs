@@ -917,7 +917,13 @@ impl Tool for ProcessTool {
                 }
             }
         };
-        let spec = self.process_spec(argv, ctx);
+        let mut spec = self.process_spec(argv, ctx);
+        if let Some(param) = &self.command().stdin_param {
+            let Some(text) = input[param].as_str() else {
+                return ToolOutput::error(format!("Expected string input {param} for stdin"));
+            };
+            spec.stdin = StdinSpec::Bytes(text.as_bytes().to_vec());
+        }
         let live = ctx.progress.clone().map(LiveOutput::start);
         let run = ctx
             .exec

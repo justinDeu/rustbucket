@@ -4,6 +4,7 @@
 //! `rb-testing`. A feature adds `mod <feature>;` below and a file of
 //! scenarios beside this one.
 
+mod acp;
 mod approval;
 mod bundled;
 mod cancel;

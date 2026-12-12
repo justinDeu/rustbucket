@@ -36,6 +36,7 @@ async fn attach_startup_renders_replay_before_metadata_and_fails_closed() {
         let ask = || ServerEvent::BatchApprovalRequested {
             session_id: "s-1".into(),
             items: vec![BatchApprovalItem {
+                tool_use_id: None,
                 grants: None,
                 cwd: None,
                 approval_id: "ap-1".into(),
@@ -841,6 +842,7 @@ async fn batch_approval_request_enters_approval_mode() {
         .handle_server_event(ServerEvent::BatchApprovalRequested {
             session_id: "s-1".into(),
             items: vec![BatchApprovalItem {
+                tool_use_id: None,
                 grants: None,
                 cwd: None,
                 approval_id: "ap-1".into(),
@@ -875,6 +877,7 @@ async fn batch_approval_response_sends_decisions() {
         .handle_server_event(ServerEvent::BatchApprovalRequested {
             session_id: "s-1".into(),
             items: vec![BatchApprovalItem {
+                tool_use_id: None,
                 grants: None,
                 cwd: None,
                 approval_id: "ap-1".into(),
@@ -1112,6 +1115,7 @@ async fn remote_approval_changes_discard_the_old_feedback_editor() {
 
 pub(super) fn shell_item(id: &str) -> BatchApprovalItem {
     BatchApprovalItem {
+        tool_use_id: None,
         grants: None,
         cwd: None,
         approval_id: id.into(),
@@ -1637,6 +1641,7 @@ async fn pending_approval_disarms_spinner() {
         .handle_server_event(ServerEvent::BatchApprovalRequested {
             session_id: "s-1".into(),
             items: vec![BatchApprovalItem {
+                tool_use_id: None,
                 grants: None,
                 cwd: None,
                 approval_id: "ap-1".into(),
@@ -1673,6 +1678,7 @@ async fn batch_approval_request_stores_all_items() {
             session_id: "s-1".into(),
             items: vec![
                 BatchApprovalItem {
+                    tool_use_id: None,
                     grants: None,
                     cwd: None,
                     approval_id: "ap-1".into(),
@@ -1689,6 +1695,7 @@ async fn batch_approval_request_stores_all_items() {
                     auto_review: None,
                 },
                 BatchApprovalItem {
+                    tool_use_id: None,
                     grants: None,
                     cwd: None,
                     approval_id: "ap-2".into(),
@@ -7136,6 +7143,7 @@ async fn paste_in_approval_mode_answers_nothing() {
         .handle_server_event(ServerEvent::BatchApprovalRequested {
             session_id: "s-1".into(),
             items: vec![BatchApprovalItem {
+                tool_use_id: None,
                 grants: None,
                 cwd: None,
                 approval_id: "ap-1".into(),
@@ -8363,6 +8371,7 @@ fn plan_item() -> BatchApprovalItem {
         label: label.to_string(),
     };
     BatchApprovalItem {
+        tool_use_id: None,
         grants: None,
         cwd: None,
         approval_id: "ap-plan".into(),
@@ -8888,6 +8897,7 @@ async fn an_edited_shell_command_is_sent_with_the_approval_and_not_with_a_denial
             .handle_server_event(ServerEvent::BatchApprovalRequested {
                 session_id: "s-1".into(),
                 items: vec![BatchApprovalItem {
+                    tool_use_id: None,
                     grants: Some(rb_schema::approval::ApprovalGrants {
                         tool: Some(rb_schema::approval::ApprovalToolGrant::ExactCommand {
                             tool: "shell".into(),
@@ -10074,6 +10084,7 @@ async fn child_edit_approval_renders_proposed_diff_in_buffer_before_accept() {
         .handle_server_event(ServerEvent::BatchApprovalRequested {
             session_id: "s-1".into(),
             items: vec![BatchApprovalItem {
+                tool_use_id: None,
                 grants: None,
                 cwd: Some(dir.path().to_string_lossy().into_owned()),
                 approval_id: "ap-plan".into(),

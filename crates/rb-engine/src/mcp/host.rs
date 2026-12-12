@@ -688,6 +688,7 @@ impl Engine {
         }
         let approval_id = uuid::Uuid::new_v4().to_string();
         let item = BatchApprovalItem {
+            tool_use_id: Some(id.to_string()),
             grants: rb_tools::permissions::PermissionEngine::approval_grants(
                 &rb_tools::permissions::ToolName::from_str(&name),
                 input,
