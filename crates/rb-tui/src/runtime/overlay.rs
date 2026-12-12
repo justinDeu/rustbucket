@@ -120,7 +120,7 @@ pub(crate) fn paint_window(
     if outer.is_empty() {
         return;
     }
-    let under = CornersUnder::of(frame.buffer_mut(), rects.outer);
+    let under = BorderUnder::of(frame.buffer_mut(), rects.outer);
     frame.render_widget(Clear, outer);
     let normal = themes.to_ratatui_style(chrome.normal);
     let border = if chrome.focused {
@@ -415,50 +415,76 @@ pub(crate) struct ChromeLabel {
     pub ellipsis: bool,
 }
 
-/// The background of the four cells under a box's corners, taken before the
-/// box clears or fills them. A rounded corner glyph is an arc that leaves the
-/// rest of its cell outside the box, and that part must show what is around
-/// the box, not the box's own fill.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct CornersUnder {
-    /// Top left, top right, bottom right, bottom left: the cell and its
-    /// background, `None` for a corner off the buffer.
-    cells: [Option<(u16, u16, Color)>; 4],
+/// The background of the cells along a box's border, taken before the box
+/// clears or fills them. A rounded border draws thin lines and arcs that
+/// cover only part of their cell: the rest of the cell is outside the box
+/// and must show what is around it, not the box's own fill, or the fill
+/// reaches past the box on every side.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct BorderUnder {
+    /// The cells of the outer rect's perimeter that lie on the buffer, with
+    /// their backgrounds.
+    cells: Vec<(u16, u16, Color)>,
+    rect: Rect,
 }
 
-impl CornersUnder {
+impl BorderUnder {
     pub(crate) fn of(buf: &ratatui::buffer::Buffer, rect: Rect) -> Self {
         if rect.is_empty() {
             return Self::default();
         }
         let (left, right) = (rect.left(), rect.right() - 1);
         let (top, bottom) = (rect.top(), rect.bottom() - 1);
-        let at = |x: u16, y: u16| buf.cell((x, y)).map(|cell| (x, y, cell.bg));
-        Self {
-            cells: [
-                at(left, top),
-                at(right, top),
-                at(right, bottom),
-                at(left, bottom),
-            ],
+        let mut cells = Vec::new();
+        let mut take = |x: u16, y: u16| {
+            if let Some(cell) = buf.cell((x, y)) {
+                cells.push((x, y, cell.bg));
+            }
+        };
+        for x in left..=right {
+            take(x, top);
+            if bottom != top {
+                take(x, bottom);
+            }
         }
+        for y in top + 1..bottom {
+            take(left, y);
+            if right != left {
+                take(right, y);
+            }
+        }
+        Self { cells, rect }
     }
 
-    /// Give each corner cell that holds a rounded arc its old background.
-    fn restore_arcs(&self, buf: &mut ratatui::buffer::Buffer, border: &WinBorder) {
+    /// Give each border cell of a rounded box its old background: its lines
+    /// and arcs leave part of the cell outside the box. Other borders keep
+    /// the fill, except a corner that holds a rounded arc.
+    pub(super) fn restore_outside(&self, buf: &mut ratatui::buffer::Buffer, border: &WinBorder) {
+        if self.rect.is_empty() {
+            return;
+        }
         let edges = border.edges();
         let glyphs = border.glyphs();
-        let shown = [
-            edges.top && edges.left,
-            edges.top && edges.right,
-            edges.bottom && edges.right,
-            edges.bottom && edges.left,
-        ];
-        for (index, glyph_index) in [0usize, 2, 4, 6].into_iter().enumerate() {
-            let arc = matches!(glyphs[glyph_index], "╭" | "╮" | "╯" | "╰");
-            if let (true, true, Some((x, y, bg))) = (shown[index], arc, self.cells[index])
-                && let Some(cell) = buf.cell_mut((x, y))
-            {
+        let rounded = matches!(border, WinBorder::Rounded);
+        let (left, right) = (self.rect.left(), self.rect.right() - 1);
+        let (top, bottom) = (self.rect.top(), self.rect.bottom() - 1);
+        for &(x, y, bg) in &self.cells {
+            let restore = if rounded {
+                (y == top && edges.top)
+                    || (y == bottom && edges.bottom)
+                    || (x == left && edges.left)
+                    || (x == right && edges.right)
+            } else {
+                let corner = match (x == left, x == right, y == top, y == bottom) {
+                    (true, _, true, _) => Some((edges.top && edges.left, 0)),
+                    (_, true, true, _) => Some((edges.top && edges.right, 2)),
+                    (_, true, _, true) => Some((edges.bottom && edges.right, 4)),
+                    (true, _, _, true) => Some((edges.bottom && edges.left, 6)),
+                    _ => None,
+                };
+                corner.is_some_and(|(shown, i)| shown && matches!(glyphs[i], "╭" | "╮" | "╯" | "╰"))
+            };
+            if restore && let Some(cell) = buf.cell_mut((x, y)) {
                 cell.bg = bg;
             }
         }
@@ -475,7 +501,7 @@ pub(crate) fn paint_chrome(
     border: &WinBorder,
     fill: Style,
     border_style: Style,
-    under: &CornersUnder,
+    under: &BorderUnder,
     title: Option<ChromeLabel>,
     footer: Option<ChromeLabel>,
     themes: &ThemeRegistry,
@@ -489,7 +515,7 @@ pub(crate) fn paint_chrome(
         buf.set_style(outer, fill);
     }
     paint_border(buf, rects.outer, border, border_style);
-    under.restore_arcs(buf, border);
+    under.restore_outside(buf, border);
     for (label, rect) in [(title, rects.title), (footer, rects.footer)] {
         if let (Some(label), Some(rect)) = (label, rect) {
             paint_label(buf, rect.intersection(outer), &label, themes);
@@ -756,7 +782,7 @@ pub(super) fn centered(area: Rect, width: u16, height: u16) -> Rect {
 pub(super) fn open(frame: &mut Frame, rect: Rect, title: &str, styles: &OverlayStyles) -> Rect {
     super::inspection::region("overlay", title, rect);
     let rect = rect.intersection(frame.area());
-    let under = CornersUnder::of(frame.buffer_mut(), rect);
+    let under = BorderUnder::of(frame.buffer_mut(), rect);
     frame.render_widget(Clear, rect);
     let padding = Padding {
         left: 1,
@@ -846,7 +872,7 @@ pub(super) fn presentation_open(
     }
     super::inspection::region("overlay", title, rect);
     let rect = rect.intersection(area);
-    let under = CornersUnder::of(frame.buffer_mut(), rect);
+    let under = BorderUnder::of(frame.buffer_mut(), rect);
     frame.render_widget(Clear, rect);
     let border = match policy.border.as_str() {
         "none" => WinBorder::None,

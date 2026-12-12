@@ -261,7 +261,7 @@ pub fn render_node_collecting(
                 pos,
                 ..super::overlay::plain_label(text, style)
             };
-            let under = super::overlay::CornersUnder::of(frame.buffer_mut(), rects.outer);
+            let under = super::overlay::BorderUnder::of(frame.buffer_mut(), rects.outer);
             super::overlay::paint_chrome(
                 frame.buffer_mut(),
                 &rects,

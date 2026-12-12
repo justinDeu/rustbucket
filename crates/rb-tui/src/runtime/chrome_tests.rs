@@ -195,10 +195,11 @@ fn a_window_clears_its_rect_and_draws_title_and_footer_on_the_border() {
     // `ui.border` and `ui.footer` fall back to `body.dim`, `ui.title` to
     // `body.em`; `ui.normal` fills.
     assert_eq!(buffer[(1, 1)].fg, Color::Rgb(0, 0, 255));
-    // The rounded corner leaves the background around the window, which
-    // here has none; the rest of the border takes the fill.
+    // The rounded border leaves the background around the window, which
+    // here has none; the inside takes the fill.
     assert_eq!(buffer[(1, 1)].bg, Color::Reset);
-    assert_eq!(buffer[(2, 1)].bg, Color::Rgb(16, 16, 16));
+    assert_eq!(buffer[(2, 1)].bg, Color::Reset);
+    assert_eq!(buffer[(2, 2)].bg, Color::Rgb(16, 16, 16));
     assert_eq!(buffer[(4, 1)].fg, Color::Rgb(255, 255, 0));
     assert_eq!(buffer[(8, 4)].fg, Color::Rgb(0, 0, 255));
     assert_eq!(buffer[(5, 2)].bg, Color::Rgb(16, 16, 16));
@@ -381,7 +382,7 @@ fn a_window_past_the_frame_paints_only_what_is_on_it() {
 }
 
 #[test]
-fn the_corners_of_a_rounded_window_keep_the_background_around_it() {
+fn the_border_of_a_rounded_window_keeps_the_background_around_it() {
     let themes = themes();
     let around = Color::Rgb(100, 100, 100);
     let draw_with = |border: &WinBorder| {
@@ -400,14 +401,33 @@ fn the_corners_of_a_rounded_window_keep_the_background_around_it() {
     for (x, y) in [(1, 1), (6, 1), (6, 4), (1, 4)] {
         assert_eq!(buffer[(x, y)].bg, around, "corner {x},{y}");
     }
-    // The rest of the box still takes the window's fill: the straight edges
-    // and the inside.
-    for (x, y) in [(3, 1), (1, 2), (6, 3), (3, 4), (3, 2)] {
+    // The thin lines of the straight edges cover half their cell, so the
+    // fill must not reach past them either: top, bottom, left and right.
+    for (x, y) in [(3, 1), (4, 1), (3, 4), (1, 2), (1, 3), (6, 2), (6, 3)] {
+        assert_eq!(buffer[(x, y)].bg, around, "edge {x},{y}");
+    }
+    // The inside takes the window's fill.
+    for (x, y) in [(2, 2), (3, 2), (5, 3)] {
         assert_eq!(buffer[(x, y)].bg, Color::Rgb(16, 16, 16), "cell {x},{y}");
     }
-    // A square corner has no arc to leave a gap, so it keeps the fill.
+    // A square border has no arc to leave a gap, so it keeps the fill.
     let buffer = draw_with(&WinBorder::Plain);
     assert_eq!(buffer[(1, 1)].bg, Color::Rgb(16, 16, 16));
+    assert_eq!(buffer[(3, 1)].bg, Color::Rgb(16, 16, 16));
+}
+
+#[test]
+fn an_empty_rect_has_no_border_to_restore() {
+    use super::overlay::BorderUnder;
+    let mut buffer = Buffer::empty(Rect::new(0, 0, 4, 4));
+    for rect in [
+        Rect::new(1, 1, 0, 3),
+        Rect::new(1, 1, 3, 0),
+        Rect::default(),
+    ] {
+        let under = BorderUnder::of(&buffer, rect);
+        under.restore_outside(&mut buffer, &WinBorder::Rounded);
+    }
 }
 
 #[test]
