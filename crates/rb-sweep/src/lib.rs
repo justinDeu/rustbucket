@@ -256,6 +256,28 @@ fn write_owner_marker(parent: &Path) {
 /// remakes it marker included.
 pub fn ensure_parent(parent: &Path) -> std::io::Result<()> {
     let _guard = parent_lock();
+    make_parent_locked(parent)
+}
+
+/// Create one child of a process parent. On the fast path the child
+/// itself keeps the parent alive. If a concurrent drop took the parent,
+/// hold the cleanup lock until both the marker and the new child exist.
+/// The closure only creates the child and must not reenter the lock.
+pub fn create_child<T>(
+    parent: &Path,
+    mut make: impl FnMut() -> std::io::Result<T>,
+) -> std::io::Result<T> {
+    match make() {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let _guard = parent_lock();
+            make_parent_locked(parent)?;
+            make()
+        }
+        result => result,
+    }
+}
+
+fn make_parent_locked(parent: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(parent)
         .map_err(|err| std::io::Error::other(format!("cannot make {}: {err}", parent.display())))?;
     write_owner_marker(parent);
@@ -605,6 +627,32 @@ mod tests {
             "the base went with a neighbour"
         );
         assert!(!stale.exists(), "a dead run's parent was kept");
+    }
+
+    #[test]
+    fn recreating_a_parent_protects_the_first_child_until_it_exists() {
+        let base = tempfile::tempdir().unwrap();
+        let parent = make_process_parent(base.path()).unwrap();
+        remove_parent_if_empty(&parent);
+        let child = parent.join("new");
+        let mut tries = 0;
+        create_child(&parent, || {
+            tries += 1;
+            if tries == 2 {
+                assert!(parent.join(MARKER_NAME).is_file());
+                assert!(matches!(
+                    PARENT_LOCK.try_lock(),
+                    Err(std::sync::TryLockError::WouldBlock)
+                ));
+            }
+            std::fs::create_dir(&child)
+        })
+        .unwrap();
+        assert_eq!(tries, 2);
+        remove_parent_if_empty(&parent);
+        assert!(child.is_dir() && owner_marker_present(&parent));
+        let error = create_child(&parent, || std::fs::create_dir(&child)).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
     }
 
     #[test]

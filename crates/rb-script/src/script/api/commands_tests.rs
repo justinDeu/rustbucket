@@ -596,21 +596,36 @@ async fn cancelling_stops_a_command_that_waits() {
              description = "d",
              run = function(ctx)
                ctx.reply("started")
-               while not ctx.cancelled() do rb.async.sleep(10) end
-               ctx.reply("saw the cancel")
+               rb.async.sleep(300000)
+               ctx.reply("wait completed")
              end,
            })"#,
     )
     .unwrap();
     let cancel = CancellationToken::new();
-    let stop = cancel.clone();
-    tokio::spawn(async move {
-        tokio::time::sleep(std::time::Duration::from_millis(60)).await;
-        stop.cancel();
+    let (effects, mut replies) = unbounded_channel();
+    let command = host.commands().run(RunRequest {
+        session_id: "s-1".to_string(),
+        command: registered(&host, "wait"),
+        raw: String::new(),
+        args: Vec::new(),
+        origin: CommandOrigin::Headless,
+        effects,
+        cancel: cancel.clone(),
     });
-    let ran = invoke(&host, "wait", "", cancel).await;
-    assert!(ran.result.unwrap_err().contains("cancelled"));
-    assert!(matches!(&ran.effects[0], Effect::Reply(text) if text == "started"));
+    // The reply proves the command started. The Lua wait outlasts the
+    // backstop, so only the runner can end it through cancellation.
+    let stop = async {
+        assert!(matches!(replies.recv().await, Some(Effect::Reply(text)) if text == "started"));
+        cancel.cancel();
+    };
+    let (result, ()) = tokio::time::timeout(rb_testing::HANG_LIMIT, async {
+        tokio::join!(command, stop)
+    })
+    .await
+    .expect("waiting for command cancellation");
+    assert!(result.unwrap_err().contains("cancelled"));
+    assert!(replies.try_recv().is_err());
 }
 
 /// `ctx.compact` asks for a compaction once the command returns: the focus

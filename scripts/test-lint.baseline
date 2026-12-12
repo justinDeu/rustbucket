@@ -96,7 +96,6 @@ crates/rb-script/src/script/actor_tests.rs instant-now 7
 crates/rb-script/src/script/actor_tests.rs tokio-sleep 6
 crates/rb-script/src/script/api/async_tests.rs instant-now 1
 crates/rb-script/src/script/api/async_tests.rs tokio-sleep 7
-crates/rb-script/src/script/api/commands_tests.rs tokio-sleep 1
 crates/rb-script/src/script/api/process_tests.rs instant-now 1
 crates/rb-script/src/script/api/process_tests.rs tokio-sleep 1
 crates/rb-script/src/script/tools_tests.rs instant-now 2

@@ -65,16 +65,9 @@ fn scratch_root() -> &'static Path {
         let root = loop {
             let id = uuid::Uuid::new_v4().simple().to_string();
             let root = parent.join(format!("rbt-{}", &id[..6]));
-            match std::fs::create_dir(&root) {
+            match rb_sweep::create_child(&parent, || std::fs::create_dir(&root)) {
                 Ok(()) => break root,
                 Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {}
-                // The last `TestDir` of this process took the parent with it
-                // a moment ago (its `remove_dir` saw the parent empty before
-                // this root landed in it). Make it again, marker included,
-                // and go on.
-                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-                    rb_sweep::ensure_parent(&parent).expect("the test process directory");
-                }
                 Err(err) => panic!("cannot make {}: {err}", root.display()),
             }
         };

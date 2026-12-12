@@ -407,6 +407,22 @@ async fn a_disabled_server_offers_nothing_and_comes_back_when_enabled() {
     assert_eq!(h.seen.launches.load(Ordering::SeqCst), calls_before + 1);
 }
 
+#[tokio::test]
+async fn a_queued_connection_does_not_launch_after_disable_and_reenable() {
+    let h = Harness::start(Era::Modern).await;
+    let before = h.seen.launches.load(Ordering::SeqCst);
+
+    // On the single-thread runtime these operations complete without
+    // yielding. Both attempts are queued before either is polled.
+    h.session.reconnect("test").await.unwrap();
+    h.session.disable("test").await.unwrap();
+    assert_eq!(h.info().state, McpServerState::Disabled);
+    h.session.enable("test", true).await.unwrap();
+    h.session.settle(Duration::from_secs(5)).await;
+    assert_eq!(h.info().state, McpServerState::Ready);
+    assert_eq!(h.seen.launches.load(Ordering::SeqCst), before + 1);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn tool_filters_of_the_entry_apply() {
     let h = Harness::start_with(

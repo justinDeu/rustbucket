@@ -159,7 +159,9 @@ impl Vm {
     pub fn run_file(&self, path: &Path, budget: Duration) -> mlua::Result<()> {
         let source = std::fs::read_to_string(path)
             .map_err(|e| mlua::Error::RuntimeError(format!("reading {}: {e}", path.display())))?;
-        self.run_chunk(&path.to_string_lossy(), &source, budget)
+        // Lua shortens a file name from the left, keeping the line and
+        // basename visible. It truncates a source string from the right.
+        self.run_chunk(&format!("@{}", path.display()), &source, budget)
     }
 
     /// Run a chunk under the deadline.

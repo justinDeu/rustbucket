@@ -189,12 +189,23 @@ impl Server {
         self.lock().state
     }
 
-    /// Set the state and tell the session's listeners.
-    fn set_state(&self, state: McpServerState, error: Option<String>) {
+    /// A connect error or a process exit can arrive after a stop or a
+    /// reconnect. Check ownership and record the error under the same lock.
+    fn record_failure(
+        &self,
+        generation: u64,
+        expected: McpServerState,
+        state: McpServerState,
+        message: String,
+    ) {
+        let error = self.diagnostic(&message);
         {
             let mut inner = self.lock();
+            if inner.generation != generation || inner.state != expected {
+                return;
+            }
             inner.state = state;
-            inner.error = error.map(|message| self.diagnostic(&message));
+            inner.error = Some(error);
         }
         self.announce();
     }
@@ -275,18 +286,22 @@ impl Server {
     /// Start connecting in the background, unless the server is waiting for
     /// the user or already up.
     pub fn start(self: &Arc<Self>) {
-        {
+        let generation = {
             let mut inner = self.lock();
             match inner.state {
                 McpServerState::Pending | McpServerState::Failed | McpServerState::NeedsAuth => {}
                 _ => return,
             }
+            // Reserve the attempt before scheduling it. The user can
+            // disable and re-enable the server before this task runs.
+            inner.generation += 1;
             inner.state = McpServerState::Connecting;
             inner.error = None;
-        }
+            inner.generation
+        };
         self.announce();
         let server = self.clone();
-        tokio::spawn(async move { server.connect().await });
+        tokio::spawn(async move { server.connect(generation).await });
     }
 
     /// Wait until the server is not connecting, or `limit` passed.
@@ -302,12 +317,10 @@ impl Server {
         .await;
     }
 
-    async fn connect(self: Arc<Self>) {
-        let generation = {
-            let mut inner = self.lock();
-            inner.generation += 1;
-            inner.generation
-        };
+    async fn connect(self: Arc<Self>, generation: u64) {
+        if self.lock().generation != generation {
+            return;
+        }
         let limit = self
             .spec
             .startup_timeout()
@@ -346,20 +359,15 @@ impl Server {
                 }
             }
             Err((message, needs_auth)) => {
-                let current = self.lock().generation == generation;
-                if current && self.state() == McpServerState::Connecting {
-                    let state = if needs_auth {
-                        McpServerState::NeedsAuth
-                    } else {
-                        McpServerState::Failed
-                    };
-                    let message = if needs_auth {
-                        format!("{message}: /mcp login {}", self.spec.name)
-                    } else {
-                        self.with_stderr(message)
-                    };
-                    self.set_state(state, Some(message));
-                }
+                let (state, message) = if needs_auth {
+                    (
+                        McpServerState::NeedsAuth,
+                        format!("{message}: /mcp login {}", self.spec.name),
+                    )
+                } else {
+                    (McpServerState::Failed, self.with_stderr(message))
+                };
+                self.record_failure(generation, McpServerState::Connecting, state, message);
             }
         }
     }
@@ -670,7 +678,12 @@ impl Server {
                 Some(status) => format!("the server exited ({status})"),
                 None => "the server closed the connection".to_string(),
             };
-            self.set_state(McpServerState::Failed, Some(self.with_stderr(message)));
+            self.record_failure(
+                live.generation,
+                McpServerState::Ready,
+                McpServerState::Failed,
+                self.with_stderr(message),
+            );
         }
     }
 

@@ -32,10 +32,16 @@ fn run_chunk_stops_a_runaway_chunk_and_run_file_names_the_file() {
         .unwrap_err();
     assert!(error.to_string().contains("script budget exceeded"));
     let tmp = tempfile::tempdir().unwrap();
-    let path = tmp.path().join("init.lua");
+    // Exercise a path longer than Lua's diagnostic buffer on every host.
+    let dir = tmp.path().join("d".repeat(80));
+    std::fs::create_dir(&dir).unwrap();
+    let path = dir.join("init.lua");
     std::fs::write(&path, "error('from the file')").unwrap();
     let error = vm.run_file(&path, BUDGET).unwrap_err();
-    assert!(error.to_string().contains("init.lua"), "{error}");
+    assert!(
+        error.to_string().contains("init.lua:1: from the file"),
+        "{error}"
+    );
     let error = vm
         .run_file(&tmp.path().join("missing.lua"), BUDGET)
         .unwrap_err();

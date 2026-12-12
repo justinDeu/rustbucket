@@ -150,16 +150,15 @@ impl TestDir {
 /// directory made just then finds the parent gone and makes it again, owner
 /// marker included.
 fn make_dir(parent: &Path, prefix: &OsStr) -> tempfile::TempDir {
-    let make = || tempfile::Builder::new().prefix(prefix).tempdir_in(parent);
-    match make() {
-        Ok(dir) => dir,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-            rb_sweep::ensure_parent(parent)
-                .unwrap_or_else(|err| panic!("cannot make {}: {err}", parent.display()));
-            make().unwrap_or_else(|err| panic!("cannot make a test directory: {err}"))
-        }
-        Err(err) => panic!("cannot make a test directory: {err}"),
-    }
+    rb_sweep::create_child(parent, || {
+        tempfile::Builder::new().prefix(prefix).tempdir_in(parent)
+    })
+    .unwrap_or_else(|err| {
+        panic!(
+            "cannot make a test directory in {}: {err}",
+            parent.display()
+        )
+    })
 }
 
 impl Default for TestDir {

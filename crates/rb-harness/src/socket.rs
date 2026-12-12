@@ -380,6 +380,13 @@ mod tests {
             drop(stream);
         });
         assert_eq!(result, Probe::Unanswered);
+        // A parallel test can fork between bind and drop. Its child can
+        // hold a duplicate until exec, so closing just this fd can leave a
+        // listener that accepts but never answers. Stop the socket itself.
+        use std::os::fd::AsRawFd;
+        // SAFETY: listener owns its open socket throughout shutdown.
+        let rc = unsafe { libc::shutdown(listener.as_raw_fd(), libc::SHUT_RDWR) };
+        assert_eq!(rc, 0, "{}", std::io::Error::last_os_error());
         drop(listener);
         assert_eq!(probe_blocking(&path), Probe::Stale);
         assert_eq!(probe(&path).await, Probe::Stale);
