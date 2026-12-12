@@ -151,14 +151,52 @@ async fn a_scrolled_transcript_shows_the_pill_and_the_bottom_does_not() {
 
     rt.surface.scroll_offsets.insert("transcript".into(), 12);
     let away = draw(&mut rt);
-    assert!(away.contains("12 more rows"), "{away}");
-    assert!(away.contains("Ctrl-End"), "{away}");
-    assert!(rt.surface.transcript_jump_hint.is_some());
+    assert!(
+        away.contains("↓ Jump to bottom  12 more rows  Ctrl+End"),
+        "{away}"
+    );
+    let pill = rt.surface.transcript_jump_hint.expect("hint");
+    let area = rt.surface.transcript_mouse_area.expect("transcript");
+    assert_eq!(
+        pill.y,
+        area.bottom(),
+        "the control is below the last message"
+    );
+    let (_, _, scrolled_height) = rt.surface.transcript_scroll.unwrap();
 
     rt.jump_transcript_bottom();
     let back = draw(&mut rt);
+    assert_eq!(rt.surface.transcript_scroll.unwrap().2, scrolled_height);
     assert!(!back.contains("more rows"), "{back}");
     assert!(rt.surface.transcript_jump_hint.is_none());
+}
+
+#[tokio::test]
+async fn the_jump_hint_keeps_the_action_and_a_whole_shortcut_as_space_allows() {
+    let (_dir, mut rt) = tall().await;
+    rt.surface.scroll_offsets.insert("transcript".into(), 1);
+    assert!(draw(&mut rt).contains("1 more row  Ctrl+End"));
+    for (width, want) in [
+        (36, "↓ Jump to bottom  Ctrl+End"),
+        (24, "↓ Bottom  Ctrl+End"),
+        (16, "↓ Bottom"),
+    ] {
+        let mut terminal = ratatui::Terminal::new(TestBackend::new(width, 24)).unwrap();
+        terminal.draw(|frame| rt.draw(frame).unwrap()).unwrap();
+        let pill = rt.surface.transcript_jump_hint.expect("a jump hint");
+        let cells = terminal.backend().buffer();
+        let label: String = (pill.left()..pill.right())
+            .map(|x| cells[(x, pill.y)].symbol())
+            .collect();
+        assert_eq!(label.trim(), want);
+        if want.contains("Ctrl") {
+            assert_ne!(
+                cells[(pill.left() + 1, pill.y)].bg,
+                cells[(pill.right() - 2, pill.y)].bg
+            );
+        }
+        assert!(pill.right() < width);
+    }
 }
 
 #[tokio::test]
@@ -206,7 +244,7 @@ async fn the_pill_is_an_option_and_its_words_are_data() {
         options.transcript.jump_hint.text = "back down {rows} ({key})".into();
     }
     let custom = draw(&mut rt);
-    assert!(custom.contains("back down 12 (Ctrl-End)"), "{custom}");
+    assert!(custom.contains("back down 12 (Ctrl+End)"), "{custom}");
     rt.lua
         .registries
         .options

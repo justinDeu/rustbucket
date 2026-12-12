@@ -24,14 +24,14 @@ impl KeySequence {
 }
 
 impl KeyChord {
-    /// The chord as a hint shows it for a person: `Ctrl-End`, `Alt-Enter`, `G`.
+    /// The chord as a hint shows it for a person: `Ctrl+End`, `Alt+Enter`, `G`.
     pub fn label(&self) -> String {
         let named = self.notation();
         let Some(inner) = named.strip_prefix('<').and_then(|n| n.strip_suffix('>')) else {
             return named;
         };
         let (mut rest, mut out) = (inner, String::new());
-        for (marker, word) in [("C-", "Ctrl-"), ("A-", "Alt-"), ("S-", "Shift-")] {
+        for (marker, word) in [("C-", "Ctrl+"), ("A-", "Alt+"), ("S-", "Shift+")] {
             if let Some(after) = rest.strip_prefix(marker) {
                 out.push_str(word);
                 rest = after;
@@ -829,9 +829,9 @@ mod tests {
     #[test]
     fn a_chord_reads_for_a_person_as_ctrl_end_alt_enter_and_a_capital() {
         let label = |text: &str| parse_chord(text).unwrap().label();
-        assert_eq!(label("ctrl-end"), "Ctrl-End");
-        assert_eq!(label("alt-enter"), "Alt-Enter");
-        assert_eq!(label("ctrl-shift-y"), "Ctrl-Shift-y");
+        assert_eq!(label("ctrl-end"), "Ctrl+End");
+        assert_eq!(label("alt-enter"), "Alt+Enter");
+        assert_eq!(label("ctrl-shift-y"), "Ctrl+Shift+y");
         assert_eq!(label("G"), "G");
         assert_eq!(label("pagedown"), "PageDown");
     }

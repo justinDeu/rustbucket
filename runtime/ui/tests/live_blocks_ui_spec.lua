@@ -108,19 +108,75 @@ describe("the retry block", function()
   it("names the failure, the retry and the time left", function()
     local u, state = waiting(993)
     local text = screen(u, state)
-    assert.matches(text, "Rate limited %(429%) · retry 2 of 5 in 7s")
+    assert.matches(text, "Rate limited %(429%) · Retry attempt 2/5 · Trying again in 7s")
     assert.matches(text, "Anthropic rate limit reached %(HTTP 429%): slow down")
-    -- Right under the spinner, a status line as the spinner is.
-    assert.matches(text, "Thinking%.%.%.[^\n]*\n[^\n]*! Rate limited")
+  end)
+
+  -- A rounded box with a blank row above it, so it touches neither the
+  -- spinner nor the input; the blank row under it is the tail's own.
+  it("sits in a rounded box with a blank row above and below", function()
+    local u, state = waiting(993)
+    local rows = u:text("transcript", state)
+    local top
+    for i, row in ipairs(rows) do
+      if row:find("╭", 1, true) then top = i end
+    end
+    assert.truthy(top)
+    assert.matches(rows[top - 1], "^%s*$")
+    -- The box is the one status: no spinner row beside it.
+    assert.equal(0, count(table.concat(rows, "\n"), "Thinking"))
+    assert.matches(rows[top + 1], "^%s*│  ! Rate limited %(429%) · Retry attempt 2/5 · Trying again in 7s%s+│$")
+    assert.matches(rows[top + 2], "^%s*│    Anthropic rate limit reached[^│]*│$")
+    assert.matches(rows[top + 3], "^%s*╰.*╯$")
+    assert.matches(rows[top + 4] or "", "^%s*$")
+    -- Every row of the box is as wide as its top.
+    local width = utf8.len(rows[top])
+    for i = top, top + 3 do
+      assert.equal(width, utf8.len(rows[i]))
+    end
+  end)
+
+  it("keeps the countdown and both sides of the box at 40 columns", function()
+    local u = ui()
+    local rows = u:eval([[
+      local box = require("rb.ui.retry_status").node({
+        attempt = 2, max_retries = 5, cause = "rate_limited", status = 429,
+        retry_at = 1000000, reason = "please try again later",
+      }, 40, 993)
+      local rows = {}
+      for i, row in ipairs(box.children) do
+        local text = ""
+        for _, span in ipairs(row.spans) do text = text .. span.text end
+        rows[i] = text
+      end
+      return rows
+    ]])
+    assert.matches(rows[2], "Rate limited %(429%)")
+    assert.matches(rows[3], "Retry attempt 2/5")
+    assert.matches(rows[4], "Trying again in 7s")
+    for _, row in ipairs(rows) do assert.equal(40, utf8.len(row)) end
+  end)
+
+  it("gives the spinner back when the wait is over", function()
+    local u = ui()
+    u:receive({ ProviderRetry = {
+      attempt = 1, max_retries = 3, cause = "rate_limited", status = 429,
+      reason = "slow", delay_ms = 2000, retry_at = 2000,
+    } })
+    assert.equal(0, count(screen(u), "Thinking"))
+    assert.equal(1, count(screen(u), "Retry attempt 1/3"))
+    u:receive("AssistantMessageStart")
+    assert.equal(0, count(screen(u), "Retry attempt 1/3"))
+    assert.equal(1, count(screen(u), "Thinking"))
   end)
 
   it("counts down and says when the wait is over", function()
     local u, state = waiting(996.5)
-    assert.matches(screen(u, state), "retry 2 of 5 in 4s")
+    assert.matches(screen(u, state), "Retry attempt 2/5 · Trying again in 4s")
     u, state = waiting(1000)
-    assert.matches(screen(u, state), "retry 2 of 5 now")
+    assert.matches(screen(u, state), "Retry attempt 2/5 · Trying again now")
     u, state = waiting(900)
-    assert.matches(screen(u, state), "retry 2 of 5 in 1m40s")
+    assert.matches(screen(u, state), "Retry attempt 2/5 · Trying again in 1m40s")
   end)
 
   it("names a failure with no status by its cause", function()
@@ -128,7 +184,7 @@ describe("the retry block", function()
       attempt = 1, max_retries = 3, cause = "connection",
       reason = "connection reset by peer", delay_ms = 1000, retry_at = 1000000,
     })
-    assert.matches(screen(u, state), "Connection failed · retry 1 of 3 in 1s")
+    assert.matches(screen(u, state), "Connection failed · Retry attempt 1/3 · Trying again in 1s")
   end)
 
   it("is gone when no request waits", function()
@@ -151,7 +207,7 @@ describe("the retry block", function()
       retry(attempt)
       local text = screen(u)
       assert.equal(1, count(text, "Rate limited %(429%)"))
-      assert.matches(text, "retry " .. attempt .. " of 5")
+      assert.matches(text, "Retry attempt " .. attempt .. "/5")
     end
     u:receive("AssistantMessageStart")
     u:receive({ AssistantTextDelta = { text = "made it" } })
@@ -161,7 +217,57 @@ describe("the retry block", function()
     local text = screen(u)
     assert.matches(text, "made it")
     assert.equal(0, count(text, "Rate limited"))
-    assert.equal(0, count(text, "retry %d"))
+    assert.equal(0, count(text, "Retry attempt %d"))
     assert.equal(0, count(text, "HTTP 429"))
+  end)
+end)
+
+-- The box takes its colors from the theme's palette roles and tints, so each
+-- shipped theme draws it with no entry of its own.
+describe("the live box groups", function()
+  it("follow every theme's warning and error colors", function()
+    local u = ui()
+    local themes = u:eval("return rb.ui.theme.list()")
+    assert.truthy(#themes > 20)
+    for _, theme in ipairs(themes) do
+      local id = type(theme) == "table" and (theme.id or theme.name) or theme
+      u:eval("rb.ui.theme.set_theme('" .. id .. "')")
+      local got = u:eval([[
+        local function get(name) return rb.ui.hl.get(name) end
+        return {
+          warn = get("status.warn").fg, warn_bg = get("ui.badge.warn").bg,
+          err = get("ui.badge.err").fg, err_bg = get("ui.badge.err").bg,
+          wborder = get("ui.live.warn.border").fg, wfill = get("ui.live.warn.bg").bg,
+          wtext = get("ui.live.warn.text"), wdim = get("ui.live.warn.dim"),
+          eborder = get("ui.live.error.border").fg, efill = get("ui.live.error.bg").bg,
+          etext = get("ui.live.error.text"), body = get("body").fg,
+        }
+      ]])
+      assert.equal(got.warn, got.wborder, id)
+      assert.equal(got.warn_bg, got.wfill, id)
+      assert.equal(got.warn_bg, got.wtext.bg, id)
+      assert.equal(got.warn_bg, got.wdim.bg, id)
+      assert.equal(got.body, got.wtext.fg, id)
+      assert.truthy(got.wborder and got.wfill, id)
+      assert.equal(got.err, got.eborder, id)
+      assert.equal(got.err_bg, got.efill, id)
+      assert.equal(got.err_bg, got.etext.bg, id)
+      assert.truthy(got.warn_bg ~= got.err_bg, id)
+    end
+  end)
+
+  it("draws an error box in the error groups", function()
+    local u = ui()
+    local node = u:eval([[
+      return rb.ui.live.box({ level = "error", lines = { { "boom" } }, width = 30 })
+    ]])
+    local styles = {}
+    for _, row in ipairs(node.children) do
+      for _, span in ipairs(row.spans) do styles[span.style] = true end
+    end
+    assert.truthy(styles["ui.live.error.border"])
+    assert.truthy(styles["ui.live.error.bg"])
+    assert.truthy(styles["ui.live.error.text"])
+    assert.falsy(styles["ui.live.warn.border"])
   end)
 end)

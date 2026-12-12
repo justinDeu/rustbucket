@@ -171,7 +171,7 @@
       },
       "text": {
         "type": "string",
-        "default": "\u2193 {rows} more rows \u00b7 {key}",
+        "default": "\u2193 Jump to bottom  {rows} more rows  {key}",
         "description": "The pill's words. {rows} is the rows below the viewport, {key} the key bound to transcript.scroll_bottom."
       }
     },

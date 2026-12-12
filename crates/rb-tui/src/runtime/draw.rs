@@ -737,6 +737,14 @@ impl TuiRuntime {
             .find(|(id, _)| id == "input")
             .map(|(_, rect)| *rect)
             .unwrap_or_default();
+        // Paint this after both panels so the shortcut can use an empty
+        // stretch of the input border without taking a row from history.
+        if !approval_active
+            && !self.question_open()
+            && let Some(rect) = self.render_cache.areas.get("transcript").copied()
+        {
+            self.paint_transcript_jump_hint(frame, rect, input_rect);
+        }
         self.drive_approval_replacement(input_rect);
         let transcript_unobscured = floats.is_empty();
         if !floats.is_empty() {
@@ -966,13 +974,10 @@ impl TuiRuntime {
         })
     }
 
-    /// Paint the pill over the transcript's last row while it is scrolled
-    /// away from the live bottom, right-aligned: the rows below and the key
-    /// that returns. The cells are recorded in `transcript_jump_hint`, so a
-    /// click on them follows the output again. Painted here and not in Lua
-    /// for the scrollbar's reasons: no layout change, no round trip.
-    fn paint_transcript_jump_hint(&mut self, frame: &mut ratatui::Frame, rect: Rect) {
-        use unicode_width::UnicodeWidthStr;
+    /// Place the jump control at the foot of the transcript. Its painted
+    /// cells are also its click target, including when it sits on the border.
+    fn paint_transcript_jump_hint(&mut self, frame: &mut ratatui::Frame, rect: Rect, input: Rect) {
+        use ratatui::text::{Line, Span};
 
         let Some((offset, _, _)) = self.surface.transcript_scroll else {
             return;
@@ -987,32 +992,64 @@ impl TuiRuntime {
         if !hint.enabled {
             return;
         }
-        let key = self.transcript_bottom_key();
-        let text = hint.text.replace("{rows}", &offset.to_string());
-        // Without a bound key the separator that led to it goes too.
-        let text = match key {
-            Some(key) => text.replace("{key}", &key),
-            None => text.replace(" \u{b7} {key}", "").replace("{key}", ""),
-        };
-        let text = format!(" {} ", text.trim());
-        let width = UnicodeWidthStr::width(text.as_str());
-        // One column stays clear on the right, where the scrollbar draws.
+        // Leave the scrollbar its column. The default label can shed the
+        // count and then the shortcut, but never show half a key.
         let room = usize::from(rect.width).saturating_sub(1);
-        if width == 0 || width > room {
+        let key = self.transcript_bottom_key();
+        let themes = self.lua.registries.themes.lock().unwrap();
+        let action = themes.to_ratatui_style("ui.transcript.jump_hint");
+        let line = if hint.uses_default_text() {
+            let count = themes.to_ratatui_style("ui.transcript.jump_hint.count");
+            let shortcut = themes.to_ratatui_style("ui.transcript.jump_hint.key");
+            let mut line = Line::from(Span::styled(" ↓ Jump to bottom ", action));
+            let rows = if offset == 1 {
+                " 1 more row ".to_string()
+            } else {
+                format!(" {offset} more rows ")
+            };
+            let rows = Span::styled(rows, count);
+            let key = key.map(|key| Span::styled(format!(" {key} "), shortcut));
+            let key_width = key.as_ref().map_or(0, Span::width);
+            if line.width() + rows.width() + key_width <= room {
+                line.push_span(rows);
+            }
+            if line.width() + key_width > room {
+                line = Line::from(Span::styled(" ↓ Bottom ", action));
+            }
+            if let Some(key) = key
+                && line.width() + key_width <= room
+            {
+                line.push_span(key);
+            }
+            line
+        } else {
+            let text = hint.text.replace("{rows}", &offset.to_string());
+            let text = match key {
+                Some(key) => text.replace("{key}", &key),
+                None => text.replace(" \u{b7} {key}", "").replace("{key}", ""),
+            };
+            Line::styled(format!(" {} ", text.trim()), action)
+        };
+        if line.width() > room {
             return;
         }
-        let style = self
-            .lua
-            .registries
-            .themes
-            .lock()
-            .unwrap()
-            .to_ratatui_style("ui.transcript.jump_hint");
-        let width = width as u16;
-        let pill = Rect::new(rect.right() - 1 - width, rect.bottom() - 1, width, 1);
-        frame
-            .buffer_mut()
-            .set_stringn(pill.x, pill.y, &text, usize::from(width), style);
+        let width = line.width() as u16;
+        let x = rect.right() - 1 - width;
+        let buffer = frame.buffer_mut();
+        // Leave titles, warnings and custom panels alone. A layout with
+        // no border keeps the original position inside the transcript.
+        let on_border = !input.is_empty()
+            && input.y == rect.bottom()
+            && input.left() <= x
+            && input.right() >= x + width
+            && (x..x + width).all(|col| matches!(buffer[(col, input.y)].symbol(), "─" | "━" | "═"));
+        let y = if on_border {
+            input.y
+        } else {
+            rect.bottom() - 1
+        };
+        let pill = Rect::new(x, y, width, 1);
+        buffer.set_line(x, y, &line, width);
         self.surface.transcript_jump_hint = Some(pill);
     }
 
@@ -1279,7 +1316,6 @@ impl TuiRuntime {
                 // not re-wrap when the bar appears or hides.
                 if panel_id == "transcript" {
                     self.paint_transcript_scrollbar(frame, rect);
-                    self.paint_transcript_jump_hint(frame, rect);
                 }
                 // Not while an approval or a question holds the keys: the
                 // card's own cursor stays.

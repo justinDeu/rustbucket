@@ -399,6 +399,8 @@ mod picker_nodes_tests;
 #[cfg(test)]
 mod resume_tests;
 #[cfg(test)]
+mod retry_block_tests;
+#[cfg(test)]
 mod slash_tests;
 #[cfg(test)]
 mod tests;

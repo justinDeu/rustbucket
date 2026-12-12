@@ -10,7 +10,7 @@ impl TuiRuntime {
     }
 
     /// The key that jumps the transcript to its bottom, as the hint shows it
-    /// (`Ctrl-End`): the first binding of `transcript.scroll_bottom` in
+    /// (`Ctrl+End`): the first binding of `transcript.scroll_bottom` in
     /// insert mode, else in normal mode. `None` when no key is bound to it.
     pub(crate) fn transcript_bottom_key(&self) -> Option<String> {
         let keymaps = self.lua.registries.keymaps.lock().ok()?;
@@ -46,7 +46,12 @@ impl TuiRuntime {
         let Some(area) = self.surface.transcript_mouse_area else {
             return false;
         };
-        if !area.contains(ratatui::layout::Position::new(mouse.column, mouse.row)) {
+        let pos = ratatui::layout::Position::new(mouse.column, mouse.row);
+        let on_hint = self
+            .surface
+            .transcript_jump_hint
+            .is_some_and(|hint| hint.contains(pos));
+        if !area.contains(pos) && !on_hint {
             return false;
         }
         match mouse.kind {
@@ -65,11 +70,7 @@ impl TuiRuntime {
                 true
             }
             MouseEventKind::Down(MouseButton::Left) if mouse.modifiers.is_empty() => {
-                // The "more rows below" pill sits over the last row: a click
-                // on it follows the live output again.
-                if self.surface.transcript_jump_hint.is_some_and(|hint| {
-                    hint.contains(ratatui::layout::Position::new(mouse.column, mouse.row))
-                }) {
+                if on_hint {
                     self.jump_transcript_bottom();
                     self.surface.transcript_jump_hint = None;
                     self.surface.transcript_mouse_area = None;

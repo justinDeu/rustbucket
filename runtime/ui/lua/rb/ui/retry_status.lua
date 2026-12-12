@@ -4,8 +4,12 @@
 -- `status`, `reason`, `retry_at` in Unix milliseconds) and the view clears
 -- it when the request moves on, so the block only reads the state:
 --
---   ! Rate limited (429) · retry 2 of 5 in 7s
---     Anthropic rate limit reached (HTTP 429): Number of request tokens…
+--   ╭─────────────────────────────────────────────────────────────────╮
+--   │  ! Rate limited (429) · Retry attempt 2/5 · Trying again in 7s  │
+--   │    Anthropic rate limit reached (HTTP 429)                      │
+--   ╰─────────────────────────────────────────────────────────────────╯
+--
+-- A warning box (`rb.ui.live.box`) with a blank row above it.
 --
 -- Nothing stays in the transcript once the request gets through. Retries
 -- that run out end in the error, shown as any error is.
@@ -47,41 +51,54 @@ local function wait_text(seconds)
   return string.format("%ds", seconds)
 end
 
--- "retry 2 of 5 in 7s", or "retry 2 of 5 now" once the wait is over.
-function M.progress(retry, now)
-  local text = string.format("retry %d of %d", retry.attempt or 0, retry.max_retries or 0)
-  local left = M.seconds_left(retry, now)
-  if left > 0 then
-    return text .. " in " .. wait_text(left)
-  end
-  return text .. " now"
+local function attempt_text(retry)
+  return string.format("Retry attempt %d/%d", retry.attempt or 0, retry.max_retries or 0)
 end
 
--- The block's node for `retry` at `width`, or nil.
+local function countdown(retry, now)
+  local left = M.seconds_left(retry, now)
+  return left > 0 and ("Trying again in " .. wait_text(left)) or "Trying again now"
+end
+
+local SEP = " · "
+
+function M.progress(retry, now)
+  return attempt_text(retry) .. SEP .. countdown(retry, now)
+end
+
+-- Keep the attempt number and the countdown intact as the screen narrows.
 function M.node(retry, width, now)
   if type(retry) ~= "table" then return nil end
-  local room = math.max(8, (tonumber(width) or 80) - 4)
-  local children = {
-    {
-      kind = "line",
-      spans = {
-        { text = "! ", style = "ui.transcript.retry" },
-        { text = M.headline(retry), style = "ui.transcript.retry" },
-        { text = " \194\183 " .. M.progress(retry, now), style = "body.dim" },
-      },
-    },
-  }
+  local inner = rb.ui.live.inner(width)
+  local headline = "! " .. M.headline(retry)
+  local attempt = attempt_text(retry)
+  local when = countdown(retry, now)
+  local lines = {}
+  local used = 0
+  local function part(text, style, keep_end)
+    local room = rb.ui.text.width(text)
+    if used > 0 and used + rb.ui.text.width(SEP) + room <= inner then
+      local row = lines[#lines]
+      row[#row + 1] = { text = SEP, style = "ui.live.warn.dim" }
+      used = used + rb.ui.text.width(SEP)
+    else
+      lines[#lines + 1] = {}
+      used = 0
+    end
+    local row = lines[#lines]
+    row[#row + 1] = { text = rb.ui.text.ellipsize(text, inner, keep_end), style = style }
+    used = used + room
+  end
+  part(headline, "ui.live.warn.text")
+  part(attempt, "ui.live.warn.dim", true)
+  part(when, "ui.live.warn.countdown", true)
   local reason = tostring(retry.reason or ""):gsub("%s+", " ")
-  if reason ~= "" then
-    children[#children + 1] = {
-      kind = "line",
-      spans = {
-        { text = "  ", style = "body.dim" },
-        { text = rb.ui.text.ellipsize(reason, room - 2), style = "body.dim" },
-      },
+  if reason ~= "" and inner > 2 then
+    lines[#lines + 1] = {
+      { text = "  " .. rb.ui.text.ellipsize(reason, inner - 2), style = "ui.live.warn.dim" },
     }
   end
-  return { kind = "vstack", children = children }
+  return rb.ui.live.box({ level = "warn", lines = lines, width = width })
 end
 
 function M.render(ctx)

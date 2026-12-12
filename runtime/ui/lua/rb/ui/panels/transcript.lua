@@ -1573,7 +1573,12 @@ local function append_streaming_rows(rows, streaming, width, ctx)
   local dispatching = #(streaming.tool_uses or {}) > 0
   local running_tools = #(streaming.pending_tools or {}) > 0
   local reviewing = next(reviewing_ids(ctx)) ~= nil
-  if (streaming.waiting or streaming.tools_executing or dispatching) and not streaming_approval_pending(ctx) then
+  -- While a failed request waits to be sent again, the retry block is the
+  -- one status: it replaces the spinner, which returns with the request.
+  local retrying = type(streaming.retry) == "table"
+    and type(rb.ui.live) == "table" and rb.ui.live.get("rb.retry") ~= nil
+  if (streaming.waiting or streaming.tools_executing or dispatching) and not retrying
+    and not streaming_approval_pending(ctx) then
     local frame = spinner_frame(ctx and ctx.state)
     -- A command with a tail on screen is what runs; else the model works.
     local label = "Thinking..."
@@ -1707,11 +1712,16 @@ local function append_live_rows(rows, width, ctx)
   if #entries == 0 then
     return
   end
-  local last = rows[#rows]
-  if type(last) == "table" and last.kind == "spacer" then
-    rows[#rows] = nil
-  end
+  -- A status line sits tight under the tail, so the tail's spacer goes. A
+  -- box keeps one blank row above it, the tail's own or one added here.
   for _, entry in ipairs(entries) do
+    local last = rows[#rows]
+    local gap = type(last) == "table" and last.kind == "spacer"
+    if type(entry.node) == "table" and entry.node.box then
+      if not gap and #rows > 0 then rows[#rows + 1] = spacer(1) end
+    elseif gap then
+      rows[#rows] = nil
+    end
     local before = #rows
     append_render_node_rows(rows, entry.node, width, "body")
     apply_gutter(rows, before + 1, #rows, false)

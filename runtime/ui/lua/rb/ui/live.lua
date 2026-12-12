@@ -24,6 +24,11 @@ local M = {}
 
 local blocks = {}
 
+-- The box's levels and the groups each draws with: `ui.live.<level>.border`
+-- (the outline), `.bg` (the tinted fill), `.text` (the words) and `.dim`
+-- (the quieter words), all derived from the theme's palette.
+local LEVELS = { warn = true, error = true }
+
 -- The last error of each block whose `render` failed, by key.
 M.failures = {}
 
@@ -57,6 +62,60 @@ end
 
 local function redraw()
   if rb.ui.request_redraw then rb.ui.request_redraw() end
+end
+
+-- A bordered box of rows for a block's node, drawn with transcript rows:
+--
+--   ╭──────────────────────────╮
+--   │  ! Rate limited (429)    │   tinted fill, the level's text
+--   │    slow down             │
+--   ╰──────────────────────────╯
+--
+-- `opts.level` is "warn" (default) or "error". `opts.lines` is a list of
+-- lines, each a list of spans (`{ text, style }`; a bare string takes the
+-- level's text group) that the caller has already fit to `box.inner(width)`.
+-- `opts.width` is the room in cells. The box fills it, up to `MAX_BOX`.
+-- The transcript keeps a blank row above the box, so the status never touches
+-- the row above, and its own trailing row separates it from the input.
+local MAX_BOX = 100
+local PAD = 2
+
+---The cells a box leaves for text in `width` cells of room.
+---@param width integer
+---@return integer
+function M.inner(width)
+  return math.max(1, math.min(tonumber(width) or 80, MAX_BOX) - 2 - 2 * PAD)
+end
+
+---@param opts { level?: string, lines: table[], width: integer }
+---@return table node
+function M.box(opts)
+  local text = rb.ui.kit.text
+  local level = LEVELS[opts.level or "warn"] and (opts.level or "warn") or "warn"
+  local border = "ui.live." .. level .. ".border"
+  local fill = "ui.live." .. level .. ".bg"
+  local body = "ui.live." .. level .. ".text"
+  local outer = math.max(2 + 2 * PAD + 1, math.min(tonumber(opts.width) or 80, MAX_BOX))
+  local inner = outer - 2 - 2 * PAD
+  local gap = string.rep(" ", PAD)
+  local function row(spans) return { kind = "line", spans = spans } end
+  local rows = {
+    row({ { text = "\226\149\173" .. string.rep("\226\148\128", outer - 2) .. "\226\149\174", style = border } }),
+  }
+  for _, line in ipairs(opts.lines or {}) do
+    local spans = { { text = "\226\148\130", style = border }, { text = gap, style = fill } }
+    local used = 0
+    for _, span in ipairs(line) do
+      if type(span) == "string" then span = { text = span, style = body } end
+      spans[#spans + 1] = { text = span.text, style = span.style or body }
+      used = used + text.width(span.text)
+    end
+    spans[#spans + 1] = { text = string.rep(" ", math.max(0, inner - used)) .. gap, style = fill }
+    spans[#spans + 1] = { text = "\226\148\130", style = border }
+    rows[#rows + 1] = row(spans)
+  end
+  rows[#rows + 1] = row({ { text = "\226\149\176" .. string.rep("\226\148\128", outer - 2) .. "\226\149\175", style = border } })
+  return { kind = "vstack", children = rows, box = true }
 end
 
 -- Create the block `key`, or replace the one there. `opts.redraw = false`

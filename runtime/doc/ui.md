@@ -71,8 +71,11 @@ runtime derives the share the statusline's scroll segment reads from
 The transcript follows the newest output while its offset is 0. The wheel,
 `PageUp` and the like scroll it up and leave it there, and you can keep
 typing: new output grows the rows below and the window holds still. While it
-is away, a one-row pill sits at the right of the transcript's last row, `↓ 42
-more rows · Ctrl-End`, and the number counts the rows below the window.
+is away, the control `↓ Jump to bottom  42 more rows  Ctrl+End` sits in the
+top border of the input. Layouts without a free border use the last row of
+the transcript.
+The number counts rows below the window. Narrow views drop the count first,
+then shorten the action and hide the shortcut if there is no room for it.
 
 Three things return to the bottom and follow again:
 
@@ -87,7 +90,9 @@ The pill is painted by the runtime, like the scrollbar, and appears only
 while the offset is above 0. `rb.opt.ui.transcript.jump_hint` holds `enabled`
 (on by default) and `text`, the words, where `{rows}` is the rows below and
 `{key}` the key bound to `transcript.scroll_bottom` (the ` · {key}` part
-drops when none is). The style is the `ui.transcript.jump_hint` group.
+drops when none is). The default uses `ui.transcript.jump_hint` for the action,
+`ui.transcript.jump_hint.count` for the count and `ui.transcript.jump_hint.key`
+for the shortcut. Custom text uses the action style.
 
 ## Status
 
@@ -258,17 +263,28 @@ While a failed request waits to be sent again, the block `rb.retry`
 (`rb.ui.retry_status`) says why and when, and counts down in place:
 
 ```
-! Rate limited (429) · retry 2 of 5 in 7s
-  Anthropic rate limit reached (HTTP 429): Number of request tokens…
+╭─────────────────────────────────────────────────────────────────╮
+│  ! Rate limited (429) · Retry attempt 2/5 · Trying again in 7s  │
+│    Anthropic rate limit reached (HTTP 429)                      │
+╰─────────────────────────────────────────────────────────────────╯
 ```
+
+The box is a warning box (`rb.ui.live.box`), with a blank row above it and
+the transcript's blank row under it, so it touches neither the spinner nor
+the input. Its outline is the theme's `warn` color and its fill a tint of
+it (`warn_bg`), through the `ui.live.warn.*` groups
+([themes.md](themes.md#live)). `rb.ui.live.box({ level, lines, width })`
+draws the same box for any block: `level` is `"warn"` or `"error"` (the
+`ui.live.error.*` groups, a red outline and tint), `lines` a list of span
+lists fit to `rb.ui.live.inner(width)` cells.
 
 It reads `state.transcript.streaming.retry` (`attempt`, `max_retries`,
 `cause` as `rate_limited`, `overloaded`, `server` or `connection`, `status`,
 `reason`, `delay_ms`, and `retry_at` in Unix milliseconds), which the next
 event of the request clears: its start, its first content, the turn's end, a
 cancel or an error. Nothing stays in the transcript once the request gets
-through. When the retries run out, the error shows as any error does. Its
-first line takes the `ui.transcript.retry` style. Replace
+through. When the retries run out, the error shows as any error does.
+Replace
 `require("rb.ui.retry_status").node` to draw it another way, or remove the
 block with `rb.ui.live.remove("rb.retry")`.
 

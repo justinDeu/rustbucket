@@ -19,6 +19,7 @@ local SURFACES = {
   "approval",
   "autocomplete",
   "input",
+  "live",
   "inspect",
   "picker",
   "question",

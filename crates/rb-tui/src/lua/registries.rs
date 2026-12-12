@@ -729,11 +729,19 @@ pub struct TranscriptJumpHintOptions {
     pub text: String,
 }
 
+impl TranscriptJumpHintOptions {
+    const TEXT: &'static str = "↓ Jump to bottom  {rows} more rows  {key}";
+
+    pub(crate) fn uses_default_text(&self) -> bool {
+        self.text == Self::TEXT
+    }
+}
+
 impl Default for TranscriptJumpHintOptions {
     fn default() -> Self {
         Self {
             enabled: true,
-            text: "\u{2193} {rows} more rows \u{b7} {key}".into(),
+            text: Self::TEXT.into(),
         }
     }
 }

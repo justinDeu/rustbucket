@@ -18,10 +18,11 @@ M.defaults = {
   ["ui.transcript.gutter.cursor"] = { bg = "fg", fg = "bg" },
   ["ui.transcript.cursor.line"] = { bg = "bg_highlight" },
   ["ui.transcript.queued"] = { fg = "warn" },
-  ["ui.transcript.retry"] = { fg = "warn" },
   ["ui.transcript.scrollbar"] = "ui.scrollbar",
   ["ui.transcript.scrollbar.thumb"] = "ui.scrollbar.thumb",
-  ["ui.transcript.jump_hint"] = { fg = "bg", bg = "accent", bold = true },
+  ["ui.transcript.jump_hint"] = { fg = "accent", bg = "bg_highlight", bold = true },
+  ["ui.transcript.jump_hint.count"] = { fg = "fg_alt", bg = "bg_highlight" },
+  ["ui.transcript.jump_hint.key"] = { fg = "bg", bg = "accent", bold = true },
 }
 
 ---Declare every default of `M.defaults`.

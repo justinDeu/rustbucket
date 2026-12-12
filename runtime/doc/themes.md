@@ -140,10 +140,11 @@ itself — tool cards, job cards, the thinking block — draws in
 | `ui.transcript.gutter.cursor` | `{ bg = "fg", fg = "bg" }` |
 | `ui.transcript.cursor.line` | `{ bg = "bg_highlight" }` |
 | `ui.transcript.queued` | `{ fg = "warn" }` |
-| `ui.transcript.retry` | `{ fg = "warn" }` |
 | `ui.transcript.scrollbar` | `ui.scrollbar` |
 | `ui.transcript.scrollbar.thumb` | `ui.scrollbar.thumb` |
-| `ui.transcript.jump_hint` | `{ fg = "bg", bg = "accent", bold = true }` |
+| `ui.transcript.jump_hint` | `{ fg = "accent", bg = "bg_highlight", bold = true }` |
+| `ui.transcript.jump_hint.count` | `{ fg = "fg_alt", bg = "bg_highlight" }` |
+| `ui.transcript.jump_hint.key` | `{ fg = "bg", bg = "accent", bold = true }` |
 
 ### statusline
 
@@ -317,6 +318,27 @@ columns not listed above have no default.
 | Group | Default |
 |---|---|
 | `ui.spinner` | `ui.accent` |
+
+### live
+
+The boxes of the live blocks at the transcript's bottom (`rb.ui.live.box`,
+see [ui.md](ui.md#live-blocks)): an outline in the role color, a fill tinted
+with the role's tint, and text that stays readable on it. `warn` draws a
+condition that passes, such as a request that is retrying. `error` draws a
+failure that stays. Every theme defines the roles and tints, so each theme
+draws them with no entry of its own.
+
+| Group | Default |
+|---|---|
+| `ui.live.warn.border` | `{ fg = "warn" }` |
+| `ui.live.warn.bg` | `{ bg = "warn_bg" }` |
+| `ui.live.warn.text` | `{ fg = "fg", bg = "warn_bg" }` |
+| `ui.live.warn.dim` | `{ fg = "fg_alt", bg = "warn_bg" }` |
+| `ui.live.warn.countdown` | `{ fg = "warn", bg = "warn_bg", bold = true }` |
+| `ui.live.error.border` | `{ fg = "err" }` |
+| `ui.live.error.bg` | `{ bg = "err_bg" }` |
+| `ui.live.error.text` | `{ fg = "fg", bg = "err_bg" }` |
+| `ui.live.error.dim` | `{ fg = "fg_alt", bg = "err_bg" }` |
 
 ### scrollbar
 
