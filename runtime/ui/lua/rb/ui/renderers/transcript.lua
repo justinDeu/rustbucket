@@ -130,6 +130,26 @@ rb.ui.renderer.register("content.skill_invocation", {
   end,
 })
 
+-- The last line of the thinking text that says something, whitespace
+-- squeezed and the bold marks dropped: what the collapsed line previews.
+-- Only the tail of the text is scanned, so a long stream costs the same.
+local function latest_thinking_line(text)
+  local stop = #text
+  while stop > 0 do
+    local from = stop
+    while from > 0 and text:byte(from) ~= 10 do
+      from = from - 1
+    end
+    local line = text:sub(from + 1, stop):gsub("%*%*", ""):gsub("%s+", " ")
+    line = line:match("^ ?(.-) ?$")
+    if line ~= "" then
+      return line
+    end
+    stop = from - 1
+  end
+  return ""
+end
+
 rb.ui.renderer.register("content.thinking", {
   label = "Thinking",
   render = function(block, ctx)
@@ -146,45 +166,48 @@ rb.ui.renderer.register("content.thinking", {
     -- around the card's rows, not drawn here.
     local opts = type(ctx) == "table" and type(ctx.thinking) == "table" and ctx.thinking or {}
     local label = type(opts.label) == "string" and opts.label or "thinking"
-    local folded = type(opts.folded) == "string" and opts.folded or "thinking (%d lines)"
+    local folded = type(opts.folded) == "string" and opts.folded or "Thinking"
     local open_glyph = type(opts.open_glyph) == "string" and opts.open_glyph or "▾"
     local closed_glyph = type(opts.closed_glyph) == "string" and opts.closed_glyph or "▸"
 
     -- Fold state from the transcript loop (ctx.fold). When foldable and
-    -- collapsed (the default), show a single dim summary line with the line
-    -- count; when open, show the full reasoning with a ▾ affordance header.
+    -- collapsed (the default), show a single dim line: the label and a
+    -- preview of the latest thinking; when open, show the full reasoning
+    -- with a ▾ affordance header.
     local fold = type(ctx) == "table" and ctx.fold or nil
     local foldable = fold ~= nil and fold.foldable == true
     local open = (fold == nil) or (fold.open ~= false)
 
     if foldable and not open then
-      -- Count non-trailing-blank lines for the summary.
-      local count = 0
-      for _ in (thinking .. "\n"):gmatch("(.-)\n") do
-        count = count + 1
+      -- One dim line: the label, then the start of the latest thinking text
+      -- cut to the width the line has left. A streaming block draws the same
+      -- line, so it follows the model and the commit changes nothing.
+      -- The default label is static. Count lines only for a custom format.
+      local summary = folded
+      if folded:find("%", 1, true) then
+        local count = 0
+        for _ in (thinking:gsub("%s+$", "") .. "\n"):gmatch("(.-)\n") do
+          count = count + 1
+        end
+        local ok, formatted = pcall(string.format, folded, math.max(count, 1))
+        if ok then summary = formatted end
       end
-      while count > 0 and thinking:match("\n%s*$") do
-        thinking = thinking:gsub("\n%s*$", "")
-        count = count - 1
-      end
-      if count < 1 then count = 1 end
-      -- A `folded` without a %d (or with a broken one) is taken as it is.
-      local ok_text, summary = pcall(string.format, folded, count)
-      if not ok_text then
-        summary = folded
+      local lead = closed_glyph .. " "
+      local spans = {
+        { text = lead, style = "ui.transcript.thinking" },
+        { text = summary, style = "ui.transcript.thinking.label" },
+      }
+      local room = (type(ctx) == "table" and tonumber(ctx.width) or 0)
+        - rb.ui.text.width(lead) - rb.ui.text.width(summary) - 2
+      local preview = latest_thinking_line(thinking)
+      if room > 1 and preview ~= "" then
+        preview = rb.ui.text.ellipsize(preview, room)
+        spans[#spans + 1] = { text = "  " .. preview, style = "ui.transcript.thinking" }
       end
       return {
         kind = "card",
         style = "ui.tool.output",
-        children = {
-          {
-            kind = "line",
-            spans = {
-              { text = closed_glyph .. " ", style = "ui.transcript.thinking" },
-              { text = summary, style = "ui.transcript.thinking.label" },
-            },
-          },
-        },
+        children = { { kind = "line", spans = spans } },
       }
     end
 

@@ -80,8 +80,13 @@
           },
           "folded": {
             "type": "string",
-            "default": "thinking (%d lines)",
-            "description": "The folded summary, %d the line count."
+            "default": "Thinking",
+            "description": "The label of the folded line, which a preview of the latest thinking text follows. %d, if present, is the line count."
+          },
+          "collapsed": {
+            "type": "boolean",
+            "default": true,
+            "description": "Whether thinking blocks start folded to one line. False opens them in full; ctrl-o flips the display from this default."
           },
           "open_glyph": {
             "type": "string",

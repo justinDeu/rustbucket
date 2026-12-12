@@ -159,6 +159,22 @@ impl TuiRuntime {
             .unwrap_or(&[])
     }
 
+    /// Flip the thinking display. Folds set block by block are dropped, so
+    /// every block, those in view and those that stream in later, follows
+    /// the flip.
+    pub(crate) fn toggle_thinking(&mut self) {
+        let thinking: Vec<String> = self
+            .transcript_item_map()
+            .iter()
+            .filter(|e| e.get("fold_type").and_then(|v| v.as_str()) == Some("thinking"))
+            .filter_map(|e| item_field_str(e, "fold_id"))
+            .collect();
+        for fid in thinking {
+            self.surface.folds.remove(&fid);
+        }
+        self.surface.thinking_flipped = !self.surface.thinking_flipped;
+    }
+
     /// Scroll the transcript so the item under the navigation cursor is
     /// visible. The transcript viewport is BOTTOM-anchored: `offset` is the
     /// distance from the bottom (0 = pinned to the newest row), and the

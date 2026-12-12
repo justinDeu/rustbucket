@@ -557,6 +557,10 @@ fn transcript_nav_named_actions_resolve() {
         resolve_named_action("transcript.open_all_folds"),
         Some(UiAction::SetAllFolds { open: true })
     ));
+    assert!(matches!(
+        resolve_named_action("transcript.thinking_toggle"),
+        Some(UiAction::ToggleThinking)
+    ));
 }
 
 // -----------------------------------------------------------------------
@@ -752,6 +756,7 @@ pub(super) fn make_runtime_with_client(client: impl DaemonLink + 'static) -> Tui
             transcript_cursor: None,
             pending_cursor_visibility: None,
             folds: std::collections::HashMap::new(),
+            thinking_flipped: false,
             deferred_commands: Vec::new(),
             pulling_back: Vec::new(),
             pending_submissions: Vec::new(),
@@ -4923,6 +4928,88 @@ async fn loading_retries_only_requested_cursor_visibility() {
         terminal.draw(|frame| rt.draw(frame).unwrap()).unwrap();
         assert!(!rt.pump_ui_effects().await.unwrap().changed);
     }
+}
+
+fn thinking_items() -> serde_json::Value {
+    serde_json::json!([
+        { "item_id": "m1:1", "foldable": true, "fold_id": "m1:1",
+          "fold_type": "thinking", "open": false, "start_row": 0, "end_row": 1 },
+        { "item_id": "t1", "foldable": true, "fold_id": "t1",
+          "fold_type": "shell", "open": false, "start_row": 1, "end_row": 3 },
+    ])
+}
+
+#[tokio::test]
+async fn the_thinking_toggle_changes_neither_mode_nor_input_nor_turn() {
+    let (_dir, mut rt, _rx) = make_runtime().await;
+    simulate_turn_in_progress(&mut rt);
+    set_item_map(&mut rt, thinking_items());
+    rt.surface.mode = "insert".into();
+    rt.surface.input.text = "half a reply".into();
+    rt.surface.input.cursor = 4;
+    rt.surface.scroll_offsets.insert("transcript".into(), 7);
+
+    rt.dispatch_action(UiAction::ToggleThinking).await.unwrap();
+
+    assert!(rt.surface.thinking_flipped);
+    assert_eq!(rt.surface.scroll_offsets.get("transcript"), Some(&7));
+    assert_eq!(rt.surface.mode, "insert");
+    assert_eq!(rt.surface.focus, None);
+    assert_eq!(rt.surface.input.text, "half a reply");
+    assert_eq!(rt.surface.input.cursor, 4);
+    assert!(rt.surface.waiting_since.is_some(), "the turn was cancelled");
+
+    rt.dispatch_action(UiAction::ToggleThinking).await.unwrap();
+    assert!(!rt.surface.thinking_flipped);
+}
+
+#[tokio::test]
+async fn the_thinking_toggle_drops_block_folds_and_keeps_the_others() {
+    let (_dir, mut rt, _rx) = make_runtime().await;
+    set_item_map(&mut rt, thinking_items());
+    rt.surface.folds.insert("m1:1".into(), true);
+    rt.surface.folds.insert("t1".into(), true);
+
+    rt.dispatch_action(UiAction::ToggleThinking).await.unwrap();
+
+    assert!(!rt.surface.folds.contains_key("m1:1"));
+    assert_eq!(rt.surface.folds.get("t1"), Some(&true));
+}
+
+#[tokio::test]
+async fn entering_and_leaving_normal_mode_leave_the_thinking_flag_alone() {
+    let (_dir, mut rt, _rx) = make_runtime().await;
+    set_item_map(&mut rt, thinking_items());
+    rt.surface.mode = "insert".into();
+    rt.dispatch_action(UiAction::ToggleThinking).await.unwrap();
+
+    // Esc in insert mode enters normal mode, Esc there returns.
+    rt.dispatch_action(UiAction::InterruptForQueue)
+        .await
+        .unwrap();
+    assert_eq!(rt.surface.mode, "normal");
+    assert!(rt.surface.thinking_flipped);
+    rt.dispatch_action(UiAction::InterruptForQueue)
+        .await
+        .unwrap();
+    assert_eq!(rt.surface.mode, "insert");
+    assert!(rt.surface.thinking_flipped);
+    rt.dispatch_action(UiAction::EnterNormalMode).await.unwrap();
+    rt.dispatch_action(UiAction::ReturnToInsert).await.unwrap();
+    assert!(rt.surface.thinking_flipped);
+}
+
+#[tokio::test]
+async fn the_thinking_toggle_keeps_normal_mode_navigation() {
+    let (_dir, mut rt, _rx) = make_runtime().await;
+    set_item_map(&mut rt, thinking_items());
+    rt.dispatch_action(UiAction::EnterNormalMode).await.unwrap();
+    let cursor = rt.surface.transcript_cursor.clone();
+
+    rt.dispatch_action(UiAction::ToggleThinking).await.unwrap();
+
+    assert_eq!(rt.surface.mode, "normal");
+    assert_eq!(rt.surface.transcript_cursor, cursor);
 }
 
 #[tokio::test]

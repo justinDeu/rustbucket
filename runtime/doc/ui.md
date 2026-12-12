@@ -208,6 +208,20 @@ short notice; `/copy <n>` copies the n-th block with no window. With no reply
 yet a notice says so. The reply and the block walk mirror the `<C-y>` key's
 path in Rust, so both copy the same text.
 
+## Thinking
+
+Thinking blocks draw as one dim line, `Thinking` and the start of the latest
+thinking text cut to the width. A streaming block updates the line as text
+arrives and the finished block keeps it. `rb.opt.ui.transcript.roles.thinking`
+holds the words and the default: `collapsed = false` starts every block open.
+
+Ctrl-O (`transcript.thinking_toggle`, bound in insert and normal mode)
+flips every thinking block between the line and the full text, in place. It
+changes no mode and takes no focus, so you can read the reasoning while you
+type a reply. The flip holds for thinking that streams in afterwards, and
+drops the folds set block by block (`za`, `o`, `c` in normal mode, which
+override one block until the next flip). Esc plays no part.
+
 ## Live blocks
 
 `rb.ui.live` keeps keyed blocks at the bottom of the transcript, under the

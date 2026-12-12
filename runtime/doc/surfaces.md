@@ -303,9 +303,17 @@ function holds them):
   `continuation` (wrapped lines, `"  "`), `padding_top`, `padding_bottom`
   (0–16 blank band rows), `band` (a background across the row; user `true`,
   assistant `false` by default).
-- `roles.thinking` — the thinking card's words: `label`, `folded` (a
-  `string.format` template over the line count), `open_glyph`, `closed_glyph`,
-  `prefix` (the card's row prefix).
+- `roles.thinking` — the thinking card's words: `label` (the open card's
+  title), `folded` (the closed line's label, `"Thinking"`; a `%d` in it is
+  the line count), `open_glyph`, `closed_glyph`, `prefix` (the card's row
+  prefix), and `collapsed` (`true` by default: thinking blocks start as one
+  line, the label and the start of the latest thinking text cut to the
+  width, which a streaming block updates as it arrives; `false` starts
+  them open). A block's own fold, `za` and the rest in navigation mode,
+  wins over the default until the next `<C-o>`. `<C-o>`
+  (`transcript.thinking_toggle`, bound in insert and normal mode) flips
+  every thinking block between the line and the full text, in place: no mode
+  or focus change, and the flip holds for thinking that streams in later.
 - `gutter` — the navigation gutter's glyphs: `cursor` (`"▌"`) and `blank`
   (`" "`), one cell each.
 - `spacing` — `between_messages` (0–8 blank rows, 1 by default).

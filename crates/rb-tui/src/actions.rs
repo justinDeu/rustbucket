@@ -62,6 +62,11 @@ pub enum UiAction {
     SetAllFolds {
         open: bool,
     },
+    /// Flip every thinking block between its one-line preview and its full
+    /// text, in place: no mode change, no focus change. The flip applies to
+    /// thinking that streams in later, and drops the folds set block by
+    /// block.
+    ToggleThinking,
     Input(InputAction),
     ApprovalRespond {
         approved: bool,

@@ -149,6 +149,7 @@ shipped_ui_specs! {
     (shipped_ui_spec_statusline_customize, "statusline_customize_ui_spec.lua"),
     (shipped_ui_spec_statusline, "statusline_ui_spec.lua"),
     (shipped_ui_spec_surface, "surface_ui_spec.lua"),
+    (shipped_ui_spec_thinking, "thinking_ui_spec.lua"),
     (shipped_ui_spec_tool_diff, "tool_diff_ui_spec.lua"),
     (shipped_ui_spec_tool_surface, "tool_surface_ui_spec.lua"),
     (shipped_ui_spec_transcript_chrome, "transcript_chrome_ui_spec.lua"),

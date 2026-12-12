@@ -1,0 +1,188 @@
+-- Thinking blocks: one dim line by default, in the transcript and while they
+-- stream, `rb.opt.ui.transcript.roles.thinking.collapsed`, and <C-o>, which
+-- flips them all in place (runtime/doc/ui.md, "Thinking").
+
+local LONG = "Weighing the two ways to split the parser module so that the lexer stays"
+  .. " independent of the grammar tables"
+
+local function ui(init, width)
+  return rb.test.ui({
+    size = { width = width or 70, height = 40 },
+    files = { ["init.lua"] = init or "" },
+  })
+end
+
+local function add(u, id, role, content)
+  u:receive({ MessageAdded = { message = { id = id, role = role, content = content, created_at = 1 } } })
+end
+
+-- One finished turn: a thinking block of three lines, then the answer.
+local function finished(u)
+  add(u, "u1", "User", { { type = "text", text = "split the parser" } })
+  add(u, "a1", "Assistant", {
+    { type = "thinking", text = "First line of the reasoning.\n" .. LONG .. "\nLast reasoning line." },
+    { type = "text", text = "Done, the parser is split." },
+  })
+end
+
+local function text(u) return table.concat(u:text(), "\n") end
+
+-- The screen's rows that hold `needle`.
+local function rows_with(u, needle)
+  local out = {}
+  for _, row in ipairs(u:text()) do
+    if row:find(needle, 1, true) then out[#out + 1] = row end
+  end
+  return out
+end
+
+describe("collapsed thinking", function()
+  it("draws one line: the label and the latest thinking text", function()
+    local u = ui()
+    finished(u)
+    local screen = text(u)
+    assert.matches(screen, "Thinking  Last reasoning line%.")
+    assert.falsy(screen:find("First line of the reasoning"))
+    assert.matches(screen, "Done, the parser is split%.")
+  end)
+
+  it("cuts the preview to the width with an ellipsis", function()
+    local u = ui(nil, 50)
+    add(u, "a1", "Assistant", { { type = "thinking", text = LONG } })
+    local rows = rows_with(u, "Thinking")
+    assert.equal(1, #rows)
+    assert.matches(rows[1], "Thinking  Weighing the two ways[^\n]*…")
+    assert.falsy(rows[1]:find("grammar tables"))
+  end)
+
+  it("cuts between whole emoji and keeps a custom line count", function()
+    local u = ui()
+    local spans = u:eval([[
+      local node = rb.ui.renderer.render("content.thinking", { text = "one\n❤️❤️❤️❤️\n" }, {
+        fold = { foldable = true, open = false }, thinking = { folded = "%d" }, width = 10,
+      })
+      return node.children[1].spans
+    ]])
+    assert.equal("2", spans[2].text)
+    assert.equal("  ❤️❤️…", spans[3].text)
+  end)
+
+  it("follows the stream and keeps the line once the message commits", function()
+    local u = ui()
+    add(u, "u1", "User", { { type = "text", text = "go" } })
+    u:receive("AssistantMessageStart")
+    u:receive({ AssistantThinkingDelta = { text = "Reading the lexer.\nSecond" } })
+    local streaming = text(u)
+    assert.matches(streaming, "Thinking  Second")
+    assert.falsy(streaming:find("Reading the lexer"))
+    u:receive({ AssistantThinkingDelta = { text = " thoughts arrive here" } })
+    assert.matches(text(u), "Thinking  Second thoughts arrive here")
+    -- The commit draws the same line.
+    u:receive({ AssistantMessageFinished = { message = {
+      id = "a1", role = "Assistant", created_at = 1,
+      content = {
+        { type = "thinking", text = "Reading the lexer.\nSecond thoughts arrive here" },
+        { type = "text", text = "Answer." },
+      },
+    } } })
+    assert.matches(text(u), "Thinking  Second thoughts arrive here")
+  end)
+
+  it("opens in full with collapsed = false", function()
+    local u = ui("rb.opt.ui.transcript.roles = { thinking = { collapsed = false } }")
+    finished(u)
+    local screen = text(u)
+    assert.matches(screen, "First line of the reasoning%.")
+    assert.matches(screen, "Last reasoning line%.")
+  end)
+
+  it("takes the label from roles.thinking.folded", function()
+    local u = ui("rb.opt.ui.transcript.roles = { thinking = { folded = 'Reasoning' } }")
+    finished(u)
+    assert.matches(text(u), "Reasoning  Last reasoning line%.")
+  end)
+end)
+
+describe("the thinking toggle", function()
+  it("shows and folds every block in place, keeping the mode and the input", function()
+    local u = ui()
+    finished(u)
+    u:paste("half a reply")
+    u:press("<C-o>")
+    local open = text(u)
+    assert.matches(open, "First line of the reasoning%.")
+    assert.matches(open, "grammar tables")
+    assert.matches(open, "half a reply")
+    assert.equal("insert", u:frame().state.mode)
+
+    u:press("<C-o>")
+    local folded = text(u)
+    assert.falsy(folded:find("First line of the reasoning"))
+    assert.matches(folded, "Thinking  Last reasoning line%.")
+    assert.matches(folded, "half a reply")
+    assert.equal("insert", u:frame().state.mode)
+  end)
+
+  it("opens thinking that streams in after the toggle", function()
+    local u = ui()
+    add(u, "u1", "User", { { type = "text", text = "go" } })
+    u:press("<C-o>")
+    u:receive("AssistantMessageStart")
+    u:receive({ AssistantThinkingDelta = { text = "Alpha line\nBeta line" } })
+    assert.matches(text(u), "Alpha line")
+    assert.matches(text(u), "Beta line")
+    -- Folding again reaches the block that is streaming.
+    u:press("<C-o>")
+    assert.matches(text(u), "Thinking  Beta line")
+    assert.falsy(text(u):find("Alpha line"))
+  end)
+
+  it("opens the next committed block while on, and keeps folding while off", function()
+    local u = ui()
+    finished(u)
+    u:press("<C-o>")
+    add(u, "a2", "Assistant", {
+      { type = "thinking", text = "Second turn reasoning one.\nSecond turn reasoning two." },
+      { type = "text", text = "Second answer." },
+    })
+    assert.matches(text(u), "Second turn reasoning one%.")
+    u:press("<C-o>")
+    assert.falsy(text(u):find("Second turn reasoning one"))
+  end)
+
+  it("flips the option's default", function()
+    local u = ui("rb.opt.ui.transcript.roles = { thinking = { collapsed = false } }")
+    finished(u)
+    assert.matches(text(u), "First line of the reasoning%.")
+    u:press("<C-o>")
+    assert.falsy(text(u):find("First line of the reasoning"))
+    assert.matches(text(u), "Thinking  Last reasoning line%.")
+  end)
+
+  it("works from normal mode and leaves the mode alone", function()
+    local u = ui()
+    finished(u)
+    u:press("<Esc>")
+    assert.equal("normal", u:frame().state.mode)
+    u:press("<C-o>")
+    assert.equal("normal", u:frame().state.mode)
+    assert.matches(text(u), "First line of the reasoning%.")
+  end)
+
+  it("lets one block override the toggle until the next flip", function()
+    local u = ui()
+    finished(u)
+    u:press("<Esc>")
+    u:press("gg")
+    u:press("j")
+    u:press("za")
+    assert.matches(text(u), "First line of the reasoning%.")
+    u:press("<C-o>")
+    -- The flip drops the block's own fold: everything follows it, open.
+    assert.matches(text(u), "First line of the reasoning%.")
+    u:press("za")
+    assert.falsy(text(u):find("First line of the reasoning"))
+    u:press("<C-o>")
+    assert.falsy(text(u):find("First line of the reasoning"))
+  end)
+end)

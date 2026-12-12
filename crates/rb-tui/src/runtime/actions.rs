@@ -473,6 +473,11 @@ impl TuiRuntime {
                 Ok(LoopControl::Continue)
             }
 
+            UiAction::ToggleThinking => {
+                self.toggle_thinking();
+                Ok(LoopControl::Continue)
+            }
+
             UiAction::TranscriptCursor { delta } => {
                 // Two passes over the borrowed map, no per-entry allocation:
                 // find the cursor among the entries that have an id, then

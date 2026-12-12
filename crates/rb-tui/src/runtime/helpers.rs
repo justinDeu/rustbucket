@@ -287,6 +287,9 @@ pub(crate) fn resolve_named_action(name: &str) -> Option<UiAction> {
         "transcript.close_all_folds" | "transcript.close-all-folds" => {
             Some(UiAction::SetAllFolds { open: false })
         }
+        "transcript.thinking_toggle" | "transcript.thinking-toggle" => {
+            Some(UiAction::ToggleThinking)
+        }
         "transcript.half_page_down" | "transcript.half-page-down" => Some(UiAction::Page {
             panel: "transcript".to_string(),
             pages: -1,

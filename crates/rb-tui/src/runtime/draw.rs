@@ -945,6 +945,7 @@ impl TuiRuntime {
             "mode": self.reported_mode(),
             "focus": self.surface.focus,
             "folds": self.surface.folds,
+            "thinking_flipped": self.surface.thinking_flipped,
             "transcript_cursor": self.surface.transcript_cursor,
             "transcript_nav": {
                 "active": self.surface.mode == "normal",

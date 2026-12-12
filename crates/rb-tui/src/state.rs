@@ -610,6 +610,11 @@ pub struct SurfaceState {
     /// Supersedes the earlier read_file-only `expanded_results`: transcript
     /// navigation folds any foldable card by this single map.
     pub folds: HashMap<String, bool>,
+    /// The thinking display is flipped from its default
+    /// (`transcript.thinking_toggle`, `<C-o>`): the default is one line per
+    /// block, or full text with `roles.thinking.collapsed = false`. The
+    /// transcript panel reads it as `ctx.thinking_flipped`.
+    pub thinking_flipped: bool,
     /// Slash commands typed during a turn that cannot run until it ends
     /// (`/compact`, `/new`, a model switch). They are this terminal's:
     /// the daemon queues messages, not commands. The oldest runs when a

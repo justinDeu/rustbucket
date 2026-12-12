@@ -57,7 +57,15 @@ local FOLD_TOOL_TYPES = {
   spawn_cancel = true,
 }
 
+-- Thinking opens by default only while the frame says so:
+-- `roles.thinking.collapsed = false`, flipped by <C-o> (`ctx.thinking_flipped`).
+-- Set once per frame in the render, before any fold state is read.
+local thinking_default_open = false
+
 local function default_open(fold_type)
+  if fold_type == "thinking" then
+    return thinking_default_open
+  end
   return fold_type == "edit_file" or fold_type == "write_file"
 end
 
@@ -957,6 +965,7 @@ local function append_block_rows(body, block, width, ctx, results, call_ids, fol
     local before = #body
     local block_ctx = ctx_with_fold(ctx, fold)
     block_ctx.thinking = (ctx.chrome and ctx.chrome.roles and ctx.chrome.roles.thinking) or {}
+    block_ctx.width = deco.content_width
     local node = rb.ui.renderer.render("content.thinking", block, block_ctx)
     local card_rows = {}
     if node and append_render_node_rows(card_rows, node, deco.content_width, "body") then
@@ -1434,6 +1443,31 @@ local function make_streaming_thinking_row(line, _is_first)
   }
 end
 
+-- A streaming thinking block as its collapsed line: the same card the
+-- committed block draws closed (`content.thinking`, prefix and all), so the
+-- commit frame changes nothing. Returns false when the block has nothing to
+-- show yet or the renderer gave no rows, and the caller draws it in full.
+local function append_streaming_thinking_line(streamed, block, width, ctx)
+  if is_blank(block.text or "") then
+    return true
+  end
+  local deco = decoration_of(ctx, width, "thinking")
+  local block_ctx = ctx_with_fold(ctx, { foldable = true, open = false, fold_type = "thinking" })
+  block_ctx.thinking = (ctx.chrome and ctx.chrome.roles and ctx.chrome.roles.thinking) or {}
+  block_ctx.width = deco.content_width
+  local ok, node = pcall(rb.ui.renderer.render, "content.thinking", block, block_ctx)
+  local card_rows = {}
+  if not (ok and node and append_render_node_rows(card_rows, node, deco.content_width, "body")) then
+    return false
+  end
+  block_gap(streamed)
+  local before = #streamed
+  padding_rows(streamed, deco, with_gutter(deco.continuation), deco.padding_top)
+  rb.ui.markdown.prefix_rows(card_rows, with_gutter(deco.prefix), with_gutter(deco.continuation), streamed)
+  padding_rows(streamed, deco, with_gutter(deco.continuation), deco.padding_bottom)
+  return #streamed > before
+end
+
 -- Incremental wrap cache for the in-flight streaming blocks (text + thinking).
 -- streaming.text/thinking are append-only within a turn, and re-wrapping the
 -- whole thing every frame is O(turn length) — the dominant render cost on very
@@ -1583,9 +1617,14 @@ local function append_streaming_rows(rows, streaming, width, ctx)
     local block = blocks[index]
     local key = block.type .. tostring(index)
     if block.type == "thinking" then
-      block_gap(streamed)
-      for _, row in ipairs(streaming_block_rows(key, block.text, width, make_streaming_thinking_row)) do
-        streamed[#streamed + 1] = row
+      if not thinking_default_open and append_streaming_thinking_line(streamed, block, width, ctx) then
+        -- The collapsed line stands in for the block's rows.
+        stream_cache[key] = nil
+      else
+        block_gap(streamed)
+        for _, row in ipairs(streaming_block_rows(key, block.text, width, make_streaming_thinking_row)) do
+          streamed[#streamed + 1] = row
+        end
       end
     elseif block.type == "text" then
       block_gap(streamed)
@@ -1956,6 +1995,9 @@ local function fold_token(folds)
     end
     parts[#parts + 1] = key .. "=" .. mark
   end
+  -- The thinking default is part of the fold state: a frame that flips it
+  -- re-folds every thinking block that has no override.
+  parts[#parts + 1] = thinking_default_open and "thinking=open" or "thinking=closed"
   return table.concat(parts, ",")
 end
 
@@ -2078,6 +2120,9 @@ local function prepare(ctx)
     end
     set_gutter(chrome.gutter or {})
     frame_roles, frame_spacing = chrome.roles, chrome.spacing
+    -- The option's default, flipped while <C-o> has flipped the display.
+    thinking_default_open = (opt_flag(frame_roles and frame_roles.thinking, "collapsed", true) == false)
+      ~= (ctx.thinking_flipped == true)
     local next_chrome_signature = chrome.signature
     local chrome_changed = next_chrome_signature ~= chrome_signature
     if chrome_changed then

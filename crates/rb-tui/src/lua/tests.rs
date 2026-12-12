@@ -1035,6 +1035,10 @@ fn action_from_string_resolves_nav_actions_not_generic_mode() {
         action_from_string("transcript.close_all_folds"),
         UiAction::SetAllFolds { open: false }
     ));
+    assert!(matches!(
+        action_from_string("transcript.thinking_toggle"),
+        UiAction::ToggleThinking
+    ));
     // A genuine permission-mode action still falls through to SetMode.
     assert!(matches!(
         action_from_string("mode.plan"),
@@ -4264,7 +4268,7 @@ fn transcript_panel_uses_real_thinking_text_field() {
                                 "id": "m1",
                                 "role": "Assistant",
                                 "content": [
-                                    { "type": "thinking", "text": "The user said hi." },
+                                    { "type": "thinking", "text": "Earlier thought.\nThe user said hi." },
                                     { "type": "text", "text": "Hi there!" }
                                 ],
                                 "created_at": 0
@@ -4283,15 +4287,16 @@ fn transcript_panel_uses_real_thinking_text_field() {
         .expect("panel render ok")
     };
 
-    // Default (collapsed): summary line, assistant text still visible.
+    // Default (collapsed): one line with the label and the latest thinking
+    // text, assistant text still visible.
     let collapsed = collect_text(&render_with_folds(serde_json::json!({})));
     assert!(
-        collapsed.contains("thinking (1 lines)"),
-        "collapsed thinking summary missing: {collapsed}"
+        collapsed.contains("Thinking  The user said hi."),
+        "collapsed thinking line missing: {collapsed}"
     );
     assert!(
-        !collapsed.contains("The user said hi."),
-        "collapsed thinking should hide text: {collapsed}"
+        !collapsed.contains("Earlier thought."),
+        "collapsed thinking should hide the earlier lines: {collapsed}"
     );
     assert!(
         collapsed.contains("Hi there!"),
@@ -4301,7 +4306,7 @@ fn transcript_panel_uses_real_thinking_text_field() {
     // Opened via a fold override (fold_id = "m1:1"): full text shown.
     let opened = collect_text(&render_with_folds(serde_json::json!({ "m1:1": true })));
     assert!(
-        opened.contains("The user said hi."),
+        opened.contains("Earlier thought.") && opened.contains("The user said hi."),
         "opened thinking text missing: {opened}"
     );
     assert!(

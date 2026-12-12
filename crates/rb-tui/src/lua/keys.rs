@@ -307,6 +307,7 @@ pub(super) fn action_from_string(s: &str) -> UiAction {
         "transcript.toggle_fold" => UiAction::ToggleFold,
         "transcript.open_all_folds" => UiAction::SetAllFolds { open: true },
         "transcript.close_all_folds" => UiAction::SetAllFolds { open: false },
+        "transcript.thinking_toggle" => UiAction::ToggleThinking,
         "transcript.half_page_down" => UiAction::Page {
             panel: "transcript".to_string(),
             pages: -1,
@@ -437,6 +438,7 @@ pub(super) const BUILTIN_ACTIONS: &[&str] = &[
     "transcript.toggle_fold",
     "transcript.open_all_folds",
     "transcript.close_all_folds",
+    "transcript.thinking_toggle",
     "transcript.half_page_down",
     "transcript.half_page_up",
     "mode.normal_enter",

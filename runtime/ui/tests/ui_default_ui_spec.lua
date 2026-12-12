@@ -48,7 +48,12 @@ end
 describe("the transcript", function()
   it("keeps live reasoning summaries on separate rows as deltas arrive", function()
     for _, width in ipairs({ 80, 160 }) do
-      local u = rb.test.ui({ size = { width = width, height = 30 } })
+      -- Thinking draws as one line by default (thinking_ui_spec.lua); the
+      -- open form is where the rows can glue together.
+      local u = rb.test.ui({
+        size = { width = width, height = 30 },
+        files = { ["init.lua"] = "rb.opt.ui.transcript.roles = { thinking = { collapsed = false } }" },
+      })
       u:receive({ AssistantThinkingDelta = { text = "**First summary**" } })
       assert.matches(joined(u:text()), "First summary")
       u:receive({ AssistantThinkingDelta = { text = "\n\n**Second summary**" } })

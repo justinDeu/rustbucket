@@ -130,6 +130,14 @@ rb.ui.keymap.set("insert", "<Esc>", "input.interrupt_queue", {
 })
 
 
+-- Thinking blocks: one line or the full text, in place, with no mode change.
+for _, mode in ipairs({ "insert", "normal" }) do
+  rb.ui.keymap.set(mode, "<C-o>", "transcript.thinking_toggle", {
+    desc = "Show or fold all thinking, in place",
+  })
+end
+
+
 -- Normal mode (transcript navigation + folding) -------------------------------
 --
 -- A capital-letter binding is the lowercase key plus shift: `G`, `<S-g>` and
