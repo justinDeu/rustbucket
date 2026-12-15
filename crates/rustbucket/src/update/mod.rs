@@ -139,7 +139,7 @@ pub async fn run(paths: DaemonPaths, args: UpdateArgs) -> Result<()> {
                 Daemon::Selfdev(provenance) => {
                     out.line(format!(
                         "the daemon runs a self-dev build ({provenance}): left as it is; \
-                         `rustbucket serve restart` starts the installed one"
+                         `rustbucket server restart` starts the installed one"
                     ));
                     out.event(&report);
                 }
@@ -168,21 +168,11 @@ pub async fn run(paths: DaemonPaths, args: UpdateArgs) -> Result<()> {
     }
     let binary = install::installed_binary()?;
     install::check_writable(&binary)?;
-    // A running daemon moves only onto a build of its own protocol: another
-    // would be installed and left for a restart that loses the sessions.
-    if target.protocol != rb_ipc::PROTOCOL_VERSION
-        && !args.force
-        && control::call(&paths.socket_path, Request::Inspect)
-            .await
-            .is_ok()
-    {
-        bail!(
-            "sequence {} speaks protocol {}, this daemon {}: it cannot move with its sessions \
-             kept. Stop the daemon (`rustbucket serve kill`) and update, or pass --force",
-            target.sequence,
-            target.protocol,
-            rb_ipc::PROTOCOL_VERSION
-        );
+    // The CLI and the running server can be different builds. Check the
+    // latter before touching the installation, even for a release whose
+    // protocol matches this CLI.
+    if !args.force {
+        check_server_protocol(&paths, target.protocol).await?;
     }
     out.line(format!(
         "{} -> {}: downloading and verifying",
@@ -238,6 +228,38 @@ pub async fn run(paths: DaemonPaths, args: UpdateArgs) -> Result<()> {
     };
     swap(&paths, &out, &mut report, binary, kind).await?;
     final_line(&out, &report);
+    Ok(())
+}
+
+async fn check_server_protocol(paths: &DaemonPaths, candidate: u32) -> Result<()> {
+    match control::call(&paths.socket_path, Request::Status).await {
+        Ok(control::Response::Status(status)) => {
+            ensure!(
+                status.supports_restart,
+                "The running server predates the current handoff command. Finish work, close clients and run `rustbucket server kill` before updating. The installation was left unchanged."
+            );
+            ensure!(
+                status.protocol == candidate,
+                "The update uses protocol {candidate} and the running server uses {}. \
+                 Finish active work, close clients and run `rustbucket server kill` before updating. \
+                 The installation was left unchanged.",
+                status.protocol
+            );
+        }
+        Err(error) if control::NoDaemon::in_chain(&error) => {
+            ensure!(
+                !rb_client::daemon::read_pid(paths)
+                    .await?
+                    .is_some_and(rb_client::daemon::pid_exists),
+                "A server is running but its protocol could not be checked. \
+                 Finish work and close clients before updating."
+            );
+        }
+        Ok(_) => bail!("Unexpected response to the server compatibility check."),
+        Err(error) => {
+            return Err(error.context("Could not check server compatibility before updating"));
+        }
+    }
     Ok(())
 }
 
@@ -310,6 +332,10 @@ async fn daemon_state(paths: &DaemonPaths, binary: &std::path::Path) -> Daemon {
         control::read_json::<control::SwapPlan>(&control::plan_path(&paths.data_dir))
         && plan.candidate.sha256 == identity.sha256
         && matches!(plan.kind, SwapKind::Selfdev)
+        && plan
+            .requested_by
+            .iter()
+            .any(|who| matches!(who, rb_ipc::swap::SwapRequester::Session { .. }))
     {
         return Daemon::Selfdev(plan.candidate.provenance);
     }
@@ -424,7 +450,7 @@ async fn adopt(
     let daemon = daemon_state(paths, &binary).await;
     if let Daemon::Selfdev(provenance) = &daemon {
         out.line(format!(
-            "the daemon runs a self-dev build ({provenance}): left as it is; `rustbucket serve \
+            "the daemon runs a self-dev build ({provenance}): left as it is; `rustbucket server \
              restart` starts the installed one"
         ));
     }
@@ -486,38 +512,8 @@ async fn swap(
     binary: std::path::PathBuf,
     kind: SwapKind,
 ) -> Result<()> {
-    let generation = std::sync::Arc::new(std::sync::Mutex::new(None::<u64>));
-    let request = Request::Swap(SwapRequest {
-        binary,
-        kind: kind.clone(),
-    });
-    let seen = generation.clone();
-    let json = out.json;
-    let streaming = control::call_streaming(&paths.socket_path, request, move |event| {
-        if let SwapEvent::Requested { generation, .. } = &event {
-            *seen.lock().unwrap_or_else(|e| e.into_inner()) = Some(*generation);
-        }
-        print_event(json, &event);
-    });
-    tokio::pin!(streaming);
-    let response = loop {
-        tokio::select! {
-            response = &mut streaming => break response,
-            _ = tokio::signal::ctrl_c() => {
-                let Some(generation) = *generation.lock().unwrap_or_else(|e| e.into_inner()) else {
-                    continue;
-                };
-                if !out.json {
-                    eprintln!("stopping the wait; the daemon keeps running and moves at its next idle window");
-                }
-                if let Err(error) = control::call(&paths.socket_path, Request::Cancel { generation }).await {
-                    eprintln!("the swap could not be cancelled: {error:#}");
-                }
-            }
-        }
-    };
-    match response {
-        Ok(_) => {}
+    let generation = match request_swap(paths, binary, kind.clone(), out.json, false).await {
+        Ok(generation) => generation,
         Err(error) if control::NoDaemon::in_chain(&error) => {
             control::archive_terminal_journal(&paths.data_dir, "update")?;
             report.daemon = "not_running".into();
@@ -531,29 +527,24 @@ async fn swap(
             report.daemon = daemon.into();
             if let Some(note) = note {
                 out.line(note);
+            } else {
+                out.line("The update remains pending until the server is idle.");
             }
             return Ok(());
         }
         Err(error) => {
-            report.daemon = "unchanged".into();
-            return Err(error.context("the daemon did not move; the update stays installed"));
+            return Err(
+                error.context("Could not finish the handoff. Check `rustbucket server status`.")
+            );
         }
-    }
-    let generation = generation
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .context("the daemon named no swap")?;
+    };
     let outcome = wait_outcome(paths, generation).await?;
     if !outcome.committed {
         report.daemon = "rolled_back".into();
         let mut message = format!(
-            "the new daemon did not start, so the previous one runs again: {}",
+            "The new server did not start. Handoff rolled back. {} Check `rustbucket server status` before retrying.",
             outcome.reason
         );
-        if matches!(kind, SwapKind::Update { .. }) {
-            message
-                .push_str(". The previous binary is back in place and this sequence is marked bad");
-        }
         for line in &outcome.log_tail {
             message.push_str(&format!("\n  {line}"));
         }
@@ -561,8 +552,93 @@ async fn swap(
     }
     report.daemon = "moved".into();
     report.sessions_kept = outcome.sessions_kept;
-    report.tuis_reattached = reattached(paths, outcome.clients).await;
+    report.tuis_reattached = reattached(paths, &outcome).await?;
     Ok(())
+}
+
+/// Use the same drain, checkpoint, attestation and rollback as an update.
+pub(crate) async fn restart(paths: &DaemonPaths) -> Result<()> {
+    let generation = request_swap(
+        paths,
+        crate::run::own_exe()?,
+        SwapKind::Restart,
+        false,
+        true,
+    )
+    .await
+    .context("Server restart did not complete")?;
+    let outcome = wait_outcome(paths, generation).await?;
+    ensure!(
+        outcome.committed,
+        "Server restart rolled back. {} Check `rustbucket server status` before retrying.",
+        outcome.reason
+    );
+    let clients = reattached(paths, &outcome).await?;
+    println!(
+        "Server restarted · {} session{} kept · {clients}/{} interactive clients connected",
+        outcome.sessions_kept,
+        if outcome.sessions_kept == 1 { "" } else { "s" },
+        outcome.clients
+    );
+    if clients < outcome.clients {
+        eprintln!(
+            "Some clients have not returned. Use /reconnect in those terminals or resume the saved sessions."
+        );
+    }
+    Ok(())
+}
+
+async fn request_swap(
+    paths: &DaemonPaths,
+    binary: std::path::PathBuf,
+    kind: SwapKind,
+    json: bool,
+    restart: bool,
+) -> Result<u64> {
+    let (requested, mut started) = tokio::sync::oneshot::channel();
+    let mut requested = Some(requested);
+    let request = Request::Swap(SwapRequest { binary, kind });
+    let mut last_wait = None;
+    let streaming = control::call_streaming(&paths.socket_path, request, move |event| {
+        if let SwapEvent::Requested { generation, .. } = &event
+            && let Some(sender) = requested.take()
+        {
+            let _ = sender.send(*generation);
+        }
+        if !json && let SwapEvent::Waiting { wait, .. } = &event {
+            if last_wait.as_ref() == Some(wait) {
+                return;
+            }
+            last_wait = Some(wait.clone());
+        }
+        print_event(json, &event);
+    });
+    tokio::pin!(streaming);
+    // A candidate probe may take a while. Remember Ctrl-C during the
+    // probe and cancel as soon as the daemon issues the generation.
+    let mut cancel = false;
+    loop {
+        tokio::select! {
+            response = &mut streaming => {
+                response?;
+                return started.try_recv().context("the daemon named no swap");
+            }
+            _ = tokio::signal::ctrl_c(), if !cancel => {
+                cancel = true;
+                if !json {
+                    eprintln!("{}", if restart { "Cancelling restart…" } else { "Cancelling update handoff…" });
+                }
+            }
+            generation = &mut started, if cancel => {
+                let generation = generation.context("the daemon named no swap")?;
+                if let Err(error) = control::call(&paths.socket_path, Request::Cancel { generation }).await {
+                    eprintln!("the swap could not be cancelled: {error:#}");
+                }
+                streaming.await?;
+                return Ok(generation);
+            }
+        }
+    }
 }
 
 /// What a cancelled swap leaves: the daemon moves at its next idle window
@@ -596,13 +672,13 @@ fn print_event(json: bool, event: &SwapEvent) {
     }
     match event {
         SwapEvent::Requested { to_build, .. } => {
-            eprintln!("moving the daemon to {to_build}");
+            eprintln!("Preparing server {to_build}");
         }
         SwapEvent::Waiting {
             wait, elapsed_ms, ..
         } => {
             eprintln!(
-                "waiting {}s for {}",
+                "Waiting ({}s) for {} · Ctrl-C to cancel",
                 elapsed_ms / 1000,
                 if wait.is_empty() {
                     "the last admitted work".to_string()
@@ -614,7 +690,7 @@ fn print_event(json: bool, event: &SwapEvent) {
                 }
             );
         }
-        SwapEvent::Switching { to_build, .. } => eprintln!("switching to {to_build}"),
+        SwapEvent::Switching { .. } => eprintln!("Saving sessions and switching servers…"),
         SwapEvent::Cancelled { reason, .. } => eprintln!("cancelled: {reason}"),
         SwapEvent::RolledBack { reason, .. } => eprintln!("rolled back: {reason}"),
         SwapEvent::Committed { .. } => {}
@@ -655,7 +731,7 @@ async fn wait_outcome(paths: &DaemonPaths, generation: u64) -> Result<SwapOutcom
         }
         ensure!(
             tokio::time::Instant::now() < deadline,
-            "the swap did not finish within {}s; `rustbucket serve status` shows where it is",
+            "the swap did not finish within {}s; `rustbucket server status` shows where it is",
             SWAP_WITHIN.as_secs()
         );
         tokio::time::sleep(Duration::from_millis(200)).await;
@@ -664,17 +740,45 @@ async fn wait_outcome(paths: &DaemonPaths, generation: u64) -> Result<SwapOutcom
 
 /// How many of the `expected` clients came back to the new daemon, waiting
 /// a moment for them.
-async fn reattached(paths: &DaemonPaths, expected: u32) -> u32 {
+async fn reattached(paths: &DaemonPaths, outcome: &SwapOutcome) -> Result<u32> {
+    let expected = outcome.clients;
+    let mut connected = None;
+    // The supervisor writes the outcome *before* commit. Even with no
+    // clients, wait until the daemon accepts sessions before claiming success.
     let deadline = tokio::time::Instant::now() + REATTACH_WITHIN;
-    let mut seen = 0;
     loop {
-        if let Some(info) = rb_client::daemon::query_daemon_info(&paths.socket_path).await
-            && let Some(clients) = info.attached_clients
-        {
-            seen = clients as u32;
+        let ready = async {
+            let control::Response::Status(status) =
+                control::call(&paths.socket_path, Request::Status)
+                    .await
+                    .ok()?
+            else {
+                return None;
+            };
+            if status.dormant || status.fenced || status.generation != outcome.generation {
+                return None;
+            }
+            match status.interactive_clients {
+                Some(count) => Some(count),
+                None => rb_client::daemon::query_daemon_info(&paths.socket_path)
+                    .await?
+                    .attached_clients
+                    .map(|n| n.saturating_sub(1) as u32),
+            }
+        };
+        let seen = tokio::time::timeout_at(deadline, ready)
+            .await
+            .ok()
+            .flatten();
+        if let Some(count) = seen {
+            if count >= expected {
+                return Ok(expected);
+            }
+            connected = Some(count);
         }
-        if seen >= expected || tokio::time::Instant::now() >= deadline {
-            return seen.min(expected.max(seen));
+        if tokio::time::Instant::now() >= deadline {
+            return connected
+                .context("Could not confirm server readiness. Check `rustbucket server status`.");
         }
         tokio::time::sleep(Duration::from_millis(250)).await;
     }

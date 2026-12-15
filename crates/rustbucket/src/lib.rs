@@ -9,7 +9,7 @@ mod handoff_cmd;
 mod logging;
 mod run;
 mod selfdev_mode;
-mod serve_cmd;
+mod server_cmd;
 mod update;
 mod version;
 

@@ -203,6 +203,7 @@ impl HarnessUi {
         ui.rt.await_session_opened().await?;
         ui.rt.sync_ui_plugins()?;
         ui.rt.snapshot.connection = ui.rt.connected_view();
+        ui.rt.announce_build_mismatch();
         ui.finish_effects().await?;
         Ok(Self {
             ui,

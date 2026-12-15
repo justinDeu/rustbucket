@@ -49,7 +49,7 @@ ends its session. The daemon keeps running.
 
 ## How it runs
 
-- `rustbucket serve` is the daemon. It owns sessions, tools, providers, hooks
+- `rustbucket server` is the daemon. It owns sessions, tools, providers, hooks
   and permissions.
 - `rustbucket` is a TUI client. It only draws and sends keys.
 - They talk over a Unix socket in the data directory. The protocol is
@@ -64,7 +64,12 @@ ends its session. The daemon keeps running.
   view of a live session. `rustbucket ps` lists the live sessions with their
   agents and clients, and `rustbucket detach` detaches a client.
 - `rustbucket run "prompt"` is a client with no UI, for scripts and CI.
-- `rustbucket serve status`, `rustbucket serve reload` and `rustbucket serve kill`
+- `rustbucket server restart` waits for active work, checkpoints sessions
+  and checks that interactive clients reconnect. Idle terminals can stay
+  open. Ctrl-C cancels a pending drain. If builds are incompatible, finish
+  the work, close the clients and resume with the matching build. A cold
+  restart with `--force` can interrupt all sessions.
+- `rustbucket server status`, `rustbucket server reload` and `rustbucket server kill`
   manage the daemon.
 - A marked `init.lua` configures daemon, session and UI hosts through shared
   declarations and host-specific callbacks. Split it into explicitly required modules.

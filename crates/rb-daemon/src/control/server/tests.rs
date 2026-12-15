@@ -240,6 +240,44 @@ async fn a_swap_drains_reports_its_wait_set_and_hands_over() {
     server.abort();
 }
 
+// A restart is a one-time request. Cancelling it must not leave an
+// instruction to restart later, even when the binary is the installed one.
+#[tokio::test]
+async fn cancelling_a_server_restart_never_schedules_an_update() {
+    let fake = Fake::new();
+    let (config, app, shared, server) = served(&fake).await;
+    let held = app.admit_mutation().unwrap();
+    let socket = config.socket_path.clone();
+    let binary = candidate(&config);
+    record_install(&config, &binary);
+    let swap = tokio::spawn(async move {
+        call_streaming(
+            &socket,
+            Request::Swap(SwapRequest {
+                binary,
+                kind: SwapKind::Restart,
+            }),
+            |_| {},
+        )
+        .await
+    });
+    until("the restart to drain", || shared.state().swap.is_some()).await;
+    ask(&shared, Request::Cancel { generation: 1 })
+        .await
+        .unwrap();
+    let error = swap.await.unwrap().unwrap_err();
+    assert_eq!(
+        Refusal::of(&error).map(|r| r.blocker),
+        Some(Blocker::Cancelled)
+    );
+    until("the restart to finish", || shared.state().swap.is_none()).await;
+    assert!(app.admit_mutation().is_ok());
+    assert!(!pending_path(&config.paths.data_dir).exists());
+    assert_eq!(fake.started.load(Ordering::SeqCst), 0);
+    drop(held);
+    server.abort();
+}
+
 // Ctrl-C in `rustbucket update`: the drain stops, the daemon reopens, and the
 // installed update waits for an idle window.
 #[tokio::test]
@@ -632,7 +670,8 @@ async fn a_candidate_the_daemon_runs_already_is_refused_before_anything_fences()
     let fake = Fake::new();
     let (_config, app, shared, server) = served(&fake).await;
     let running = std::fs::read_link("/proc/self/exe").unwrap();
-    let error = shared.describe(&running).await.unwrap_err();
+    assert!(shared.describe(&running, true).await.is_ok());
+    let error = shared.describe(&running, false).await.unwrap_err();
     assert_eq!(
         Refusal::of(&error).map(|r| r.blocker),
         Some(Blocker::Refused)

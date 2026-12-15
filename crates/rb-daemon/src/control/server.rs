@@ -163,7 +163,7 @@ impl Control {
                     Phase::Committed => &j.candidate,
                     Phase::RolledBack | Phase::Aborted => &j.old,
                     _ => bail!(
-                        "activation incomplete; run rustbucket serve handoff recover in an owner terminal"
+                        "activation incomplete; run rustbucket server handoff recover in an owner terminal"
                     ),
                 };
                 ensure!(
@@ -375,7 +375,7 @@ impl rb_engine::SwapHost for EngineHost {
             session_id: request.session_id.clone(),
             call_id: request.call_id.clone(),
         };
-        let mut candidate = shared.describe(&request.binary).await?;
+        let mut candidate = shared.describe(&request.binary, false).await?;
         ensure!(
             candidate.sha256 == request.sha256,
             "the binary changed while it was checked; build again"
@@ -477,7 +477,7 @@ impl Shared {
         peer: Option<i32>,
     ) -> Result<(Response, Option<ControlEvent>)> {
         let response = match request {
-            Request::Status => self.status(),
+            Request::Status => self.status().await,
             Request::Inspect => self.inspect().await,
             Request::Ready { generation } => {
                 self.watch_starting_supervisor(generation, peer);
@@ -528,9 +528,12 @@ impl Shared {
         Ok((response?, None))
     }
 
-    fn status(&self) -> Result<Response> {
+    async fn status(&self) -> Result<Response> {
+        let interactive_clients = Some(self.app.interactive_clients().await);
         let s = self.state();
         Ok(Response::Status(Status {
+            supports_restart: true,
+            interactive_clients,
             pid: s.identity.pid,
             protocol: s.identity.protocol,
             generation: s.generation,
@@ -590,7 +593,7 @@ impl Shared {
 
     /// The candidate at `binary`, as its identity probe describes it, when
     /// a swap may move onto it.
-    async fn describe(&self, binary: &Path) -> Result<VerifiedCandidate> {
+    async fn describe(&self, binary: &Path, restart: bool) -> Result<VerifiedCandidate> {
         let processes = self
             .processes
             .clone()
@@ -608,7 +611,7 @@ impl Shared {
             return Err(Refusal::new(
                 Blocker::Refused,
                 format!(
-                    "{} speaks protocol {}, this daemon {}: its clients could not reconnect. Restart instead: `rustbucket serve restart`",
+                    "{} speaks protocol {}, this daemon {}: its clients could not reconnect. Close clients and use `rustbucket server restart --force` only if interruption is acceptable",
                     binary.display(),
                     candidate.protocol,
                     rb_ipc::PROTOCOL_VERSION
@@ -629,7 +632,7 @@ impl Shared {
         }
         let running =
             tokio::task::spawn_blocking(|| executable_sha256().map(str::to_owned)).await??;
-        if running == candidate.sha256 {
+        if !restart && running == candidate.sha256 {
             return Err(Refusal::new(
                 Blocker::Refused,
                 format!(
@@ -988,7 +991,10 @@ impl Shared {
         mut stream: UnixStream,
         request: SwapRequest,
     ) -> Result<()> {
-        let started = match self.describe(&request.binary).await {
+        let started = match self
+            .describe(&request.binary, matches!(request.kind, SwapKind::Restart))
+            .await
+        {
             Ok(candidate) => {
                 self.request(candidate, request.kind, SwapRequester::Cli)
                     .await
@@ -1111,7 +1117,7 @@ impl Shared {
         let refuse = |why: String| -> anyhow::Error { Refusal::new(Blocker::Refused, why).into() };
         let install = match &pending.request.kind {
             SwapKind::Update { install, .. } | SwapKind::Rollback { install } => install,
-            SwapKind::Selfdev => {
+            SwapKind::Selfdev | SwapKind::Restart => {
                 return Err(refuse(
                     "a pending update is an update or a rollback, not a self-dev swap".into(),
                 ));
@@ -1125,7 +1131,7 @@ impl Shared {
                 pending.request.binary.display()
             )));
         }
-        let candidate = self.describe(&pending.request.binary).await?;
+        let candidate = self.describe(&pending.request.binary, false).await?;
         if candidate.sha256 != pending.sha256 {
             return Err(refuse(format!(
                 "{} changed since it was installed (sha256 {}, staged as {})",
@@ -1171,7 +1177,7 @@ impl Shared {
             Unfinished::PastExit(phase) => Ok(Some(Refusal::new(
                 Blocker::InterruptedActivation,
                 format!(
-                    "swap refused: an earlier swap stopped in phase {phase:?}; run `rustbucket serve handoff recover`"
+                    "swap refused: an earlier swap stopped in phase {phase:?}; run `rustbucket server handoff recover`"
                 ),
             ))),
         }

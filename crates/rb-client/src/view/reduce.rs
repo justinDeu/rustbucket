@@ -1999,7 +1999,7 @@ pub fn reduce(snapshot: &mut SessionView, event: ServerEvent) -> anyhow::Result<
         // the reminders and `modified_by` that these describe.
         ServerEvent::MessageInjected { .. } | ServerEvent::HookPatched { .. } => {}
 
-        // The answer to `ReloadDaemonScripts`, which `rustbucket serve reload` sends
+        // The answer to `ReloadDaemonScripts`, which `rustbucket server reload` sends
         // and reads for itself. No view asks.
         ServerEvent::DaemonScriptsReloaded { .. } => {}
 

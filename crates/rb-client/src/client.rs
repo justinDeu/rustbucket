@@ -691,8 +691,8 @@ fn welcome(line: &str) -> Result<Handshake> {
         Ok(_) => Err(anyhow!("the daemon did not welcome the connection")),
         // A protocol 1 daemon reads the hello as a bad request.
         Err(_) => Err(anyhow!(
-            "the daemon speaks an older protocol than this client ({}). Restart it with \
-             this build: `serve kill`, then start the client again",
+            "the daemon speaks an older protocol than this client ({}). Use a matching \
+             client to resume. Finish active work before switching server versions.",
             rb_ipc::PROTOCOL_VERSION
         )),
     }

@@ -79,7 +79,7 @@ crates/
   rb-tui        the terminal client: runtime, input, layout, the UI's Lua
                 host and the UI's plugin loader (`lua/`)
   rustbucket    the binary: command line, composition root, `run`, `send`,
-                `sessions`, `serve`
+                `sessions`, `server`
   rb-bundle     the runtime and the in-tree plugins as embedded text (std only),
                 for every binary that hosts them
   rb-harness    a test harness for the TUI, never shipped or installed: the
@@ -721,7 +721,7 @@ reserved, and a test keeps the list whole.
 
 - The engine holds one Lua VM of its own, `script::daemon_vm::DaemonVm`,
   built by `EngineBuilder::build` and by `Engine::reload_daemon_scripts`
-  (`ReloadDaemonScripts`, `rustbucket serve reload`). Boot builds it and no other VM:
+  (`ReloadDaemonScripts`, `rustbucket server reload`). Boot builds it and no other VM:
   the providers, `default_model` and `small_model` come from it
   (`script::provider_load::ProviderLoad`). A test that counts VMs reads
   `script::vms_built`.
@@ -1358,7 +1358,7 @@ The self-dev loop is edit, `just build -p rustbucket`, then reload with the
 `selfdev_reload` tool, which a session with self-dev rights has
 (`rustbucket --self-dev`, `/selfdev on`; `docs/selfdev-handoff.md`). The
 call waits until the new daemon runs and returns its outcome. Never run
-`rustbucket serve restart` or `rustbucket update` from a shell tool.
+`rustbucket server restart` or `rustbucket update` from a shell tool.
 
 Rough cost, warm and linked with mold: a function body edit in `rustbucket`
 or `rb-tui` takes a few seconds. An edit in `rb-engine`, `rb-script` or

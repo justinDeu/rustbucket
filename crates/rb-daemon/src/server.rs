@@ -75,7 +75,7 @@ async fn serve(
     }
 
     // The pid file goes first. A client treats an answering socket as "the
-    // daemon is up" and may read the pid file at once (`serve kill`, a
+    // daemon is up" and may read the pid file at once (`server kill`, a
     // restart), so it must already be there. The runtime lease is held, so
     // no other daemon writes it meanwhile.
     write_pid_file(&config.pid_path).await?;
@@ -117,7 +117,7 @@ async fn serve(
     let shutdown_tx = Arc::new(shutdown_tx);
 
     // Open client connections, reported through `GetVersion` so tooling
-    // (e.g. `serve kill`) can tell whether the daemon is in use.
+    // (e.g. `server kill`) can tell whether the daemon is in use.
     let connections = Arc::new(AtomicUsize::new(0));
 
     // Reported in `Welcome` and through `GetVersion`, so a client can tell a
@@ -278,7 +278,7 @@ fn peer_is(stream: &UnixStream, uid: u32) -> bool {
 
 /// Take the socket path for a daemon about to bind it. A socket that still
 /// answers belongs to a live daemon: unlinking it would orphan that daemon
-/// with no way to reach it, and `serve kill` would only find the new one.
+/// with no way to reach it, and `server kill` would only find the new one.
 async fn claim_socket(path: &Path) -> Result<()> {
     if probe_socket(path).await {
         return Err(anyhow!("a daemon already answers on {}", path.display()));

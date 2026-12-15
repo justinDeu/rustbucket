@@ -318,7 +318,7 @@ async fn a_reload_leaves_alone_a_session_whose_files_did_not_change() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn serve_reload_brings_every_stale_session_along() {
+async fn server_reload_brings_every_stale_session_along() {
     let scratch = TestDir::new();
     let (started, gate) = (scratch.path().join("started"), scratch.path().join("gate"));
     let mut fleet = Fleet::new(&started, &gate).await;
@@ -567,20 +567,20 @@ async fn a_reload_during_a_long_turn_returns_at_once_and_the_session_reloads_aft
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_serve_reload_from_inside_a_turn_does_not_hang() {
+async fn a_server_reload_from_inside_a_turn_does_not_hang() {
     let scratch = TestDir::new();
     let (started, gate) = (scratch.path().join("started"), scratch.path().join("gate"));
     let fleet = Fleet::new(&started, &gate).await;
     fleet.hold(0).await;
     wait_for_file(&started).await;
     fleet.edit_init("-- edited");
-    // What `rustbucket serve reload` in the turn's shell asks of the daemon, and a
+    // What `rustbucket server reload` in the turn's shell asks of the daemon, and a
     // /reload in another session, while the turn runs.
     let (all, other) = tokio::join!(
         tokio::time::timeout(HANG_LIMIT, fleet.app.reload_all_config()),
         tokio::time::timeout(HANG_LIMIT, fleet.app.reload_config(&fleet.ids[1])),
     );
-    all.expect("serve reload returns").expect("reload");
+    all.expect("server reload returns").expect("reload");
     other.expect("/reload returns").expect("reload");
     std::fs::write(&gate, "").expect("open the gate");
     fleet.settle().await;

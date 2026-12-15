@@ -47,7 +47,7 @@ types *args="":
 
 # start the daemon (debug)
 daemon *args="":
-    RUSTBUCKET_DATA_DIR="{{dev_data_dir}}" cargo run --bin rustbucket {{args}} -- serve
+    RUSTBUCKET_DATA_DIR="{{dev_data_dir}}" cargo run --bin rustbucket {{args}} -- server
 
 # launch the TUI, debug profile (starts daemon if needed)
 run *args="":
@@ -68,11 +68,11 @@ startup-probe runs="5": build-release
 
 # show dev daemon status
 status:
-    RUSTBUCKET_DATA_DIR="{{dev_data_dir}}" cargo run --bin rustbucket -- serve list
+    RUSTBUCKET_DATA_DIR="{{dev_data_dir}}" cargo run --bin rustbucket -- server list
 
 # kill the dev daemon
 kill:
-    RUSTBUCKET_DATA_DIR="{{dev_data_dir}}" cargo run --bin rustbucket -- serve kill
+    RUSTBUCKET_DATA_DIR="{{dev_data_dir}}" cargo run --bin rustbucket -- server kill
 
 # ── test / lint ────────────────────────────────────────────────
 
@@ -147,15 +147,15 @@ _install-bins profile:
         if [ -t 0 ]; then
             read -r -p "a rustbucket daemon is still running the old binary — restart it now? [y/N] " ans
             if [ "${ans:-}" = "y" ] || [ "${ans:-}" = "Y" ]; then
-                # serve kill refuses (nonzero) when clients are attached or a
+                # server kill refuses (nonzero) when clients are attached or a
                 # turn is in flight — don't let that abort the recipe; the
                 # install itself already succeeded.
-                if "{{dev_bin_dir}}/rustbucket" serve kill; then
+                if "{{dev_bin_dir}}/rustbucket" server kill; then
                     echo "daemon stopped — it restarts on the next rustbucket launch"
                 fi
             fi
         else
-            echo "note: a rustbucket daemon is still running the old binary — run 'rustbucket serve kill' to restart it"
+            echo "note: a rustbucket daemon is still running the old binary — run 'rustbucket server kill' to restart it"
         fi
     fi
 

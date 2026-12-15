@@ -1,6 +1,6 @@
 //! The daemon VM through the real binary: a plugin's `service/` half hears the
 //! daemon's events, the clients an event reports are the ones a person could
-//! be at, an `init.lua` that reads registries loads, and `rustbucket serve reload`
+//! be at, an `init.lua` that reads registries loads, and `rustbucket server reload`
 //! swaps the VM.
 //!
 //! The daemon logs what a handler tells `rb.log`, in `logs/rustbucket.log` of
@@ -194,7 +194,7 @@ rb.providers.register("zai-coding")
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn serve_reload_swaps_the_vm_and_a_broken_file_is_applied_up_to_its_error() {
+async fn server_reload_swaps_the_vm_and_a_broken_file_is_applied_up_to_its_error() {
     let env = Env::new(Script::new()).await;
     watcher(&env);
     let _daemon = env.serve().await;
@@ -202,7 +202,7 @@ async fn serve_reload_swaps_the_vm_and_a_broken_file_is_applied_up_to_its_error(
 
     // A provider added to init.lua shows after the reload.
     env.append_init_lua("rb.providers.register(\"zai-coding\")");
-    let out = env.rb(&["serve", "reload"]).await;
+    let out = env.rb(&["server", "reload"]).await;
     assert_eq!(out.code, OK, "stderr: {}", out.stderr);
     assert!(
         out.stdout.contains("reloaded the daemon scripts"),
@@ -228,7 +228,7 @@ async fn serve_reload_swaps_the_vm_and_a_broken_file_is_applied_up_to_its_error(
     // A file that raises stops where it raised, and the reload applies what
     // ran before the error, as a start would.
     env.append_init_lua("error('a typo')");
-    let out = env.rb(&["serve", "reload"]).await;
+    let out = env.rb(&["server", "reload"]).await;
     assert_eq!(out.code, OK, "stderr: {}", out.stderr);
     assert!(out.stderr.contains("a typo"), "stderr: {}", out.stderr);
     assert!(
@@ -250,12 +250,12 @@ async fn serve_reload_swaps_the_vm_and_a_broken_file_is_applied_up_to_its_error(
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn serve_status_reports_handoff_ready_without_opt_in() {
+async fn server_status_reports_handoff_ready_without_opt_in() {
     let env = Env::new(Script::new()).await;
     // Env clears inherited variables and closes stdin: neither an opt-in nor
     // an owner terminal is needed for this nonmutating inspection.
     let daemon = env.serve().await;
-    let out = env.rb(&["serve", "status"]).await;
+    let out = env.rb(&["server", "status"]).await;
     assert_eq!(out.code, OK, "stderr: {}", out.stderr);
     assert!(out.stdout.starts_with("running pid="), "{}", out.stdout);
     assert!(out.stdout.contains(" version="), "{}", out.stdout);
@@ -268,13 +268,13 @@ async fn serve_status_reports_handoff_ready_without_opt_in() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn serve_status_reports_handoff_ready_after_ordinary_restart() {
+async fn server_status_reports_handoff_ready_after_ordinary_restart() {
     let env = Env::new(Script::new()).await;
     let daemon = env.serve().await;
     env.stop(daemon).await;
 
     let daemon = env.serve().await;
-    let out = env.rb(&["serve", "status"]).await;
+    let out = env.rb(&["server", "status"]).await;
     assert_eq!(out.code, OK, "stderr: {}", out.stderr);
     assert!(
         out.stdout.contains("handoff=ready generation=0"),
@@ -285,7 +285,7 @@ async fn serve_status_reports_handoff_ready_after_ordinary_restart() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn serve_status_reports_unavailable_when_control_cannot_be_inspected() {
+async fn server_status_reports_unavailable_when_control_cannot_be_inspected() {
     let env = Env::new(Script::new()).await;
     let daemon = env.serve().await;
     // Model an older daemon that serves ordinary IPC but has no control
@@ -294,7 +294,7 @@ async fn serve_status_reports_unavailable_when_control_cannot_be_inspected() {
         &env.daemon_paths().socket_path,
     ))
     .expect("remove isolated control socket");
-    let out = env.rb(&["serve", "status"]).await;
+    let out = env.rb(&["server", "status"]).await;
     assert_eq!(out.code, OK, "stderr: {}", out.stderr);
     assert!(out.stdout.contains(" version="), "{}", out.stdout);
     assert!(out.stdout.contains("handoff=unavailable"), "{}", out.stdout);
@@ -304,9 +304,9 @@ async fn serve_status_reports_unavailable_when_control_cannot_be_inspected() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn serve_status_without_a_daemon_does_not_start_one() {
+async fn server_status_without_a_daemon_does_not_start_one() {
     let env = Env::new(Script::new()).await;
-    let out = env.rb(&["serve", "status"]).await;
+    let out = env.rb(&["server", "status"]).await;
     assert_eq!(
         out.code,
         Some(3),
@@ -320,7 +320,7 @@ async fn serve_status_without_a_daemon_does_not_start_one() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn serve_status_does_not_call_a_pending_transaction_ready() {
+async fn server_status_does_not_call_a_pending_transaction_ready() {
     let env = Env::new(Script::new()).await;
     let daemon = env.serve().await;
     let binary = json!({
@@ -333,7 +333,7 @@ async fn serve_status_does_not_call_a_pending_transaction_ready() {
     })
     .to_string();
     write(&env.data_dir, "handoff/journal.json", &journal);
-    let out = env.rb(&["serve", "status"]).await;
+    let out = env.rb(&["server", "status"]).await;
     assert_eq!(out.code, OK, "stderr: {}", out.stderr);
     assert!(out.stdout.contains("handoff=pending"), "{}", out.stdout);
     assert!(
@@ -352,7 +352,7 @@ async fn serve_status_does_not_call_a_pending_transaction_ready() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn serve_status_reports_interrupted_handoff_without_starting_a_daemon() {
+async fn server_status_reports_interrupted_handoff_without_starting_a_daemon() {
     let env = Env::new(Script::new()).await;
     let binary = json!({
         "path": "/unused-retained-binary",
@@ -372,7 +372,7 @@ async fn serve_status_reports_interrupted_handoff_without_starting_a_daemon() {
     })
     .to_string();
     write(&env.data_dir, "handoff/journal.json", &journal);
-    let out = env.rb(&["serve", "status"]).await;
+    let out = env.rb(&["server", "status"]).await;
     assert_eq!(out.code, Some(3), "stderr: {}", out.stderr);
     assert!(out.stdout.contains("no daemon running"), "{}", out.stdout);
     assert!(
@@ -392,9 +392,9 @@ async fn serve_status_reports_interrupted_handoff_without_starting_a_daemon() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn serve_reload_with_no_daemon_says_so() {
+async fn server_reload_with_no_daemon_says_so() {
     let env = Env::new(Script::new()).await;
-    let out = env.rb(&["serve", "reload"]).await;
+    let out = env.rb(&["server", "reload"]).await;
     assert_ne!(out.code, OK);
     assert!(out.stderr.contains("no daemon running"), "{}", out.stderr);
 }

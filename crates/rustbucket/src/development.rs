@@ -12,7 +12,7 @@ use std::process::{Command, Stdio};
 const DESCRIBE_WITHIN: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// The processes of a swap, as this binary starts them: a candidate's
-/// `serve handoff describe`, and `serve handoff run <plan>` from the image
+/// `server handoff describe`, and `server handoff run <plan>` from the image
 /// the daemon runs, which speaks its control protocol.
 pub struct NativeSwaps;
 
@@ -20,7 +20,7 @@ pub struct NativeSwaps;
 impl rb_daemon::SwapProcesses for NativeSwaps {
     async fn describe(&self, binary: &std::path::Path) -> Result<VerifiedCandidate> {
         let child = tokio::process::Command::new(binary)
-            .args(["serve", "handoff", "describe"])
+            .args(["server", "handoff", "describe"])
             .env_remove(crate::selfdev_mode::TOOL_MARKER)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -70,7 +70,7 @@ impl rb_daemon::SwapProcesses for NativeSwaps {
             .open(&log_path)?;
         let mut command = Command::new(crate::run::running_image()?);
         command
-            .args(["serve", "handoff", "run"])
+            .args(["server", "handoff", "run"])
             .arg(plan)
             .env_remove(crate::selfdev_mode::TOOL_MARKER)
             .env_remove("RUSTBUCKET_HANDOFF_GENERATION")
@@ -166,10 +166,43 @@ fn launch_environment(vars: Vec<(OsString, OsString)>) -> Vec<(OsString, OsStrin
         .collect()
 }
 
+pub async fn restart_server(paths: DaemonPaths, force: bool) -> Result<()> {
+    if force {
+        eprintln!(
+            "Forcing a cold restart. Running work may be interrupted and clients disconnected."
+        );
+        return queue_restart(paths, true);
+    }
+    eprintln!("Checking server compatibility…");
+    match control::call(&paths.socket_path, Request::Status).await {
+        Ok(Response::Status(status)) => {
+            ensure!(
+                !status.dormant && !status.draining && !status.fenced,
+                "A handoff is already in progress. Check `rustbucket server status`."
+            );
+            ensure!(
+                status.protocol == rb_ipc::PROTOCOL_VERSION,
+                "Server protocol {} is incompatible with this build ({}). The running server was left alone. Finish work and close clients before `rustbucket server restart --force`, then resume with the updated client.",
+                status.protocol,
+                rb_ipc::PROTOCOL_VERSION
+            );
+            ensure!(
+                status.supports_restart,
+                "This server predates the current handoff command. Finish work and close clients before a one-time `rustbucket server restart --force`, then resume with the updated client."
+            );
+            crate::update::restart(&paths).await
+        }
+        Ok(_) => bail!("Unexpected server status. Check `rustbucket server status`."),
+        Err(error) if control::NoDaemon::in_chain(&error) => queue_restart(paths, false),
+        Err(error) => Err(error
+            .context("Could not check server compatibility. Check `rustbucket server status`.")),
+    }
+}
+
 /// A controlled restart is distinct from a reversible handoff: --force may
 /// interrupt work. This bootstraps older daemons that cannot migrate their
 /// in-memory approval state; saved calls are never treated as approved.
-pub fn queue_restart(paths: DaemonPaths, force: bool) -> Result<()> {
+fn queue_restart(paths: DaemonPaths, force: bool) -> Result<()> {
     use std::os::unix::fs::OpenOptionsExt;
     let logs = paths.data_dir.join("logs");
     std::fs::create_dir_all(&logs)?;
@@ -187,7 +220,7 @@ pub fn queue_restart(paths: DaemonPaths, force: bool) -> Result<()> {
         .mode(0o600)
         .open(&path)?;
     let mut command = Command::new(crate::run::own_exe()?);
-    command.args(["serve", "restart-worker"]);
+    command.args(["server", "restart-worker"]);
     if force {
         command.arg("--force");
     }
@@ -267,15 +300,12 @@ pub async fn restart(paths: DaemonPaths, force: bool) -> Result<()> {
     };
     let pid = rb_client::daemon::read_pid(&paths).await?;
     if let Some(pid) = pid.filter(|pid| rb_client::daemon::pid_exists(*pid)) {
-        if !force {
-            let info = rb_client::daemon::query_daemon_info(&paths.socket_path)
-                .await
-                .context("cannot establish daemon activity; use --force only to interrupt it")?;
-            ensure!(
-                info.active_turns.unwrap_or(0) == 0 && info.attached_clients.unwrap_or(0) <= 1,
-                "daemon is busy; --force is required to interrupt live work"
-            );
-        }
+        // A daemon appeared between the status probe and the launch
+        // lease, or is too old to support the control endpoint.
+        ensure!(
+            force,
+            "A server is running but could not be handed over. Check `rustbucket server status`. Finish work and close clients before using --force."
+        );
         let descriptor = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
         ensure!(
             descriptor >= 0,
@@ -342,7 +372,7 @@ pub async fn restart(paths: DaemonPaths, force: bool) -> Result<()> {
         .open(&paths.stderr_path)?;
     let program = crate::run::own_exe()?;
     let mut command = Command::new(&program);
-    command.arg("serve");
+    command.arg("server");
     command
         .env_remove("RUSTBUCKET_HANDOFF_GENERATION")
         .stdin(Stdio::null())
@@ -367,7 +397,7 @@ pub async fn restart(paths: DaemonPaths, force: bool) -> Result<()> {
                 identity.sha256 == binary_sha256(&program)?,
                 "restarted daemon has the wrong executable"
             );
-            println!("rustbucket: restarted pid={}", identity.pid);
+            println!("rustbucket: server ready (pid {})", identity.pid);
             break;
         }
         if let Some(status) = child.try_wait()? {

@@ -35,6 +35,7 @@ pub(super) struct StatusState {
     pub(super) max_attempts: u32,
     /// This client's build, compared with the one the daemon reports.
     build_id: String,
+    announced_build: Option<String>,
 }
 
 impl StatusState {
@@ -56,6 +57,7 @@ impl StatusState {
             backoff: Backoff::default(),
             max_attempts: MAX_ATTEMPTS,
             build_id,
+            announced_build: None,
         }
     }
 }
@@ -66,14 +68,6 @@ pub(super) async fn next_update(run: &mut Option<ReconnectHandle>) -> Option<Rec
         Some(handle) => handle.recv().await,
         None => std::future::pending().await,
     }
-}
-
-fn build_notice(mismatch: &rb_client::reconnect::BuildMismatch) -> String {
-    format!(
-        "the daemon runs build {} and this client is {}. /restart-daemon restarts it \
-         (every attached client and running turn ends).",
-        mismatch.daemon, mismatch.client
-    )
 }
 
 impl TuiRuntime {
@@ -90,13 +84,19 @@ impl TuiRuntime {
         !self.status.attach_failed && self.snapshot.connection.is_connected()
     }
 
-    /// Tell the user about a build mismatch once the transcript exists.
+    /// A reconnect to the same build should not reopen a dismissed dialog.
     pub(super) fn announce_build_mismatch(&mut self) {
-        if let Some(mismatch) = self.snapshot.connection.build_mismatch.clone() {
-            self.snapshot
-                .transcript
-                .messages
-                .push(TranscriptMessage::system_text(build_notice(&mismatch)));
+        let Some(mismatch) = self.snapshot.connection.build_mismatch.clone() else {
+            self.status.announced_build = None;
+            return;
+        };
+        if self.status.announced_build.as_ref() != Some(&mismatch.daemon) {
+            self.status.announced_build = Some(mismatch.daemon.clone());
+            self.fire_ui_event("daemon.build_changed", || {
+                serde_json::json!({
+                    "daemon": mismatch.daemon, "client": mismatch.client
+                })
+            });
         }
     }
 
@@ -203,9 +203,7 @@ impl TuiRuntime {
             max_attempts: self.status.max_attempts,
             ..LinkView::default()
         };
-        if after_restart {
-            self.notice("restarting the daemon\u{2026}");
-        } else {
+        if !after_restart {
             self.notice(lost_notice);
         }
         self.status.reconnect = Some(self.client.reconnect(
@@ -311,6 +309,8 @@ impl TuiRuntime {
             self.snapshot.runs.active_count = 0;
         }
 
+        let planned = self.snapshot.daemon.restarting.is_some();
+        self.snapshot.daemon.swap = None;
         self.handle_server_event(done.resync).await?;
         for event in done.rest {
             self.handle_server_event(event).await?;
@@ -323,11 +323,11 @@ impl TuiRuntime {
             ..LinkView::default()
         };
         self.snapshot.daemon.restarting = None;
-        self.notice(if turn_interrupted {
-            "reconnected. The turn in progress was interrupted."
-        } else {
-            "reconnected."
-        });
+        if turn_interrupted {
+            self.notice("reconnected. The turn in progress was interrupted.");
+        } else if !planned {
+            self.notice("reconnected.");
+        }
         self.announce_build_mismatch();
 
         // What waited behind the lost turn would wait for a `TurnReady` that
@@ -602,7 +602,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_different_daemon_build_is_reported_with_the_way_out() {
+    async fn a_compatible_build_change_is_dismissible_once_and_keeps_the_draft() {
         let (_dir, mut runtime) = runtime_with_successor("0.0.0+older", vec![]).await;
         runtime.begin_reconnect().unwrap();
         settle(&mut runtime).await;
@@ -614,10 +614,26 @@ mod tests {
             .clone()
             .expect("mismatch recorded");
         assert_eq!(mismatch.daemon, "0.0.0+older");
-        let last = runtime.snapshot.transcript.messages.last().unwrap();
-        let text = rb_client::view::search::collect_search_text(last);
-        assert!(text.contains("0.0.0+older"), "{text}");
-        assert!(text.contains("/restart-daemon"), "{text}");
+        runtime.surface.input.text = "keep this draft".into();
+        runtime.pump_ui_effects().await.unwrap();
+        let draw = |runtime: &mut TuiRuntime| {
+            let mut terminal =
+                ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
+            terminal.draw(|frame| runtime.draw(frame).unwrap()).unwrap();
+            format!("{:?}", terminal.backend().buffer())
+        };
+        let screen = draw(&mut runtime);
+        assert!(screen.contains("Server build changed"), "{screen}");
+        assert!(screen.contains("0.0.0+older"));
+        runtime
+            .handle_key(crossterm::event::KeyCode::Esc.into())
+            .await
+            .unwrap();
+        runtime.announce_build_mismatch();
+        runtime.pump_ui_effects().await.unwrap();
+        assert!(!draw(&mut runtime).contains("Server build changed"));
+        assert_eq!(runtime.surface.input.text, "keep this draft");
+        assert!(runtime.snapshot.connection.build_mismatch.is_some());
     }
 
     #[tokio::test]

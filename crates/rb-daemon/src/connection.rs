@@ -197,9 +197,8 @@ pub(crate) async fn handshake(
 
 fn protocol_refusal(client: u32) -> String {
     format!(
-        "this daemon speaks protocol {}, the client protocol {client}. Restart the daemon \
-         with the client's build (`serve kill`, then start the client again), or use the \
-         client of the daemon's build",
+        "this daemon speaks protocol {}, the client protocol {client}. Use the matching \
+         client to resume your session. Finish active work before switching server versions.",
         rb_ipc::PROTOCOL_VERSION
     )
 }

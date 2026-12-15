@@ -77,11 +77,11 @@ fn refuse_marked(marker: Option<&OsStr>, data_dir: &Path, command: &str) -> Resu
         return Ok(());
     }
     let why = match command {
-        "serve restart" | "serve restart-worker" => {
+        "server restart" | "server restart-worker" => {
             "it runs inside a tool of the daemon it would restart, and stopping that daemon kills \
              the turn that runs it, mid-step"
         }
-        "update" | "serve handoff recover" => {
+        "update" | "server handoff recover" => {
             "it runs inside a tool of the daemon it would move: a shell command cannot park your \
              own turn, so the swap would wait on it"
         }
@@ -106,7 +106,7 @@ mod tests {
     fn the_marker_of_this_data_dir_refuses_and_names_the_tool() {
         let dir = rb_testing::TestDir::new();
         let marker = dir.path().as_os_str().to_owned();
-        for command in ["serve restart", "update", "--self-dev"] {
+        for command in ["server restart", "update", "--self-dev"] {
             let message = refuse_marked(Some(&marker), dir.path(), command)
                 .unwrap_err()
                 .to_string();
@@ -133,9 +133,9 @@ mod tests {
         let dir = rb_testing::TestDir::new();
         let other = rb_testing::TestDir::new();
         let marker = other.path().as_os_str().to_owned();
-        assert!(refuse_marked(Some(&marker), dir.path(), "serve restart").is_ok());
-        assert!(refuse_marked(None, dir.path(), "serve restart").is_ok());
-        assert!(refuse_marked(Some(OsStr::new("")), dir.path(), "serve restart").is_ok());
+        assert!(refuse_marked(Some(&marker), dir.path(), "server restart").is_ok());
+        assert!(refuse_marked(None, dir.path(), "server restart").is_ok());
+        assert!(refuse_marked(Some(OsStr::new("")), dir.path(), "server restart").is_ok());
     }
 
     #[test]

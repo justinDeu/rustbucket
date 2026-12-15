@@ -238,7 +238,7 @@ def evaluate(task, binary, config, provider, model, mode, timeout, max_turns, en
             # uses the same isolated paths, and never targets the owner's daemon.
             record["teardown_ok"] = False
             try:
-                stop, stop_timeout = run_process([str(binary), "serve", "kill", "--force"], cwd=workspace,
+                stop, stop_timeout = run_process([str(binary), "server", "kill", "--force"], cwd=workspace,
                                                 env=env, output=root / "teardown", timeout=15)
                 record["teardown_ok"] = stop == 0 and not stop_timeout
             except OSError:

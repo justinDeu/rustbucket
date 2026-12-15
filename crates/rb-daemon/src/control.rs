@@ -23,6 +23,8 @@ pub const TOOL_MARKER: &str = "RUSTBUCKET_TOOL_DAEMON";
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "kind")]
 pub enum SwapKind {
+    /// An owner restart, including onto the same binary. No install to undo.
+    Restart,
     /// A binary a self-dev session built.
     Selfdev,
     /// An update `rustbucket update` installed at `install`. A rollback puts
@@ -40,6 +42,7 @@ impl SwapKind {
     /// What the swap's events say the binary is.
     pub fn provenance(&self, candidate: &VerifiedCandidate) -> String {
         match self {
+            Self::Restart => "restart".into(),
             Self::Selfdev => candidate.provenance.clone(),
             Self::Update {
                 sequence: Some(sequence),
@@ -274,6 +277,11 @@ pub struct Identity {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Status {
+    /// Older daemons lack restart support and invoke an obsolete handoff command.
+    #[serde(default)]
+    pub supports_restart: bool,
+    #[serde(default)]
+    pub interactive_clients: Option<u32>,
     pub pid: u32,
     pub protocol: u32,
     pub generation: u64,
@@ -366,7 +374,7 @@ pub fn preflight(data: &Path) -> Result<()> {
             Phase::Committed => &j.candidate,
             Phase::Aborted | Phase::RolledBack => &j.old,
             _ => anyhow::bail!(
-                "activation incomplete; owner must run rustbucket serve handoff recover"
+                "activation incomplete; owner must run rustbucket server handoff recover"
             ),
         }
     };
@@ -392,7 +400,7 @@ pub fn archive_terminal_journal(data: &Path, why: &str) -> Result<()> {
             journal.phase,
             Phase::Committed | Phase::Aborted | Phase::RolledBack
         ),
-        "a daemon swap is unfinished (generation {}, phase {:?}); run `rustbucket serve handoff recover`",
+        "a daemon swap is unfinished (generation {}, phase {:?}); run `rustbucket server handoff recover`",
         journal.generation,
         journal.phase
     );

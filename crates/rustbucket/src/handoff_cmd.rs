@@ -1,6 +1,6 @@
 //! The supervisor of a daemon swap, and the owner's recovery.
 //!
-//! The daemon starts `rustbucket serve handoff run <plan>` once a swap's
+//! The daemon starts `rustbucket server handoff run <plan>` once a swap's
 //! drain is over: it checkpoints the old daemon, starts the new one dormant,
 //! attests it, passes the ready gate (checkpoint loaded, socket bound, a
 //! handshake answered) and commits, or rolls back to the retained old
@@ -41,7 +41,7 @@ pub async fn run(paths: DaemonPaths, action: crate::cli::HandoffAction) -> Resul
             Ok(())
         }
         HandoffAction::Recover => {
-            crate::selfdev_mode::refuse_inside_tool(&paths.data_dir, "serve handoff recover")?;
+            crate::selfdev_mode::refuse_inside_tool(&paths.data_dir, "server handoff recover")?;
             tokio::task::spawn_blocking(move || recover(paths)).await?
         }
         HandoffAction::Run { plan } => {
@@ -100,7 +100,7 @@ fn supervise(paths: DaemonPaths, plan: &std::path::Path) -> Result<()> {
     let sha256 = plan.candidate.sha256.clone();
     let authority = match plan.kind {
         SwapKind::Selfdev => ActivationAuthority::SelfDevelopment { sha256, generation },
-        SwapKind::Update { .. } | SwapKind::Rollback { .. } => {
+        SwapKind::Restart | SwapKind::Update { .. } | SwapKind::Rollback { .. } => {
             ActivationAuthority::OwnerCommand { sha256, generation }
         }
     };
@@ -210,7 +210,7 @@ fn undo_install(data: &std::path::Path, kind: &SwapKind, sha256: &str) -> Result
     let (install, sequence) = match kind {
         SwapKind::Update { install, sequence } => (install, *sequence),
         SwapKind::Rollback { install } => (install, None),
-        SwapKind::Selfdev => return Ok(()),
+        SwapKind::Selfdev | SwapKind::Restart => return Ok(()),
     };
     let holds_candidate =
         rb_daemon::handoff::binary_sha256(install).is_ok_and(|installed| installed == sha256);
@@ -548,7 +548,7 @@ impl ActivationHost for Host {
             .arg("read -r gate && [ \"$gate\" = launch ] || exit 1; exec \"$@\"")
             .arg("handoff-launch")
             .arg(&binary.path)
-            .arg("serve")
+            .arg("server")
             .env_clear()
             .envs(
                 self.daemon_env

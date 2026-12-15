@@ -8,6 +8,10 @@ off. Turn it off with `rb.opt.update_ui = { enabled = false }`.
 
 ## What it draws
 
+- A compatible server running a different build opens a dialog. Esc, Enter
+  or a click dismisses it. Reconnecting to the same build leaves it closed.
+  The `daemon.build_changed` event carries `daemon` and `client` build IDs.
+
 - The block of a parked `selfdev_reload` call: what the swap waits for (each
   turn, child agent, monitor or job with its age), the switch, the reconnect,
   then the outcome the new daemon wrote.

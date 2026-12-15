@@ -34,7 +34,7 @@ session=rbtest-probe
 tmx() { tmux -L "$tmux_sock" "$@"; }
 
 cleanup() {
-    "$bin" serve kill --force >/dev/null 2>&1 || true
+    "$bin" server kill --force >/dev/null 2>&1 || true
     tmx kill-server >/dev/null 2>&1 || true
 }
 trap cleanup EXIT

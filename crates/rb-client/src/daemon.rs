@@ -145,7 +145,7 @@ fn active_program(data: &Path) -> Result<Option<PathBuf>> {
         "rolled_back" | "aborted" => j.old,
         _ => {
             anyhow::bail!(
-                "daemon activation interrupted; owner must run rustbucket serve handoff recover"
+                "daemon activation interrupted; owner must run rustbucket server handoff recover"
             )
         }
     };
@@ -591,7 +591,7 @@ mod tests {
                     calls.fetch_add(1, Ordering::SeqCst);
                     Ok(program.lock().unwrap().clone())
                 },
-                ["serve"],
+                ["server"],
             )
         };
         assert_eq!(calls.load(Ordering::SeqCst), 0, "nothing resolved yet");
@@ -613,7 +613,7 @@ mod tests {
         let dir = rb_testing::TestDir::new();
         let paths = paths_in(dir.path());
         let _daemon = UnixListener::bind(&paths.socket_path).unwrap();
-        let launcher = DaemonLauncher::resolving(|| Err(anyhow!("no executable")), ["serve"]);
+        let launcher = DaemonLauncher::resolving(|| Err(anyhow!("no executable")), ["server"]);
         ensure_daemon_running(&paths, &launcher)
             .await
             .expect("the answering daemon is used");

@@ -199,6 +199,25 @@ end
 rb.ui.statusline.segment("swap", { render = M.swap_segment })
 rb.ui.statusline.segment("selfdev", { render = M.selfdev_segment })
 
+-- A successful handshake established compatibility. Keep the status
+-- line free and leave the user's draft alone while the notice has focus.
+rb.ui.on("daemon.build_changed", function(ctx)
+  local id
+  id = rb.ui.win.open({
+    title = "Server build changed", width = 56, height = 5,
+    footer = " Esc, Enter or click to dismiss ",
+    keys = { ["<Enter>"] = "close" },
+    on_click = function() rb.ui.win.close(id) end,
+    render = function()
+      return { kind = "vstack", children = {
+        line(" Connected. Your session is ready."),
+        line(" Server " .. M.short_build(ctx.daemon) .. "  ·  Client " .. M.short_build(ctx.client), "body.dim"),
+        line(" These builds are compatible. See /status for details.", "body.dim"),
+      } }
+    end,
+  })
+end)
+
 -- What the handlers keep, and the notices.
 local function on_swap(ctx)
   heard.swap = ctx

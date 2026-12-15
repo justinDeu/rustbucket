@@ -29,7 +29,7 @@ pub enum HandoffBlocker {
     Config,
     /// Another supervisor holds the handoff, or another swap runs.
     HandoffBusy,
-    /// A journal past the old daemon's exit needs `rustbucket serve handoff recover`.
+    /// A journal past the old daemon's exit needs `rustbucket server handoff recover`.
     InterruptedActivation,
     /// The supervisor that drove the swap exited before finishing.
     SupervisorGone,

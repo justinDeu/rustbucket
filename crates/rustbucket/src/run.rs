@@ -16,7 +16,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crate::{cli, cmd, logging, serve_cmd, version};
+use crate::{cli, cmd, logging, server_cmd, version};
 
 /// The entry point of the binary. Builds the async runtime itself, after the
 /// one command that must run without one.
@@ -173,7 +173,7 @@ async fn run(cli: cli::Cli) -> Result<()> {
         command = match &cli.command {
             None => "tui",
             Some(cli::Command::Run(_)) => "run",
-            Some(cli::Command::Serve { .. }) => "serve",
+            Some(cli::Command::Server { .. }) => "server",
             Some(_) => "other",
         },
         resuming = cli.resume.is_some(),
@@ -201,7 +201,7 @@ async fn run(cli: cli::Cli) -> Result<()> {
         crate::selfdev_mode::refuse_inside_tool(&paths.data_dir, "--dangerous")?;
     }
     match cli.command {
-        Some(cli::Command::Serve { action, .. }) => match action {
+        Some(cli::Command::Server { action, .. }) => match action {
             // Only the daemon builds an engine. Clients learn its default
             // provider and model, and whether a sign-in is needed, from the
             // handshake.
@@ -235,7 +235,7 @@ async fn run(cli: cli::Cli) -> Result<()> {
                     config.paths.data_dir.clone(),
                     config.paths.cache_dir.clone(),
                 );
-                serve_cmd::run_server(
+                server_cmd::run_server(
                     config,
                     app,
                     version::BUILD_VERSION,
@@ -243,37 +243,37 @@ async fn run(cli: cli::Cli) -> Result<()> {
                 )
                 .await
             }
-            Some(cli::ServeAction::Restart { force }) => {
-                crate::selfdev_mode::refuse_inside_tool(&paths.data_dir, "serve restart")?;
-                crate::development::queue_restart(paths, force)
+            Some(cli::ServerAction::Restart { force }) => {
+                crate::selfdev_mode::refuse_inside_tool(&paths.data_dir, "server restart")?;
+                crate::development::restart_server(paths, force).await
             }
-            Some(cli::ServeAction::RestartWorker { force }) => {
-                crate::selfdev_mode::refuse_inside_tool(&paths.data_dir, "serve restart-worker")?;
+            Some(cli::ServerAction::RestartWorker { force }) => {
+                crate::selfdev_mode::refuse_inside_tool(&paths.data_dir, "server restart-worker")?;
                 crate::development::restart(paths, force).await
             }
-            Some(cli::ServeAction::List) => {
-                serve_cmd::print_daemon_list(&paths).await?;
+            Some(cli::ServerAction::List) => {
+                server_cmd::print_daemon_list(&paths).await?;
                 print_auth_login(&config).await
             }
-            Some(cli::ServeAction::Status) => {
+            Some(cli::ServerAction::Status) => {
                 let running =
-                    serve_cmd::print_daemon_status(&paths, version::BUILD_VERSION).await?;
+                    server_cmd::print_daemon_status(&paths, version::BUILD_VERSION).await?;
                 print_auth_login(&config).await?;
                 // Not running is not an error, but a script asks for the
                 // exit code: 3, as `systemctl status` gives.
                 if !running {
-                    std::process::exit(serve_cmd::NOT_RUNNING);
+                    std::process::exit(server_cmd::NOT_RUNNING);
                 }
                 Ok(())
             }
-            Some(cli::ServeAction::Handoff { action }) => {
+            Some(cli::ServerAction::Handoff { action }) => {
                 crate::handoff_cmd::run(paths, action).await
             }
-            Some(cli::ServeAction::Reload) => serve_cmd::reload_daemon(&paths).await,
-            Some(cli::ServeAction::Kill { force }) => {
+            Some(cli::ServerAction::Reload) => server_cmd::reload_daemon(&paths).await,
+            Some(cli::ServerAction::Kill { force }) => {
                 let auth_killed =
                     rb_providers::auth::kill_auth_login(&config.paths.auth_paths()).await?;
-                serve_cmd::kill_daemon(&paths, force, auth_killed).await
+                server_cmd::kill_daemon(&paths, force, auth_killed).await
             }
         },
         Some(cli::Command::Update(args)) => crate::update::run(paths, args).await,
@@ -410,7 +410,7 @@ async fn run(cli: cli::Cli) -> Result<()> {
         #[cfg(not(feature = "tui"))]
         Some(cli::Command::Attach { .. }) | None => Err(anyhow!(
             "this build has no terminal UI (feature `tui` is off). \
-             Use `serve`, `sessions` or `run`."
+             Use `server`, `sessions` or `run`."
         )),
     }
 }
@@ -477,7 +477,7 @@ async fn sign_in(client: &DaemonClient) -> Result<()> {
     }
 }
 
-/// A stale OAuth listener outlives the client that started it, so `serve`
+/// A stale OAuth listener outlives the client that started it, so `server`
 /// reports it beside the daemon.
 async fn print_auth_login(config: &AppConfig) -> Result<()> {
     if let Some(pid) = rb_providers::auth::auth_login_pid(&config.paths.auth_paths()).await? {
@@ -499,7 +499,7 @@ pub(crate) fn daemon_paths(config: &AppConfig) -> DaemonPaths {
     }
 }
 
-/// This binary's `serve`. The daemon inherits this client's environment and
+/// This binary's `server`. The daemon inherits this client's environment and
 /// so resolves the same data and config dirs. Setting them explicitly would
 /// export `RUSTBUCKET_DATA_DIR` to every command the daemon runs, and a nested
 /// `HOME=$(mktemp -d) rustbucket` would reach the outer daemon.
@@ -510,14 +510,14 @@ pub(crate) fn daemon_paths(config: &AppConfig) -> DaemonPaths {
 pub(crate) fn daemon_launcher() -> DaemonLauncher {
     DaemonLauncher::resolving(
         || Ok(daemon_exe(std::env::current_exe()?, |path| path.exists())),
-        ["serve"],
+        ["server"],
     )
 }
 
 /// The production daemon explicitly supplies the executable containing the
 /// pre-runtime supervisor. Tests and library users retain the plain local
 /// backend unless they opt in themselves. Every process it starts carries
-/// the tool marker, so `rustbucket serve restart` and friends know they run inside
+/// the tool marker, so `rustbucket server restart` and friends know they run inside
 /// this daemon.
 pub(crate) fn production_exec(data_dir: &Path) -> Result<Exec> {
     #[cfg(target_os = "linux")]
@@ -572,7 +572,7 @@ fn warn_on_build_mismatch(connected: &Connected) {
         let client_version = version::BUILD_VERSION;
         eprintln!(
             "WARNING: daemon version ({version}) != client version ({client_version}).\n\
-             Run `rustbucket serve kill` and restart."
+             Run `rustbucket server restart` to switch builds and keep sessions."
         );
     }
 }
@@ -938,7 +938,7 @@ mod tests {
             log_path: dir.path().join("logs/rustbucket.log"),
             stderr_path: dir.path().join("logs/daemon-stderr.log"),
         };
-        let launcher = DaemonLauncher::new("/nonexistent/rustbucket", ["serve"]);
+        let launcher = DaemonLauncher::new("/nonexistent/rustbucket", ["server"]);
         let message = ensure_daemon(&paths, &launcher)
             .await
             .unwrap_err()

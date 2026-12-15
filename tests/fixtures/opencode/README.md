@@ -12,7 +12,7 @@ Copy `init.lua` and `lua/` together into a separate configuration directory, or:
 export RUSTBUCKET_DATA_DIR="$(mktemp -d /tmp/rb-opencode.XXXXXX)"
 RUSTBUCKET_CONFIG_DIR="$PWD/tests/fixtures/opencode" /path/to/this/build/rustbucket
 # After closing the client:
-/path/to/this/build/rustbucket serve kill
+/path/to/this/build/rustbucket server kill
 ```
 
 Use your normal provider setup separately; this fixture supplies no credentials,
@@ -20,7 +20,7 @@ providers or model defaults. It adds an opt-in `build` permission mode with safe
 ask defaults; it does not select that mode or broaden startup grants. The shipped
 mode-change reminder describes its guidance to the model. Do not point an
 experimental client at a live daemon's data directory. Stop a daemon you started
-with the same `RUSTBUCKET_DATA_DIR` and `rustbucket serve kill` when finished.
+with the same `RUSTBUCKET_DATA_DIR` and `rustbucket server kill` when finished.
 `init.lua` is the unified entrypoint. `inspect.py` is a test, not part of the config.
 
 ## Presentation and keys

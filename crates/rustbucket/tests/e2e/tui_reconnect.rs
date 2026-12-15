@@ -85,7 +85,7 @@ fn conversation(view: &SessionView) -> Vec<(Role, String)> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_client_reattaches_after_serve_is_killed_and_restarted() {
+async fn a_client_reattaches_after_server_is_killed_and_restarted() {
     let env = Env::new(Script::new().text("first reply").text("second reply")).await;
     let daemon = env.serve().await;
 
@@ -378,4 +378,101 @@ async fn a_reconnect_unlocks_the_session_without_putting_it_back_in_dangerous() 
         })
         .await
         .expect("the launch's unlock survived the restart");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn server_restart_hands_over_two_idle_sessions_and_waits_for_clients() {
+    use crate::harness::Holder;
+    use serde_json::json;
+    let todos = json!([
+        {"content": "check handoff", "status": "in_progress"},
+        {"content": "verify the list", "status": "pending"}
+    ]);
+    let env = Env::new(
+        Script::new()
+            .tool("c1", "todo_write", json!({"todos": todos}))
+            .text("noted"),
+    )
+    .await;
+    let mut daemon = env.serve().await;
+    let (mut holder, first) = Holder::open(&env, None).await;
+    holder
+        .send(json!({"SendMessage": {"session_id": first, "content": "start the list"}}))
+        .await;
+    holder.until("TurnReady").await;
+    let (_second, second) = Holder::open(&env, None).await;
+    let restart = env.rb(&["server", "restart"]);
+    let reconnect = async {
+        tokio::time::timeout(CHILD_LIMIT, daemon.wait())
+            .await
+            .expect("old daemon exit")
+            .unwrap();
+        let paths = env.daemon_paths();
+        let launcher = env.daemon_launcher();
+        let target = rb_client::reconnect::Target {
+            socket_path: env.daemon_paths().socket_path,
+            launcher: Some(std::sync::Arc::new(move || {
+                let paths = paths.clone();
+                let launcher = launcher.clone();
+                Box::pin(async move {
+                    rb_client::daemon::ensure_daemon_running(&paths, &launcher).await
+                })
+            })),
+            expected_build: None,
+            kind: rb_ipc::ClientKind::Tui,
+        };
+        let mut clients = Vec::new();
+        for session_id in [first, second] {
+            let resumed = rb_client::reconnect::dial(
+                &target,
+                &ResumeTarget {
+                    session_id: session_id.clone(),
+                    provider: "fake".into(),
+                    model: "fake-1".into(),
+                    cwd: env.work_dir.to_string_lossy().into_owned(),
+                    plugin_dirs: Vec::new(),
+                    unlock: false,
+                    from_seq: None,
+                },
+            )
+            .await
+            .expect("client reconnected");
+            assert!(
+                matches!(resumed.resync, ServerEvent::Subscribed { session_id: ref id, .. } | ServerEvent::SessionOpened { session_id: ref id, .. } if id == &session_id),
+                "wrong session after handoff"
+            );
+            if clients.is_empty() {
+                tokio::time::timeout(WAIT, async {
+                    while let Some(event) = resumed.client.next_event().await {
+                        if let ServerEvent::Plugin {
+                            plugin,
+                            name,
+                            payload,
+                            ..
+                        } = event
+                            && plugin == "todo"
+                            && name == "items"
+                            && !payload.is_null()
+                        {
+                            assert_eq!(payload, todos);
+                            return;
+                        }
+                    }
+                    panic!("client disconnected before the list arrived");
+                })
+                .await
+                .expect("active list replayed on reconnect");
+            }
+            clients.push(resumed);
+        }
+        clients
+    };
+    let (out, _clients) = tokio::join!(restart, reconnect);
+    assert_eq!(out.code, Some(0), "{}", out.stderr);
+    assert!(
+        out.stdout.contains("2 sessions kept · 2/2"),
+        "{} {}",
+        out.stdout,
+        out.stderr
+    );
 }

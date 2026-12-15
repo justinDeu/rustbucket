@@ -33,7 +33,7 @@ pub async fn print_daemon_list(paths: &DaemonPaths) -> Result<()> {
     Ok(())
 }
 
-/// `rustbucket serve reload`: the running daemon builds its Lua VM again from the
+/// `rustbucket server reload`: the running daemon builds its Lua VM again from the
 /// files on disk. A daemon that is not running has nothing to reload. A file
 /// that errs is a diagnostic: each problem prints to stderr with its
 /// `file:line`, the new VM runs, and the exit code is 0. Only a VM that
@@ -44,7 +44,7 @@ pub async fn reload_daemon(paths: &DaemonPaths) -> Result<()> {
         _ => return Err(anyhow!("no daemon running: nothing to reload")),
     }
     let client =
-        DaemonClient::connect_with(&paths.socket_path, "rustbucket-serve", ClientKind::Client)
+        DaemonClient::connect_with(&paths.socket_path, "rustbucket-server", ClientKind::Client)
             .await?;
     let events = client.request(ClientRequest::ReloadDaemonScripts).await?;
     for event in events {
@@ -76,7 +76,7 @@ pub async fn reload_daemon(paths: &DaemonPaths) -> Result<()> {
     Err(anyhow!("the daemon did not answer the reload"))
 }
 
-/// The exit code of `rustbucket serve status` with no daemon running, as
+/// The exit code of `rustbucket server status` with no daemon running, as
 /// `systemctl status` gives for a unit that is not active.
 pub const NOT_RUNNING: i32 = 3;
 
@@ -113,7 +113,7 @@ pub async fn print_daemon_status(paths: &DaemonPaths, build_id: &str) -> Result<
             {
                 eprintln!(
                     "WARNING: daemon version ({}) != client version ({client_version}).\n\
-                     Run `rustbucket serve kill` and restart.",
+                     Run `rustbucket server restart` to switch builds and keep sessions.",
                     i.version
                 );
             }
@@ -161,14 +161,14 @@ async fn query_handoff_status(paths: &DaemonPaths, pid: u32) -> String {
             };
             let mut message = format!("handoff={state} generation={}", status.generation);
             if let Some(generation) = pending {
-                message.push_str(&format!(" activation-pending generation={generation}; if interrupted, run `rustbucket serve handoff recover` in an owner terminal"));
+                message.push_str(&format!(" activation-pending generation={generation}; if interrupted, run `rustbucket server handoff recover` in an owner terminal"));
             } else if status.draining {
                 if let Some(supervisor) = status.supervisor {
                     message.push_str(&format!(" supervisor={supervisor}"));
                 }
             } else if status.dormant || status.fenced {
                 message.push_str(
-                    "; if no swap is in progress, run `rustbucket serve handoff recover`",
+                    "; if no swap is in progress, run `rustbucket server handoff recover`",
                 );
             }
             message
@@ -179,8 +179,8 @@ async fn query_handoff_status(paths: &DaemonPaths, pid: u32) -> String {
         _ => match unfinished(paths).await {
             Some((generation, phase)) => format!(
                 "handoff=in-progress generation={generation} phase={phase:?} (the daemon answers \
-                 control requests again after this step; if no `rustbucket serve handoff` process runs, \
-                 run `rustbucket serve handoff recover`)"
+                 control requests again after this step; if no `rustbucket server handoff` process runs, \
+                 run `rustbucket server handoff recover`)"
             ),
             None => String::from(
                 "handoff=unavailable (control inspection unavailable; an older daemon may need restarting)",
@@ -211,7 +211,7 @@ async fn unfinished(paths: &DaemonPaths) -> Option<(u64, Phase)> {
 async fn print_recovery_needed(paths: &DaemonPaths) {
     if let Some(generation) = recovery_generation(paths).await {
         println!(
-            "handoff=unavailable recovery-needed generation={generation}; run `rustbucket serve handoff recover` in an owner terminal"
+            "handoff=unavailable recovery-needed generation={generation}; run `rustbucket server handoff recover` in an owner terminal"
         );
     }
 }
@@ -251,7 +251,7 @@ pub async fn kill_daemon(paths: &DaemonPaths, force: bool, auth_killed: bool) ->
         if turns > 0 || clients > 0 {
             return Err(anyhow!(
                 "daemon pid={pid} is busy: {turns} active turn(s), {clients} attached client(s).\n\
-                 Close them first, or run `rustbucket serve kill --force`."
+                 Close them first, or run `rustbucket server kill --force`."
             ));
         }
     }

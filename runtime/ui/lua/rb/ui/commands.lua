@@ -737,7 +737,7 @@ rb.ui.command.register("reconnect", {
 
 rb.ui.command.register("restart-daemon", {
   group       = "Config & health",
-  description = "Restart the daemon (ends running turns for every client)",
+  description = "Force a daemon restart (interrupts running turns for every client)",
   palette     = true,
   during_turn = "run",
   slash       = true,
@@ -745,7 +745,9 @@ rb.ui.command.register("restart-daemon", {
   run = function(ctx)
     -- This client knows its own session only: turns of other clients are the
     -- daemon's to count.
+    ---@type (string|table)[]
     local lines = { { text = "Restart the daemon? A turn in progress ends for every client.", style = "ui.warn" } }
+    lines[#lines + 1] = "For a graceful restart, run rustbucket server restart in a terminal."
     local state = ctx.state or {}
     local streaming = state.transcript and state.transcript.streaming
     if streaming and (streaming.waiting or streaming.tools_executing

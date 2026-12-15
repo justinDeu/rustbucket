@@ -18,7 +18,7 @@ async fn a_dropped_env_stops_its_daemon_and_removes_its_roots() {
     assert!(!root.exists(), "the roots outlived their Env");
 }
 
-/// A stopped process cannot answer `serve kill`. The drop kills it.
+/// A stopped process cannot answer `server kill`. The drop kills it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_daemon_that_will_not_stop_is_killed_on_drop() {
     let env = Env::new(Script::new().text("hello")).await;

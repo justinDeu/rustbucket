@@ -135,7 +135,7 @@ impl Engine {
         Ok(events)
     }
 
-    /// `rustbucket serve reload`: the daemon VM, and every session that is stale.
+    /// `rustbucket server reload`: the daemon VM, and every session that is stale.
     pub async fn reload_all_config(self: &Arc<Self>) -> Result<Vec<ServerEvent>> {
         let events = {
             let _serial = self.config_reload.lock().await;

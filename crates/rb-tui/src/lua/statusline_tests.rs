@@ -69,12 +69,12 @@ fn connection_says_offline_after_giving_up() {
 }
 
 #[test]
-fn connection_flags_a_daemon_of_another_build() {
+fn a_compatible_build_difference_does_not_occupy_the_status_bar() {
     let host = host();
     let mut state = link("connected");
     state["daemon"]["connection"]["build_mismatch"] =
         json!({ "daemon": "0.1.0+old", "client": "0.1.0+new" });
-    assert_eq!(text(&host, "connection", state), "daemon build differs");
+    assert_eq!(text(&host, "connection", state), "");
 }
 
 #[test]

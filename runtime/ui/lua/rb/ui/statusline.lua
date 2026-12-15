@@ -126,8 +126,6 @@ rb.ui.statusline.segment("connection", {
       }
     elseif link.phase == "gave_up" then
       return { text = "offline", style = "status.err" }
-    elseif link.build_mismatch then
-      return { text = "daemon build differs", style = "status.warn" }
     end
     return nil
   end,

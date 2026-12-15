@@ -74,9 +74,10 @@ pub enum Command {
         #[arg(long, default_value_t = 30)]
         height: u16,
     },
-    Serve {
+    /// Start or manage the local daemon.
+    Server {
         #[command(subcommand)]
-        action: Option<ServeAction>,
+        action: Option<ServerAction>,
     },
     /// Update rustbucket from its release channel and move the running
     /// daemon onto the new binary, sessions kept.
@@ -705,12 +706,10 @@ pub struct UpdateArgs {
 }
 
 #[derive(Debug, Clone, Subcommand)]
-pub enum ServeAction {
-    /// Owner only: stop the daemon and start this executable, then report
-    /// the result. --force interrupts live work. Refused inside the
-    /// daemon's own tools. `rustbucket update` moves the daemon with its
-    /// sessions kept.
+pub enum ServerAction {
+    /// Restart on this build. Wait for work to finish and reconnect idle sessions.
     Restart {
+        /// Stop immediately, interrupting work and disconnecting clients. No rollback.
         #[arg(long)]
         force: bool,
     },
@@ -1126,16 +1125,34 @@ mod tests {
         assert!(resumed.self_dev);
         assert_eq!(resumed.resume.as_deref(), Some("abc"));
         for argv in [
-            &["rustbucket", "serve", "--self-dev"][..],
-            &["rustbucket", "serve", "self-dev", "on"],
-            &["rustbucket", "serve", "switch", "/x"],
-            &["rustbucket", "serve", "restart", "--resume", "abc"],
-            &["rustbucket", "serve", "handoff", "activate", "c.json"],
+            &["rustbucket", "server", "--self-dev"][..],
+            &["rustbucket", "server", "self-dev", "on"],
+            &["rustbucket", "server", "switch", "/x"],
+            &["rustbucket", "server", "restart", "--resume", "abc"],
+            &["rustbucket", "server", "handoff", "activate", "c.json"],
         ] {
             assert!(Cli::try_parse_from(argv).is_err(), "{argv:?}");
         }
-        assert!(Cli::try_parse_from(["rustbucket", "serve", "restart"]).is_ok());
-        assert!(Cli::try_parse_from(["rustbucket", "serve", "handoff", "recover"]).is_ok());
+        assert!(matches!(
+            Cli::try_parse_from(["rustbucket", "server", "restart"])
+                .unwrap()
+                .command,
+            Some(Command::Server {
+                action: Some(ServerAction::Restart { force: false })
+            })
+        ));
+        assert!(Cli::try_parse_from(["rustbucket", "server", "handoff", "recover"]).is_ok());
+    }
+
+    #[test]
+    fn daemon_rejects_the_old_top_level_spelling() {
+        for argv in [
+            &["rustbucket", "serve"][..],
+            &["rustbucket", "serve", "restart"],
+            &["rustbucket", "serve", "handoff", "describe"],
+        ] {
+            assert!(Cli::try_parse_from(argv).is_err(), "{argv:?}");
+        }
     }
 
     #[test]
@@ -1164,9 +1181,9 @@ mod tests {
         ])
         .unwrap_err();
         assert_eq!(error.kind(), clap::error::ErrorKind::ArgumentConflict);
-        // `attach` and `serve` take no such flag.
+        // `attach` and `server` take no such flag.
         assert!(Cli::try_parse_from(["rustbucket", "attach", "abc", "--dangerous"]).is_err());
-        assert!(Cli::try_parse_from(["rustbucket", "serve", "--dangerous"]).is_err());
+        assert!(Cli::try_parse_from(["rustbucket", "server", "--dangerous"]).is_err());
     }
 
     #[test]

@@ -174,7 +174,7 @@ async fn a_session_lists_the_plugins_it_runs_with_and_their_origin() {
     assert_eq!(again, plugins);
     // Without a session it answers with what every client gets: no session
     // plugin. That is the daemon VM's set, which ran the user's files once;
-    // plugins added since show after `serve reload`.
+    // plugins added since show after `server reload`.
     app.reload_daemon_scripts().await.expect("reload");
     let (session_id, client) = listed(app.list_plugins(None).await.unwrap());
     assert_eq!(session_id, None);

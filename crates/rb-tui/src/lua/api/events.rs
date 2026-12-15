@@ -12,7 +12,7 @@ use rb_lua::doc::{Phase, bind};
 
 /// The events of lua-api 3.6, and those of a daemon swap and the update
 /// check.
-pub const UI_EVENTS: [&str; 25] = [
+pub const UI_EVENTS: [&str; 26] = [
     "ui.ready",
     "session.opened",
     "server.event",
@@ -32,6 +32,7 @@ pub const UI_EVENTS: [&str; 25] = [
     "update.available",
     "update.staged",
     "update.installed",
+    "daemon.build_changed",
     "daemon.swap.requested",
     "daemon.swap.waiting",
     "daemon.swap.switching",

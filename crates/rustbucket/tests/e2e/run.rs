@@ -1279,6 +1279,6 @@ async fn a_run_another_client_detaches_ends_with_an_error_naming_who() {
     assert_eq!(code, RUN_ERROR);
     // The daemon the run started closes the session the run made once its
     // connection is gone. Stopping the daemon waits for that to be written.
-    let out = env.rb(&["serve", "kill", "--force"]).await;
+    let out = env.rb(&["server", "kill", "--force"]).await;
     assert_eq!(out.code, OK, "stderr: {}", out.stderr);
 }

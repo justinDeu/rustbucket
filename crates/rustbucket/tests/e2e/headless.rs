@@ -392,10 +392,10 @@ async fn a_moved_sessions_dir_outlives_a_fresh_data_dir() {
 
     // The resume ran on a daemon of the fresh data dir, which `Env` does not
     // stop on drop: stop it here, so nothing outlives the roots.
-    let mut kill = env.command(&["serve", "kill", "--force"]);
+    let mut kill = env.command(&["server", "kill", "--force"]);
     kill.env("RUSTBUCKET_DATA_DIR", &fresh);
     let stopped = collect(kill.spawn().expect("spawn rustbucket")).await;
-    assert_eq!(stopped.code, Some(0), "serve kill: {}", stopped.stderr);
+    assert_eq!(stopped.code, Some(0), "server kill: {}", stopped.stderr);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

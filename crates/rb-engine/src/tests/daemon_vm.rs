@@ -963,7 +963,7 @@ rb.on("session.closed", function() __block_ms(3500) end, { timeout_ms = 200 })
 
 /// Boot accepts a plugin set that has errors of its own: here a user plugin
 /// whose `plugin.json` does not parse. A reload must accept what boot did,
-/// or `rustbucket serve reload` could never succeed on such a daemon.
+/// or `rustbucket server reload` could never succeed on such a daemon.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_reload_goes_through_when_only_the_plugin_set_has_errors() {
     let dir = TestDir::new();

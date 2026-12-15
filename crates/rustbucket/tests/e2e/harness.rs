@@ -333,17 +333,17 @@ impl Env {
 }
 
 impl Env {
-    /// Start `rustbucket serve` for this installation, in a process group of its
+    /// Start `rustbucket server` for this installation, in a process group of its
     /// own, and wait until its socket accepts. Scenarios that drive the
     /// daemon through [`Holder`] start it this way.
     pub async fn serve(&self) -> Child {
         let child = self
-            .command(&["serve"])
+            .command(&["server"])
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .process_group(0)
             .spawn()
-            .expect("spawn rustbucket serve");
+            .expect("spawn rustbucket server");
         let socket = self.data_dir.join("rustbucket.sock");
         let deadline = tokio::time::Instant::now() + CHILD_LIMIT;
         while tokio::net::UnixStream::connect(&socket).await.is_err() {
@@ -357,19 +357,19 @@ impl Env {
         child
     }
 
-    /// Stop the daemon [`Env::serve`] started, through `serve kill`, and
+    /// Stop the daemon [`Env::serve`] started, through `server kill`, and
     /// wait for it to exit.
     pub async fn stop(&self, daemon: Child) {
-        let out = self.rb(&["serve", "kill"]).await;
-        assert_eq!(out.code, Some(0), "serve kill: {}", out.stderr);
+        let out = self.rb(&["server", "kill"]).await;
+        assert_eq!(out.code, Some(0), "server kill: {}", out.stderr);
         collect(daemon).await;
     }
 
     /// Stop the daemon [`Env::serve`] started while clients are attached to
-    /// it, through `serve kill --force`, and wait for it to exit.
+    /// it, through `server kill --force`, and wait for it to exit.
     pub async fn stop_with_clients(&self, daemon: Child) {
-        let out = self.rb(&["serve", "kill", "--force"]).await;
-        assert_eq!(out.code, Some(0), "serve kill --force: {}", out.stderr);
+        let out = self.rb(&["server", "kill", "--force"]).await;
+        assert_eq!(out.code, Some(0), "server kill --force: {}", out.stderr);
         collect(daemon).await;
     }
 
@@ -388,11 +388,11 @@ impl Env {
     }
 
     /// The launcher a supervising client starts this installation's daemon
-    /// with: the binary's `serve`, in the same isolated environment as
+    /// with: the binary's `server`, in the same isolated environment as
     /// [`Env::command`].
     pub fn daemon_launcher(&self) -> rb_client::daemon::DaemonLauncher {
         let launcher =
-            rb_client::daemon::DaemonLauncher::new(env!("CARGO_BIN_EXE_rustbucket"), ["serve"])
+            rb_client::daemon::DaemonLauncher::new(env!("CARGO_BIN_EXE_rustbucket"), ["server"])
                 .env("HOME", self.work_dir.parent().expect("temp root"))
                 .env("RUSTBUCKET_DATA_DIR", &self.data_dir)
                 .env("RUSTBUCKET_CACHE_DIR", &self.cache_dir)
@@ -442,7 +442,7 @@ impl Drop for Env {
         // it to exit and kill it if it does not, so the roots are removed
         // under nothing that still runs and no daemon outlives its test.
         let _ = std::process::Command::new(env!("CARGO_BIN_EXE_rustbucket"))
-            .args(["serve", "kill", "--force"])
+            .args(["server", "kill", "--force"])
             .env_clear()
             .env("PATH", std::env::var_os("PATH").unwrap_or_default())
             .env("HOME", self.work_dir.parent().unwrap_or(Path::new("/")))
@@ -464,7 +464,7 @@ impl Drop for Env {
     }
 }
 
-/// How long a daemon gets to exit after `serve kill --force`, and again
+/// How long a daemon gets to exit after `server kill --force`, and again
 /// after SIGKILL.
 const DAEMON_EXIT_LIMIT: Duration = Duration::from_secs(5);
 
@@ -558,7 +558,7 @@ impl Holder {
 
     /// Hang up and wait until the daemon is done with this connection: it
     /// closed the sessions the connection held, ended their turns and
-    /// closed the socket. A plain drop returns at once, and a `serve kill`
+    /// closed the socket. A plain drop returns at once, and a `server kill`
     /// right after it can find the turn and the client still there.
     pub async fn leave(self) {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -712,13 +712,13 @@ impl Holder {
     }
 }
 
-/// How many `rustbucket serve` daemons run on this installation's data dir.
+/// How many `rustbucket server` daemons run on this installation's data dir.
 /// Reads `/proc`, so Linux only.
 pub fn daemon_count(env: &Env) -> usize {
     daemon_pids(&env.data_dir).len()
 }
 
-/// The pids of the `rustbucket serve` daemons whose `RUSTBUCKET_DATA_DIR` is
+/// The pids of the `rustbucket server` daemons whose `RUSTBUCKET_DATA_DIR` is
 /// `data_dir`. A process that exited and awaits its parent has an empty
 /// command line and does not count.
 pub fn daemon_pids(data_dir: &Path) -> Vec<libc::pid_t> {
@@ -732,9 +732,9 @@ pub fn daemon_pids(data_dir: &Path) -> Vec<libc::pid_t> {
             let pid: libc::pid_t = entry.file_name().to_string_lossy().parse().ok()?;
             let cmdline = std::fs::read(entry.path().join("cmdline")).unwrap_or_default();
             let mut args = cmdline.split(|b| *b == 0);
-            let is_serve = args.next().is_some_and(|exe| exe.ends_with(b"/rustbucket"))
-                && args.next() == Some(b"serve".as_slice());
-            if !is_serve {
+            let is_server = args.next().is_some_and(|exe| exe.ends_with(b"/rustbucket"))
+                && matches!(args.next(), Some(b"server"));
+            if !is_server {
                 return None;
             }
             let environ = std::fs::read(entry.path().join("environ")).unwrap_or_default();

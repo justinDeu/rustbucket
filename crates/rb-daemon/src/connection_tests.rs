@@ -5137,7 +5137,7 @@ async fn a_fenced_handoff_still_cancels_and_reads_and_says_why_it_refuses() {
     s.app.reopen_handoff(epoch).unwrap();
 }
 
-/// A `/reload` and a `rustbucket serve reload` happen inside the daemon that is
+/// A `/reload` and a `rustbucket server reload` happen inside the daemon that is
 /// running: neither starts a process, and so neither can start a second
 /// daemon. The engine carries only the permissions component — the one a
 /// "regular" session needs — so a reload loads a couple of files, not the

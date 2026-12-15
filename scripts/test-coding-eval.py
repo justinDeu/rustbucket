@@ -127,7 +127,7 @@ class CodingEvalTests(unittest.TestCase):
         binary = self.root / "rustbucket"
         binary.write_text(f"#!{sys.executable}\n" + """
 import json, os, pathlib, sys
-if sys.argv[1] == 'serve':
+if sys.argv[1] == 'server':
     assert sys.argv[2:] == ['kill', '--force']
     sys.exit(TEARDOWN)
 assert os.environ['HOME'] != os.path.expanduser('~root')
@@ -212,7 +212,7 @@ print(json.dumps({'type': 'result', 'subtype': 'success', 'provider': 'fake', 'm
         binary = self.fake_binary()
 
         def process(command, *, cwd, env, output, timeout):
-            if command[1] == "serve":
+            if command[1] == "server":
                 (Path(env["RUSTBUCKET_DATA_DIR"]) / "rustbucket.pid").write_text("fake-pid")
                 raise KeyboardInterrupt()
             output.write_text(json.dumps({"type": "result", "subtype": "success"}))

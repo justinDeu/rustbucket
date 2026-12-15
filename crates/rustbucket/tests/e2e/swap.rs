@@ -34,7 +34,7 @@ async fn running_sha(env: &Env) -> String {
 }
 
 async fn stop(env: &Env) {
-    let stopped = env.rb(&["serve", "kill", "--force"]).await;
+    let stopped = env.rb(&["server", "kill", "--force"]).await;
     assert_eq!(stopped.code, Some(0), "{}", stopped.stderr);
 }
 
@@ -169,7 +169,7 @@ async fn a_candidate_that_does_not_start_rolls_back_to_the_old_daemon() {
         &broken,
         format!(
             "#!/bin/sh\n\
-             if [ \"$1\" = serve ] && [ \"$2\" = handoff ] && [ \"$3\" = describe ]; then\n\
+             if [ \"$1\" = server ] && [ \"$2\" = handoff ] && [ \"$3\" = describe ]; then\n\
              sha=$(sha256sum \"$0\" | cut -d' ' -f1)\n\
              printf '{{\"path\":\"%s\",\"sha256\":\"%s\",\"protocol\":{},\"provenance\":\"test\",\"reversible_checkpoint_format\":\"{}\",\"build\":\"broken\"}}\\n' \"$0\" \"$sha\"\n\
              exit 0\n\
