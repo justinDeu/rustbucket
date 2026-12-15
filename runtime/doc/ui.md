@@ -163,12 +163,13 @@ keys. `require("rb.ui.job_clock")` has `format`, `elapsed`, `describe` and
 ## Idle recap
 
 After a turn finishes and the keyboard and mouse have been idle for two
-minutes, the default layout shows a recap above the input. It extracts the outcome
+minutes, the default layout borrows the empty input box for a recap. The
+transcript stays on the same rows when it appears or disappears. It extracts the outcome
 and a follow-up from a long answer locally, without a new model call.
 Typing or scrolling dismisses it. Short answers, approvals and questions
 don't need another row. The recap stays out of the transcript and model
-context. Focus mode keeps just the transcript and input. Other layouts can place the optional `recap` panel with
-`height = 2, fit_content = true`.
+context. The standalone `recap` panel remains available for custom layouts
+that replace the default input panel.
 
 ## Context
 
@@ -225,8 +226,10 @@ path in Rust, so both copy the same text.
 ## Thinking
 
 Thinking blocks draw as one dim line, `Thinking` and the start of the latest
-thinking text cut to the width. A streaming block updates the line as text
-arrives and the finished block keeps it. `rb.opt.ui.transcript.roles.thinking`
+thinking text cut to the width. During streaming, the preview types one
+character at a time with a blinking cursor. A full line pauses for about
+two seconds before the cursor erases it and types the next. Expanding the
+block always shows all the text received so far. `rb.opt.ui.transcript.roles.thinking`
 holds the words and the default: `collapsed = false` starts every block open.
 
 Ctrl-O (`transcript.thinking_toggle`, bound in insert and normal mode)
@@ -291,6 +294,10 @@ it (`warn_bg`), through the `ui.live.warn.*` groups
 draws the same box for any block: `level` is `"warn"` or `"error"` (the
 `ui.live.error.*` groups, a red outline and tint), `lines` a list of span
 lists fit to `rb.ui.live.inner(width)` cells.
+
+At five seconds or less the countdown switches to milliseconds and
+refreshes about 30 times per second. A short or zero Retry-After hint
+still respects exponential backoff.
 
 It reads `state.transcript.streaming.retry` (`attempt`, `max_retries`,
 `cause` as `rate_limited`, `overloaded`, `server` or `connection`, `status`,

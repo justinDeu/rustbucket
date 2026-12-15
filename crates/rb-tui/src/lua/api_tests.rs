@@ -608,10 +608,10 @@ fn request_redraw_after_queues_a_clamped_wake() {
         matches!(
             effects.as_slice(),
             [
-                UiEffect::RedrawAfter(50),
+                UiEffect::RedrawAfter(16),
                 UiEffect::RedrawAfter(1000),
                 UiEffect::RedrawAfter(1235),
-                UiEffect::RedrawAfter(50),
+                UiEffect::RedrawAfter(16),
                 UiEffect::RedrawAfter(60_000),
             ]
         ),

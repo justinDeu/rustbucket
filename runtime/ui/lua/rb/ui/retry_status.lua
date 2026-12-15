@@ -20,7 +20,7 @@ local M = {}
 M.KEY = "rb.retry"
 
 -- The wall clock the countdown reads, in Unix seconds. Tests replace it.
-M.now = os.time
+M.now = function() return rb.ui.unix_ms() / 1000 end
 
 local CAUSES = {
   rate_limited = "Rate limited",
@@ -38,10 +38,8 @@ function M.headline(retry)
   return words
 end
 
--- Whole seconds until `retry_at`, rounded up, never below 0.
-function M.seconds_left(retry, now)
-  local left = (tonumber(retry.retry_at) or 0) / 1000 - (now or M.now())
-  return math.max(0, math.ceil(left))
+local function remaining(retry, now)
+  return math.max(0, (tonumber(retry.retry_at) or 0) - math.floor((now or M.now()) * 1000 + 0.5))
 end
 
 local function wait_text(seconds)
@@ -56,8 +54,10 @@ local function attempt_text(retry)
 end
 
 local function countdown(retry, now)
-  local left = M.seconds_left(retry, now)
-  return left > 0 and ("Trying again in " .. wait_text(left)) or "Trying again now"
+  local left = remaining(retry, now)
+  if left == 0 then return "Trying again now" end
+  local duration = left <= 5000 and string.format("%dms", left) or wait_text(math.ceil(left / 1000))
+  return "Trying again in " .. duration
 end
 
 local SEP = " · "
@@ -106,10 +106,13 @@ function M.render(ctx)
   local retry = state and state.transcript and state.transcript.streaming
     and state.transcript.streaming.retry
   if type(retry) ~= "table" then return nil end
-  -- The countdown ticks once a second, whether or not a spinner wakes the
-  -- loop meanwhile.
-  if rb.ui.request_redraw_after then rb.ui.request_redraw_after(1000) end
-  return M.node(retry, ctx.width)
+  local now = M.now()
+  local left = remaining(retry, now)
+  if left > 0 then
+    -- Wake at the next whole second, then at 30 fps for the short wait.
+    rb.ui.request_redraw_after(left > 5000 and ((left - 1) % 1000 + 1) or math.min(left, 33))
+  end
+  return M.node(retry, ctx.width, now)
 end
 
 rb.ui.live.set(M.KEY, { order = 10, render = function(ctx) return M.render(ctx) end },

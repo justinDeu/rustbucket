@@ -151,7 +151,7 @@ fn request() -> ProviderRequest {
 
 /// End to end over a real socket: the server answers 503, then succeeds.
 /// The provider `create_provider` builds must send the request again, wait
-/// exactly as long as `Retry-After` says, and deliver the reply.
+/// at least as long as the backoff even with a zero `Retry-After`, and deliver the reply.
 ///
 /// Regression: retries used to live in an HTTP middleware that ignored
 /// `Retry-After`.
@@ -200,13 +200,15 @@ async fn built_provider_retries_a_transient_failure_and_honors_retry_after() {
 
     assert_eq!(text, "hello");
     assert_eq!(served.load(Ordering::SeqCst), 2);
+    assert_eq!(retries.len(), 1);
+    let delay = retries[0].2;
+    assert!((Duration::from_millis(750)..=Duration::from_secs(1)).contains(&delay));
     assert_eq!(
         retries,
         vec![(
             1,
             2,
-            // The server's wait, not the one-second default backoff.
-            Duration::ZERO,
+            delay,
             "127.0.0.1 server error (HTTP 503): try again shortly".to_string(),
             Some(503)
         )]

@@ -71,13 +71,16 @@ describe("collapsed thinking", function()
     local u = ui()
     add(u, "u1", "User", { { type = "text", text = "go" } })
     u:receive("AssistantMessageStart")
+    u:eval("tick = 0; rb.ui.monotonic_ms = function() return tick end")
     u:receive({ AssistantThinkingDelta = { text = "Reading the lexer.\nSecond" } })
     local streaming = text(u)
-    assert.matches(streaming, "Thinking  Second")
-    assert.falsy(streaming:find("Reading the lexer"))
+    assert.matches(streaming, "Thinking  R")
+    assert.falsy(streaming:find("Reading"))
     u:receive({ AssistantThinkingDelta = { text = " thoughts arrive here" } })
-    assert.matches(text(u), "Thinking  Second thoughts arrive here")
-    -- The commit draws the same line.
+    u:eval("tick = 32")
+    assert.matches(text(u), "Thinking  Re")
+    assert.falsy(text(u):find("Second"))
+    -- Committed text is immediately readable, even during animation.
     u:receive({ AssistantMessageFinished = { message = {
       id = "a1", role = "Assistant", created_at = 1,
       content = {
@@ -86,6 +89,36 @@ describe("collapsed thinking", function()
       },
     } } })
     assert.matches(text(u), "Thinking  Second thoughts arrive here")
+  end)
+
+  it("holds, erases and types the next page one grapheme at a time", function()
+    local u = ui()
+    local steps = u:eval([[
+      local preview = require("rb.ui.thinking_preview")
+      local s, out = {}, {}
+      local original = rb.ui.monotonic_ms
+      for _, t in ipairs({ 0, 31, 32, 2231, 2232, 2248, 2264 }) do
+        rb.ui.monotonic_ms = function() return t end
+        out[#out + 1] = preview.frame(s, "❤️a\nNext", 16)
+      end
+      rb.ui.monotonic_ms = original
+      return out
+    ]])
+    assert.same({ "❤️", "❤️", "❤️a", "❤️a", "❤️", "", "N" }, steps)
+  end)
+
+  it("reflows queued text after a resize or a shorter stream", function()
+    local u = ui()
+    local steps = u:eval([[
+      local preview = require("rb.ui.thinking_preview")
+      local s = {}
+      preview.frame(s, "abcdef", 3)
+      preview.frame(s, "abcdef", 20)
+      local reflowed = table.concat(s.chars)
+      preview.frame(s, "new", 20)
+      return { reflowed, table.concat(s.chars), preview.frame(s, "", 20) }
+    ]])
+    assert.same({ "abcdef", "new", "" }, steps)
   end)
 
   it("opens in full with collapsed = false", function()
@@ -133,8 +166,8 @@ describe("the thinking toggle", function()
     assert.matches(text(u), "Beta line")
     -- Folding again reaches the block that is streaming.
     u:press("<C-o>")
-    assert.matches(text(u), "Thinking  Beta line")
-    assert.falsy(text(u):find("Alpha line"))
+    assert.matches(text(u), "Thinking  A")
+    assert.falsy(text(u):find("Beta line"))
   end)
 
   it("opens the next committed block while on, and keeps folding while off", function()

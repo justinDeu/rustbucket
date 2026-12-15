@@ -13,7 +13,6 @@ rb.ui.layout.register("default", {
     children = {
       { panel = "transcript", grow = 1, min_height = 5 },
       { panel = "todo", height = 7, fit_content = true, optional = true },
-      { panel = "recap", height = 2, fit_content = true, optional = true },
       { panel = "input", height = 3, measure = [[function(s)
         return math.min(10, s.input.visual_rows) + s.input.frame_rows
       end]] },

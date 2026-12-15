@@ -359,6 +359,23 @@ rb.ui.panel.register("input", {
       panel_state.cursor_y = area_y + geometry.top + (warning_row and 1 or 0)
         + (view.cursor.row - view.first)
     end
+    -- Borrow the empty composer's rows for a recap. The transcript gets
+    -- exactly the same viewport before, during and after the idle period.
+    if state == "idle" and text == "" and not ctx.card_has_keys and not card_title
+      and ctx.state and ctx.state.recap and total_height >= 3 then
+      local count, draw = require("rb.ui.panels.recap").prepare(ctx)
+      if count > 0 then
+        local node = draw()
+        node.children[total_height] = { kind = "line", spans = {
+          { text = "  › ", style = prompt_style },
+          { text = "Type to reply", style = "ui.input.placeholder" },
+        } }
+        for i = count + 1, total_height - 1 do node.children[i] = { kind = "line", spans = {} } end
+        panel_state.cursor_x, panel_state.cursor_y = area_x + 4, area_y + total_height - 1
+        rb.ui.state.set_panel("input", panel_state)
+        return node
+      end
+    end
     rb.ui.state.set_panel("input", panel_state)
 
     -- Hints give the footer its row; without one no footer draws, the

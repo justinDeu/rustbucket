@@ -47,6 +47,11 @@ fn descriptors() -> Vec<FnDoc> {
 
     // rb.ui.text, rb.ui.markdown, rb.ui.highlight
     add(FnDoc::sig(
+        "rb.ui.text.graphemes",
+        "fun(s: string): string[]",
+        "Split text into extended grapheme clusters, keeping combining marks and emoji together.",
+    ));
+    add(FnDoc::sig(
         "rb.ui.text.width",
         "fun(s: string): integer",
         "The display width of a string in terminal cells.",

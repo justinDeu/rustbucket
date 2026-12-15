@@ -1443,11 +1443,10 @@ local function make_streaming_thinking_row(line, _is_first)
   }
 end
 
--- A streaming thinking block as its collapsed line: the same card the
--- committed block draws closed (`content.thinking`, prefix and all), so the
--- commit frame changes nothing. Returns false when the block has nothing to
--- show yet or the renderer gave no rows, and the caller draws it in full.
-local function append_streaming_thinking_line(streamed, block, width, ctx)
+-- Animate only the current block. Older blocks, including a thought
+-- followed by a text response, settle into their ordinary folded cards.
+local preview
+local function append_streaming_thinking_line(streamed, block, width, ctx, active)
   if is_blank(block.text or "") then
     return true
   end
@@ -1455,6 +1454,13 @@ local function append_streaming_thinking_line(streamed, block, width, ctx)
   local block_ctx = ctx_with_fold(ctx, { foldable = true, open = false, fold_type = "thinking" })
   block_ctx.thinking = (ctx.chrome and ctx.chrome.roles and ctx.chrome.roles.thinking) or {}
   block_ctx.width = deco.content_width
+  if active then
+    local session = ctx.state and ctx.state.session_id
+    if not preview or preview.session ~= session or preview.active ~= active then
+      preview = { session = session, active = active }
+    end
+    block_ctx.preview = preview
+  end
   local ok, node = pcall(rb.ui.renderer.render, "content.thinking", block, block_ctx)
   local card_rows = {}
   if not (ok and node and append_render_node_rows(card_rows, node, deco.content_width, "body")) then
@@ -1616,13 +1622,17 @@ local function append_streaming_rows(rows, streaming, width, ctx)
       blocks[#blocks + 1] = { type = "tool_use", index = index }
     end
   end
+  if thinking_default_open or not blocks[#blocks] or blocks[#blocks].type ~= "thinking" then
+    preview = nil
+  end
   local function noop_emit() end
   local index = 1
   while index <= #blocks do
     local block = blocks[index]
     local key = block.type .. tostring(index)
     if block.type == "thinking" then
-      if not thinking_default_open and append_streaming_thinking_line(streamed, block, width, ctx) then
+      if not thinking_default_open and append_streaming_thinking_line(streamed, block, width, ctx,
+        index == #blocks and (#messages .. ":" .. index)) then
         -- The collapsed line stands in for the block's rows.
         stream_cache[key] = nil
       else

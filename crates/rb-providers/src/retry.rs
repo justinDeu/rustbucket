@@ -51,8 +51,11 @@ impl RetryPolicy {
             return None;
         }
         match error.retry_after {
-            // The provider knows when it will accept the request again.
-            Some(wait) if wait <= self.max_retry_after => Some(wait),
+            // A reset time is a lower bound. Repeated zero or tiny hints
+            // must never short-circuit the client's exponential backoff.
+            Some(wait) if wait <= self.max_retry_after => {
+                Some(wait.max(self.backoff(retries_done)))
+            }
             Some(_) => None,
             None => Some(self.backoff(retries_done)),
         }
@@ -585,6 +588,20 @@ mod tests {
                     delay >= nominal * 0.75 - 0.001 && delay <= nominal + 0.001,
                     "retry {retries_done}: {delay}ms outside [{}, {nominal}]",
                     nominal * 0.75
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn short_retry_hints_cannot_bypass_backoff() {
+        let policy = RetryPolicy::new(25);
+        for hint in [Duration::ZERO, Duration::from_millis(20)] {
+            let mut limited = ProviderError::new(ProviderErrorKind::RateLimited, "slow down");
+            limited.retry_after = Some(hint);
+            for (attempt, floor_ms) in [(0, 750), (1, 1500), (2, 3000), (19, 22500)] {
+                assert!(
+                    policy.delay_for(&limited, attempt).unwrap() >= Duration::from_millis(floor_ms)
                 );
             }
         }

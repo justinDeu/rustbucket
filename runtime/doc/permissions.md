@@ -65,8 +65,8 @@ seconds. One review asks the reviewer at most `max_attempts`
 times. Every failed attempt counts: that stall timeout, a transport or HTTP
 error, a rate limit or a server error, an invalid or incomplete reply, a
 request too long for the model. A verdict ends the review. Between
-attempts it waits `retry_base_ms`, doubling each time, or the provider's
-`retry-after`, both capped at `retry_max_ms`. Its requests run none of the
+attempts it waits `retry_base_ms`, doubling each time, or longer if the provider's
+`retry-after` requests it, both capped at `retry_max_ms`. Its requests run none of the
 transport's own retries (`rb.opt.transport.max_retries`), so a provider
 set to retry many times for the agent does not hold a review up. When
 every attempt fails, the call goes to the owner, and the transcript says

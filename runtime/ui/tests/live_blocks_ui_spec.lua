@@ -172,7 +172,11 @@ describe("the retry block", function()
 
   it("counts down and says when the wait is over", function()
     local u, state = waiting(996.5)
-    assert.matches(screen(u, state), "Retry attempt 2/5 · Trying again in 4s")
+    assert.matches(screen(u, state), "Retry attempt 2/5 · Trying again in 3500ms")
+    for _, pair in ipairs({ { 994.999, "6s" }, { 995, "5000ms" }, { 999.987, "13ms" } }) do
+      u, state = waiting(pair[1])
+      assert.matches(screen(u, state), "Trying again in " .. pair[2])
+    end
     u, state = waiting(1000)
     assert.matches(screen(u, state), "Retry attempt 2/5 · Trying again now")
     u, state = waiting(900)
@@ -184,7 +188,7 @@ describe("the retry block", function()
       attempt = 1, max_retries = 3, cause = "connection",
       reason = "connection reset by peer", delay_ms = 1000, retry_at = 1000000,
     })
-    assert.matches(screen(u, state), "Connection failed · Retry attempt 1/3 · Trying again in 1s")
+    assert.matches(screen(u, state), "Connection failed · Retry attempt 1/3 · Trying again in 1000ms")
   end)
 
   it("is gone when no request waits", function()

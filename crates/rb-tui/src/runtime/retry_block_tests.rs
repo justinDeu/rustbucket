@@ -101,3 +101,41 @@ async fn the_block_is_a_box_in_the_warning_palette_with_a_blank_row_below() {
         );
     }
 }
+
+#[tokio::test]
+async fn recap_uses_the_empty_composer_without_moving_the_last_message() {
+    let (_dir, mut runtime, _rx) = make_runtime().await;
+    runtime.surface.mode = "insert".into();
+    for n in 0..20 {
+        runtime
+            .snapshot
+            .transcript
+            .messages
+            .push(rb_ipc::TranscriptMessage::system_text(format!(
+                "anchor {n}"
+            )));
+    }
+    let render = |runtime: &mut TuiRuntime| {
+        let buffer = frame(runtime, 80, 18);
+        (0..18).map(|y| row_text(&buffer, y)).collect::<Vec<_>>()
+    };
+    let before = render(&mut runtime);
+    let y = before
+        .iter()
+        .position(|line| line.contains("anchor 19"))
+        .unwrap();
+    runtime.surface.recap = crate::recap::Recap::Shown(
+        "Saved the work and checked that the transcript stays in place when the recap appears."
+            .into(),
+    );
+    let during = render(&mut runtime);
+    assert!(
+        during.iter().any(|line| line.contains("Saved the work")),
+        "{during:#?}"
+    );
+    assert_eq!(before[y], during[y]);
+    runtime.surface.input.text = "a".into();
+    let after = render(&mut runtime);
+    assert_eq!(before[y], after[y]);
+    assert!(!after.iter().any(|line| line.contains("Saved the work")));
+}

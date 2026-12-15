@@ -29,6 +29,17 @@ fn wrap_mode(opts: Option<Table>) -> mlua::Result<text::WrapMode> {
 fn text_namespace(lua: &Lua) -> mlua::Result<Table> {
     let ns = lua.create_table()?;
 
+    ns.set(
+        "graphemes",
+        lua.create_function(|_, s: mlua::LuaString| {
+            use unicode_segmentation::UnicodeSegmentation;
+            Ok(s.to_str()?
+                .graphemes(true)
+                .map(str::to_owned)
+                .collect::<Vec<_>>())
+        })?,
+    )?;
+
     // rb.ui.text.width(s): display width in terminal cells.
     ns.set(
         "width",

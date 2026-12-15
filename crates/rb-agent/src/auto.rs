@@ -1466,8 +1466,8 @@ fn answered_last(reason: &ReviewReason) -> bool {
     )
 }
 
-/// The wait before the attempt after `attempt` (zero-based): the provider's
-/// `retry-after` when it gave one, else `retry_base_ms` doubled per attempt,
+/// The wait before the attempt after `attempt` (zero-based):
+/// the greater of `retry-after` and `retry_base_ms` doubled per attempt,
 /// both capped at `retry_max_ms`.
 fn retry_wait(
     config: &AutoReviewConfig,
@@ -1475,12 +1475,9 @@ fn retry_wait(
     retry_after: Option<std::time::Duration>,
 ) -> std::time::Duration {
     let cap = std::time::Duration::from_millis(u64::from(config.retry_max_ms));
-    retry_after
-        .unwrap_or_else(|| {
-            std::time::Duration::from_millis(u64::from(config.retry_base_ms))
-                .saturating_mul(1u32 << attempt.min(16))
-        })
-        .min(cap)
+    let backoff = std::time::Duration::from_millis(u64::from(config.retry_base_ms))
+        .saturating_mul(1u32 << attempt.min(16));
+    backoff.max(retry_after.unwrap_or_default()).min(cap)
 }
 
 /// One answer of the reviewer: its verdict, or why its reply counts as

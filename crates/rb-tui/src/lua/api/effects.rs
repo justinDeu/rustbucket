@@ -307,7 +307,7 @@ pub(in crate::lua) fn register(
         ui_doc(
             "rb.ui.request_redraw_after",
             "fun(ms: number)",
-            "Request a frame once `ms` milliseconds have passed (rounded up, then clamped to 50..60000), without a render loop in between. A panel that shows a clock calls it from its render while the clock runs. The earliest pending request holds.",
+            "Request a frame once `ms` milliseconds have passed (rounded up, then clamped to 16..60000), without a render loop in between. A panel that shows a clock calls it from its render while the clock runs. The earliest pending request holds.",
         ),
         // A float, so a wake computed from fractional seconds is not refused
         // as an integer conversion. Only NaN and the infinities have no frame.
@@ -317,8 +317,8 @@ pub(in crate::lua) fn register(
                     "rb.ui.request_redraw_after: ms must be finite, got {ms}"
                 )));
             }
-            // Clamped into 50..=60000 first, so the cast cannot truncate.
-            let ms = ms.ceil().clamp(50.0, 60_000.0) as u64;
+            // Clamped into 16..=60000 first, so the cast cannot truncate.
+            let ms = ms.ceil().clamp(16.0, 60_000.0) as u64;
             effects.push(UiEffect::RedrawAfter(ms));
             Ok(())
         },
@@ -414,6 +414,17 @@ pub(in crate::lua) fn register(
                 rows => super::super::json::json_to_lua_value(lua, rows),
             }
         },
+    )?;
+
+    bind(
+        lua,
+        ui,
+        ui_doc(
+            "rb.ui.unix_ms",
+            "fun(): integer",
+            "Unix time in milliseconds, for deadlines sent by the daemon.",
+        ),
+        |_, ()| Ok(rb_schema::time::unix_ms_now()),
     )?;
 
     let origin = std::time::Instant::now();

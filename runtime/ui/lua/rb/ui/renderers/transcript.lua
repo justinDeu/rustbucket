@@ -180,8 +180,7 @@ rb.ui.renderer.register("content.thinking", {
 
     if foldable and not open then
       -- One dim line: the label, then the start of the latest thinking text
-      -- cut to the width the line has left. A streaming block draws the same
-      -- line, so it follows the model and the commit changes nothing.
+      -- cut to the width the line has left.
       -- The default label is static. Count lines only for a custom format.
       local summary = folded
       if folded:find("%", 1, true) then
@@ -199,9 +198,15 @@ rb.ui.renderer.register("content.thinking", {
       }
       local room = (type(ctx) == "table" and tonumber(ctx.width) or 0)
         - rb.ui.text.width(lead) - rb.ui.text.width(summary) - 2
-      local preview = latest_thinking_line(thinking)
-      if room > 1 and preview ~= "" then
-        preview = rb.ui.text.ellipsize(preview, room)
+      local preview = ""
+      if room > 1 then
+        if ctx.preview then
+          preview = require("rb.ui.thinking_preview").frame(ctx.preview, thinking, room)
+        else
+          preview = rb.ui.text.ellipsize(latest_thinking_line(thinking), room)
+        end
+      end
+      if preview ~= "" then
         spans[#spans + 1] = { text = "  " .. preview, style = "ui.transcript.thinking" }
       end
       return {

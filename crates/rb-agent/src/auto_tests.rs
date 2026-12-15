@@ -2719,6 +2719,7 @@ async fn retry_after_is_honored_up_to_the_cap() {
     };
     let config = AutoReviewConfig::default();
     for (first, waited) in [
+        (throttled(0), u64::from(config.retry_base_ms)),
         (throttled(5), 5_000),
         (throttled(60), u64::from(config.retry_max_ms)),
         (server_error(), u64::from(config.retry_base_ms)),
