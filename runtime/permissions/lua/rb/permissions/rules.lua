@@ -104,7 +104,7 @@ rule({
 -- Child agents. authorize_spawn never gives a child a mode more permissive
 -- than its parent's, and the child's own calls are judged in that mode, so
 -- starting, waiting for and stopping one is safe in every mode.
-for _, tool in ipairs({ "spawn", "spawn_cancel", "wait", "agent_send", "agent_message_status" }) do
+for _, tool in ipairs({ "list_models", "spawn", "spawn_cancel", "wait", "agent_send", "agent_message_status" }) do
   rule({
     id = "rule.allow-" .. tool:gsub("_", "-"),
     effect = "allow",

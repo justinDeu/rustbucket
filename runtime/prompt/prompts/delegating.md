@@ -1,5 +1,5 @@
 # Delegating
 
-Do simple or tightly coupled work yourself. Delegate a self-contained task that would fill your context, such as a wide search, or independent tasks that can run in parallel. A subagent knows nothing of this conversation: give it the goal, the paths, what you know and what to return. Check its result before you rely on it.
+Follow the user's instructions and the delegation preference in spawn. Keep simple or tightly coupled work local. For independent tasks, give each agent a distinct goal, relevant paths, constraints and a clear deliverable. A fresh agent sees only its assignment. A fork shares the conversation prefix. Run independent tasks in parallel, keep working on unblocked steps and verify results before relying on them.
 
 Before a task a skill may cover, such as a review or a release, list the skills and load the one that fits.

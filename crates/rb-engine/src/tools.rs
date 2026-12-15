@@ -27,7 +27,7 @@ pub(crate) fn build_tool_registry(skill_roots: rb_tools::skills::SkillRoots) -> 
     ToolSet::snapshot(&registry)
 }
 
-const ENGINE_TOOL_COUNT: usize = 17;
+const ENGINE_TOOL_COUNT: usize = 18;
 
 /// The tools the engine serves itself on top of the built-in ones, which
 /// `Engine::session_tools` adds to a session. A script's tool may not take
@@ -41,6 +41,7 @@ pub(crate) const ENGINE_TOOL_NAMES: [&str; ENGINE_TOOL_COUNT] = [
     "development_submit",
     "job_kill",
     "job_output",
+    "list_models",
     "monitor_cancel",
     "monitor_list",
     "monitor_register",
@@ -102,6 +103,11 @@ pub(crate) fn with_lua_tools(base: &ToolSet, host: &crate::script::LuaHost) -> T
         .collect();
     for name in &overlay.remove {
         tools.remove(name);
+    }
+    // Model discovery is for choosing a child. Disabling spawn also
+    // withdraws the engine's lookup, before explicit script replacements.
+    if !tools.contains_key(rb_agent::agents::SPAWN_TOOL_NAME) {
+        tools.remove("list_models");
     }
     for (name, tool) in overlay.add {
         tools.insert(name, tool);

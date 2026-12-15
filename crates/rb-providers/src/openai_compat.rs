@@ -48,7 +48,8 @@ pub struct OpenAiCompatProvider {
 
 /// The request parameters a chat-completions vendor documents. A vendor
 /// not listed gets none: its `reasoning_content` is shown but not sent
-/// back, and no reasoning field is added to requests.
+/// back. Chat Completions sends reasoning_effort only when the user has
+/// explicitly mapped the level for this model.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ChatDialect {
     Generic,
@@ -676,6 +677,11 @@ pub fn build_chat_completions_body(
     if !tool_specs.is_empty() {
         body["tools"] = Value::Array(tool_specs);
         body["tool_choice"] = Value::String("auto".to_string());
+    }
+    if matches!(dialect, ChatDialect::Generic | ChatDialect::OpenAi)
+        && let Some(name) = &req.effort_name
+    {
+        body["reasoning_effort"] = Value::String(name.clone());
     }
     if dialect == ChatDialect::Zai
         && let Some(thinking) = zai_thinking(&model, req.reasoning_effort)
@@ -1525,6 +1531,23 @@ mod tests {
             ChatDialect::for_base_url("https://api.deepseek.com/v1"),
             ChatDialect::Generic
         );
+    }
+
+    #[test]
+    fn chat_effort_names_are_opt_in_and_leave_zai_thinking_alone() {
+        let mut req = make_request("glm-4.7");
+        req.reasoning_effort = ReasoningEffort::Low;
+        for dialect in [ChatDialect::Generic, ChatDialect::OpenAi] {
+            req.effort_name = None;
+            let body = build_chat_completions_body(&req, "m", dialect, None);
+            assert!(body.get("reasoning_effort").is_none());
+            req.effort_name = Some("minimal".into());
+            let body = build_chat_completions_body(&req, "m", dialect, None);
+            assert_eq!(body["reasoning_effort"], "minimal");
+        }
+        let body = build_chat_completions_body(&req, "m", ChatDialect::Zai, None);
+        assert!(body.get("reasoning_effort").is_none());
+        assert_eq!(body["thinking"]["type"], "enabled");
     }
 
     /// z.ai documents `thinking: {"type": "enabled" | "disabled"}`. GLM-5.3

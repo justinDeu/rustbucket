@@ -8,6 +8,7 @@
 //! runs the plan it returns.
 
 use crate::agents::{AgentContext, AgentDefinition, AgentsRegistry, SpawnAllowList};
+use rb_schema::model::ReasoningEffort;
 use rb_schema::session::WorkspaceRoot;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -86,6 +87,9 @@ pub struct SpawnRequest {
     /// `provider_override`.
     #[serde(default)]
     pub model_override: Option<String>,
+    /// Requested reasoning level. Explicit off is distinct from inheritance.
+    #[serde(default)]
+    pub effort: Option<ReasoningEffort>,
     /// How the TUI should surface this spawn. Defaults to `Inline`
     /// (sub-agent style — no pane). Team / pipeline drivers set
     /// `Pane` so members each get their own tmux pane.
@@ -204,6 +208,8 @@ pub struct SpawnContext {
     /// when neither its request nor its definition names one.
     pub provider: String,
     pub model: String,
+    /// The session's chosen reasoning level, before model-specific bounds.
+    pub effort: Option<ReasoningEffort>,
     /// The permission mode the session runs in.
     pub mode: String,
     /// Every mode the session's permission engine knows, by name.
@@ -234,6 +240,7 @@ impl SpawnContext {
             agent: None,
             provider: provider.to_string(),
             model: model.to_string(),
+            effort: None,
             mode: mode.to_string(),
             modes,
             visible_tools: None,
@@ -280,6 +287,9 @@ pub struct ChildPlan {
     /// from a model the request named.
     pub provider: String,
     pub model: String,
+    /// The level saved to the child session. When absent the model and
+    /// global defaults apply. The provider request still obeys model bounds.
+    pub effort: Option<ReasoningEffort>,
     /// The mode the child runs in: never more permissive than its parent's.
     pub mode: String,
     /// The tools the child sees. `None`: every tool.
@@ -359,6 +369,7 @@ impl ChildPlan {
             agent: Some(self.agent.clone()),
             provider: self.provider.clone(),
             model: self.model.clone(),
+            effort: self.effort,
             mode: self.mode.clone(),
             modes,
             visible_tools: self.visible_tools.clone(),
@@ -448,7 +459,7 @@ impl fmt::Display for SpawnRefusal {
             }
             Self::ForkOverride { field } => write!(
                 f,
-                "a fork runs on its parent's provider and model, and this spawn named \
+                "a fork runs on its parent's provider and model with the same effort. This spawn named \
                  {field}. Leave it out and spawn the fork again."
             ),
             Self::ForkOfFork { agent } => write!(
@@ -544,6 +555,19 @@ pub fn authorize_spawn(
             field: format!("the model {model}"),
         });
     }
+    if fork && let Some(effort) = request.effort {
+        return Err(SpawnRefusal::ForkOverride {
+            field: format!("the reasoning effort {effort}"),
+        });
+    }
+    let effort = if fork {
+        parent.effort
+    } else {
+        request
+            .effort
+            .or(agent.model.reasoning_effort)
+            .or(parent.effort)
+    };
     let (provider, model) = if fork {
         (parent.provider.clone(), parent.model.clone())
     } else {
@@ -593,6 +617,7 @@ pub fn authorize_spawn(
         workspace_roots: request.workspace_roots.clone(),
         provider,
         model,
+        effort,
         mode,
         visible_tools,
         lineage: SpawnLineage {
@@ -827,6 +852,7 @@ mod tests {
             title: None,
             provider_override: provider.map(String::from),
             model_override: model.map(String::from),
+            effort: None,
             surface: crate::agents::SpawnSurface::Inline,
             workspace_roots: Vec::new(),
             parent_tool_use_id: None,
@@ -934,6 +960,38 @@ mod tests {
             agent: agent.into(),
             ..req_with(None, None)
         }
+    }
+
+    #[test]
+    fn spawn_effort_prefers_the_call_then_definition_then_parent_and_preserves_off() {
+        use ReasoningEffort::{High, Low, Off};
+        let plain = spawner("plain", SpawnAllowList::None, 0, "regular");
+        let mut custom = spawner("custom", SpawnAllowList::None, 0, "regular");
+        custom.model.reasoning_effort = Some(Low);
+        let registry = registry_of(&[plain, custom]);
+        let mut parent = SpawnContext::top_level("p", ("prov", "mod"), "plan", modes(), 2);
+
+        let plain = ask("plain", None);
+        assert_eq!(
+            authorize_spawn(&parent, &plain, &registry).unwrap().effort,
+            None
+        );
+        parent.effort = Some(High);
+        assert_eq!(
+            authorize_spawn(&parent, &plain, &registry).unwrap().effort,
+            Some(High)
+        );
+        let mut request = ask("custom", None);
+        assert_eq!(
+            authorize_spawn(&parent, &request, &registry)
+                .unwrap()
+                .effort,
+            Some(Low)
+        );
+        request.effort = Some(Off);
+        let plan = authorize_spawn(&parent, &request, &registry).unwrap();
+        assert_eq!(plan.effort, Some(Off));
+        assert_eq!(plan.context(modes()).effort, Some(Off));
     }
 
     /// A call's `isolation` wins over the agent's, which wins over the

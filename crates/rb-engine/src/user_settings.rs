@@ -20,11 +20,18 @@ fn ui_only(path: &str) -> bool {
     path == "themes" || path.starts_with("themes.") || path.starts_with("ui.")
 }
 
-/// A path of `rb.opt`: words of letters, digits and `_`, joined by dots.
+/// Dotted option paths. Model routes also address named agents and aliases.
 fn well_formed(path: &str) -> bool {
     !path.is_empty()
         && path.split('.').all(|part| {
-            !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            !part.is_empty()
+                && part.bytes().all(|b| {
+                    b.is_ascii_alphanumeric()
+                        || b == b'_'
+                        || ((path.starts_with("models.aliases.")
+                            || path.starts_with("models.agents."))
+                            && matches!(b, b'-' | b':'))
+                })
         })
 }
 
@@ -113,7 +120,8 @@ impl Engine {
                 Some(error),
             )]);
         }
-        if plugin_edit {
+        if plugin_edit || changes.iter().any(|c| c.path == "models.reasoning_effort") {
+            // Model defaults also live in the daemon's provider settings.
             // A plugin can change tools, UI modules and MCP servers. Take
             // the full reload path, still deferring sessions in a turn.
             let _serial = self.config_reload.lock().await;
@@ -233,6 +241,10 @@ impl Engine {
                 }
                 let mut sources: Vec<SettingSource> = history
                     .iter()
+                    .filter(|patch| {
+                        patch.path != "models"
+                            || patch.origin.authority == rb_schema::config::ConfigAuthority::User
+                    })
                     .filter_map(|patch| {
                         file::patch_value_at(&patch.path, &patch.value, path).map(|value| {
                             SettingSource {
@@ -261,10 +273,26 @@ impl Engine {
                         },
                     );
                 }
-                let value = sources
-                    .last()
-                    .map(|source| source.value.clone())
-                    .or_else(|| default_of(runtime, path));
+                // Rebuild from the user's Lua and the current file even when
+                // a running turn has deferred the session's reload. An alias
+                // can get its model from one and effort from the other.
+                let value = if let Some(key) = path.strip_prefix("models.") {
+                    let defaults = serde_json::to_value(rb_lua::config_models::defaults()).ok();
+                    defaults
+                        .as_ref()
+                        .and_then(|root| file::value_at(root, key))
+                        .map(|initial| {
+                            sources.iter().fold(initial.clone(), |v, source| {
+                                rb_schema::config::patched(&v, &source.value)
+                            })
+                        })
+                        .or_else(|| sources.last().map(|s| s.value.clone()))
+                } else {
+                    sources
+                        .last()
+                        .map(|source| source.value.clone())
+                        .or_else(|| default_of(runtime, path))
+                };
                 SettingField {
                     path: path.clone(),
                     value,
@@ -462,6 +490,32 @@ fn choices_of(runtime: &SessionRuntime, path: &str) -> Vec<SettingChoice> {
                 },
                 value: Value::String(mode.name),
                 description: mode.description,
+            })
+            .collect();
+    }
+    if path == "models.delegation" {
+        return crate::spawn::routing::MODES
+            .iter()
+            .map(|&(name, help)| SettingChoice {
+                value: Value::String(name.into()),
+                label: name.into(),
+                description: Some(help.into()),
+            })
+            .collect();
+    }
+    if path == "models.agents" {
+        return runtime
+            .host
+            .agents_registry()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .list_agents()
+            .into_iter()
+            .filter(|a| a.context != rb_agent::agents::AgentContext::Fork)
+            .map(|a| SettingChoice {
+                label: a.name.clone(),
+                value: Value::String(a.name),
+                description: Some(a.description),
             })
             .collect();
     }

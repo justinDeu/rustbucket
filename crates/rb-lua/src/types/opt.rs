@@ -32,6 +32,21 @@ pub const REFINED: &[(&str, &str)] = &[
     ),
     ("mcp.serve.tools", "string[]"),
     ("models.default", "string"),
+    (
+        "models.aliases",
+        "table<string, { model?: string, effort?: rb.ReasoningEffort }>",
+    ),
+    (
+        "models.agents",
+        "table<string, { model?: string, effort?: rb.ReasoningEffort }>",
+    ),
+    ("models.child.model", "string"),
+    ("models.child.effort", "rb.ReasoningEffort"),
+    ("models.reasoning_effort", "rb.ReasoningEffort"),
+    (
+        "models.delegation",
+        r#"("manual"|"balanced"|"proactive"|"orchestrator")"#,
+    ),
     ("models.small", "string"),
     ("models.max_output_tokens", "integer"),
     ("models.registry.path", "string"),

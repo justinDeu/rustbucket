@@ -114,7 +114,8 @@ rb.ui.command.register("model", {
   end,
 })
 
-local EFFORT_LEVELS = { "off", "low", "medium", "high", "xhigh", "max" }
+local model_choices = require("rb.ui.model_choices")
+local EFFORT_LEVELS = model_choices.levels
 
 rb.ui.command.register("effort", {
   -- It changes the attached session: refused in a child's view.
@@ -135,21 +136,12 @@ rb.ui.command.register("effort", {
     local level = string.lower(ctx.args[1] or "")
     if level == "" then
       local current = ctx.state.model and ctx.state.model.reasoning_effort
-      local items, selected = id_items(EFFORT_LEVELS, current)
-      rb.ui.picker.open({
-        title = "Reasoning effort",
-        items = items,
-        selected = selected,
-        presentation = { width = 40 },
-        placement = "top",
-        max_height = 12,
-        on_select = function(item, pick)
-          return pick.ipc.request("SetReasoningEffort", {
-            session_id = pick.session_id,
-            effort     = item.value,
-          })
-        end,
-      })
+      model_choices.effort("Reasoning effort", current, function(effort, pick)
+        return pick.ipc.request("SetReasoningEffort", {
+          session_id = pick.session_id,
+          effort     = effort,
+        })
+      end)
       return nil
     end
     local known = false

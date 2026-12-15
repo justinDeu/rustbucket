@@ -38,6 +38,37 @@ how Rust Bucket displays cost with
 `rb.providers.register("synthetic", { billing = "subscription" })`.
 This changes the display only. The account determines the actual charges.
 
+## Reasoning levels for Chat Completions
+
+Use `effort_names` when a Chat Completions endpoint accepts a
+`reasoning_effort` field. The keys are Rustbucket levels (`off`, `low`,
+`medium`, `high`, `xhigh`, `max`). The values are the strings the endpoint
+accepts for this model.
+
+```lua
+rb.providers.add({
+  name = "gateway",
+  kind = "openai-compat",
+  base_url = "https://gateway.example/v1",
+  auth = rb.auth.env("GATEWAY_API_KEY"),
+  default_model = "example-model",
+  models = {
+    ["example-model"] = {
+      efforts = { "low", "medium", "high" },
+      default_effort = "medium",
+      effort_names = { low = "minimal", medium = "medium", high = "high" },
+    },
+  },
+})
+```
+
+Rustbucket first applies the model's `efforts` and `thinking` limits. In
+this example a child started with `effort = "low"` sends `"minimal"` and
+one started with `effort = "max"` sends `"high"`. Unmapped levels omit
+`reasoning_effort`. The same rules apply to resumed children and other
+model calls. z.ai, ChatGPT sign-in and Anthropic keep their own reasoning
+formats.
+
 ## Mutual TLS
 
 An entry takes a `tls` table of PEM file paths, absolute or `~/...`.

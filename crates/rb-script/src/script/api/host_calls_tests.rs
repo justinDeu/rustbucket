@@ -448,7 +448,7 @@ async fn run_asks_the_engine_for_a_child_of_the_callbacks_session() {
         "plugin:p",
         "s-parent",
         r#"
-        local r = rb.spawn.run("explore", "find the bug", { cwd = "sub", model = "fast", backend = "remote", mode = "plan" })
+        local r = rb.spawn.run("explore", "find the bug", { cwd = "sub", model = "fast", effort = "off", backend = "remote", mode = "plan" })
         return { r.text, r.is_error, r.child_session_id, r.agent }
         "#,
     )
@@ -463,6 +463,7 @@ async fn run_asks_the_engine_for_a_child_of_the_callbacks_session() {
     );
     assert_eq!(run.cwd.as_deref(), Some("sub"));
     assert_eq!(run.model.as_deref(), Some("fast"));
+    assert_eq!(run.effort, Some(rb_schema::model::ReasoningEffort::Off));
     assert_eq!(run.backend.as_deref(), Some("remote"));
     assert_eq!(run.mode.as_deref(), Some("plan"));
     assert_eq!(run.owner, "plugin:p");
@@ -490,6 +491,13 @@ async fn run_raises_a_refusal_and_refuses_a_bad_option() {
     )
     .await;
     assert!(error.contains("option cwd must be a string"), "{error}");
+    let error = refused(
+        &host,
+        "user",
+        r#"return rb.spawn.run("a", "b", { effort = "extreme" })"#,
+    )
+    .await;
+    assert!(error.contains("option effort must be"), "{error}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

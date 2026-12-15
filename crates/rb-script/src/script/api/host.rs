@@ -79,6 +79,7 @@ pub struct SpawnRun {
     pub task: String,
     pub cwd: Option<String>,
     pub model: Option<String>,
+    pub effort: Option<ReasoningEffort>,
     pub backend: Option<String>,
     pub mode: Option<String>,
     /// The JSON Schema the child's result must follow, when the call asks

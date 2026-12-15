@@ -11,7 +11,7 @@
 //! function is a [`ModelsFunction`]: this crate never names Lua.
 
 use crate::ReasoningEffort;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 /// Whether the model reasons, as far as the user knows.
@@ -74,6 +74,8 @@ pub struct ModelOverride {
     /// The levels the model accepts, `off` among them when it can be turned
     /// off.
     pub efforts: Option<Vec<ReasoningEffort>>,
+    /// Explicit per-level values for Chat Completions `reasoning_effort`.
+    pub effort_names: Option<HashMap<ReasoningEffort, String>>,
     pub default_effort: Option<ReasoningEffort>,
     pub thinking: Option<Thinking>,
     /// Input modalities (`text`, `image`, ...).
@@ -94,6 +96,9 @@ impl ModelOverride {
         self.max_output_tokens = later.max_output_tokens.or(self.max_output_tokens);
         if later.efforts.is_some() {
             self.efforts = later.efforts.clone();
+        }
+        if later.effort_names.is_some() {
+            self.effort_names = later.effort_names.clone();
         }
         self.default_effort = later.default_effort.or(self.default_effort);
         self.thinking = later.thinking.or(self.thinking);
@@ -131,6 +136,7 @@ impl ModelOverride {
             context_window: differs(&self.context_window, &before.context_window),
             max_output_tokens: differs(&self.max_output_tokens, &before.max_output_tokens),
             efforts: differs(&self.efforts, &before.efforts),
+            effort_names: differs(&self.effort_names, &before.effort_names),
             default_effort: differs(&self.default_effort, &before.default_effort),
             thinking: differs(&self.thinking, &before.thinking),
             input_modalities: differs(&self.input_modalities, &before.input_modalities),
@@ -149,11 +155,15 @@ impl ModelOverride {
     pub fn effort_policy(&self) -> Option<EffortPolicy> {
         let policy = EffortPolicy {
             efforts: self.efforts.clone(),
+            effort_names: self.effort_names.clone(),
             default_effort: self.default_effort,
             thinking: self.thinking,
         };
-        (policy.efforts.is_some() || policy.default_effort.is_some() || policy.thinking.is_some())
-            .then_some(policy)
+        (policy.efforts.is_some()
+            || policy.effort_names.is_some()
+            || policy.default_effort.is_some()
+            || policy.thinking.is_some())
+        .then_some(policy)
     }
 }
 
@@ -210,6 +220,7 @@ impl ModelOverrides {
 /// turn applies before a request goes to the driver.
 #[derive(Clone, Debug, PartialEq)]
 pub struct EffortPolicy {
+    pub effort_names: Option<HashMap<ReasoningEffort, String>>,
     pub efforts: Option<Vec<ReasoningEffort>>,
     pub default_effort: Option<ReasoningEffort>,
     pub thinking: Option<Thinking>,
@@ -303,9 +314,15 @@ impl crate::Provider for PolicyProvider {
         &self,
         mut request: crate::ProviderRequest,
     ) -> anyhow::Result<crate::ProviderEventStream> {
-        if let Some(policy) = self.source.policy(&self.provider, &request.model) {
-            request.reasoning_effort = policy.apply(request.reasoning_effort);
-        }
+        // A request reused for another model may carry the previous
+        // target's name. Resolve again after applying this model's bounds.
+        request.effort_name =
+            self.source
+                .policy(&self.provider, &request.model)
+                .and_then(|policy| {
+                    request.reasoning_effort = policy.apply(request.reasoning_effort);
+                    policy.effort_names?.remove(&request.reasoning_effort)
+                });
         // Per request, so a session that switches model takes the new
         // model's limits on its next request. A limit the request states
         // itself wins, field by field: the auto reviewer asks for no
@@ -340,6 +357,7 @@ mod tests {
         EffortPolicy {
             efforts,
             default_effort: None,
+            effort_names: None,
             thinking,
         }
     }

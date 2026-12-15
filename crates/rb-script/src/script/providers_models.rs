@@ -14,7 +14,7 @@ use rb_providers::models::overrides::{
     ModelEntry, ModelOverride, ModelsFunction, PriceOverride, Thinking,
 };
 use rb_providers::{ReasoningEffort, TransportLimits};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::time::Duration;
 
 /// How long a models function may run per call. The per-handler budget.
@@ -24,6 +24,7 @@ const FIELDS: &[&str] = &[
     "context_window",
     "max_output_tokens",
     "efforts",
+    "effort_names",
     "default_effort",
     "thinking",
     "modalities",
@@ -185,6 +186,13 @@ fn entry_to_table(lua: &Lua, entry: &ModelEntry) -> mlua::Result<Table> {
             levels.iter().map(|l| l.as_str()).collect::<Vec<_>>(),
         )?;
     }
+    if let Some(names) = &f.effort_names {
+        let entries = lua.create_table()?;
+        for (level, name) in names {
+            entries.set(level.as_str(), name.as_str())?;
+        }
+        t.set("effort_names", entries)?;
+    }
     if let Some(v) = f.default_effort {
         t.set("default_effort", v.as_str())?;
     }
@@ -249,6 +257,7 @@ fn parse_override(
             "context_window" => out.context_window = Some(count(at, &key, &value)?),
             "max_output_tokens" => out.max_output_tokens = Some(count(at, &key, &value)?),
             "efforts" => out.efforts = Some(efforts(at, &value)?),
+            "effort_names" => out.effort_names = Some(effort_names(at, &value)?),
             "default_effort" => {
                 let name = string(at, &key, &value)?;
                 out.default_effort = Some(effort(at, &key, &name)?);
@@ -405,6 +414,26 @@ fn strings(at: &str, key: &str, value: &Value) -> Result<Vec<String>> {
         bail!("{at}: `{key}` must be a list of strings");
     }
     Ok(out)
+}
+
+fn effort_names(at: &str, value: &Value) -> Result<HashMap<ReasoningEffort, String>> {
+    let Value::Table(table) = value else {
+        bail!("{at}: `effort_names` must map levels to strings");
+    };
+    let mut names = HashMap::new();
+    for pair in table.pairs::<Value, Value>() {
+        let (key, value) = pair.map_err(|e| anyhow!("{e}"))?;
+        let key = string(at, "effort_names", &key)?;
+        let level = effort(at, "effort_names", &key)?;
+        let name = string(at, &format!("effort_names.{key}"), &value)?;
+        if name.trim().is_empty() {
+            bail!("{at}: `effort_names.{key}` must not be blank");
+        }
+        if names.insert(level, name).is_some() {
+            bail!("{at}: `effort_names` repeats {level}");
+        }
+    }
+    Ok(names)
 }
 
 fn efforts(at: &str, value: &Value) -> Result<Vec<ReasoningEffort>> {

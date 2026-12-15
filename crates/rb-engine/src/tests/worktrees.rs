@@ -530,6 +530,7 @@ async fn a_data_directory_inside_the_workspace_refuses_isolation() {
         3,
     );
     let mut plan = ChildPlan {
+        effort: None,
         agent: agent("writer", &[]),
         task: "add a note".to_string(),
         focus: String::new(),
@@ -823,6 +824,7 @@ async fn a_script_spawn_from_an_isolated_child_keeps_the_zones() {
                 task: "touch the real tree".to_string(),
                 cwd: Some(copy),
                 model: None,
+                effort: None,
                 backend: None,
                 mode: Some("dangerous".to_string()),
                 output_schema: None,

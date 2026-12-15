@@ -409,6 +409,7 @@ impl Engine {
             mode_override: None,
             provider_override: None,
             model_override: None,
+            effort: None,
             // Team members are long-running and the user is expected
             // to watch them — open a tmux pane.
             surface: rb_agent::agents::SpawnSurface::Pane,

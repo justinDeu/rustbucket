@@ -77,6 +77,7 @@ fn a_map_states_every_field_and_adds_its_models_to_the_menu() {
           ["gpt-5.4"] = {
             context_window = 272000, max_output_tokens = 64000,
             efforts = { "low", "medium", "high" }, default_effort = "medium",
+            effort_names = { low = "minimal" },
             thinking = "always", modalities = { input = { "text", "image" } },
             pricing = { input = 1.5, output = 9, cache_read = 0.2, cache_write = 2 },
           },
@@ -103,6 +104,10 @@ fn a_map_states_every_field_and_adds_its_models_to_the_menu() {
         ])
     );
     assert_eq!(full.default_effort, Some(ReasoningEffort::Medium));
+    assert_eq!(
+        full.effort_names.as_ref().unwrap()[&ReasoningEffort::Low],
+        "minimal"
+    );
     assert_eq!(full.thinking, Some(Thinking::Always));
     assert_eq!(
         full.input_modalities,
@@ -122,6 +127,43 @@ fn a_map_states_every_field_and_adds_its_models_to_the_menu() {
         cfg.model_overrides.models["gpt-5.4-mini"].context_window,
         Some(100_000)
     );
+}
+
+#[test]
+fn effort_names_alone_create_a_policy_in_map_and_function_forms() {
+    for models in [
+        "{ ['gpt-5.4'] = { effort_names = { low = 'minimal' } } }",
+        "function(list) list[1].effort_names = { low = 'minimal' } end",
+    ] {
+        let host = host();
+        add(&host, models).unwrap();
+        let catalog = catalog(&host);
+        catalog.set_served_slugs(P, vec!["gpt-5.4".into()]);
+        catalog.refresh_lua_layers();
+        let policy = catalog.effort_policy(P, "gpt-5.4").unwrap();
+        assert_eq!(
+            policy.effort_names.unwrap()[&ReasoningEffort::Low],
+            "minimal"
+        );
+        assert!(catalog.effort_policy(P, "gpt-5.4-mini").is_none());
+    }
+}
+
+#[test]
+fn invalid_effort_names_identify_the_model_and_field() {
+    for value in [
+        "'minimal'",
+        "{ bad = 'minimal' }",
+        "{ low = 1 }",
+        "{ low = ' ' }",
+        "{ low = 'a', LOW = 'b' }",
+    ] {
+        let error = error_of(&format!("{{ main = {{ effort_names = {value} }} }}"));
+        assert!(
+            error.contains("main") && error.contains("effort_names"),
+            "{error}"
+        );
+    }
 }
 
 #[test]

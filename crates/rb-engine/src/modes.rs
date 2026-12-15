@@ -609,6 +609,19 @@ impl Engine {
         self.served_changes.changed(session_id);
         // The reloaded handlers hear of the session they now serve.
         let (provider, model) = self.session_selection(session_id).await;
+        // A saved default can change effort without a /effort command.
+        // A VM may also rebuild mid-turn, when its record is already locked.
+        if let Some(choice) = self.session_choice_now(session_id) {
+            let choice =
+                choice.or_else(|| fresh.lead_agent().and_then(|a| a.model.reasoning_effort));
+            let effort = self.effective_effort(&provider, &model, choice).await;
+            if let Some(bus) = self.get_bus(session_id).await
+                && bus.status().is_some_and(|s| s.effort != Some(effort))
+            {
+                bus.update_status(|s| s.set_effort(Some(effort)));
+                bus.send(ServerEvent::ReasoningEffortChanged { effort });
+            }
+        }
         fresh
             .hooks
             .session_start(&SessionStartCtx {

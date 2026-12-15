@@ -1031,6 +1031,7 @@ async fn a_child_agent_starts_with_its_parents_roots() {
             mode_override: None,
             provider_override: None,
             model_override: None,
+            effort: None,
             surface: SpawnSurface::Inline,
             workspace_roots: vec![root.clone()],
             parent_tool_use_id: None,

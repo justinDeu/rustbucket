@@ -762,6 +762,7 @@ async fn the_models_effort_policy_bounds_the_effort_sent() {
         Some(EffortPolicy {
             efforts,
             default_effort: default,
+            effort_names: None,
             thinking,
         })
     };

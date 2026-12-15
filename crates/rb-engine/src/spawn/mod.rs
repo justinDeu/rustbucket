@@ -12,10 +12,12 @@ mod apply;
 mod approvals;
 mod backend;
 mod fork;
+mod list_models;
 mod message_journal;
 mod messaging;
 mod permits;
 mod result;
+pub(crate) mod routing;
 mod service;
 mod tools;
 pub(crate) mod worktrees;
@@ -80,13 +82,32 @@ impl Engine {
             .await
             .ok_or_else(|| anyhow!("parent session {session_id} has no permission runtime"))?;
         let slot = self.providers.selection(session_id).await;
-        Ok(SpawnContext::top_level(
+        let mut context = SpawnContext::top_level(
             session_id,
             (&slot.name, &slot.model),
             &runtime.current_mode().await,
             mode_leniencies(&runtime.engine),
             self.spawns.options(&runtime.host).max_depth as u8,
-        ))
+        );
+        // Lua callbacks and team members may start while a turn owns the
+        // session. Never wait on that lock during a child launch.
+        context.effort = match self.session_choice_now(session_id) {
+            Some(effort) => effort,
+            // The parent runtime can precede its record after a restart.
+            // An unavailable preference must not block a saved child.
+            None => self
+                .store
+                .peek(session_id)
+                .await
+                .ok()
+                .and_then(|record| record.reasoning_effort),
+        }
+        .or_else(|| {
+            runtime
+                .lead_agent()
+                .and_then(|agent| agent.model.reasoning_effort)
+        });
+        Ok(context)
     }
 
     /// Start the child `request` asks for under `parent` and wait for it. A
@@ -418,6 +439,7 @@ impl Engine {
             .unwrap_or_default();
         let ask = ResumeAsk {
             name: remembered,
+            effort: None,
             task: message.to_string(),
             agent: None,
             output_schema: None,
@@ -718,6 +740,7 @@ impl Engine {
             mode_override: None,
             provider_override: None,
             model_override: None,
+            effort: ask.effort,
             surface: rb_agent::agents::SpawnSurface::Inline,
             // The parent's current roots, not the child's saved ones: a
             // resumed run is authorized as a fresh spawn is, and a
@@ -777,6 +800,9 @@ impl Engine {
         if plan.is_fork() && parent.depth == 0 {
             self.inherit_fork_visibility(&runtime, &mut plan);
         }
+        // Keep the saved choice when the caller asks for another turn
+        // without changing effort. Fork overrides were refused above.
+        plan.effort = ask.effort.or(record.reasoning_effort).or(plan.effort);
         // The child keeps its identity, its directory and its scope.
         plan.child_session_id = child_id.clone();
         // The workspace of its first run stands, whatever its agent's
@@ -1054,14 +1080,18 @@ impl Engine {
             }
         }
 
-        // A model named with no provider anywhere: find the provider that
-        // serves it, so the model does not have to name both.
-        if request.provider_override.is_none()
-            && plan.agent.model.provider.is_none()
-            && request.model_override.is_some()
-        {
+        let infer = routing::apply(&runtime.host.model_options(), &parent, request, &mut plan)?;
+        if infer {
             let providers = self.providers.registry().await;
-            if let Some(inferred) = rb_providers::provider_for_model(&plan.model, &providers)
+            // A known provider prefix qualifies a slug. Otherwise preserve
+            // embedded slashes, e.g. an OpenRouter organization/model.
+            if let Some((provider, name)) = plan.model.split_once('/')
+                && providers.iter().any(|p| p.name == provider && p.registered)
+            {
+                plan.provider = provider.to_owned();
+                plan.model = name.to_owned();
+            } else if plan.agent.model.provider.is_none()
+                && let Some(inferred) = rb_providers::provider_for_model(&plan.model, &providers)
                 && inferred != plan.provider
             {
                 tracing::info!(
@@ -1477,6 +1507,8 @@ pub(crate) struct ResumeAsk {
     pub task: String,
     /// The agent to run it as: the first run's, unless given.
     pub agent: Option<String>,
+    /// The previous run's effort stands unless the caller changes it.
+    pub effort: Option<rb_schema::model::ReasoningEffort>,
     /// The schema its recorded result must follow: the first run's, unless
     /// given.
     pub output_schema: Option<serde_json::Value>,

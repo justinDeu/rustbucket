@@ -360,6 +360,7 @@ fn a_policy_provider_bounds_the_effort_of_every_request_it_sends() {
         fn policy(&self, provider: &str, model: &str) -> Option<EffortPolicy> {
             (provider == P && model == "gpt-5.4").then(|| EffortPolicy {
                 efforts: Some(vec![ReasoningEffort::Low, ReasoningEffort::Medium]),
+                effort_names: Some([(ReasoningEffort::Medium, "balanced".to_string())].into()),
                 default_effort: None,
                 thinking: None,
             })
@@ -373,6 +374,7 @@ fn a_policy_provider_bounds_the_effort_of_every_request_it_sends() {
     let request = |model: &str| ProviderRequest {
         model: model.to_string(),
         reasoning_effort: ReasoningEffort::Max,
+        effort_name: Some("stale".to_string()),
         ..Default::default()
     };
     let rt = tokio::runtime::Builder::new_current_thread()
@@ -384,8 +386,10 @@ fn a_policy_provider_bounds_the_effort_of_every_request_it_sends() {
     });
     let sent = inner.requests();
     assert_eq!(sent[0].reasoning_effort, ReasoningEffort::Medium);
+    assert_eq!(sent[0].effort_name.as_deref(), Some("balanced"));
     // A model with no rules is sent as asked.
     assert_eq!(sent[1].reasoning_effort, ReasoningEffort::Max);
+    assert_eq!(sent[1].effort_name, None);
 }
 
 #[test]

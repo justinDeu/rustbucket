@@ -204,6 +204,9 @@ pub struct ProviderRequest {
     /// How hard the model should reason. Each driver maps it onto what its
     /// API and the requested model accept.
     pub reasoning_effort: ReasoningEffort,
+    /// Opt-in Chat Completions spelling for the final, bounded level.
+    /// The policy provider resolves this afresh for each target model.
+    pub effort_name: Option<String>,
     /// How note messages render, where the driver has a choice. The session
     /// keeps it per model, so the same history always renders the same.
     pub note_render: NoteRender,

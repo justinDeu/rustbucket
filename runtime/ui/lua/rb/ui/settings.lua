@@ -5,8 +5,9 @@
 -- daemon reads the files and writes the one; this window only shows and
 -- asks.
 --
--- General groups the small set of preferences by subject. Plugins uses
--- a sidebar so inspecting one manifest leaves the rest of the list in view.
+-- General groups preferences by subject. Models pairs each model with
+-- its reasoning effort. The Plugins sidebar keeps the list in view while
+-- inspecting one manifest.
 --
 -- A later setting is a field in a section of `M.sections`: its `rb.opt`
 -- paths and how it is changed. No command of its own.
@@ -138,6 +139,7 @@ function M.paths()
       end
     end
   end
+  for _, path in ipairs(require("rb.ui.model_settings").paths) do out[#out + 1] = path end
   out[#out + 1] = "plugins"
   return out
 end
@@ -383,9 +385,11 @@ function M.open(session_id, tab, initial, restore)
     edit(item)
   end)
 
+  local models = require("rb.ui.model_settings").new(send)
   local catalog = require("rb.ui.plugin_manager").new(function(changes) send(changes, "plugins") end)
   local tabs = kit.Tabs.new({ active = tab or "general", tabs = {
     { id = "general", label = "General", component = list },
+    { id = "models", label = "Models", component = models },
     { id = "plugins", label = "Plugins", component = catalog },
   } })
   local win = kit.Win.new({
@@ -403,6 +407,8 @@ function M.open(session_id, tab, initial, restore)
       x = { function()
         if tabs:active().id == "general" then
           reset(list:selected())
+        elseif tabs:active().id == "models" then
+          models:reset()
         else
           catalog:reset()
         end
@@ -434,8 +440,9 @@ function M.open(session_id, tab, initial, restore)
     end
     state.after = nil
     list:set_items(M.items(state))
+    models:update(state)
     catalog:set_items(state.values.plugins)
-    if answer.error and tabs:active().id == "plugins" then
+    if answer.error and tabs:active().id ~= "general" then
       rb.ui.notify({ text = answer.error, level = "error" })
     end
     win:redraw()

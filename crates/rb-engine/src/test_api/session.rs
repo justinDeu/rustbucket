@@ -391,6 +391,7 @@ impl TestSession {
                     mode_override: None,
                     provider_override: None,
                     model_override: None,
+                    effort: None,
                     surface: rb_schema::session::SpawnSurface::Inline,
                     workspace_roots: Vec::new(),
                     parent_tool_use_id: None,

@@ -419,6 +419,61 @@ It reads local logs without keeping a second index of their contents.
 `/settings` opens General and `/plugins` opens Plugins in the same window.
 Press Tab or Shift-Tab to switch tabs. Use the arrow keys and Enter to edit.
 
+### Models
+
+Open `/settings` and press Tab. The header shows the current session.
+Use `/model` and `/effort` for that session. The default effort applies
+where the session, agent and model have no choice of their own.
+
+Select a row with Up or Down. On rows with two columns, use Left for
+the model and Right for effort. Enter edits the selected cell. Press x
+to remove its saved override and restore what Lua or the defaults supply.
+To remove a saved custom alias, open its model picker and select Reset alias.
+
+- **Delegation** guides the lead agent. Manual asks it to wait for an
+  explicit request. Balanced suggests independent work and large searches.
+  Proactive encourages early parallel work. Orchestrator asks the lead to
+  divide substantial work, integrate and verify. These are instructions to
+  the model. The existing spawn limits and permissions still apply.
+- **Defaults** controls new task agents. By default they inherit their
+  parent's model. Auto lets the lead choose small, medium or large for the
+  task. You decide which provider, model and effort each tier means. An
+  empty tier inherits. An automatic choice on another provider is skipped
+  unless Cross provider is on. This switch only governs automatic tiers.
+- **Aliases** can select a model, set effort or do both. An alias with
+  only an effort uses the parent model. Existing `models.small` still
+  controls utility calls independently.
+- **Agents** lets you override the model and effort of individual roles.
+  Inherit selects the parent model even if the agent has its own default.
+  Forks share the parent's model and effort. Resuming a task keeps its
+  saved model, and can change the effort for its next turn.
+
+For example, these user settings in `init.lua` keep every task on the
+parent model and vary only the effort.
+
+```lua
+rb.opt.models = {
+  reasoning_effort = "medium",
+  delegation = "balanced",
+  child = { model = "auto" },
+  aliases = {
+    small = { effort = "low" },
+    medium = { effort = "medium" },
+    large = { effort = "high" },
+  },
+  agents = { explore = { model = "small" } },
+}
+```
+
+To pin an alias to a specific model, include `model = "provider/model"`.
+Use a registered provider name and the full model slug, including any
+slashes. The lead can search the session menu with `list_models` without
+making inference requests. Ask for an exact provider and model or an
+alias such as `@small` to override the default for a task. A requested
+effort wins over the alias. The provider still applies model limits and
+translates the level to its request format. See `rustbucket doc providers`
+for custom Chat Completions effort names.
+
 ### Plugins
 
 Move up and down the sidebar to preview a plugin's description and options.

@@ -166,6 +166,7 @@ fn plan_table(lua: &Lua, plan: &ChildPlan) -> mlua::Result<Table> {
     table.set("cwd", plan.cwd.to_string_lossy().into_owned())?;
     table.set("provider", plan.provider.as_str())?;
     table.set("model", plan.model.as_str())?;
+    table.set("effort", plan.effort.map(|level| level.as_str()))?;
     table.set("mode", plan.mode.as_str())?;
     // No `tools` field: every tool is visible.
     if let Some(tools) = &plan.visible_tools {
@@ -580,7 +581,7 @@ pub fn install(lua: &Lua, api: Arc<SpawnApi>, bridge: Arc<Bridge>) -> mlua::Resu
         FnDoc::sig(
             "rb.spawn.register_backend",
             "fun(name: string, spec: { description: string?, start: fun(plan: table, ctx: table): table })",
-            "Register a backend that runs child agents. `start` gets the plan the engine decided (`agent`, `task`, `cwd`, `provider`, `model`, `mode`, `tools`, `depth_remaining`, `lineage`, `child_session_id`, `output_schema?`) and a `ctx` (`session_id`, `child_session_id`, `cwd`, `cancelled()`), may wait, and returns `{ wait = fn, cancel = fn? }`. `wait` returns `{ text, is_error?, usage?, session_ref?, value?, result? }` — `result` is the object the child recorded through its submit step, which the daemon validates against the plan's `output_schema`. A backend that runs the child as a `rustbucket run` process passes `--agent <name> --child`. A plugin needs the `spawn_backend` grant.",
+            "Register a backend that runs child agents. `start` gets the plan the engine decided (`agent`, `task`, `cwd`, `provider`, `model`, `effort?`, `mode`, `tools`, `depth_remaining`, `lineage`, `child_session_id`, `output_schema?`) and a `ctx` (`session_id`, `child_session_id`, `cwd`, `cancelled()`), may wait, and returns `{ wait = fn, cancel = fn? }`. `wait` returns `{ text, is_error?, usage?, session_ref?, value?, result? }` — `result` is the object the child recorded through its submit step, which the daemon validates against the plan's `output_schema`. A backend that runs the child as a `rustbucket run` process passes `--agent <name> --child`. A plugin needs the `spawn_backend` grant.",
         )
         .phase(Phase::Reg)
         .grant("spawn_backend")
@@ -734,7 +735,7 @@ pub fn install(lua: &Lua, api: Arc<SpawnApi>, bridge: Arc<Bridge>) -> mlua::Resu
             for (key, value) in super::options(
                 what,
                 opts,
-                &["cwd", "model", "backend", "mode", "output_schema"],
+                &["cwd", "model", "effort", "backend", "mode", "output_schema"],
             )? {
                 if key == "output_schema" {
                     if !matches!(value, Value::Table(_)) {
@@ -756,6 +757,16 @@ pub fn install(lua: &Lua, api: Arc<SpawnApi>, bridge: Arc<Bridge>) -> mlua::Resu
                 match key.as_str() {
                     "cwd" => request.cwd = Some(text),
                     "model" => request.model = Some(text),
+                    "effort" => {
+                        request.effort = Some(
+                            rb_schema::model::ReasoningEffort::parse(&text).ok_or_else(|| {
+                                fail(
+                                    what,
+                                    "option effort must be off, low, medium, high, xhigh or max",
+                                )
+                            })?,
+                        );
+                    }
                     "backend" => request.backend = Some(text),
                     _ => request.mode = Some(text),
                 }
@@ -770,8 +781,8 @@ pub fn install(lua: &Lua, api: Arc<SpawnApi>, bridge: Arc<Bridge>) -> mlua::Resu
         lua,
         FnDoc::sig(
             "rb.spawn.run",
-            "fun(agent: string, task: string, opts: { cwd: string?, model: string?, backend: string?, mode: string?, output_schema: table? }?): { text: string, is_error: boolean, child_session_id: string, agent: string, result: table? }",
-            "Run a child agent of the callback's session and wait for its last reply. With `output_schema` (a JSON Schema object), the child gets the `submit_result` tool and a valid answer lands in `result` as a table; the spawn is refused when the schema does not pass the checker. Depth, allow list and mode limits hold as for the model's own `spawn`. A refused spawn raises. Only inside a callback.",
+            "fun(agent: string, task: string, opts: { cwd: string?, model: string?, effort: rb.ReasoningEffort?, backend: string?, mode: string?, output_schema: table? }?): { text: string, is_error: boolean, child_session_id: string, agent: string, result: table? }",
+            "Run a child agent of the callback's session and wait for its last reply. Optional `effort` chooses off, low, medium, high, xhigh or max, subject to model limits. With `output_schema` (a JSON Schema object), the child gets the `submit_result` tool and a valid answer lands in `result` as a table; the spawn is refused when the schema does not pass the checker. Depth, allow list and mode limits hold as for the model's own `spawn`. A refused spawn raises. Only inside a callback.",
         )
         .phase(Phase::Run)
         .is_async()

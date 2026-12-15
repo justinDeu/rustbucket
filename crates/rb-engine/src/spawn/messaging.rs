@@ -331,6 +331,7 @@ impl Engine {
         };
         let ask = crate::spawn::ResumeAsk {
             name: run_id.clone(),
+            effort: None,
             task: request.message.clone(),
             agent: None,
             output_schema: None,

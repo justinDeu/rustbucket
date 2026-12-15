@@ -588,6 +588,7 @@ async fn a_child_agent_is_not_offered_exit_plan() {
             mode_override: Some("regular".into()),
             provider_override: None,
             model_override: None,
+            effort: None,
             surface: rb_agent::agents::SpawnSurface::Inline,
             workspace_roots: Vec::new(),
             parent_tool_use_id: None,

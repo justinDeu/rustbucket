@@ -74,7 +74,17 @@ macro_rules! object {
 }
 
 object!(ModelRegistryOptions { path: Option<String>, url: Option<String>, fetch: bool });
+/// A model and its effort can be overridden independently.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModelRoute {
+    pub model: Option<String>,
+    pub effort: Option<crate::model::ReasoningEffort>,
+}
+
 object!(ModelOptions {
+    aliases: BTreeMap<String, ModelRoute>, agents: BTreeMap<String, ModelRoute>,
+    child: ModelRoute, cross_provider: bool, delegation: String,
     provider: String, default: Option<String>, small: Option<String>,
     reasoning_effort: String, max_output_tokens: Option<u32>, registry: ModelRegistryOptions
 });

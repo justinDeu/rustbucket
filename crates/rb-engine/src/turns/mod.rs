@@ -143,6 +143,9 @@ pub(crate) struct TurnContext {
     /// The config's reasoning effort, for turns whose session and agent
     /// name none.
     pub reasoning_effort: ReasoningEffort,
+    /// Choice captured before the turn takes the session lock. A child
+    /// can inherit it while the turn waits for that child.
+    pub session_effort: Option<ReasoningEffort>,
     /// The user's Lua bounds on the session's model's reasoning.
     pub effort_policy: Option<rb_providers::models::overrides::EffortPolicy>,
     /// Compaction settings for the session's model. See
@@ -263,13 +266,19 @@ impl Engine {
             }
             runtime.mode_now()
         }));
-        let spawn = rb_agent::agents::SpawnContext::top_level(
+        let mut spawn = rb_agent::agents::SpawnContext::top_level(
             session_id,
             (&context.provider_name, &context.model),
             &context.mode,
             crate::spawn::mode_leniencies(&context.permission_engine),
             self.spawns.options(&context.host).max_depth as u8,
         );
+        spawn.effort = context.session_effort.or_else(|| {
+            context
+                .lead_agent
+                .as_ref()
+                .and_then(|agent| agent.model.reasoning_effort)
+        });
         setup.tools = self.session_tools(&spawn, &context.host, lead, &context.tools);
         // A job outlives the turn that starts it and reports back to the
         // model, so only a top-level session whose model is the caller may
@@ -349,7 +358,7 @@ impl Engine {
         let system_prompt = runtime.system_prompt.clone();
         let mode = runtime.current_mode().await;
         let log = self.session_log();
-        let (cwd, workspace_roots, blob_dir) = if purpose == ContextFor::Served {
+        let (cwd, workspace_roots, blob_dir, session_effort) = if purpose == ContextFor::Served {
             // A served call can run while the turn owns the record. Use the
             // same published workspace authority as live delegation.
             let dirs = host.session_dirs(session_id);
@@ -366,7 +375,12 @@ impl Engine {
                         },
                     })
                     .collect();
-                (cwd.path.clone(), roots, self.store.blob_dir(session_id))
+                (
+                    cwd.path.clone(),
+                    roots,
+                    self.store.blob_dir(session_id),
+                    self.session_choice_now(session_id).flatten(),
+                )
             } else {
                 let sess = session.try_lock().map_err(|_| {
                     anyhow!("session workspace is unavailable while its turn is running")
@@ -379,6 +393,7 @@ impl Engine {
                     std::path::PathBuf::from(cwd),
                     sess.workspace_roots.clone(),
                     self.store.blob_dir_of(&sess),
+                    sess.reasoning_effort,
                 )
             }
         } else if purpose.reads_session() {
@@ -387,12 +402,14 @@ impl Engine {
                 std::path::PathBuf::from(sess.working_dir.as_deref().unwrap_or(".")),
                 sess.workspace_roots.clone(),
                 self.store.blob_dir_of(&sess),
+                sess.reasoning_effort,
             )
         } else {
             (
                 std::path::PathBuf::new(),
                 Vec::new(),
                 std::path::PathBuf::new(),
+                None,
             )
         };
         let (max_tool_result_chars, reasoning_effort) = self
@@ -446,6 +463,7 @@ impl Engine {
             output_limit,
             pricing,
             reasoning_effort,
+            session_effort,
             effort_policy,
             compaction,
             model_catalog: self.model_catalog(),

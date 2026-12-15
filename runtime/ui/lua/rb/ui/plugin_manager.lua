@@ -5,32 +5,16 @@ local class = require("rb.ui.kit.class")
 local text = kit.text
 local Catalog = kit.Component:extend("PluginSettings")
 
-local function select_item(title, items, choose)
-  rb.ui.select(items, {
-    prompt = title,
-    format_item = function(item) return { text = item.label, detail = item.detail } end,
-  }, function(item)
-    if item then choose(item) end
-  end)
-end
-
 local function edit(p, field, save)
   local value = field.value
   if type(field.saved) == field.kind then value = field.saved end
   if field.editor == "model" then
     local title = p.name .. " · " .. field.key
-    select_item(title, {
+    require("rb.ui.model_choices").model(title, value, {
       { label = "Small model", value = "small" },
       { label = "Current session model", value = "session" },
       { label = "Choose provider and model…" },
-    }, function(choice)
-      if choice.value then save(choice.value) else
-        rb.ui.pickers.open("model", {
-          title = title, chosen = value,
-          on_choose = function(model) save(model.provider .. "/" .. model.name) end,
-        })
-      end
-    end)
+    }, save)
   elseif field.kind == "boolean" then
     save(value ~= true)
   elseif type(field.choices) == "table" and #field.choices > 0 then

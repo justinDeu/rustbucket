@@ -573,6 +573,7 @@ impl Engine {
                     resume_prompt = None;
                     let mut record = SessionRecord::new(&plan.provider, &plan.model, &child_cwd);
                     record.id = child_id.clone();
+                    record.reasoning_effort = plan.effort;
                     record.workspace_roots = plan.workspace_roots.clone();
                     record.parent_id = Some(parent_id.clone());
                     record.spawn = Some(spawn_facts);
@@ -602,7 +603,7 @@ impl Engine {
                         observation_seed = vec![marker, directive];
                         // What shaped the parent's requests shapes the fork's
                         // first one, so the prefix replays byte for byte.
-                        record.reasoning_effort = parent_record.reasoning_effort;
+                        record.reasoning_effort = parent_record.reasoning_effort.or(plan.effort);
                         record.note_render = parent_record.note_render.clone();
                         record.last_context_tokens = parent_record.last_context_tokens;
                         record.context_breakdown = parent_record.context_breakdown.clone();
@@ -633,6 +634,7 @@ impl Engine {
                     // child's record is not standing authority.
                     record.provider_name = plan.provider.clone();
                     record.model_name = plan.model.clone();
+                    record.reasoning_effort = plan.effort;
                     record.spawn = Some(spawn_facts);
                     record.workspace_roots = plan.workspace_roots.clone();
                     let task = TranscriptMessage::new(

@@ -520,6 +520,7 @@ async fn spawn_agent(fx: &Fixture, parent_id: &str, agent: &str) {
             mode_override: None,
             provider_override: None,
             model_override: None,
+            effort: None,
             surface: SpawnSurface::Inline,
             workspace_roots: Vec::new(),
             parent_tool_use_id: None,

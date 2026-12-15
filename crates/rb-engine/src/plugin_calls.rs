@@ -291,6 +291,7 @@ impl Engine {
             mode_override: run.mode,
             provider_override,
             model_override,
+            effort: run.effort,
             surface: SpawnSurface::Inline,
             workspace_roots,
             parent_tool_use_id: None,

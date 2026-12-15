@@ -6,6 +6,7 @@
 
 use crate::*;
 use rb_agent::agents::{AgentDefinition, SPAWN_TOOL_NAME, SpawnContext, SpawnRequest};
+use rb_schema::model::ReasoningEffort;
 use rb_schema::session::WorkspaceRoot;
 use rb_tools::{
     Concurrency, ToolCategory, ToolContext, ToolDescriptor, ToolOutput, ToolPermissionSpec,
@@ -64,12 +65,19 @@ fn spawn_schema(background: bool, project_worktrees: bool) -> serde_json::Value 
                 "type": "string",
                 "description": "A stricter permission mode for the child, such as 'plan'"
             },
-            "provider": { "type": "string", "description": "Usually omit" },
-            "model": { "type": "string", "description": "Usually omit" },
+            "provider": { "type": "string", "description": "Exact provider for a user-requested model" },
+            "model": { "type": "string", "description": "Exact model slug, @alias or configured automatic tier. Omit for defaults." },
+            "effort": {
+                "type": "string",
+                "enum": ReasoningEffort::ALL,
+                "description": "Reasoning level for a task agent, subject to the model's limits. \
+                 Omit for the agent's default or the parent's choice. A resume keeps the saved \
+                 effort unless changed. Forks always use the parent's settings."
+            },
             "resume": {
                 "type": "string",
                 "description": "spawn_id or alias of a finished child to run another turn \
-                 of, with its history; agent and output_schema carry over unless given"
+                 of, with its history. Agent, effort and output_schema carry over unless given"
             },
             "output_schema": {
                 "type": "object",
@@ -187,6 +195,22 @@ fn context_of(ctx: &ToolContext) -> std::result::Result<&SpawnContext, ToolOutpu
         .ok_or_else(|| ToolOutput::error("spawning agents is not available in this session"))
 }
 
+fn effort_of(
+    input: &serde_json::Value,
+) -> std::result::Result<Option<ReasoningEffort>, ToolOutput> {
+    input
+        .get("effort")
+        .map(|value| {
+            value
+                .as_str()
+                .and_then(ReasoningEffort::parse)
+                .ok_or_else(|| {
+                    ToolOutput::error("spawn: effort must be off, low, medium, high, xhigh or max")
+                })
+        })
+        .transpose()
+}
+
 /// A resume ask from a call's input: the `resume` value names the child,
 /// the rest is what the run replaces. Fields a resume does not take are
 /// refused, not dropped.
@@ -207,7 +231,7 @@ fn resume_ask(
     for refused in ["title", "mode", "provider", "model", "isolation"] {
         if input.get(refused).is_some() {
             return Err(ToolOutput::error(format!(
-                "spawn: a resume takes task, agent and output_schema, not {refused}"
+                "spawn: a resume takes task, agent, effort and output_schema, not {refused}"
             )));
         }
     }
@@ -225,6 +249,7 @@ fn resume_ask(
         task: text("task")
             .ok_or_else(|| ToolOutput::error("spawn with resume requires {\"task\": \"...\"}"))?,
         agent: text("agent"),
+        effort: effort_of(input)?,
         output_schema,
         workspace_roots: workspace_roots(ctx),
         write_refusals: write_refusals(ctx),
@@ -268,6 +293,7 @@ fn request_of(
         mode_override: text("mode"),
         provider_override: text("provider"),
         model_override: text("model"),
+        effort: effort_of(input)?,
         surface: rb_agent::agents::SpawnSurface::Inline,
         workspace_roots: workspace_roots(ctx),
         parent_tool_use_id: Some(ctx.tool_use_id.clone()),
@@ -883,13 +909,17 @@ impl Engine {
                 let registry = registry.lock().unwrap_or_else(|e| e.into_inner());
                 context.spawnable(&registry)
             };
+            let mut descriptor = spawn_descriptor(
+                &agents,
+                lead,
+                self.spawns.options(host).isolation.project_worktrees,
+            );
+            descriptor
+                .description
+                .push_str(&super::routing::guidance(&host.model_options(), lead));
             extra.push(Arc::new(SpawnTool {
                 engine: self.clone(),
-                descriptor: spawn_descriptor(
-                    &agents,
-                    lead,
-                    self.spawns.options(host).isolation.project_worktrees,
-                ),
+                descriptor,
                 allow_background: lead,
             }));
             // Applying an isolated child's changes writes the parent's own
@@ -901,6 +931,9 @@ impl Engine {
                 descriptor: super::apply::spawn_apply_descriptor(),
             }));
             if lead {
+                extra.push(Arc::new(super::list_models::ListModelsTool::new(
+                    self.clone(),
+                )));
                 extra.push(Arc::new(SpawnCancelTool {
                     engine: self.clone(),
                     descriptor: spawn_cancel_descriptor(),

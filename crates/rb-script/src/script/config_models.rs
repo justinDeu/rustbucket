@@ -4,7 +4,7 @@ use super::LuaHost;
 use crate::config::Settings;
 use anyhow::{Result, bail};
 use rb_lua::config::CollectedConfig;
-use rb_schema::config::{ConfigAuthority, patched};
+use rb_schema::config::{ConfigAuthority, ModelOptions, patch_typed, patched};
 use serde_json::Value;
 
 #[derive(Clone, Default)]
@@ -30,8 +30,23 @@ impl LuaHost {
             }
             *target = patched(target, &patch.value);
         }
+        if options.models.is_object() {
+            // Use only accepted user patches. The live option tree can also
+            // contain a project patch rejected at the authority check above.
+            self.lua.set_app_data(patch_typed(
+                &rb_lua::config_models::defaults(),
+                &options.models,
+            )?);
+        }
         self.lua.set_app_data(options);
         Ok(())
+    }
+
+    pub fn model_options(&self) -> ModelOptions {
+        self.lua
+            .app_data_ref::<ModelOptions>()
+            .map(|options| options.clone())
+            .unwrap_or_else(rb_lua::config_models::defaults)
     }
 
     pub fn model_patches(&self) -> ModelPatches {

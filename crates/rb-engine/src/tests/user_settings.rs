@@ -265,3 +265,140 @@ async fn a_settings_file_that_does_not_parse_is_not_written_over() {
         typo
     );
 }
+
+#[tokio::test]
+async fn model_routes_merge_aliases_reload_and_keep_explicit_choices() {
+    let dir = TestDir::new();
+    let init = format!(
+        "{INIT}\nrb.opt.models.aliases = {{ ['fast-test'] = {{model='anthropic/claude-haiku-4-5-20251001'}} }}"
+    );
+    let (app, cwd) = engine_with(&dir, &init, None);
+    let (id, _) = open(&app, &cwd).await;
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    app.attach_writer(&id, tx).await.unwrap();
+    let paths = vec![
+        "models.aliases".into(),
+        "models.agents".into(),
+        "models.delegation".into(),
+    ];
+    let (fields, error) = answer(
+        app.set_settings(
+            &id,
+            vec![
+                change("models.aliases.fast-test.effort", Some(json!("low"))),
+                change("models.agents.explore.model", Some(json!("fast-test"))),
+                change("models.delegation", Some(json!("manual"))),
+                change("models.reasoning_effort", Some(json!("high"))),
+            ],
+            paths,
+        )
+        .await
+        .unwrap(),
+    );
+    assert_eq!(error, None);
+    assert_eq!(
+        fields[0].value.as_ref().unwrap()["fast-test"],
+        json!({"model":"anthropic/claude-haiku-4-5-20251001","effort":"low"})
+    );
+    assert!(fields[1].choices.iter().any(|a| a.value == "explore"));
+    assert!(!fields[1].choices.iter().any(|a| a.value == "fork"));
+    assert_eq!(fields[2].choices.len(), 4);
+    assert_eq!(
+        app.settings.read(|s| s.reasoning_effort).await,
+        ReasoningEffort::High
+    );
+    assert_eq!(
+        app.status_snapshot(&id).await.unwrap().effort,
+        Some(ReasoningEffort::High)
+    );
+    assert!(
+        std::iter::from_fn(|| rx.try_recv().ok())
+            .any(|message| format!("{message:?}").contains("ReasoningEffortChanged"))
+    );
+    let mut parent = app.top_level_spawn_context(&id).await.unwrap();
+    parent.effort = Some(ReasoningEffort::Medium);
+    let mut req = route_request(&id, &cwd);
+    let (plan, _) = app.prepare_spawn(&parent, &req, None).await.unwrap();
+    assert_eq!(plan.model, "claude-haiku-4-5-20251001");
+    assert_eq!(plan.effort, Some(ReasoningEffort::Low));
+    req.model_override = Some("anthropic/claude-sonnet-4-5".into());
+    req.effort = Some(ReasoningEffort::Xhigh);
+    let (plan, _) = app.prepare_spawn(&parent, &req, None).await.unwrap();
+    assert_eq!(plan.model, "claude-sonnet-4-5");
+    assert_eq!(plan.effort, req.effort);
+    req.model_override = Some("@missing".into());
+    assert!(app.prepare_spawn(&parent, &req, None).await.is_err());
+    let (_, error) = answer(
+        app.set_settings(
+            &id,
+            vec![
+                change("models.aliases.fast-test.effort", None),
+                change("models.reasoning_effort", None),
+            ],
+            vec![],
+        )
+        .await
+        .unwrap(),
+    );
+    assert_eq!(error, None);
+    req.model_override = Some("@fast-test".into());
+    req.effort = None;
+    let (plan, _) = app.prepare_spawn(&parent, &req, None).await.unwrap();
+    assert_eq!(plan.model, "claude-haiku-4-5-20251001");
+    assert_eq!(plan.effort, parent.effort);
+}
+
+fn route_request(id: &str, cwd: &str) -> SpawnRequest {
+    SpawnRequest {
+        parent_session_id: id.into(),
+        agent: "explore".into(),
+        task: "inspect".into(),
+        title: None,
+        cwd: cwd.into(),
+        mode_override: None,
+        provider_override: None,
+        model_override: None,
+        effort: None,
+        surface: rb_agent::agents::SpawnSurface::Inline,
+        workspace_roots: Vec::new(),
+        parent_tool_use_id: None,
+        isolation: None,
+        write_refusals: Default::default(),
+        output_schema: None,
+    }
+}
+
+#[tokio::test]
+async fn model_routes_limit_automatic_tiers_to_the_parent_provider_by_default() {
+    let dir = TestDir::new();
+    let init = format!(
+        r#"{INIT}
+        rb.opt.models = {{
+            child = {{ model = 'auto' }},
+            aliases = {{
+                small = {{ model = 'other/organization/name', effort = 'low' }},
+                large = {{ effort = 'high' }},
+            }},
+        }}"#
+    );
+    let (app, cwd) = engine_with(&dir, &init, None);
+    let (id, _) = open(&app, &cwd).await;
+    let mut parent = app.top_level_spawn_context(&id).await.unwrap();
+    parent.model = "claude-sonnet-4-5".into();
+    let mut options = app.get_runtime(&id).await.unwrap().host.model_options();
+    let mut req = route_request(&id, &cwd);
+    req.model_override = Some("auto:small".into());
+    let (mut plan, _) = app.prepare_spawn(&parent, &req, None).await.unwrap();
+    assert_eq!(plan.provider, parent.provider);
+    assert_eq!(plan.model, parent.model);
+    assert_eq!(plan.effort, parent.effort);
+    options.cross_provider = true;
+    crate::spawn::routing::apply(&options, &parent, &req, &mut plan).unwrap();
+    assert_eq!(plan.provider, "other");
+    assert_eq!(plan.model, "organization/name");
+    assert_eq!(plan.effort, Some(ReasoningEffort::Low));
+    req.model_override = Some("auto:large".into());
+    let (plan, _) = app.prepare_spawn(&parent, &req, None).await.unwrap();
+    assert_eq!(plan.model, parent.model);
+    assert_eq!(plan.effort, Some(ReasoningEffort::High));
+}

@@ -9,6 +9,7 @@ local PLAN = {
   "rule.allow-job-output",
   "rule.allow-job-kill",
   "rule.allow-ask",
+  "rule.allow-list-models",
   "rule.allow-spawn",
   "rule.allow-spawn-cancel",
   "rule.allow-wait",
@@ -39,6 +40,7 @@ local AUTO = {
   "rule.auto-allow-edit-file",
   "rule.allow-job-output",
   "rule.allow-job-kill",
+  "rule.allow-list-models",
   "rule.allow-spawn",
   "rule.allow-spawn-cancel",
   "rule.allow-wait",
@@ -103,8 +105,20 @@ describe("the modes", function()
     assert.truthy(at["rule.allow-read-file"], "reads run without asking")
     assert.truthy(at["rule.ask-shell"], "regular shell calls retain their explicit checkpoint")
     assert.truthy(at["rule.ask-path-scope"], "a path outside the workspace asks")
-    assert.truthy(at["rule.allow-read-file"])
+    assert.truthy(at["rule.allow-list-models"])
     assert.falsy(at["rule.deny-unknown-shell"], "regular denies nothing by default")
+  end)
+
+  it("lets a lead read the local model menu without an approval", function()
+    for _, name in ipairs({ "regular", "plan", "auto" }) do
+      local s = rb.test.session({ mode = name })
+      local result = s:turn("list", {
+        { { tool = "list_models", input = { query = "no-such-model" } } },
+        { { text = "done" } },
+      }, { approve = "none" })
+      assert.falsy(result.tool_results[1].is_error, name)
+      assert.matches(result.tool_results[1].output, '"total":0')
+    end
   end)
 
   it("leave dangerous with one rule: MCP tools that need the user still ask", function()

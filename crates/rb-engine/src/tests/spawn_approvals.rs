@@ -41,6 +41,7 @@ async fn begin(
         mode_override: None,
         provider_override: None,
         model_override: None,
+        effort: None,
         surface: rb_agent::agents::SpawnSurface::Inline,
         workspace_roots: Vec::new(),
         parent_tool_use_id: None,

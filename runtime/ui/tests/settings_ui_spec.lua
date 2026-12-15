@@ -71,7 +71,8 @@ describe("/settings", function()
     for _, path in ipairs({
       "permissions.default_mode", "permissions.modes.auto.reviewer.model",
       "permissions.modes.auto.reviewer.provider", "permissions.modes.auto.reviewer.effort",
-      "themes.default",
+      "themes.default", "models.reasoning_effort", "models.delegation", "models.cross_provider",
+      "models.child", "models.aliases", "models.agents",
     }) do
       assert.matches(paths, path, 1, true)
     end
@@ -81,7 +82,7 @@ describe("/settings", function()
   it("shows each value with where it comes from and what it hides", function()
     local u = opened()
     assert.matches(row(u, "Default mode"), "Auto%s+· default")
-    assert.matches(row(u, "Model"), "—%s+· not set")
+    assert.matches(row(u, "Model "), "—%s+· not set")
     assert.matches(row(u, "Effort"), "low%s+· default")
     assert.matches(row(u, "Theme"), "nord%s+· settings.json %(overrides init.lua:14: dusk%)")
     assert.matches(screen(u), "✗ Auto is off until a reviewer model is named", 1, true)
@@ -103,7 +104,7 @@ describe("/settings", function()
         { layer = "user", source = "user:" .. dir .. "/init.lua:14", value = "fake-review" },
       } },
     }))
-    assert.matches(row(u, "Model"), "harness / fake%-review%s+· init.lua:14")
+    assert.matches(row(u, "Model "), "harness / fake%-review%s+· init.lua:14")
     assert.matches(row(u, "Theme"), "rustbucket%s+· default")
   end)
 
@@ -176,6 +177,165 @@ describe("/settings", function()
   end)
 end)
 
+describe("/settings Models", function()
+  local function settings()
+    return { Settings = { session_id = "s-1", file = "settings.json", fields = {
+      { path = "models.reasoning_effort", value = "low" },
+      { path = "models.delegation", value = "balanced", choices = {
+        { value = "manual", label = "manual" }, { value = "balanced", label = "balanced" },
+        { value = "proactive", label = "proactive" }, { value = "orchestrator", label = "orchestrator" },
+      } },
+      { path = "models.cross_provider", value = false },
+      { path = "models.child", value = { model = "auto", effort = rb.json.null } },
+      { path = "models.aliases", value = {
+        small = { model = "test/fast", effort = "low" }, custom = { effort = "high" },
+      } },
+      { path = "models.agents", value = { explore = { model = "small", effort = "medium" } }, choices = {
+        { value = "explore", label = "explore", description = "Read the codebase" },
+        { value = "review", label = "review", description = "Review changes" },
+      } },
+    } } }
+  end
+
+  local function open(size)
+    local u = size and rb.test.ui({ size = size }) or ui()
+    u:receive({ ModelChanged = { model = "test/active" } })
+    u:receive({ ReasoningEffortChanged = { effort = "max" } })
+    u:command("/settings")
+    u:receive(settings())
+    u:press("<Tab>")
+    return u
+  end
+
+  local function saved(u, path, value)
+    local requests = sent(u, "SetSettings")
+    assert.truthy(#requests > 0, screen(u))
+    local changes = requests[#requests].changes
+    assert.equal(1, #changes)
+    assert.equal(path, changes[1].path)
+    assert.equal(value, changes[1].value)
+    assert.equal(0, #sent(u, "SetModel"))
+    assert.equal(0, #sent(u, "SetReasoningEffort"))
+  end
+
+  it("keeps the live session effort separate from the saved main agent default", function()
+    local u = open()
+    assert.matches(screen(u), "Main agent")
+    assert.matches(row(u, "Current session"), "active.*max.*/model.*/effort")
+    assert.matches(row(u, "Default effort"), "low")
+    u:press("<Enter>")
+    u:press("<Down>")
+    u:press("<Enter>")
+    saved(u, "models.reasoning_effort", "medium")
+    local response = settings()
+    response.Settings.fields[1].value = "medium"
+    u:receive(response)
+    assert.matches(row(u, "Default effort"), "medium")
+    assert.matches(row(u, "Current session"), "max")
+    u:receive({ ReasoningEffortChanged = { effort = "high" } })
+    assert.matches(row(u, "Current session"), "high")
+    assert.matches(row(u, "Default effort"), "medium")
+    u:press("x")
+    saved(u, "models.reasoning_effort", nil)
+  end)
+
+  it("edits delegation, automatic provider selection and child defaults", function()
+    local u = open()
+    u:press("j")
+    u:press("<Enter>")
+    u:press("4")
+    saved(u, "models.delegation", "orchestrator")
+    u:press("j")
+    u:press("<Enter>")
+    saved(u, "models.cross_provider", true)
+    u:press("j")
+    assert.matches(row(u, "Defaults"), "auto%s+inherit")
+    u:press("<Enter>")
+    u:press("4")
+    saved(u, "models.child.model", "small")
+    u:receive(settings())
+    u:press("<Right>")
+    u:press("<Enter>")
+    u:press("<Down>")
+    u:press("<Enter>")
+    saved(u, "models.child.effort", "off")
+    u:press("<Left>")
+    u:press("<Enter>")
+    u:press("3")
+    saved(u, "models.child.model", "auto")
+  end)
+
+  it("uses the provider catalog for a tier and resets only its selected cell", function()
+    local u = open()
+    u:receive({ ModelList = { provider = "all", models = { "test/fast", "test/faster" },
+      current = "test/active", source = "configured" } })
+    for _ = 1, 4 do u:press("j") end
+    assert.matches(row(u, "small"), "test/fast%s+low")
+    u:press("<Enter>")
+    u:press("2")
+    u:press("<Down>")
+    u:press("<Enter>")
+    saved(u, "models.aliases.small.model", "test/faster")
+    u:press("<Right>")
+    u:press("x")
+    saved(u, "models.aliases.small.effort", nil)
+  end)
+
+  it("validates a new alias before opening its model picker", function()
+    local u = open()
+    u:press("G")
+    u:press("k")
+    u:press("k")
+    for _, name in ipairs({ "a.b", "small", "custom" }) do
+      u:press("<Enter>")
+      u:paste(name)
+      u:press("<Enter>")
+      assert.equal(0, #sent(u, "SetSettings"))
+    end
+    u:press("<Enter>")
+    u:paste("my-fast_1")
+    u:press("<Enter>")
+    u:press("1")
+    saved(u, "models.aliases.my-fast_1.model", "inherit")
+  end)
+
+  it("edits agents independently, including inherited effort, on a narrow screen", function()
+    local u = open({ width = 48, height = 20 })
+    u:press("G")
+    assert.matches(row(u, "review"), "(default)", 1, true)
+    u:press("<Enter>")
+    u:press("6")
+    saved(u, "models.agents.review.model", "custom")
+    u:press("k")
+    u:press("<Right>")
+    u:press("<Enter>")
+    for _ = 1, 3 do u:press("<Up>") end
+    u:press("<Enter>")
+    saved(u, "models.agents.explore.effort", nil)
+    u:press("<Left>")
+    u:press("<Enter>")
+    u:press("1")
+    saved(u, "models.agents.explore.model", "inherit")
+    u:press("<Enter>")
+    u:press("7")
+    saved(u, "models.agents.explore.model", nil)
+  end)
+
+  it("confirms before removing both fields of a custom alias", function()
+    local u = open()
+    for _ = 1, 7 do u:press("j") end
+    u:press("<Enter>")
+    u:press("3")
+    assert.matches(screen(u), "Reset custom")
+    u:press("<Enter>")
+    assert.equal(0, #sent(u, "SetSettings"))
+    u:press("<Enter>")
+    u:press("3")
+    u:press("r")
+    saved(u, "models.aliases.custom", nil)
+  end)
+end)
+
 describe("/plugins", function()
   local function open()
     local u = ui()
@@ -191,6 +351,8 @@ describe("/plugins", function()
     assert.matches(screen(u), "suggestions")
     u:press("<Tab>")
     assert.matches(screen(u), "Default mode")
+    u:press("<Tab>")
+    assert.matches(screen(u), "Current session")
     u:press("<Tab>")
     assert.matches(screen(u), "suggestions")
     u:press("<Enter>")

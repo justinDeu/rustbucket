@@ -30,6 +30,7 @@ async fn spawn_child_unknown_agent_returns_error() {
         mode_override: None,
         provider_override: None,
         model_override: None,
+        effort: None,
         surface: rb_agent::agents::SpawnSurface::Inline,
         workspace_roots: Vec::new(),
         parent_tool_use_id: None,
@@ -74,6 +75,7 @@ async fn spawn_child_runs_turn_and_emits_lifecycle_events() {
         mode_override: Some("dangerous".into()),
         provider_override: None,
         model_override: None,
+        effort: None,
         surface: rb_agent::agents::SpawnSurface::Inline,
         workspace_roots: Vec::new(),
         parent_tool_use_id: None,
@@ -164,6 +166,7 @@ async fn spawn_heavy_session_does_not_leak_child_map_entries() {
             mode_override: Some("dangerous".into()),
             provider_override: None,
             model_override: None,
+            effort: None,
             surface: rb_agent::agents::SpawnSurface::Inline,
             workspace_roots: Vec::new(),
             parent_tool_use_id: None,
@@ -305,6 +308,7 @@ async fn spawn_child_honors_agent_model() {
         mode_override: Some("dangerous".into()),
         provider_override: None,
         model_override: None,
+        effort: None,
         surface: rb_agent::agents::SpawnSurface::Inline,
         workspace_roots: Vec::new(),
         parent_tool_use_id: None,
@@ -356,6 +360,7 @@ async fn spawn_child_rejects_unknown_model_for_provider() {
         // is exactly the failure mode that triggered this fix —
         // a real session sent it to z.ai and got a 400.
         model_override: Some("claude-haiku-4-5".into()),
+        effort: None,
         surface: rb_agent::agents::SpawnSurface::Inline,
         workspace_roots: Vec::new(),
         parent_tool_use_id: None,
@@ -414,6 +419,7 @@ async fn spawn_call_model_override_beats_agent_model() {
         mode_override: Some("dangerous".into()),
         provider_override: None,
         model_override: Some("claude-opus-4-7".into()),
+        effort: None,
         surface: rb_agent::agents::SpawnSurface::Inline,
         workspace_roots: Vec::new(),
         parent_tool_use_id: None,
@@ -2907,6 +2913,7 @@ async fn a_forks_first_request_continues_the_parents_last_one() {
     let s = test_session(fake_config(), provider, "dangerous", "").await;
     std::fs::write(s.work.join("notes.txt"), "a note\n").expect("write note");
 
+    s.handle.lock().await.reasoning_effort = Some(rb_schema::model::ReasoningEffort::High);
     s.send("warm up", CancellationToken::new()).await;
     s.send("what is in the notes file?", CancellationToken::new())
         .await;
@@ -2929,6 +2936,7 @@ async fn a_forks_first_request_continues_the_parents_last_one() {
     assert_eq!(debug_of(&fork_first.system), debug_of(&parent_last.system));
     assert_eq!(json_of(&fork_first.tools), json_of(&parent_last.tools));
     assert_eq!(fork_first.model, parent_last.model);
+    assert_eq!(fork_first.reasoning_effort, parent_last.reasoning_effort);
     assert_eq!(fork_first.max_tokens, parent_last.max_tokens);
     assert_eq!(fork_first.temperature, parent_last.temperature);
     // The messages are the parent's, then the assistant message that holds
@@ -3116,13 +3124,12 @@ async fn a_fork_of_a_fork_is_refused_at_call_time() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_fork_with_a_provider_or_model_override_is_refused() {
-    for field in ["provider", "model"] {
-        let value = if field == "provider" {
-            "zai"
-        } else {
-            "claude-haiku-4-5-20251001"
-        };
+async fn a_fork_with_a_provider_model_or_effort_override_is_refused() {
+    for (field, value) in [
+        ("provider", "zai"),
+        ("model", "claude-haiku-4-5-20251001"),
+        ("effort", "off"),
+    ] {
         let mut input = json!({ "agent": "fork", "task": "side" });
         input[field] = json!(value);
         let (provider, requests) = FnProvider::new(move |call, _| match call {
@@ -3188,6 +3195,7 @@ rb.providers.register("anthropic", {
             mode_override: None,
             provider_override: None,
             model_override: None,
+            effort: None,
             surface: rb_agent::agents::SpawnSurface::Inline,
             workspace_roots: Vec::new(),
             parent_tool_use_id: None,
@@ -3339,6 +3347,7 @@ async fn restarted_side(app: &Arc<Engine>, parent_id: &str, agent: Option<&str>)
 /// A resume ask for `name` carrying `task`.
 fn resume_ask(name: impl Into<String>, task: &str) -> crate::spawn::ResumeAsk {
     crate::spawn::ResumeAsk {
+        effort: None,
         write_refusals: Default::default(),
         name: name.into(),
         task: task.to_string(),
@@ -3347,6 +3356,92 @@ fn resume_ask(name: impl Into<String>, task: &str) -> crate::spawn::ResumeAsk {
         workspace_roots: Vec::new(),
         refuse_owner_stopped: true,
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn spawn_effort_reaches_the_provider_and_persists_across_resumes() {
+    use rb_schema::model::ReasoningEffort::{High, Low, Max, Off};
+    let (provider, requests) = per_agent(|who, n, request| match (who, n) {
+        ("lead", 0) => tool_calls(&[(
+            "start",
+            "spawn",
+            json!({ "agent": "scout", "task": "inspect", "effort": "off" }),
+        )]),
+        ("lead", 2 | 4) => {
+            let mut input = json!({ "resume": spawn_ids_in(request)[0], "task": "continue" });
+            if n == 2 {
+                input["effort"] = json!("max");
+            }
+            let id = if n == 2 { "override" } else { "keep" };
+            tool_calls(&[(id, "spawn", input)])
+        }
+        _ => text("done"),
+    });
+    // Save the requested level. Only provider requests are bounded.
+    let config = fake_config();
+    std::fs::write(
+        config.paths.config_dir.join("init.lua"),
+        r#"rb.providers.register("anthropic", {
+            models = { ["claude-sonnet-4-5"] = { efforts = { "off", "low", "high" } } },
+        })"#,
+    )
+    .unwrap();
+    let s = test_session(config, provider, "dangerous", "").await;
+    let mut scout = agent("scout", &[], SpawnAllowList::None, 0);
+    scout.model.reasoning_effort = Some(Low);
+    define(&s, scout).await;
+    for expected in [Off, Max, Max] {
+        daemon_turn(&s, "go").await;
+        assert_eq!(
+            saved_child(&s.app, &s.id).await.reasoning_effort,
+            Some(expected)
+        );
+    }
+    let efforts: Vec<_> = child_requests(&requests, &s.id)
+        .iter()
+        .map(|request| request.reasoning_effort)
+        .collect();
+    assert_eq!(efforts, [Off, High, High]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn spawn_effort_inherits_the_session_choice_and_rejects_invalid_levels() {
+    use rb_schema::model::ReasoningEffort::High;
+    let (provider, requests) = per_agent(|who, n, _| match (who, n) {
+        ("lead", 0) => tool_calls(&[
+            (
+                "inherit",
+                "spawn",
+                json!({ "agent": "scout", "task": "inspect" }),
+            ),
+            (
+                "bad",
+                "spawn",
+                json!({ "agent": "scout", "task": "inspect", "effort": "fast" }),
+            ),
+            (
+                "bad-resume",
+                "spawn",
+                json!({ "resume": "scout", "task": "continue", "effort": false }),
+            ),
+        ]),
+        _ => text("done"),
+    });
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
+    define(&s, agent("scout", &[], SpawnAllowList::None, 0)).await;
+    s.handle.lock().await.reasoning_effort = Some(High);
+    daemon_turn(&s, "go").await;
+    for id in ["bad", "bad-resume"] {
+        let (output, error) = s.result_of(id).await;
+        assert!(error && output.contains("effort must be"), "{output}");
+    }
+    let children = child_requests(&requests, &s.id);
+    assert_eq!(children.len(), 1);
+    assert_eq!(children[0].reasoning_effort, High);
+    assert_eq!(
+        saved_child(&s.app, &s.id).await.reasoning_effort,
+        Some(High)
+    );
 }
 
 /// `spawn` with `resume` runs another turn of a finished child in its own
@@ -3763,6 +3858,7 @@ async fn a_resume_finds_the_child_after_a_daemon_restart_by_id_and_alias() {
                 mode_override: Some("dangerous".into()),
                 provider_override: None,
                 model_override: None,
+                effort: None,
                 surface: rb_agent::agents::SpawnSurface::Inline,
                 workspace_roots: Vec::new(),
                 parent_tool_use_id: None,
@@ -3846,6 +3942,7 @@ async fn a_resume_is_refused_when_the_agents_definition_is_gone() {
             mode_override: Some("dangerous".into()),
             provider_override: None,
             model_override: None,
+            effort: None,
             surface: rb_agent::agents::SpawnSurface::Inline,
             workspace_roots: Vec::new(),
             parent_tool_use_id: None,
@@ -3915,6 +4012,7 @@ async fn a_resume_falls_back_when_the_saved_provider_is_gone() {
             mode_override: Some("dangerous".into()),
             provider_override: None,
             model_override: None,
+            effort: None,
             surface: rb_agent::agents::SpawnSurface::Inline,
             workspace_roots: Vec::new(),
             parent_tool_use_id: None,
@@ -3982,6 +4080,7 @@ async fn a_resume_is_refused_for_a_child_without_spawn_facts() {
             mode_override: Some("dangerous".into()),
             provider_override: None,
             model_override: None,
+            effort: None,
             surface: rb_agent::agents::SpawnSurface::Inline,
             workspace_roots: Vec::new(),
             parent_tool_use_id: None,
@@ -4043,6 +4142,7 @@ async fn resume_child_runs_in_the_background_once_per_action_id_for_the_input_ow
             mode_override: Some("dangerous".into()),
             provider_override: None,
             model_override: None,
+            effort: None,
             surface: rb_agent::agents::SpawnSurface::Inline,
             workspace_roots: Vec::new(),
             parent_tool_use_id: None,
@@ -5380,6 +5480,7 @@ async fn an_alias_of_two_saved_children_is_refused_with_both_named() {
                 mode_override: Some("dangerous".into()),
                 provider_override: None,
                 model_override: None,
+                effort: None,
                 surface: rb_agent::agents::SpawnSurface::Inline,
                 workspace_roots: Vec::new(),
                 parent_tool_use_id: None,
