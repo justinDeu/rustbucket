@@ -2216,7 +2216,7 @@ fn the_list_a_client_gets_is_in_load_order_with_the_off_plugins_last() {
     assert_eq!(&listed[..loaded.len()], &loaded[..]);
     assert_eq!(
         &listed[loaded.len()..],
-        ["dictation", "git", "quiet", "vim"]
+        ["dictation", "git", "quiet", "suggestions", "vim"]
     );
     assert!(infos[..loaded.len()].iter().all(|i| i.enabled));
 }

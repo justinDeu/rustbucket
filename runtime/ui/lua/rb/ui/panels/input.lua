@@ -22,6 +22,8 @@
 -- a top-level key revives a function: a nested one arrives as its parked
 -- marker string. Read every field as its plain form, so a wrong shape never
 -- breaks the box.
+local M = {}
+
 local function plain_string(value, fallback)
   if type(value) == "string" and not value:match("^function:%d+$") then
     return value
@@ -86,6 +88,8 @@ rb.ui.panel.register("input", {
     -- Normal input mode
     local input = ctx.input or (ctx.state and ctx.state.input) or {}
     local text = input.text or ""
+    M.visible_suggestion = nil
+    if text ~= "" then M.suggestion = nil end
     local cursor = input.cursor_pos or input.cursor or #text
     -- A card holds the keys: typing goes there, so the box draws no cursor
     -- cell and places no terminal cursor.
@@ -291,6 +295,11 @@ rb.ui.panel.register("input", {
       local prefix_style = (v == 1) and prompt_style or "ui.input.text"
 
       local hint = merged.placeholder
+      if M.suggestion and state == "idle" and mode == "insert" and v == 1 and text == ""
+        and not ctx.card_has_keys and not (ctx.state and ctx.state.recap) and content_width >= 16 then
+        M.visible_suggestion = M.suggestion
+        hint = "Tab  " .. M.suggestion
+      end
       if text == "" and v == 1 and type(hint) == "string" and hint ~= "" then
         -- The cursor sits on the first letter of the hint, as in a text field.
         hint = rb.ui.text.ellipsize(hint, content_width)
@@ -423,3 +432,5 @@ rb.ui.panel.register("input", {
     }
   end,
 })
+
+return M

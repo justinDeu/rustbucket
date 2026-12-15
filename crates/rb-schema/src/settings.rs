@@ -25,6 +25,8 @@ pub const FILE: &str = "settings.json";
 pub const SOURCE: &str = "settings.json";
 /// The section of `rb.opt` values.
 pub const OPT: &str = "opt";
+/// User plugin overrides, keyed by plugin name. Only enabled and opts are data.
+pub const PLUGINS: &str = "plugins";
 /// The section of the provider and model new sessions start with.
 pub const MODEL: &str = "model";
 

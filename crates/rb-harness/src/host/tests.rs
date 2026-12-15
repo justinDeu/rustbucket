@@ -386,3 +386,30 @@ async fn two_named_harnesses_keep_apart_over_their_sockets() {
     served_a.unwrap();
     served_b.unwrap();
 }
+
+#[tokio::test]
+async fn enabling_suggestions_loads_the_ui_and_tab_edits_the_draft_in_place() {
+    let dir = TestDir::new();
+    let mut h = host(&dir, None).await;
+    ok(&mut h, &["cmd", "/plugins"]).await;
+    ok(&mut h, &["key", "down", "down", "enter", "enter"]).await;
+    let list = screen(&mut h).await;
+    assert!(list.contains("On   suggestions"), "{list}");
+    assert!(
+        !list.contains("System plugins") && !list.contains("update-ui"),
+        "{list}"
+    );
+    assert!(list.contains("Offer a next message"), "{list}");
+    ok(&mut h, &["key", "esc"]).await;
+    ok(&mut h, &["say", "One test failed."]).await;
+    // The harness provider's canned reply to small requests.
+    let shown = screen(&mut h).await;
+    assert!(shown.contains("Tab  Harness session"), "{shown}");
+    ok(&mut h, &["key", "tab"]).await;
+    let edited = screen(&mut h).await;
+    assert!(
+        edited.contains("❯ Harness session") && !edited.contains("Tab  Harness"),
+        "{edited}"
+    );
+    assert!(!h.turn_running());
+}

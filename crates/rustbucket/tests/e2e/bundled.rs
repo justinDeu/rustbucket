@@ -73,7 +73,7 @@ async fn the_binary_runs_a_session_on_its_embedded_plugins_with_no_lua_on_disk()
     }
     assert_eq!(
         names(&plugins)[RUNTIME.len()..],
-        ["dictation", "git", "selfdev", "vim"]
+        ["dictation", "git", "selfdev", "suggestions", "vim"]
     );
 
     holder
@@ -226,4 +226,75 @@ async fn a_user_plugin_of_a_component_name_replaces_it_whole() {
         .unwrap();
     assert_eq!(mine["origin"], json!({ "kind": "user" }));
     assert_eq!(mine["shadowed"], json!(["runtime:permissions"]));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn plugin_settings_enable_suggestions_apply_a_model_and_disable_again() {
+    let env = Env::new(
+        Script::new()
+            .text("One test failed.")
+            .text("Which test failed?"),
+    )
+    .await;
+    let init = env.config_dir.join("init.lua");
+    let original = std::fs::read(&init).unwrap();
+    let _daemon = env.serve().await;
+    let (mut holder, id) = Holder::open(&env, None).await;
+    let select = |settings: &Value| {
+        let catalog = settings["fields"][0]["value"].as_array().unwrap();
+        for plugin in catalog {
+            assert_ne!(plugin["origin"]["kind"], "runtime", "{plugin}");
+        }
+        catalog
+            .iter()
+            .find(|p| p["name"] == "suggestions")
+            .unwrap()
+            .clone()
+    };
+    holder
+        .send(json!({"GetSettings": {"session_id":id,"paths":["plugins"]}}))
+        .await;
+    let catalog = holder.until("Settings").await;
+    assert_eq!(select(&catalog)["enabled"], false);
+    assert_eq!(select(&catalog)["options"][0]["key"], "model");
+    let set = |changes: Value| json!({"SetSettings":{"session_id":id,"paths":["plugins"],"changes":changes}});
+    holder
+        .send(set(
+            json!([{"path":"plugins.suggestions.enabled","value":true},
+        {"path":"plugins.suggestions.opts.model","value":"fake/fake-1"}]),
+        ))
+        .await;
+    let changed = holder.until("Settings").await;
+    let plugin = select(&changed);
+    assert_eq!(plugin["enabled"], true, "{plugin} {}", changed["error"]);
+    assert_eq!(plugin["options"][0]["value"], "fake/fake-1");
+    holder
+        .send(json!({"SendMessage":{"session_id":id,"content":"check tests"}}))
+        .await;
+    let answer = holder.until("AssistantMessageFinished").await;
+    holder.until("TurnReady").await;
+    assert_eq!(env.server.requests().len(), 1);
+    let ask = json!({"PluginRequest":{"session_id":id,"plugin":"suggestions","method":"next",
+        "id":12,"params":{"id":answer["message"]["id"]}}});
+    holder.send(ask.clone()).await;
+    let reply = holder.until("PluginReply").await;
+    assert_eq!(reply["result"]["text"], "Which test failed?", "{reply}");
+    holder.send(ask).await;
+    holder.until("PluginReply").await;
+    assert_eq!(env.server.requests().len(), 2);
+    holder
+        .send(set(
+            json!([{"path":"plugins.suggestions.opts.model","value":123}]),
+        ))
+        .await;
+    let refused = holder.until("Settings").await;
+    assert!(refused["error"].is_string());
+    holder
+        .send(set(
+            json!([{"path":"plugins.suggestions.enabled","value":false}]),
+        ))
+        .await;
+    let changed = holder.until("Settings").await;
+    assert_eq!(select(&changed)["enabled"], false);
+    assert_eq!(std::fs::read(init).unwrap(), original);
 }

@@ -1,0 +1,16 @@
+{
+  "name": "suggestions",
+  "version": "1.0.0",
+  "description": "Offer a next message in the empty prompt after a reply. Tab inserts it for editing.",
+  "api": ">=1, <2",
+  "depends": { "ui": ">=1" },
+  "capabilities": { "model": true },
+  "config": {
+    "model": {
+      "type": "string",
+      "editor": "model",
+      "default": "small",
+      "description": "Model for prompt suggestions. Use small, session or provider/model."
+    }
+  }
+}

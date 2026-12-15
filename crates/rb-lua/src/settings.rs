@@ -35,6 +35,43 @@ pub fn read(config_dir: &Path) -> Result<Value, String> {
     }
 }
 
+/// Apply only data, never imports, paths, keys or callbacks from settings.
+/// Let the normal spec merger and manifest validation handle precedence.
+pub fn apply_plugins(lua: &mlua::Lua, file: &Value) -> mlua::Result<()> {
+    use crate::plugin_spec::{SpecApi, SpecLayer};
+    let Some(plugins) = file.get(settings::PLUGINS) else {
+        return Ok(());
+    };
+    let plugins = plugins
+        .as_object()
+        .ok_or_else(|| mlua::Error::runtime("plugins must be an object"))?;
+    let entries = lua.create_table()?;
+    for (name, patch) in plugins {
+        let entry = lua.create_table()?;
+        entry.set(1, name.as_str())?;
+        if let Some(enabled) = patch.get("enabled") {
+            entry.set(
+                "enabled",
+                enabled.as_bool().ok_or_else(|| {
+                    mlua::Error::runtime(format!("{name}.enabled must be boolean"))
+                })?,
+            )?;
+        }
+        if let Some(opts) = patch.get("opts") {
+            if !opts.is_object() {
+                return Err(mlua::Error::runtime(format!(
+                    "{name}.opts must be an object"
+                )));
+            }
+            entry.set("opts", crate::json::to_lua_plain(lua, opts)?)?;
+        }
+        if patch.get("enabled").is_some() || patch.get("opts").is_some() {
+            entries.push(entry)?;
+        }
+    }
+    SpecApi::of(lua).record(lua, SpecLayer::User, mlua::Value::Table(entries), SOURCE)
+}
+
 /// The origin of a value the file sets: the user's.
 pub fn origin() -> ConfigOrigin {
     ConfigOrigin {

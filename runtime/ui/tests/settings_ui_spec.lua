@@ -175,3 +175,104 @@ describe("/settings", function()
     assert.matches(screen(u), "! dangerous is not a mode a session starts in", 1, true)
   end)
 end)
+
+describe("/plugins", function()
+  local function open()
+    local u = ui()
+    u:command("/plugins")
+    assert.matches(table.concat(sent(u, "GetSettings")[1].paths, " "), "plugins")
+    u:receive({ Settings = { session_id = "s-1", file = "settings.json", fields = {
+      { path = "plugins", value = {
+        { name = "suggestions", version = "1.0.0", editable = true, enabled = false,
+          origin = { kind = "bundled" }, description = "Offer a next message",
+          options = { { key = "model", kind = "string", editor = "model", value = "small" } } },
+      } },
+    } } })
+    assert.matches(screen(u), "suggestions")
+    u:press("<Tab>")
+    assert.matches(screen(u), "Default mode")
+    u:press("<Tab>")
+    assert.matches(screen(u), "suggestions")
+    u:press("<Enter>")
+    assert.matches(table.concat(u:text(), "\n"), "model%s+small")
+    return u
+  end
+
+  it("enables the selected plugin", function()
+    local u = open()
+    u:press("<Enter>")
+    local change = sent(u, "SetSettings")[1].changes[1]
+    assert.equal("plugins.suggestions.enabled", change.path)
+    assert.equal(true, change.value)
+  end)
+
+  it("can configure a model before opting in", function()
+    local u = open()
+    u:press("j")
+    u:press("<Enter>")
+    u:press("2")
+    local changes = sent(u, "SetSettings")[1].changes
+    assert.equal("plugins.suggestions.opts.model", changes[1].path)
+    assert.equal("session", changes[1].value)
+    assert.equal(false, changes[2].value)
+  end)
+  it("omits runtime components and browses a flat list of plugins", function()
+    local u = rb.test.ui({ size = { width = 72, height = 26 } })
+    u:command("/plugins")
+    u:receive({ Settings = { session_id = "s-1", file = "settings.json", fields = {
+      { path = "plugins", value = {
+        { name = "internal", version = "1.0", origin = { kind = "runtime" },
+          editable = false, enabled = true, description = "Core feature" },
+        { name = "project-local", version = "1.0", origin = { kind = "project" },
+          editable = false, enabled = true, description = "Workspace feature" },
+        { name = "beta", version = "1.0", origin = { kind = "user" },
+          editable = true, enabled = false, description = "Second feature" },
+        { name = "alpha", version = "1.0", origin = { kind = "user" },
+          editable = true, enabled = true, description = "First feature" },
+      } },
+    } } })
+    assert.matches(screen(u), "First feature")
+    assert.falsy(screen(u):find("Second feature"))
+    assert.falsy(screen(u):find("internal"))
+    assert.falsy(screen(u):find("System plugins"))
+    assert.matches(screen(u), "project%-local")
+    u:press("<Down>")
+    assert.matches(screen(u), "Second feature")
+    u:press("<Right>")
+    u:press("<Left>")
+    u:press("j")
+    assert.matches(screen(u), "Workspace feature")
+    u:press("<Enter>")
+    u:press("<Enter>")
+    u:press("x")
+    assert.equal(0, #sent(u, "SetSettings"))
+  end)
+
+  it("uses a single pane on small screens and resets only the selected option", function()
+    local u = rb.test.ui({ size = { width = 48, height = 20 } })
+    u:command("/plugins")
+    u:receive({ Settings = { session_id = "s-1", file = "settings.json", fields = {
+      { path = "plugins", value = {
+        { name = "alpha", version = "1.0", origin = { kind = "user" },
+          editable = true, enabled = false, configured = true, description = "First feature",
+          options = { { key = "mode", kind = "string", saved = "fast", value = "fast" } } },
+      } },
+    } } })
+    assert.falsy(screen(u):find("First feature"))
+    u:press("<Right>")
+    assert.matches(screen(u), "First feature")
+    u:press("x")
+    assert.equal(0, #sent(u, "SetSettings"))
+    u:press("j")
+    u:press("x")
+    local changes = sent(u, "SetSettings")[1].changes
+    assert.equal("plugins.alpha.opts.mode", changes[1].path)
+    assert.equal(nil, changes[1].value)
+    assert.equal(false, changes[2].value)
+    u:press("<Left>")
+    u:press("x")
+    assert.matches(screen(u), "Reset alpha")
+    u:press("<Enter>")
+    assert.equal(1, #sent(u, "SetSettings"))
+  end)
+end)

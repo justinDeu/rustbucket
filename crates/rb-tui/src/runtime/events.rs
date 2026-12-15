@@ -434,12 +434,16 @@ impl TuiRuntime {
             ServerEvent::PermissionModeList { picker_id, .. } => *picker_id,
             _ => None,
         };
-        let reports_plugins = matches!(
-            event,
-            ServerEvent::SessionOpened { .. }
-                | ServerEvent::AttachAccepted { .. }
-                | ServerEvent::Subscribed { .. }
-        );
+        // A full reload sends the active session's new plugin set, including
+        // changes saved from /plugins. Never replace this UI with a global list.
+        let reports_plugins = matches!(&event, ServerEvent::PluginList { session_id: Some(id), .. }
+            if self.snapshot.session_id.as_ref() == Some(id))
+            || matches!(
+                event,
+                ServerEvent::SessionOpened { .. }
+                    | ServerEvent::AttachAccepted { .. }
+                    | ServerEvent::Subscribed { .. }
+            );
         let also = self.what_the_event_also_is(&event);
         // What the plugins sent their UI halves, which the view keeps and
         // `rb.ui.plugin_state` reads.

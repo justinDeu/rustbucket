@@ -416,8 +416,46 @@ It reads local logs without keeping a second index of their contents.
 
 ## Settings
 
-`/settings` opens a window of the values the UI saves: the default mode,
-the auto reviewer's model and effort, and the theme. Each row shows the
+`/settings` opens General and `/plugins` opens Plugins in the same window.
+Press Tab or Shift-Tab to switch tabs. Use the arrow keys and Enter to edit.
+
+### Plugins
+
+Move up and down the sidebar to preview a plugin's description and options.
+Press Right or Enter to move into its settings. Enter toggles the plugin or
+edits the selected option. Left returns to the sidebar. Press `x` to reset
+one option in the details pane. In the sidebar, `x` asks before removing all
+saved overrides for that plugin. On small terminals the two panes alternate.
+
+The sidebar lists plugins alphabetically. You can edit user, installed and
+bundled plugins. Project and session plugins are marked `view` because
+their settings stay local. Built-in runtime components and sensitive
+options are omitted.
+
+For example, choose `suggestions`, select a model, then enable it. Pressing
+Tab inserts the suggested reply for editing. The plugin starts off because
+it sends an excerpt of the last answer in an extra model request.
+
+Edits are saved in the `plugins` section of the user's `settings.json`.
+They apply after the user's Lua settings and before the project's settings.
+Idle sessions reload and busy sessions pick up changes between turns.
+Resetting a plugin restores what the Lua files and manifest specify.
+
+A plugin declares editable fields in the `config` object in `plugin.json`.
+The manifest is available even when a plugin is off. For instance, this
+field opens the model picker in the Plugins tab.
+
+```json
+{ "config": { "model": { "type": "string", "editor": "model", "default": "small" } } }
+```
+
+The plugin receives its merged values through `rb.plugin.setup(function(opts) … end)`.
+Boolean, string, number, integer and enum fields get editors automatically.
+Use Lua for functions and structured values.
+
+### General
+
+General shows the default mode, the auto reviewer's model and effort, and the theme. Each row shows the
 value in effect and where it comes from: `default`, `init.lua:14`,
 `settings.json`, or `settings.json (overrides init.lua:14: dusk)` when the
 saved value hides another. Enter changes the value and saves it at once;

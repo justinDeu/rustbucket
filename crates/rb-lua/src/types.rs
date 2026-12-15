@@ -1302,6 +1302,7 @@ mod tests {
             "(\"a\"|\"b\")"
         );
         let integer = OptionSpec {
+            editor: None,
             key: String::new(),
             ty: T::Integer,
             default: None,
@@ -1370,6 +1371,7 @@ mod tests {
     #[test]
     fn option_default_text_stays_on_one_line() {
         let spec = OptionSpec {
+            editor: None,
             key: "k".into(),
             ty: OptionType::String,
             default: Some(serde_json::json!("a\nb\r---@class evil")),

@@ -1474,6 +1474,11 @@ pub fn project_code(discovery: &Discovery, user_init: Option<&Path>) -> Result<V
             &mut problems,
         );
     }
+    if let Some(dir) = user_dir.as_deref()
+        && let Ok(file) = rb_lua::settings::read(dir)
+    {
+        rb_lua::settings::apply_plugins(host.lua(), &file).map_err(|e| anyhow::anyhow!("{e}"))?;
+    }
     let mut failed = BTreeMap::new();
     let (layer, extra) = fold_spec(
         &host,
@@ -1571,7 +1576,10 @@ fn pass(plan: &LoadPlan<'_>, bind: &dyn Fn(&LuaHost)) -> Result<Loaded> {
     if let Some(dir) = &user_dir {
         match rb_lua::settings::read(dir) {
             Ok(file) => {
-                let applied = rb_lua::settings::apply(&live, &file);
+                let mut applied = rb_lua::settings::apply(&live, &file);
+                if let Err(error) = rb_lua::settings::apply_plugins(host.lua(), &file) {
+                    applied.errors.push(error.to_string());
+                }
                 let path = rb_lua::settings::path(dir).to_string_lossy().into_owned();
                 init_errors.extend(applied.errors.into_iter().map(|message| ConfigError {
                     path: path.clone(),

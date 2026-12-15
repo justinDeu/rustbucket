@@ -164,7 +164,7 @@ mod tests {
             "util",
         ];
         assert_eq!(runtime, want);
-        assert_eq!(plugins, ["dictation", "git", "vim"]);
+        assert_eq!(plugins, ["dictation", "git", "suggestions", "vim"]);
         let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         for (dir, name) in names {
             assert!(

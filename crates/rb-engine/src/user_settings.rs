@@ -3,6 +3,8 @@
 //! `settings.json` (`rb_schema::settings`), after which the sessions load
 //! again. Nothing here writes the user's Lua.
 
+mod plugins;
+
 use crate::session_runtime::SHIPPED_DEFAULT_MODE;
 use crate::{Engine, SessionRuntime};
 use anyhow::{Result, anyhow};
@@ -49,7 +51,7 @@ impl Engine {
             .await
             .ok_or_else(|| anyhow!("unknown session"))?;
         Ok(vec![
-            self.settings_event(session_id, &runtime, &paths, None),
+            self.settings_event(session_id, &runtime, &paths, None, None),
         ])
     }
 
@@ -73,13 +75,16 @@ impl Engine {
                 session_id,
                 &runtime,
                 &paths,
+                None,
                 Some(error),
             )]);
         }
         // The sessions whose other files changed since they loaded: the save
         // would pick those edits up too, so they reload in full.
+        let plugin_edit = changes.iter().any(|c| c.path.starts_with("plugins."));
+        let section = if plugin_edit { file::PLUGINS } else { OPT };
         let reloads = changes.iter().any(|change| !ui_only(&change.path));
-        let stale = if reloads {
+        let stale = if reloads && !plugin_edit {
             self.stale_sessions().await
         } else {
             HashSet::new()
@@ -87,12 +92,13 @@ impl Engine {
         // A file the user broke by hand keeps its typo for them to fix: the
         // write refuses it instead of setting it aside with every value.
         let written = rb_store::JsonFile::at(self.paths.settings_path(), file::FILE)
-            .change_sound_at(&[OPT], |tree: &mut Value| {
+            .change_sound_at(&[section], |tree: &mut Value| {
                 for change in &changes {
+                    let path = change.path.strip_prefix("plugins.").unwrap_or(&change.path);
                     match &change.value {
-                        Some(value) => file::set_at(tree, &change.path, value.clone()),
+                        Some(value) => file::set_at(tree, path, value.clone()),
                         None => {
-                            file::remove_at(tree, &change.path);
+                            file::remove_at(tree, path);
                         }
                     }
                 }
@@ -103,16 +109,27 @@ impl Engine {
                 session_id,
                 &runtime,
                 &paths,
+                None,
                 Some(error),
             )]);
         }
+        if plugin_edit {
+            // A plugin can change tools, UI modules and MCP servers. Take
+            // the full reload path, still deferring sessions in a turn.
+            let _serial = self.config_reload.lock().await;
+            self.reload_daemon_scripts().await?;
+        }
         if reloads {
-            self.reload_for_settings(&stale).await;
+            self.reload_for_settings(&stale, plugin_edit).await;
         }
         let runtime = self.get_runtime(session_id).await.unwrap_or(runtime);
-        Ok(vec![
-            self.settings_event(session_id, &runtime, &paths, None),
-        ])
+        Ok(vec![self.settings_event(
+            session_id,
+            &runtime,
+            &paths,
+            changes.first(),
+            None,
+        )])
     }
 
     /// Build every top-level session's runtime again from the files, so a
@@ -141,7 +158,7 @@ impl Engine {
     /// Load every top-level session again for a saved setting: quietly, but
     /// in full (`/reload`'s answer, its lists, its MCP servers) for one in
     /// `stale`, whose other files changed too.
-    async fn reload_for_settings(self: &Arc<Self>, stale: &HashSet<String>) {
+    async fn reload_for_settings(self: &Arc<Self>, stale: &HashSet<String>, full: bool) {
         let ids: Vec<(String, Option<String>)> = self
             .sessions
             .runtimes()
@@ -151,7 +168,7 @@ impl Engine {
             .map(|(id, runtime)| (id.clone(), runtime.working_dir.clone()))
             .collect();
         for (id, cwd) in ids {
-            let quiet = !stale.contains(&id);
+            let quiet = !full && !stale.contains(&id);
             // A turn paused for an approval is still a turn: its slot is
             // free while it waits, but its runtime is not ours to replace.
             if self.session_awaiting_approval(&id).await {
@@ -194,6 +211,7 @@ impl Engine {
         session_id: &str,
         runtime: &SessionRuntime,
         paths: &[String],
+        changed: Option<&SettingChange>,
         error: Option<String>,
     ) -> ServerEvent {
         let (saved, read_error) = match rb_lua::settings::read(&self.paths.config_dir) {
@@ -210,6 +228,9 @@ impl Engine {
         let fields = paths
             .iter()
             .map(|path| {
+                if path == file::PLUGINS {
+                    return plugins::catalog(runtime, &saved, changed);
+                }
                 let mut sources: Vec<SettingSource> = history
                     .iter()
                     .filter_map(|patch| {
@@ -378,8 +399,16 @@ fn check_changes(runtime: &SessionRuntime, changes: &[SettingChange]) -> Result<
         .options
         .as_ref()
         .ok_or_else(|| "this session has no options to check a setting against".to_string())?;
+    let plugin_edit = changes.iter().any(|c| c.path.starts_with("plugins."));
     for change in changes {
         let path = &change.path;
+        if plugin_edit {
+            let key = path
+                .strip_prefix("plugins.")
+                .ok_or("Save plugin settings separately")?;
+            plugins::validate(runtime, key, change.value.as_ref())?;
+            continue;
+        }
         if !well_formed(path) || !options.holds(path) {
             return Err(format!("rb.opt.{path} is no setting"));
         }

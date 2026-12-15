@@ -75,6 +75,8 @@ pub struct OptionSpec {
     /// gives one.
     pub default: Option<Value>,
     pub description: String,
+    /// Optional presentation hint consumed by the settings window.
+    pub editor: Option<&'static str>,
     pub sensitive: bool,
     pub min: Option<f64>,
     pub max: Option<f64>,
@@ -84,6 +86,7 @@ const SPEC_KEYS: &[&str] = &[
     "type",
     "default",
     "description",
+    "editor",
     "values",
     "min",
     "max",
@@ -276,7 +279,18 @@ impl OptionSpec {
                 String::new()
             }
         };
+        let editor = match map.get("editor") {
+            None => None,
+            Some(Value::String(name)) if name == "model" && ty == OptionType::String => {
+                Some("model")
+            }
+            Some(_) => {
+                errors.push(format!("{path}.editor: expected model on a string option"));
+                None
+            }
+        };
         let mut spec = Self {
+            editor,
             key: key.to_string(),
             ty,
             default: None,
@@ -305,6 +319,7 @@ impl OptionSpec {
             ty,
             default: None,
             description: String::new(),
+            editor: None,
             sensitive: false,
             min: None,
             max: None,
@@ -927,6 +942,7 @@ pub fn surface_spec(surface: &str, text: &str) -> Result<OptionSpec, String> {
         ty: OptionType::Table(parsed),
         default: None,
         description: String::new(),
+        editor: None,
         sensitive: false,
         min: None,
         max: None,
@@ -979,6 +995,14 @@ mod tests {
         let mut errors = Vec::new();
         OptionSpec::parse("opt", &value, "config.opt", &mut errors);
         errors
+    }
+
+    #[test]
+    fn a_string_option_can_request_the_model_picker() {
+        let model = spec(json!({"type":"string", "editor":"model"}));
+        assert_eq!(model.editor, Some("model"));
+        assert!(!spec_errors(json!({"type":"number", "editor":"model"})).is_empty());
+        assert!(!spec_errors(json!({"type":"string", "editor":"unknown"})).is_empty());
     }
 
     fn specs() -> BTreeMap<String, OptionSpec> {

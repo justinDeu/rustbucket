@@ -5,20 +5,8 @@
 -- daemon reads the files and writes the one; this window only shows and
 -- asks.
 --
---   ╭ Settings ─────────────────────────────────────────────────────────────╮
---   │  Permissions                                                          │
---   │ ▌ Default mode   Auto                       · default                 │
---   │                                                                       │
---   │  Auto review                                                          │
---   │   ✗ Auto is off until a reviewer model is named                       │
---   │   Model          —                          · not set                 │
---   │   Effort         low                        · default                 │
---   │                                                                       │
---   │  Appearance                                                           │
---   │   Theme          nord   · settings.json (overrides init.lua:14: dusk) │
---   │                                                                       │
---   │   Saved in ~/.config/rustbucket/settings.json                         │
---   ╰─────────────────────────────── enter change  x use init.lua  q close ─╯
+-- General groups the small set of preferences by subject. Plugins uses
+-- a sidebar so inspecting one manifest leaves the rest of the list in view.
 --
 -- A later setting is a field in a section of `M.sections`: its `rb.opt`
 -- paths and how it is changed. No command of its own.
@@ -150,6 +138,7 @@ function M.paths()
       end
     end
   end
+  out[#out + 1] = "plugins"
   return out
 end
 
@@ -184,13 +173,7 @@ end
 -- then where the values are saved.
 function M.items(state)
   local items = {}
-  local previous
   for _, section in ipairs(M.sections) do
-    -- A blank row ends the section before, so each heading stands apart.
-    if previous then
-      items[#items + 1] = { id = section.id .. ".gap", section = previous, disabled = true, blank = true }
-    end
-    previous = section.title
     if section.note and state.loaded then
       local glyph, words, level = table.unpack(section.note(state.values))
       items[#items + 1] = {
@@ -224,9 +207,6 @@ function M.render_item(item, ctx, state)
   local line = kit.text.line()
   if item.separator then
     return kit.text.rule(ctx.width, { style = "ui.rule" })
-  end
-  if item.blank then
-    return line
   end
   -- Rows that are not fields line up with the fields' labels.
   local indent = ctx.width < 72 and "  " or "   "
@@ -294,16 +274,17 @@ function M.render_item(item, ctx, state)
 end
 
 -- The window that is up, so a second /settings does not open another.
-local current
+local current, current_tabs, receive
 
 ---Open the window for the session `session_id`.
 ---@param session_id string?
-function M.open(session_id)
+function M.open(session_id, tab, initial, restore)
   if not session_id then
     rb.ui.notify({ text = "/settings: no session is open", level = "warn" })
     return
   end
   if current and current:is_mounted() then
+    current_tabs:select(tab or "general")
     current:focus()
     return
   end
@@ -402,29 +383,34 @@ function M.open(session_id)
     edit(item)
   end)
 
+  local catalog = require("rb.ui.plugin_manager").new(function(changes) send(changes, "plugins") end)
+  local tabs = kit.Tabs.new({ active = tab or "general", tabs = {
+    { id = "general", label = "General", component = list },
+    { id = "plugins", label = "Plugins", component = catalog },
+  } })
   local win = kit.Win.new({
-    style = "dialog",
+    style = "float",
     title = "Settings",
-    -- Wider than a dialog: a value, where it comes from and what it hides
-    -- share a row.
-    width = 88,
-    child = list,
+    width = "96%",
+    height = "92%",
+    child = tabs,
     keys = {
       ["<CR>"] = { "submit", desc = "change" },
       -- Short lists: the top and bottom keys work, unlisted.
       gg = "first",
       G = "last",
       ["?"] = "toggle_help",
-      x = { function() reset(list:selected()) end, desc = "use init.lua" },
+      x = { function()
+        if tabs:active().id == "general" then
+          reset(list:selected())
+        else
+          catalog:reset()
+        end
+      end, desc = "reset" },
     },
   })
-  current = win
-
-  local handle = rb.ui.on("server.event", function(ctx)
-    if ctx.type ~= "Settings" then
-      return
-    end
-    local answer = ctx.payload or {}
+  current, current_tabs = win, tabs
+  receive = function(answer)
     if answer.session_id ~= session_id then
       return
     end
@@ -448,17 +434,43 @@ function M.open(session_id)
     end
     state.after = nil
     list:set_items(M.items(state))
+    catalog:set_items(state.values.plugins)
+    if answer.error and tabs:active().id == "plugins" then
+      rb.ui.notify({ text = answer.error, level = "error" })
+    end
     win:redraw()
-  end, { types = { "Settings" } })
+  end
   win:on("close", function()
-    handle:remove()
     if current == win then
-      current = nil
+      current, current_tabs, receive = nil, nil, nil
     end
   end)
   win:mount()
-  rb.ui.ipc.send("GetSettings", { session_id = session_id, paths = M.paths() })
+  if initial then
+    receive(initial)
+    if restore then catalog:restore(restore) end
+  else
+    rb.ui.ipc.send("GetSettings", { session_id = session_id, paths = M.paths() })
+  end
   return win
 end
+
+rb.ui.on("server.event", function(ctx)
+  local answer = ctx.payload or {}
+  if receive then
+    receive(answer)
+    return
+  end
+  for _, field in ipairs(answer.fields or {}) do
+    if field.path == "plugins" and type(field.value) == "table" then
+      for _, plugin in ipairs(field.value) do
+        if type(plugin.changed) == "string" then
+          M.open(answer.session_id, "plugins", answer, plugin.changed)
+          return
+        end
+      end
+    end
+  end
+end, { types = { "Settings" } })
 
 return M

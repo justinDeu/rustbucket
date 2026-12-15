@@ -845,7 +845,11 @@ fn build(plan: &UiLoadPlan<'_>, read_only: bool) -> Result<UiLoaded> {
     match rb_lua::settings::read(plan.config_dir) {
         Ok(file) => {
             let path = rb_lua::settings::path(plan.config_dir);
-            for message in rb_lua::settings::apply(&host.options, &file).errors {
+            let mut applied = rb_lua::settings::apply(&host.options, &file);
+            if let Err(error) = rb_lua::settings::apply_plugins(lua, &file) {
+                applied.errors.push(error.to_string());
+            }
+            for message in applied.errors {
                 problems.push(config_problem(
                     Some(&path.to_string_lossy()),
                     format!("{}: {message}", path.display()),

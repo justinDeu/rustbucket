@@ -336,12 +336,19 @@ rb.ui.command.register("config", {
   end,
 })
 
+rb.ui.command.register("plugins", {
+  group = "Config & health",
+  description = "Inspect plugins, enable or disable them and edit options",
+  palette = true, slash = true, during_turn = "queue", args = {},
+  run = function(ctx) require("rb.ui.settings").open(ctx.session_id, "plugins") end,
+})
+
 rb.ui.command.register("settings", {
   group       = "Config & health",
   -- A window of the values the UI saves in settings.json, each with where it
   -- comes from. A change is saved at once and wins over init.lua; `x` brings
   -- what init.lua says back. Nothing writes init.lua.
-  description = "Change settings: default mode, auto review, theme",
+  description = "Change the default mode, auto review, theme and plugins",
   palette     = true,
   slash       = true,
   during_turn = "run",
