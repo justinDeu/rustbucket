@@ -59,7 +59,8 @@ async fn a_call_reaches_the_clients_and_a_rewind_and_a_resume_bring_back_the_rig
             .tool("c2", "todo_write", second)
             .text("updated")
             .tool("c3", "todo_write", json!({ "todos": [] }))
-            .text("cleared"),
+            .text("cleared")
+            .text("I see the list."),
     )
     .await;
     let _daemon = env.serve().await;
@@ -178,6 +179,13 @@ async fn a_call_reaches_the_clients_and_a_rewind_and_a_resume_bring_back_the_rig
         ])],
         "the resumed session shows its list at once"
     );
+    turn(&mut resumed, &id, "what remains?").await;
+    let requests = env.server.requests();
+    let request = requests.last().expect("the resumed turn").to_string();
+    assert!(request.contains("These are the items of your todo list:"));
+    assert!(request.contains("[ ] write (in progress)"));
+    assert!(request.contains("[ ] test"));
+    assert!(!request.contains("[ ] ship"));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

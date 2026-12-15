@@ -1258,6 +1258,10 @@ async fn closing_the_parent_stops_its_background_children() {
     until("the child's command to start", || running(&sleep)).await;
     s.app.close_session(&s.id).await.expect("close");
     until("the child's command to be gone", || !running(&sleep)).await;
+    let saved = s.app.store().peek(&s.id).await.unwrap();
+    assert!(saved.messages.iter().any(|m| matches!(&m.content[..],
+        [ContentBlock::Reminder { kind, text, untrusted: true, .. }]
+            if kind == "exit_work" && text.contains("runner") && text.contains("wait"))));
     let registry = s.app.sessions.clone();
     for _ in 0..200 {
         if registry.records().await.is_empty() {

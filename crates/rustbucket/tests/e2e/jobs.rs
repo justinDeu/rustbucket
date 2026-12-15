@@ -124,3 +124,40 @@ async fn a_job_that_ends_during_a_turn_is_read_by_that_turn_without_a_wake() {
     let record = env.store().peek(&id).await.expect("load the session");
     assert_eq!(job_notices(&record), 1);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn resuming_after_disconnect_tells_the_model_what_was_running_without_relaunching_it() {
+    let env = Env::new(job_script("sleep 120", Reply::Text("started".into()))).await;
+    let _daemon = env.serve().await;
+    let (mut holder, id) = Holder::open_with(&env, None, json!({"dangerous": true})).await;
+    dangerous_mode(&mut holder, &id).await;
+    holder
+        .send(json!({"SendMessage": {"session_id": id, "content": "start the job"}}))
+        .await;
+    holder.until("TurnReady").await;
+    holder.send(json!({"ListJobs": {"session_id": id}})).await;
+    let started = holder.until("JobList").await;
+    let job = started["jobs"][0]["id"].as_str().expect("job id");
+    holder.leave().await;
+
+    let (mut resumed, same) = Holder::open(&env, Some(&id)).await;
+    assert_eq!(same, id);
+    resumed.send(json!({"ListJobs": {"session_id": id}})).await;
+    let list = resumed.until("JobList").await;
+    assert_eq!(list["jobs"], json!([]));
+    assert_eq!(env.server.request_count(), 2, "no automatic turn");
+    resumed
+        .send(json!({"SendMessage": {"session_id": id, "content": "What was interrupted?"}}))
+        .await;
+    resumed.until("TurnReady").await;
+    let requests = env.server.requests();
+    let request = requests[2]["messages"].to_string();
+    let (_, after) = request
+        .split_once("session began closing at ")
+        .expect("exit reminder on the first resumed turn");
+    let (timestamp, note) = after.split_once(". These are historical records.").unwrap();
+    assert_eq!(timestamp.len(), 24);
+    assert!(timestamp.ends_with('Z'));
+    assert!(note.contains(&format!("Job {job} — sleep 120")));
+    assert!(note.contains("Nothing was restarted"));
+}

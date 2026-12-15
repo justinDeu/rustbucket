@@ -673,18 +673,37 @@ impl Engine {
         self.lifecycle
             .boundary_stop
             .store(true, std::sync::atomic::Ordering::Release);
-        if self.wait_turns_ended(grace).await {
-            return;
+        let roots: Vec<_> = self
+            .sessions
+            .buses()
+            .await
+            .iter()
+            .filter(|(_, bus)| !bus.is_child())
+            .map(|(id, _)| id.clone())
+            .collect();
+        let mut work = Vec::new();
+        for id in roots {
+            if let Some(note) = self.exit_work(&id).await {
+                work.push((id, note));
+            }
         }
-        let tokens = self.turn_slots.tokens();
-        tracing::warn!(
-            turns = tokens.len(),
-            "turns did not reach a safe boundary before shutdown; cancelling them"
-        );
-        for token in tokens {
-            token.cancel();
+        if !self.wait_turns_ended(grace).await {
+            let tokens = self.turn_slots.tokens();
+            tracing::warn!(
+                turns = tokens.len(),
+                "turns did not reach a safe boundary before shutdown; cancelling them"
+            );
+            for token in tokens {
+                token.cancel();
+            }
+            self.wait_turns_ended(settle).await;
         }
-        self.wait_turns_ended(settle).await;
+        // save_all_sessions persists these with the final tool results.
+        for (id, note) in work {
+            if let Some(handle) = self.get_session(&id).await {
+                handle.lock().await.messages.push(note);
+            }
+        }
     }
 
     async fn wait_turns_ended(&self, within: Duration) -> bool {

@@ -63,11 +63,11 @@ local function run(input)
   return { output = list.summary(todos), display = list.display(before, todos) }
 end
 
--- The notes of one request: the list after a compaction, and the nudge.
+-- Restate active work on resume and the current list after compaction.
 local function notes(ctx, nudge_after)
-  if ctx.reason == "compact" then
+  if ctx.reason == "compact" or ctx.reason == "resume" then
     local todos = stored()
-    if #todos == 0 then
+    if #todos == 0 or (ctx.reason == "resume" and list.counts(todos).open == 0) then
       return nil
     end
     return { { key = "list", text = list.reminder(todos), on_compact = "reinject" } }

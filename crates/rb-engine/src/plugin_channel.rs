@@ -142,6 +142,22 @@ impl Engine {
             .map_err(|refused| refused.to_string())
     }
 
+    /// Queue the reply that resets the client's plugin state, then replay
+    /// everything kept through that point. A passive session.start hook can
+    /// publish between attaching the writer and queuing SessionOpened. Its
+    /// first push precedes the reset, so the attach-time mark alone loses it.
+    pub fn reply_with_plugin_payloads(
+        &self,
+        session: &str,
+        mut handle: crate::bus::AttachHandle,
+        reply: impl FnOnce(),
+        send: impl FnMut(ServerEvent),
+    ) {
+        let ((), mark) = self.plugin_payloads.attach(session, reply);
+        handle.payload_mark = mark;
+        self.send_plugin_payloads(session, &handle, send);
+    }
+
     /// Hand `send` the payloads `session` held when the client of `handle`
     /// went on its stream, as the events a client that opens or attaches is
     /// sent after the reply that says so. A payload kept since reached the

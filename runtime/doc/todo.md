@@ -36,6 +36,7 @@ Each call stores the list as a `todos` record of the session
 (`rb.session.append`). The list is the newest record, so:
 
 - A resume, a fork and a `/reload` show the list again at once.
+  On resume, a list with unfinished items also goes into the agent's context.
 - A rewind past a call takes the list back to what the kept turns wrote. The
   UI asks the session for it after the rewind (`sync`).
 - Compaction keeps nothing of the call in the summary. The first request after

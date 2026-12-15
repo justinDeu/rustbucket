@@ -12,6 +12,7 @@ use tokio::sync::Mutex;
 
 mod attach;
 mod close;
+mod exit_work;
 mod open;
 pub mod transcript;
 mod turn;

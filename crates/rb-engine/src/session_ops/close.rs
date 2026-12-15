@@ -66,7 +66,18 @@ impl Engine {
         // A turn in flight stops, and ends the way a cancel ends it: its open
         // calls answered and its record saved, before the session lets go of
         // its log. The close then holds the turn slot to its end.
+        let work = self.exit_work(session_id).await;
         let slot = self.stop_turn_for_close(session_id).await;
+        if let Some(note) = work
+            && slot.is_some()
+            && let Some(handle) = self.get_session(session_id).await
+        {
+            let mut session = handle.lock().await;
+            session.messages.push(note);
+            if let Err(error) = self.log.save(&session).await {
+                tracing::warn!(session_id, %error, "could not save work active at exit");
+            }
+        }
         // The handlers run before the session's runtime goes. They are given
         // the time to finish: a hook that archives the session is not cut off.
         if let Some(runtime) = self.get_runtime(session_id).await {

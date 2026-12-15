@@ -1157,26 +1157,30 @@ impl<'a> Dispatcher<'a> {
             app.announce_init(&sid, self.build_id).await;
             opened = Some((sid, reply.conn().clone(), handle));
         }
-        reply.result(r);
-        // After the reply: the client takes `SessionOpened` as the start of a
-        // session's state. What its plugins sent their UI halves follows it.
-        if let Some((session_id, conn, handle)) = opened {
-            push(
-                &conn,
-                ServerEvent::RunList {
-                    runs: app.list_runs(&session_id).await,
-                },
-            );
-            push_client_list(app, &conn, &session_id, handle.client_id).await;
-            app.send_plugin_payloads(&session_id, &handle, |event| push(&conn, event));
-            // How the last daemon swap ended for the session, for a client
-            // that opens it again after the swap.
-            if let Some(event) = app.swap_outcome(&session_id) {
-                push(&conn, ServerEvent::DaemonSwap { event });
-            }
-            if let Some(event) = app.update_notice() {
-                push(&conn, ServerEvent::Update { event });
-            }
+        let Some((session_id, conn, handle)) = opened else {
+            return reply.result(r);
+        };
+        let client_id = handle.client_id;
+        app.reply_with_plugin_payloads(
+            &session_id,
+            handle,
+            || reply.result(r),
+            |event| push(&conn, event),
+        );
+        push(
+            &conn,
+            ServerEvent::RunList {
+                runs: app.list_runs(&session_id).await,
+            },
+        );
+        push_client_list(app, &conn, &session_id, client_id).await;
+        // How the last daemon swap ended for the session, for a client
+        // that opens it again after the swap.
+        if let Some(event) = app.swap_outcome(&session_id) {
+            push(&conn, ServerEvent::DaemonSwap { event });
+        }
+        if let Some(event) = app.update_notice() {
+            push(&conn, ServerEvent::Update { event });
         }
     }
 

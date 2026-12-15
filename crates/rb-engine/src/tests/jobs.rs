@@ -854,6 +854,10 @@ async fn closing_the_session_stops_its_jobs() {
 
     wait_until_dead(pgid).await;
     assert!(s.app.job_snapshot(&s.id).is_empty());
+    let saved = s.app.store().peek(&s.id).await.unwrap();
+    assert!(saved.messages.iter().any(|m| m.role == rb_ipc::Role::Note
+        && matches!(&m.content[..], [ContentBlock::Reminder {kind, text, untrusted: true, ..}]
+            if kind == "exit_work" && text.contains("sleep 100") && text.contains("Z."))));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

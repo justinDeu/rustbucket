@@ -165,6 +165,15 @@ async fn a_payload_kept_between_the_attach_and_the_replay_is_sent_once() {
         }
     ));
     assert!(rx.try_recv().is_err(), "one live payload only");
+
+    // An open reply queued only now clears the client's earlier push.
+    // It must be followed by the current payload, even though that value
+    // was not in the cache at attachment.
+    app.reply_with_plugin_payloads(&id, handle, || (), |event| replayed.push(event));
+    assert_eq!(
+        plugin_events(&replayed),
+        plugin_events(&app.plugin_payload_events(&id))
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -244,6 +244,7 @@ describe("after a compaction", function()
     local s = rb.test.session()
     write(s, { todo("Write the parser", "completed"), todo("Add tests", "in_progress"), todo("Ship it") })
     local note = list_note(s:fire("context.inject", { reason = "compact" }))
+    assert.same(note, list_note(s:fire("context.inject", { reason = "resume" })))
     assert.equal(note.key, "list")
     assert.equal(note.on_compact, "reinject")
     assert.equal(

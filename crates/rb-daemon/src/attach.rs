@@ -468,12 +468,14 @@ pub(crate) async fn handle_attach(
     if let Some(event) = app.update_notice() {
         events.push(ServerEvent::Update { event });
     }
-    reply.send(events);
-    push_client_list(app, &conn, &session_id, handle.client_id).await;
-    // What the session's plugins sent their UI halves before this client
-    // came, so a TUI that starts later shows it at once. After the reply:
-    // the client takes the attach as the start of a session's state.
-    app.send_plugin_payloads(&session_id, &handle, |event| push(&conn, event));
+    let client_id = handle.client_id;
+    app.reply_with_plugin_payloads(
+        &session_id,
+        handle,
+        || reply.send(events),
+        |event| push(&conn, event),
+    );
+    push_client_list(app, &conn, &session_id, client_id).await;
 }
 
 /// Whether this connection is attached to `session_id` now. Another client

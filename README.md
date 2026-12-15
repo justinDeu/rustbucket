@@ -59,7 +59,9 @@ ends its session. The daemon keeps running.
 - A session lives while a client holds it. When its last client leaves, by
   `/exit`, Ctrl-C or a closed terminal, the session ends: its turn, agents,
   monitors, jobs and MCP servers stop, and it is saved. `--resume` opens it
-  again.
+  again. An open checklist returns with its saved statuses. The agent gets
+  a timestamped note about agents, jobs and monitors active at close. They
+  stay stopped until you ask for them.
 - Several clients can use one daemon. `rustbucket attach ID` opens a second
   view of a live session. `rustbucket ps` lists the live sessions with their
   agents and clients, and `rustbucket detach` detaches a client.
