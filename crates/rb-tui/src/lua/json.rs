@@ -179,7 +179,16 @@ pub(super) fn patch_panel_state_fields(
         ui.set("nav", nav)?;
     }
     if let Value::Table(search) = ctx.get::<Value>("search")? {
-        let fields = ["query", "input", "match_count", "current"];
+        let fields = [
+            "query",
+            "input",
+            "match_count",
+            "current",
+            "reverse",
+            "include_collapsed",
+            "earlier",
+            "seek",
+        ];
         let next = scalars(&search, &fields)?;
         let old = match ui.get::<Value>("search")? {
             Value::Table(old) => scalars(&old, &fields)?,

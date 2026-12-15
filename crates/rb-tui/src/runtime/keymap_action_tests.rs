@@ -472,6 +472,7 @@ async fn search_actions_do_nothing_outside_search_mode() {
         UiAction::SearchCancel,
         UiAction::SearchCommit,
         UiAction::SearchDeleteChar,
+        UiAction::SearchToggleThinking,
     ] {
         runtime.dispatch_action(action).await.unwrap();
     }

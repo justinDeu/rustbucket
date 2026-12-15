@@ -212,6 +212,12 @@ impl UiLuaHost {
                     ui.scrollbar.min_thumb = min as u32;
                 }
             }
+            if options.get("transcript").is_some() {
+                let transcript = &effective["ui.transcript"];
+                ui.transcript.thinking_open = transcript["roles"]["thinking"]["collapsed"] == false;
+                ui.transcript.search_collapsed_thinking =
+                    transcript["search_collapsed_thinking"] == true;
+            }
             if options.get("transcript").is_some()
                 && let Some(bar) = effective["ui.transcript"].get("scrollbar")
             {

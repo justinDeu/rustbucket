@@ -12,75 +12,120 @@ use rb_ipc::{ContentBlock, TranscriptMessage};
 /// body text, assistant thinking, tool names + inputs, and tool outputs. Used
 /// by transcript search to decide which messages match a query.
 pub fn collect_search_text(message: &TranscriptMessage) -> String {
-    let mut parts: Vec<String> = Vec::new();
-    for block in &message.content {
-        match block {
-            ContentBlock::Text { text } => parts.push(text.clone()),
-            ContentBlock::Thinking { text, .. } => parts.push(text.clone()),
-            ContentBlock::ToolUse { name, input, .. } => {
-                parts.push(name.clone());
-                parts.push(input.to_string());
-            }
-            ContentBlock::ToolResult { output, images, .. } => {
-                parts.push(output.clone());
-                parts.extend(images.iter().map(|image| image.label().to_string()));
-            }
-            ContentBlock::Image(image) => parts.push(image.label().to_string()),
-            ContentBlock::FileMention { path, content, .. } => {
-                parts.push(path.clone());
-                parts.push(content.clone());
-            }
-            ContentBlock::ResourceMention {
-                server,
-                uri,
-                content,
-                ..
-            } => {
-                parts.push(format!("{server}:{uri}"));
-                parts.push(content.clone());
-            }
-            ContentBlock::SkillInvocation {
-                name, args, prompt, ..
-            } => {
-                parts.push(name.clone());
-                parts.push(args.clone());
-                parts.push(prompt.clone());
-            }
-            ContentBlock::MonitorNotice {
-                command,
-                last_output,
-                ..
-            }
-            | ContentBlock::JobNotice {
-                command,
-                last_output,
-                ..
-            } => {
-                parts.push(command.clone());
-                if let Some(output) = last_output {
-                    parts.push(output.clone());
-                }
-            }
-            ContentBlock::AgentNotice { agent, output, .. } => {
-                parts.push(agent.clone());
-                parts.push(output.clone());
-            }
-            ContentBlock::Compaction { summary, .. } => parts.push(summary.clone()),
-            ContentBlock::Reminder { kind, text, .. } => {
-                parts.push(kind.clone());
-                parts.push(text.clone());
-            }
-            // A marker the transcript shows as a divider.
-            ContentBlock::OutputsCleared { .. } | ContentBlock::CommandNotice { .. } => {}
-            // A block a newer build wrote: this one cannot say what it shows.
-            ContentBlock::Unknown(_) => {}
+    visible_search_text(message, &|_, _| true)
+}
+
+fn visible_search_text(
+    message: &TranscriptMessage,
+    include_thinking: &impl Fn(&str, usize) -> bool,
+) -> String {
+    let mut parts = Vec::new();
+    for (i, block) in message.content.iter().enumerate() {
+        if !matches!(block, ContentBlock::Thinking { .. }) || include_thinking(&message.id, i) {
+            append_search_parts(block, &mut parts);
         }
     }
     parts.join("\n")
 }
 
-/// Return the indices of `messages` whose flattened text contains `query` as a
-/// case-insensitive substring. An empty query matches nothing.
+fn append_search_parts(block: &ContentBlock, parts: &mut Vec<String>) {
+    match block {
+        ContentBlock::Text { text } => parts.push(text.clone()),
+        ContentBlock::Thinking { text, .. } => parts.push(text.clone()),
+        ContentBlock::ToolUse { name, input, .. } => {
+            parts.push(name.clone());
+            parts.push(input.to_string());
+        }
+        ContentBlock::ToolResult { output, images, .. } => {
+            parts.push(output.clone());
+            parts.extend(images.iter().map(|image| image.label().to_string()));
+        }
+        ContentBlock::Image(image) => parts.push(image.label().to_string()),
+        ContentBlock::FileMention { path, content, .. } => {
+            parts.push(path.clone());
+            parts.push(content.clone());
+        }
+        ContentBlock::ResourceMention {
+            server,
+            uri,
+            content,
+            ..
+        } => {
+            parts.push(format!("{server}:{uri}"));
+            parts.push(content.clone());
+        }
+        ContentBlock::SkillInvocation {
+            name, args, prompt, ..
+        } => {
+            parts.push(name.clone());
+            parts.push(args.clone());
+            parts.push(prompt.clone());
+        }
+        ContentBlock::MonitorNotice {
+            command,
+            last_output,
+            ..
+        }
+        | ContentBlock::JobNotice {
+            command,
+            last_output,
+            ..
+        } => {
+            parts.push(command.clone());
+            if let Some(output) = last_output {
+                parts.push(output.clone());
+            }
+        }
+        ContentBlock::AgentNotice { agent, output, .. } => {
+            parts.push(agent.clone());
+            parts.push(output.clone());
+        }
+        ContentBlock::Compaction { summary, .. } => parts.push(summary.clone()),
+        ContentBlock::Reminder { kind, text, .. } => {
+            parts.push(kind.clone());
+            parts.push(text.clone());
+        }
+        // A marker the transcript shows as a divider.
+        ContentBlock::OutputsCleared { .. } | ContentBlock::CommandNotice { .. } => {}
+        // A block a newer build wrote: this one cannot say what it shows.
+        ContentBlock::Unknown(_) => {}
+    }
+}
+
+/// Locate a zero-based occurrence of a single-line query within its message.
+/// Only the selected message needs block coordinates for scrolling and folds.
+/// The separators between parts cannot match a single-line query.
+pub fn search_block(
+    message: &TranscriptMessage,
+    query: &str,
+    mut occurrence: usize,
+    include_thinking: impl Fn(&str, usize) -> bool,
+) -> Option<(usize, usize)> {
+    if query.is_empty() {
+        return None;
+    }
+    let needle = query.to_lowercase();
+    let mut parts = Vec::new();
+    for (index, block) in message.content.iter().enumerate() {
+        if matches!(block, ContentBlock::Thinking { .. }) && !include_thinking(&message.id, index) {
+            continue;
+        }
+        parts.clear();
+        append_search_parts(block, &mut parts);
+        let hits: usize = parts
+            .iter()
+            .map(|s| s.to_lowercase().matches(&needle).count())
+            .sum();
+        if occurrence < hits {
+            return Some((index, occurrence));
+        }
+        occurrence -= hits;
+    }
+    None
+}
+
+/// Return one message index per non-overlapping case-insensitive occurrence,
+/// in transcript order. An empty query matches nothing.
 pub fn find_search_matches(messages: &[TranscriptMessage], query: &str) -> Vec<usize> {
     extend_search_matches(messages, query, 0, &[])
 }
@@ -95,6 +140,18 @@ pub fn extend_search_matches(
     kept: usize,
     prior: &[usize],
 ) -> Vec<usize> {
+    extend_visible_search_matches(messages, query, kept, prior, |_, _| true)
+}
+
+/// As `extend_search_matches`, with the caller deciding whether a thinking
+/// block is searchable from its message id and zero-based block index.
+pub fn extend_visible_search_matches(
+    messages: &[TranscriptMessage],
+    query: &str,
+    kept: usize,
+    prior: &[usize],
+    include_thinking: impl Fn(&str, usize) -> bool,
+) -> Vec<usize> {
     if query.is_empty() {
         return Vec::new();
     }
@@ -106,8 +163,13 @@ pub fn extend_search_matches(
             .iter()
             .enumerate()
             .skip(kept)
-            .filter(|(_, m)| collect_search_text(m).to_lowercase().contains(&needle))
-            .map(|(i, _)| i),
+            .flat_map(|(i, message)| {
+                let count = visible_search_text(message, &include_thinking)
+                    .to_lowercase()
+                    .matches(&needle)
+                    .count();
+                std::iter::repeat_n(i, count)
+            }),
     );
     matches
 }
@@ -189,6 +251,19 @@ mod tests {
         assert_eq!(find_search_matches(&messages, "world"), vec![0, 3]);
         // Substring, not just whole words.
         assert_eq!(find_search_matches(&messages, "uild"), vec![3]);
+    }
+
+    #[test]
+    fn occurrences_are_non_overlapping_and_resolve_to_their_own_block() {
+        let mut m = msg("1", Role::Assistant, "AaAaA");
+        m.content.push(ContentBlock::Text { text: "aA".into() });
+        assert_eq!(
+            find_search_matches(std::slice::from_ref(&m), "aa"),
+            [0, 0, 0]
+        );
+        assert_eq!(search_block(&m, "AA", 1, |_, _| true), Some((0, 1)));
+        assert_eq!(search_block(&m, "AA", 2, |_, _| true), Some((1, 0)));
+        assert_eq!(search_block(&m, "AA", 3, |_, _| true), None);
     }
 
     #[test]

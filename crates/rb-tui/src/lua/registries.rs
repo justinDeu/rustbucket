@@ -749,6 +749,8 @@ impl Default for TranscriptJumpHintOptions {
 /// `rb.opt.ui.transcript` as the runtime uses it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TranscriptOptions {
+    pub thinking_open: bool,
+    pub search_collapsed_thinking: bool,
     pub scrollbar: TranscriptScrollbarOptions,
     pub jump_hint: TranscriptJumpHintOptions,
 }

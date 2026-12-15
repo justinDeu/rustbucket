@@ -140,19 +140,22 @@ pub enum UiAction {
         index: usize,
     },
     EnterCodeBlockMode,
-    /// Enter transcript search mode (`surface.mode == "search"`). Only reached
-    /// when the input box is empty, so the typed `/` does not become input.
+    /// Search the current transcript from its oldest matching message.
     EnterSearchMode,
-    /// Jump to the next committed search match (wraps). No-op without a query.
+    /// Preview the newest matching message while editing the query.
+    EnterReverseSearchMode,
+    /// Jump to the next search match (wraps). No-op without a query.
     SearchNext,
-    /// Jump to the previous committed search match (wraps). No-op without a query.
+    /// Jump to the previous search match (wraps). No-op without a query.
     SearchPrev,
     /// Search mode: drop the query and return to insert mode.
     SearchCancel,
-    /// Search mode: keep the query, jump to the first match in normal mode.
+    /// Search mode: keep the query, keep the selected match in normal mode.
     SearchCommit,
     /// Search mode: delete the last character of the query.
     SearchDeleteChar,
+    /// Include or skip collapsed thinking for this search.
+    SearchToggleThinking,
     /// Code-block mode: move the highlight by `delta` blocks.
     CodeBlockMove {
         delta: i32,

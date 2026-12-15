@@ -273,6 +273,7 @@ impl HeadlessUi {
                 pulling_back: Vec::new(),
                 pending_submissions: Vec::new(),
                 attachments: Vec::new(),
+                search_nav: Default::default(),
                 search_input: String::new(),
                 search_query: None,
                 search_matches: Vec::new(),
@@ -709,15 +710,7 @@ impl HeadlessUi {
             "transcript_nav": { "active": false, "index": null, "count": 0 },
             "waiting_ms": null,
             "cursor_on": true,
-            "search": {
-                "mode": false,
-                "input": self.rt.surface.search_input,
-                "query": self.rt.surface.search_query,
-                "matches": self.rt.surface.search_matches,
-                "match_count": self.rt.surface.search_matches.len(),
-                "current": self.rt.surface.current_match_idx,
-                "current_message": null,
-            },
+            "search": self.rt.search_panel_ctx(),
         });
         let (node, _) = self.rt.lua.call_panel_render_shared(
             &renderer_id,

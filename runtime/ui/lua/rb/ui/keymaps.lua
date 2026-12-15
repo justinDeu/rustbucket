@@ -63,7 +63,11 @@ rb.ui.keymap.set("insert", "<A-v>", "input.paste_image", {
 })
 
 rb.ui.keymap.set("insert", "<C-f>", "search.enter", {
-  desc = "Search the transcript",
+  desc = "Search the current transcript from the oldest match",
+})
+
+rb.ui.keymap.set("insert", "<C-r>", "search.reverse", {
+  desc = "Search the current transcript from the newest match",
 })
 
 rb.ui.keymap.set("insert", "<Backspace>", "input.delete_before", {
@@ -228,11 +232,11 @@ rb.ui.keymap.set("normal", "<Esc>", "input.interrupt_queue", {
 -- Search navigation (only meaningful with an active committed query) ----------
 
 rb.ui.keymap.set("normal", "n", "search.next", {
-  desc = "Jump to the next transcript search match",
+  desc = "Continue the search (older after Ctrl-R, newer after Ctrl-F)",
 })
 
 rb.ui.keymap.set("normal", "<S-n>", "search.prev", {
-  desc = "Jump to the previous transcript search match",
+  desc = "Go the opposite way (newer after Ctrl-R, older after Ctrl-F)",
 })
 
 
@@ -334,16 +338,32 @@ rb.ui.keymap.set("approval", "g", "agents.control", {
 -- Every key that is not bound here and types a character adds it to the query.
 
 rb.ui.keymap.set("search", "<Esc>", "search.cancel", {
-  desc = "Clear the query and return to the input",
+  desc = "Cancel the search and return to the draft",
 })
 
 rb.ui.keymap.set("search", "<Enter>", "search.commit", {
-  desc = "Keep the query and move to the first match",
+  desc = "Jump to the match, then use n to continue or N to go back",
 })
 
 rb.ui.keymap.set("search", "<Backspace>", "search.delete_char", {
   desc = "Delete the last character of the query",
 })
+
+rb.ui.keymap.set("search", "<C-o>", "search.toggle_thinking", {
+  desc = "Include or skip collapsed thinking for this search",
+})
+
+for _, key in ipairs({ "<C-r>", "<Up>" }) do
+  rb.ui.keymap.set("search", key, "search.prev", {
+    desc = "Select an older match",
+  })
+end
+
+for _, key in ipairs({ "<C-f>", "<Down>" }) do
+  rb.ui.keymap.set("search", key, "search.next", {
+    desc = "Select a newer match",
+  })
+end
 
 
 -- Code block selection ---------------------------------------------------------

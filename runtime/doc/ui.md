@@ -397,6 +397,47 @@ starts with no choice selected. External actions stay in effect. `/undo`
 steps back one prompt with its files, and `/redo` reverses a code restore
 without bringing back removed messages.
 
+### Search the current transcript
+
+While typing a prompt, press **Ctrl-R** to start at the newest match or
+**Ctrl-F** to start at the oldest. Type or paste a phrase. Search ignores
+case. Each keystroke updates the highlights, counter and scroll position.
+The search prompt uses `?` for reverse and `/` for forward. The counter
+shows each occurrence in chronological order, even
+when a phrase appears several times in one message. For example, `[3/3]`
+means the newest of three matches.
+
+| Key while searching | Action |
+|---|---|
+| Ctrl-R or ↑ | Select an older match |
+| Ctrl-F or ↓ | Select a newer match |
+| Ctrl-O | Include or skip collapsed thinking for this search |
+| Enter | Keep the highlights and jump to the selected occurrence |
+| Esc | Restore the previous scroll position and return to the draft |
+
+While typing the query, `n` and `N` enter letters. Press Enter to navigate.
+Then `n` continues in the direction you started and `N` goes the other way.
+The optional `search` status line segment can also display the counter.
+
+| Started with | `n` | `N` |
+|---|---|---|
+| Ctrl-R | Older ↑ | Newer ↓ |
+| Ctrl-F | Newer ↓ | Older ↑ |
+
+Search includes expanded thinking by default. Press Ctrl-O while editing
+the query to include collapsed thinking, or press it again to skip it.
+To include collapsed thinking in every new search, set
+`rb.opt.ui.transcript.search_collapsed_thinking = true` in `init.lua`.
+The default is `false`.
+
+A collapsed trace opens temporarily for a matching occurrence. It folds
+back when you move to a match outside it, cancel with Esc, or press `i`
+after Enter to clear highlights and resume typing. Search leaves your
+draft untouched.
+
+The `search.reverse` binding applies in insert mode. The optional Vim
+plugin keeps Ctrl-R for redo in normal mode.
+
 ### Search saved conversations
 
 `/search words to find` searches for that phrase anywhere in a saved
@@ -718,7 +759,7 @@ named segments, joined with a dim ` │ ` (the groups and the separators are
 
 | Group | Segments |
 |---|---|
-| left | `mode` (only outside insert mode), `nav_position`, `search`, `model`, `cwd` (the folder's name), `git` (the repository, [below](#the-git-segment)), then `context`, `limits` and `cost` (the `usage-status` component); the `vim` plugin inserts its `vim` chip after `mode` when it is on |
+| left | `mode` (only outside insert mode), `nav_position`, `model`, `cwd` (the folder's name), `git` (the repository, [below](#the-git-segment)), then `context`, `limits` and `cost` (the `usage-status` component); the `vim` plugin inserts its `vim` chip after `mode` when it is on |
 | center | `status` (what the session is in: `paused` while a card waits, `reviewing` while the auto reviewer judges a batch, `agents: N` while children run, `cancelling…` while a cancel is under way; nothing for the model's own work or for the last event), then `connection`, `config_stale`, `auto_review` (`auto review blocked`, while the reviewer's circuit is open), `dictation`, `jobs` (`jobs:2 12m03s`: the count and the longest-running job's time), `mcp`, `team_status` (`teams: N`), `pipeline_status` (`pipes: N`), `scroll`, each only when it has something to show |
 | right | `shortcuts` (`? shortcuts`, while idle), `permission_mode` (colored by `ui.statusline.perm.<mode>`) |
 

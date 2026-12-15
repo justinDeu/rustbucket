@@ -46,6 +46,25 @@ fn text_namespace(lua: &Lua) -> mlua::Result<Table> {
         lua.create_function(|_, s: mlua::LuaString| Ok(text::width(&s.to_str()?)))?,
     )?;
 
+    // Lua's string.sub takes one-based inclusive byte positions. Count the
+    // bytes of the original pieces, since lowercasing can change their size.
+    ns.set(
+        "search_ranges",
+        lua.create_function(|_, (s, query): (mlua::LuaString, mlua::LuaString)| {
+            let mut ranges = Vec::new();
+            let mut offset = 0;
+            for (piece, hit) in
+                rb_client::view::search::split_text_matches(&s.to_str()?, &query.to_str()?)
+            {
+                if hit {
+                    ranges.push([offset + 1, offset + piece.len()]);
+                }
+                offset += piece.len();
+            }
+            Ok(ranges)
+        })?,
+    )?;
+
     // rb.ui.text.ellipsize(s, max [, from_start]): `s` cut to `max` cells with
     // a `…` where text was left out. `from_start` cuts the front instead, so
     // the end of a path stays.
@@ -261,4 +280,21 @@ fn highlight_namespace(lua: &Lua) -> mlua::Result<Table> {
     )?;
 
     Ok(ns)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn search_ranges_use_lua_byte_offsets_in_the_original_text() -> mlua::Result<()> {
+        let lua = Lua::new();
+        let find = text_namespace(&lua)?.get::<mlua::Function>("search_ranges")?;
+        let ranges = |text: &str, query: &str| find.call::<Vec<[usize; 2]>>((text, query));
+        assert_eq!(ranges("界Éé", "é")?, [[4, 5], [6, 7]]);
+        assert_eq!(ranges("K and K", "k")?, [[1, 3], [9, 9]]);
+        assert!(ranges("text", "")?.is_empty());
+        assert!(ranges("text", "missing")?.is_empty());
+        Ok(())
+    }
 }

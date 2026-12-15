@@ -80,8 +80,8 @@
       "search": { "type": "table", "fields": {
         "border": {"type": "enum", "values": ["rounded", "plain", "horizontal", "none", "custom"], "description": "The border kind of the search box." },
         "prompt": { "type": "string", "description": "The prompt glyph of the search box.", "default": "/" },
-        "title": { "type": "string", "description": "The search box's title.", "default": " search " },
-        "footer": { "type": "string", "description": "The search box's footer hint.", "default": " enter commits · esc clears · ctrl-c cancel" },
+        "title": { "type": "string", "description": "Override the title that shows the search direction." },
+        "footer": { "type": "string", "description": "Override the search keys shown for the available width." },
         "placeholder": { "type": "string", "description": "The dim text of an empty search.", "default": "" }
       }, "description": "The box while the transcript search is open." },
       "dictation": { "type": "table", "fields": {

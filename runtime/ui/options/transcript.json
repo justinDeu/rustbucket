@@ -108,6 +108,11 @@
     },
     "description": "The chrome of the roles: prefixes, bands, padding and the thinking card's glyphs."
   },
+  "search_collapsed_thinking": {
+    "type": "boolean",
+    "default": false,
+    "description": "Include folded thinking in transcript search by default. Ctrl-O while editing a query changes this for the current search."
+  },
   "gutter": {
     "type": "table",
     "fields": {

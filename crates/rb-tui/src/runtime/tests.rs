@@ -764,6 +764,7 @@ pub(super) fn make_runtime_with_client(client: impl DaemonLink + 'static) -> Tui
             pulling_back: Vec::new(),
             pending_submissions: Vec::new(),
             attachments: Vec::new(),
+            search_nav: Default::default(),
             search_input: String::new(),
             search_query: None,
             search_matches: Vec::new(),
@@ -5869,6 +5870,9 @@ async fn turn_cancelled_then_turn_ready_with_nothing_deferred() {
 // -----------------------------------------------------------------------
 // Transcript search
 // -----------------------------------------------------------------------
+
+#[path = "reverse_search_tests.rs"]
+mod reverse_search_tests;
 
 #[tokio::test]
 async fn enter_search_mode_transitions_from_insert_with_empty_input() {

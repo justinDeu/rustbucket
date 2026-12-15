@@ -35,9 +35,7 @@ impl TuiRuntime {
     /// the input box.
     pub(crate) fn after_rewind(&mut self) {
         self.surface.transcript_cursor = None;
-        self.surface.search_query = None;
-        self.surface.search_matches.clear();
-        self.surface.current_match_idx = None;
+        self.clear_search();
         self.surface.scroll_offsets.remove("transcript");
         self.render_cache = PanelRenderCache::new();
         let images = std::mem::take(&mut self.surface.turns.restore_images);

@@ -278,6 +278,7 @@ local function append_render_node_rows_inner(rows, node, width, fallback_style)
   if kind == "card" then
     if node.title and node.title ~= "" then
       append_wrapped_rows(rows, node.title, node.style or fallback_style or "body.dim", width)
+      if rows.title_rows == 0 then rows.title_rows = #rows end
     end
     for _, meta in ipairs(node.meta or {}) do
       append_render_node_rows(rows, meta, width, node.style or fallback_style)
@@ -967,7 +968,7 @@ local function append_block_rows(body, block, width, ctx, results, call_ids, fol
     block_ctx.thinking = (ctx.chrome and ctx.chrome.roles and ctx.chrome.roles.thinking) or {}
     block_ctx.width = deco.content_width
     local node = rb.ui.renderer.render("content.thinking", block, block_ctx)
-    local card_rows = {}
+    local card_rows = { title_rows = 0 }
     if node and append_render_node_rows(card_rows, node, deco.content_width, "body") then
       padding_rows(body, deco, deco.continuation, deco.padding_top)
       rb.ui.markdown.prefix_rows(card_rows, deco.prefix, deco.continuation, body)
@@ -981,7 +982,9 @@ local function append_block_rows(body, block, width, ctx, results, call_ids, fol
         first = before + 1,
         last = #body,
       })
-      return
+      -- The card heading is decoration. Searching for "thinking" should
+      -- select that word in the trace instead of its disclosure label.
+      return before + deco.padding_top + card_rows.title_rows
     end
     append_wrapped_rows(body, fallback_title(block), "body.dim", width)
     append_wrapped_rows(body, fallback_detail(block), "body.dim", width)
@@ -1301,7 +1304,15 @@ local function render_message(msg, index, width, ctx, results, call_ids, folds)
         or block_type == "image" then
         mentions[#mentions + 1] = block
       else
-        append_block_rows(body, block, width, ctx, results, call_ids, folds, emit_item, msg.id, index, role)
+        local before = #body
+        local first = append_block_rows(body, block, width, ctx, results, call_ids, folds,
+          emit_item, msg.id, index, role)
+        -- Search counts occurrences in source order, even if the previous
+        -- block (e.g. folded thinking) did not paint all its text.
+        if (#msg.content > 1 or first) and #body > before then
+          body.blocks = body.blocks or {}
+          body.blocks[index] = { s = first or before, e = #body }
+        end
       end
       index = index + 1
     end
@@ -2023,47 +2034,144 @@ end
 
 -- Transcript search highlighting ------------------------------------------------
 --
--- Applied as a decoration post-pass over only the visible rows of matched
--- messages (see the render body), so the cached pristine rows stay query-neutral
--- and the split cost is bounded by the viewport. Mirrors `split_text_matches` in
--- src/tui/transcript.rs: case-insensitive substring match, each span split into
--- alternating non-match / match pieces. Byte offsets from the lowercased string
--- are reused on the original text, which is correct for ASCII and the common
--- Latin/Cyrillic ranges (1:1 on byte length).
-
-local function highlight_spans(spans, query_lower, match_style)
-  if query_lower == nil or query_lower == "" then return spans end
-  local out = {}
-  for _, span in ipairs(spans or {}) do
-    local text = tostring(span.text or "")
-    if text == "" then
-      out[#out + 1] = span
+-- The first span is the navigation gutter. Offsets in the decoration
+-- below are bytes in all remaining spans together, including the indent.
+local function row_text(row)
+  if not row or row.kind ~= "line" or not row.spans then return "", 0 end
+  local parts, indent = {}, 0
+  for i = 2, #row.spans do
+    local span = row.spans[i]
+    local text = span.text or ""
+    if span.style == "ui.transcript.thinking.label" then
+      -- Only the text after the collapsed label belongs to the trace.
+      indent = indent + #table.concat(parts) + #text
+      parts = {}
+    elseif #parts == 0 and (span.style == "ui.tool.connector"
+        or span.style == "ui.transcript.user.prefix" or span.style == "ui.transcript.assistant.prefix") then
+      indent = indent + #text
     else
-      local lower = text:lower()
-      local last = 1
-      local i = 1
-      local matched = false
-      while i <= #lower do
-        local s, e = lower:find(query_lower, i, true)
-        if s == nil then break end
-        matched = true
-        if s > last then
-          out[#out + 1] = { text = text:sub(last, s - 1), style = span.style }
-        end
-        out[#out + 1] = { text = text:sub(s, e), style = match_style }
-        last = e + 1
-        i = e + 1
-      end
-      if matched then
-        if last <= #text then
-          out[#out + 1] = { text = text:sub(last), style = span.style }
-        end
-      else
-        out[#out + 1] = span
-      end
+      parts[#parts + 1] = text
     end
   end
+  local text = table.concat(parts)
+  local first = text:find("%S")
+  if not first then return "", 0 end
+  return text:sub(first):gsub("%s+$", ""), indent + first - 1
+end
+
+local function search_ranges(text, query)
+  if text:find("[\128-\255]") or query:find("[\128-\255]") then
+    return rb.ui.text.search_ranges(text, query)
+  end
+  local lower = text:lower()
+  local ranges, pos = {}, 1
+  while true do
+    local first, last = lower:find(query, pos, true)
+    if not first then break end
+    ranges[#ranges + 1] = { first, last }
+    pos = last + 1
+  end
+  return ranges
+end
+
+-- A row break might have eaten whitespace or cut through a single word.
+-- Follow the original text to recover exactly those gaps, keeping hard
+-- newlines distinct. Only look a little ahead for markup or tool chrome,
+-- so a custom renderer that rewrites every line cannot make this quadratic.
+local function searchable_rows(rows, span, source)
+  local parts, offsets, size, pos = {}, {}, 0, 1
+  for i = span.s + 1, span.e do
+    local text, indent = row_text(rows[i])
+    local gap = "\n"
+    if text ~= "" then
+      gap = " "
+      if type(source) == "string" then
+        local sample = source:sub(pos, pos + #text + 128)
+        local start, stop = sample:find(text, 1, true)
+        if start then
+          local skipped = sample:sub(1, start - 1)
+          if not skipped:find("%S") then gap = skipped end
+          pos = pos + stop
+        end
+      end
+    end
+    if size > 0 then
+      parts[#parts + 1] = gap
+      size = size + #gap
+    end
+    offsets[i] = { start = size + 1, indent = indent, last = size + #text }
+    size = size + #text
+    parts[#parts + 1] = text
+  end
+  return table.concat(parts), offsets
+end
+
+-- The row spans belong to one width and layout generation. Cache only
+-- matches of the current query, never the flattened text or the rows.
+local search_index, indexed_query
+local function index_hits(rows, span, query, source)
+  local cached = search_index[span]
+  if cached then return cached end
+  local text, offsets = searchable_rows(rows, span, source)
+  local index = { by_row = {}, starts = {} }
+  local i = span.s + 1
+  for number, hit in ipairs(search_ranges(text, query)) do
+    while i <= span.e and offsets[i].last < hit[1] do i = i + 1 end
+    local r = i
+    while r <= span.e and offsets[r].start <= hit[2] do
+      local line = offsets[r]
+      local first, last = math.max(hit[1], line.start), math.min(hit[2], line.last)
+      if first <= last then
+        local ranges = index.by_row[r - 1] or {}
+        local shift = line.indent + 1 - line.start
+        ranges[#ranges + 1] = { first + shift, last + shift, number }
+        index.by_row[r - 1] = ranges
+        index.starts[number] = index.starts[number] or r - 1
+      end
+      r = r + 1
+    end
+  end
+  search_index[span] = index
+  return index
+end
+
+-- Split visible spans at hit boundaries, retaining styles and links.
+-- Only the selected occurrence gets the stronger style, across all rows.
+local function highlight_spans(spans, ranges, selected)
+  local out, index, base = { spans[1] }, 1, 0
+  for i = 2, #spans do
+    local span = spans[i]
+    local text = span.text or ""
+    local pos, last = base + 1, base + #text
+    while pos <= last do
+      local hit = ranges[index]
+      local inside = hit and pos >= hit[1]
+      local stop = hit and math.min(last, inside and hit[2] or hit[1] - 1) or last
+      local style = inside and (hit[3] == selected and "search.match.active" or "search.match")
+      out[#out + 1] = ctx_with(span, {
+        text = text:sub(pos - base, stop - base), style = style or span.style,
+      })
+      if inside and stop == hit[2] then index = index + 1 end
+      pos = stop + 1
+    end
+    base = last
+  end
   return out
+end
+
+-- Results are painted under an earlier call. Resolve these cards by id
+-- even when the result itself has an empty message span.
+local function search_span(msg, index, block_no, msg_spans, item_index)
+  local span = msg_spans[index]
+  local block = msg and type(msg.content) == "table" and msg.content[block_no]
+  if not block then return span, msg and msg.content end
+  if block.type == "tool_result" then
+    local id = block.tool_use_id
+    span = item_index[id] or msg_spans[correlation.call_ids[id]] or span
+  elseif span and span.blocks then
+    span = span.blocks[block_no] or span
+  end
+  return span, block.text or block.thinking or block.output or block.summary
 end
 
 local function prepare(ctx)
@@ -2568,7 +2676,14 @@ local function prepare(ctx)
         end
         -- Absolute 0-based row range for the whole message (used to locate
         -- search-matched rows in the visible window).
-        msg_spans[msg_index_1] = { s = base, e = #prefix_rows }
+        local span = { s = base, e = #prefix_rows }
+        if msg_rows.blocks then
+          span.blocks = {}
+          for i, block in pairs(msg_rows.blocks) do
+            span.blocks[i] = { s = base + block.s, e = base + block.e }
+          end
+        end
+        msg_spans[msg_index_1] = span
         building.item_marks[msg_index_1] = #item_map
         for _, item in ipairs(items) do
           local start_row = base + item.first - 1
@@ -2825,6 +2940,37 @@ local function prepare(ctx)
       resize_anchor = nil
     end
 
+    -- A fresh search target wins over growth and resize compensation. Once
+    -- Rust consumes this frame's scroll report, manual scrolling stays put.
+    -- A preview has local coordinates only, so wait for the completed map.
+    if indexed_query ~= search_query_lower then
+      indexed_query = search_query_lower
+      search_index = setmetatable({}, { __mode = "k" })
+    end
+    local active_span, active_hits
+    local selected = search.block_occurrence or search.occurrence or 1
+    if search_active and active_msg_idx then
+      local msg = messages[active_msg_idx + 1]
+      local source
+      active_span, source = search_span(msg, active_msg_idx + 1, search.block or 1, msg_spans, item_index)
+      if active_span and active_span.s < active_span.e then
+        active_hits = index_hits(prefix_rows, active_span, search_query_lower, source)
+      end
+    end
+    if not preview then
+      local restore = search.restore
+      local top
+      if type(restore) == "table" then
+        local span = msg_spans[correlation.positions[restore.id]]
+        if span then
+          top = span.s + math.min(restore.row or 0, math.max(0, span.e - span.s - 1))
+        end
+      elseif search.seek and active_hits then
+        local hit = active_hits.starts[selected] or active_span.s
+        top = hit - math.floor(viewport_height / 2)
+      end
+      if top then scroll_offset = math.max(0, total_rows - viewport_height - math.max(0, top)) end
+    end
     local window = rb.ui.viewport.fixed_height(total_rows, 1, viewport_height, scroll_offset)
     local children = {}
 
@@ -2849,24 +2995,40 @@ local function prepare(ctx)
       end
     end
 
-    -- Search highlight: map only the visible rows of matched messages to their
-    -- style. Built from message row ranges (cheap: one clamp per match), so the
-    -- highlight pass touches at most the viewport, not the transcript.
+    -- A passive match needs no index until the message is visible.
+    -- Several occurrences in the same block share one projection.
     local hl_by_row
-    if search_active and msg_spans then
+    if search_active then
       hl_by_row = {}
-      for _, matched in ipairs(search_matches) do
-        local m0 = tonumber(matched)
-        local span = m0 ~= nil and msg_spans[m0 + 1] or nil
-        if span then
-          local style = (active_msg_idx == m0) and "search.match.active" or "search.match"
-          local from = math.max(span.s, vis_first)
-          local to = math.min(span.e - 1, vis_last)
-          for r = from, to do
-            hl_by_row[r] = style
+      local function mark(span, source)
+        if not span or span.e <= vis_first or span.s > vis_last or span.s >= span.e then return end
+        local index = index_hits(prefix_rows, span, search_query_lower, source)
+        for r = math.max(span.s, vis_first), math.min(span.e - 1, vis_last) do
+          local ranges = index.by_row[r]
+          if ranges then
+            hl_by_row[r] = { ranges = ranges, selected = index == active_hits and selected or nil }
           end
         end
       end
+      for _, matched in ipairs(search_matches) do
+        local i = matched + 1
+        local span = msg_spans[i]
+        if span and span.e > vis_first and span.s <= vis_last and span.s < span.e then
+          local msg = messages[i]
+          if msg and type(msg.content) == "table" then
+            for n, block in ipairs(msg.content) do
+              if block.type ~= "thinking" or search.include_collapsed
+                or effective_open(folds, tostring(msg.id) .. ":" .. n, "thinking") then
+                mark(search_span(msg, i, n, msg_spans, item_index))
+              end
+            end
+          else
+            mark(span, msg and msg.content)
+          end
+        end
+      end
+      -- A result can have no rows of its own and use an earlier call's card.
+      if active_hits then mark(active_span) end
     end
 
     -- Copy only the visible window. Rows resolve out of the cached prefix or the
@@ -2901,7 +3063,7 @@ local function prepare(ctx)
               row_style = "ui.transcript.cursor.line"
             end
             if hl_style then
-              spans = highlight_spans(spans, search_query_lower, hl_style)
+              spans = highlight_spans(spans, hl_style.ranges, hl_style.selected)
             end
             row = { kind = "line", style = row_style, spans = spans }
           end
@@ -2973,6 +3135,8 @@ local function prepare(ctx)
           total = not preview and total_rows or 0,
           viewport = viewport_height,
         },
+        top_id = not preview and last_view and last_view.id or nil,
+        top_row = not preview and last_view and last_view.row or nil,
         leading_rows = not preview and window.leading_rows or 0,
         trailing_rows = not preview and window.trailing_rows or 0,
         item_map = map_full,

@@ -519,6 +519,7 @@ impl TuiRuntime {
         }
         self.surface.recap.observe(&event, Instant::now());
         let earlier_before = self.snapshot.transcript.earlier;
+        let displayed_before = self.snapshot.displayed_transcript().earlier;
         reduce_server_event(&mut self.snapshot, &mut self.diagnostics, event)?;
         // The prompts of a page of earlier messages are older than every
         // entry of the input history.
@@ -527,6 +528,12 @@ impl TuiRuntime {
             self.surface
                 .history
                 .prepend_from_transcript(&self.snapshot.transcript.messages[..added]);
+        }
+        if is_page
+            && let Some(added) =
+                displayed_before.checked_sub(self.snapshot.displayed_transcript().earlier)
+            && added > 0
+        {
             self.keep_current_match(added);
         }
         if self.snapshot.session_id != previous_session {

@@ -506,6 +506,37 @@ pub struct PendingSubmission {
     pub rejected: bool,
 }
 
+/// Viewport and cursor saved while an incremental search previews hits.
+#[derive(Debug, Clone)]
+pub(crate) struct SearchOrigin {
+    pub cursor: Option<String>,
+    pub offset: Option<u16>,
+    pub anchor: Option<SearchAnchor>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct SearchAnchor {
+    pub id: String,
+    pub row: u64,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct SearchNavigation {
+    pub reverse: bool,
+    /// Zero-based block and occurrence within that block for the selected hit.
+    pub block_hit: Option<(usize, usize)>,
+    /// Ctrl-O while typing a search changes its scope, never the global display.
+    pub include_collapsed: bool,
+    pub origin: Option<SearchOrigin>,
+    /// The panel resolves a target to a rendered row, once it has finished layout.
+    pub seek: Option<String>,
+    pub restore: Option<SearchAnchor>,
+    /// A previous-match request at the oldest loaded hit waits for the next page.
+    pub older_pending: bool,
+    /// A fold opened by preview, and its prior override if there was one.
+    pub preview_fold: Option<(String, Option<bool>)>,
+}
+
 #[derive(Debug)]
 pub struct SurfaceState {
     pub(crate) recap: crate::recap::Recap,
@@ -637,16 +668,14 @@ pub struct SurfaceState {
     /// Pictures pasted into the input, each under its `[Image #N]` chip.
     /// They go with the message whose text still holds the chip.
     pub attachments: Vec<crate::runtime::Attachment>,
-    /// Query being typed in search mode (`surface.mode == "search"`). Hasn't
-    /// been committed yet, so it does not drive highlights on its own — though
-    /// `recompute_search_matches` keeps `search_matches` in sync with it live.
+    pub(crate) search_nav: SearchNavigation,
+    /// Live query being typed in search mode before Enter commits it.
     pub search_input: String,
     /// Committed query that drives transcript highlighting and `n`/`N` jumps.
     /// Cleared on Esc. Set from `search_input` on Enter.
     pub search_query: Option<String>,
-    /// Indices into `snapshot.transcript.messages` whose flattened text
-    /// case-insensitively contains `search_query`. Recomputed whenever the
-    /// committed or in-progress query changes.
+    /// One displayed message index per occurrence, in transcript order.
+    /// Repeated indices let navigation visit every hit in a long reply.
     pub search_matches: Vec<usize>,
     /// Cursor into `search_matches` for `n`/`N` navigation. `None` means no
     /// active match selected (e.g. query cleared or no matches).

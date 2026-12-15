@@ -66,6 +66,16 @@ local function state_of(mode, observation, dictation, streaming, waiting_ms, wai
   return "idle"
 end
 
+-- Keep the query and position together even in layouts without a status line.
+local function search_footer(vm, width)
+  local keys = " n next  N back"
+  local scope = vm.include_collapsed and "all" or "open"
+  local detail = vm.state == "search" and ("^O thinking " .. scope) or "i edit"
+  for _, hint in ipairs({ keys .. "   " .. detail, " n/N   " .. detail, keys, " n/N" }) do
+    if rb.ui.text.width(hint) + 3 <= width then return hint .. " " end
+  end
+end
+
 rb.ui.surface.define("input", {
   version = 1,
   groups = { "border", "prompt", "text", "placeholder", "cursor", "title", "footer" },
@@ -120,6 +130,20 @@ rb.ui.panel.register("input", {
       queued_count = #waiting,
       permission_mode = permission_mode,
     }
+    local search = ctx.search or {}
+    local committed = mode == "normal" and type(search.query) == "string" and search.query ~= ""
+    if state == "search" or committed then
+      -- The decoration cache follows the selected hit, without retaining
+      -- a copy of the query or the list of matching messages.
+      vm.reverse = search.reverse == true
+      vm.include_collapsed = search.include_collapsed == true
+      local count = tonumber(search.match_count) or 0
+      if count > 0 then
+        vm.search_position = string.format("[%d/%d]", (tonumber(search.current) or 0) + 1, count)
+      elseif committed or text ~= "" then
+        vm.search_position = (tonumber(search.earlier) or 0) > 0 and "[searching…]" or "[no matches]"
+      end
+    end
     if observation then
       vm.observe = {
         alias = observation.alias,
@@ -163,6 +187,12 @@ rb.ui.panel.register("input", {
     end
     overlay(state)
     if plan then overlay("plan") end
+    if state == "search" then
+      if vm.reverse and merged.prompt == "/" then merged.prompt = "?" end
+      if merged.placeholder == "" then
+        merged.placeholder = vm.reverse and "reverse search" or "search"
+      end
+    end
 
     -- Content width: exclude both card borders, the one-cell prompt gutter,
     -- and one cell reserved for the block cursor. Without the cursor reserve,
@@ -230,12 +260,28 @@ rb.ui.panel.register("input", {
       local alias = vm.observe.alias
       title = " " .. (type(alias) == "string" and alias ~= "" and alias or "agent") .. " "
     end
-    if vm.overflow and (state == "idle" or state == "busy" or state == "queued") then
+    local inline_count
+    if state == "search" or committed then
+      footer = search_footer(vm, panel_width)
+      local position = vm.search_position
+      if position then
+        local room = panel_width - rb.ui.text.width(position) - 6
+        if committed then
+          local query = (vm.reverse and "?" or "/") .. search.query
+          title = " " .. (room > 2 and (rb.ui.text.ellipsize(query, room) .. "  ") or "") .. position .. " "
+        elseif view.total == 1 and view.cursor.col + rb.ui.text.width(position) + 3 <= content_width then
+          -- Use spare cells only. Never rewrap a query as the number changes.
+          inline_count = position
+        else
+          title = " " .. position .. " "
+        end
+      end
+    elseif vm.overflow and (state == "idle" or state == "busy" or state == "queued") then
       title = string.format(" row %d/%d ", vm.cursor_row, vm.rows_total)
     end
     local builtin = {
       title = merged.title or title,
-      footer = merged.footer or footer,
+      footer = committed and footer or merged.footer or footer,
       prompt = merged.prompt,
       border_style = "ui.input.border+ui.input.border." .. state
         .. (plan and "+ui.input.border.plan" or ""),
@@ -388,10 +434,18 @@ rb.ui.panel.register("input", {
     end
     local left = custom and plain_string(frame.left, "") or ""
     local right = custom and plain_string(frame.right, "") or ""
-    for _, child in ipairs(children) do
+    for index, child in ipairs(children) do
       local spans = child.spans
       local used = 0
       for _, span in ipairs(spans) do used = used + rb.ui.text.width(span.text) end
+      if inline_count and index == padding.top + 1 then
+        local space = interior_width - used - rb.ui.text.width(inline_count) - 1
+        if space > 0 then
+          spans[#spans + 1] = { text = string.rep(" ", space) }
+          spans[#spans + 1] = { text = inline_count, style = "ui.input.title" }
+          used = interior_width - 1
+        end
+      end
       table.insert(spans, 1, { text = left .. string.rep(" ", padding.left),
         style = plain_string(frame.style, "ui.input.text") })
       spans[#spans + 1] = { text = string.rep(" ", math.max(0, interior_width - used)

@@ -13,7 +13,7 @@ pub(super) struct PanelFrameCtx {
     nav_count: usize,
     /// `ctx.input`: the buffer the input panel shows, and its cursor.
     input: mlua::Value,
-    current_match_msg: Option<usize>,
+    search: serde_json::Value,
     cursor_on: bool,
     prepared: BTreeMap<String, mlua::Function>,
 }
@@ -359,13 +359,13 @@ impl TuiRuntime {
             self.snapshot.recap = recap.map(str::to_owned);
         }
 
-        // Keep committed-search highlights current as the transcript grows.
+        // Keep search highlights current as the transcript grows.
         // Only re-walks messages while a query is active; an idle session pays
         // nothing. It runs after the snapshot fields above are refreshed: it
         // serializes the snapshot, and a serialization between two refreshes
         // would break the chain its cache extends from.
         let search_start = Instant::now();
-        if self.surface.search_query.is_some() {
+        if self.surface.search_query.is_some() || !self.surface.search_input.is_empty() {
             self.recompute_search_matches();
         }
         let search_us = search_start.elapsed().as_micros() as u64;
@@ -776,6 +776,7 @@ impl TuiRuntime {
         // stretch of the input border without taking a row from history.
         if !approval_active
             && !self.question_open()
+            && self.surface.mode != "search"
             && let Some(rect) = self.render_cache.areas.get("transcript").copied()
         {
             self.paint_transcript_jump_hint(frame, rect, input_rect);
@@ -952,7 +953,7 @@ impl TuiRuntime {
             .map(|since| since.elapsed().as_millis() as u64);
         let (nav_index, nav_count) = self.transcript_nav_position();
         // In search mode the input panel renders the in-progress query instead
-        // of the (always-empty) input buffer, so typing reads as search input.
+        // of the saved draft, so typing reads as search input.
         // The cursor is a byte offset, like the input buffer's.
         let (input_text, input_cursor, input_selection) = if self.surface.mode == "search" {
             (
@@ -970,16 +971,12 @@ impl TuiRuntime {
         let input = self
             .lua
             .input_value(input_text, input_cursor, input_selection)?;
-        let current_match_msg = self
-            .surface
-            .current_match_idx
-            .and_then(|i| self.surface.search_matches.get(i).copied());
         Ok(PanelFrameCtx {
             waiting_ms,
             nav_index,
             nav_count,
             input,
-            current_match_msg,
+            search: self.search_panel_ctx(),
             cursor_on,
             prepared: BTreeMap::new(),
         })
@@ -1010,15 +1007,7 @@ impl TuiRuntime {
             // An approval or a question holds the keys: the input draws
             // no cursor of its own.
             "card_has_keys": self.card_holds_keys(),
-            "search": {
-                "mode": self.surface.mode == "search",
-                "input": self.surface.search_input,
-                "query": self.surface.search_query,
-                "matches": self.surface.search_matches,
-                "match_count": self.surface.search_matches.len(),
-                "current": self.surface.current_match_idx,
-                "current_message": frame_ctx.current_match_msg,
-            },
+            "search": frame_ctx.search,
         })
     }
 
@@ -1305,6 +1294,17 @@ impl TuiRuntime {
                     self.surface
                         .panel_state
                         .insert(panel_id.to_string(), panel_state);
+                    // The transcript resolved a one-shot seek against its rendered
+                    // rows. A second jump to the message header would hide the
+                    // selected line in a message taller than the viewport.
+                    if panel_id == "transcript"
+                        && self.surface.panel_state["transcript"]["loading"] != true
+                    {
+                        self.surface.search_nav.restore = None;
+                        if self.surface.search_nav.seek.take().is_some() {
+                            self.surface.pending_cursor_visibility = None;
+                        }
+                    }
                     if panel_id == "transcript"
                         && self.surface.panel_state["transcript"]["loading"] != true
                         && let Some(target) = self.surface.pending_cursor_visibility.take()

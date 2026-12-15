@@ -127,10 +127,158 @@ describe("the input box", function()
     assert.same(queued.footer, " enter steers · esc takes back")
   end)
 
-  it("keeps the search footer", function()
+  it("shows the navigation and selection keys during a forward search", function()
     local u = ui()
     u:press("<C-f>")
-    assert.matches(table.concat(u:text(), "\n"), "enter commits")
+    local rows = u:text()
+    local top, bottom = box(rows)
+    assert.matches(rows[top + 1], "/ search")
+    assert.matches(rows[bottom], "n next  N back")
+    assert.matches(rows[bottom], "%^O thinking open")
+  end)
+
+  it("marks an empty reverse search even in a narrow layout without a status line", function()
+    local u = ui({ size = { width = 48, height = 20 },
+      files = { ["init.lua"] = 'rb.ui.layout.activate("focus")' } })
+    u:press("<C-r>")
+    local rows = u:text()
+    local top, bottom = box(rows)
+    assert.matches(rows[top + 1], "%? reverse search")
+    assert.matches(rows[bottom], "n next  N back")
+  end)
+
+  it("respects a custom search title and footer in both directions", function()
+    local u = ui({ files = { ["init.lua"] = [[
+      rb.opt.ui.input = { states = { search = { title = "Find a message", footer = "Select a match" } } }
+    ]] } })
+    for _, key in ipairs({ "<C-f>", "<C-r>" }) do
+      u:press(key)
+      local rows = u:text()
+      local top, bottom = box(rows)
+      assert.matches(rows[top], "Find a message")
+      assert.matches(rows[bottom], "Select a match")
+      u:press("<Esc>")
+    end
+  end)
+
+  it("counts repeated hits and makes n and N navigation keys only after Enter", function()
+    for _, direction in ipairs({
+      { key = "<C-r>", first = "[3/3]", prompt = "?" },
+      { key = "<C-f>", first = "[1/3]", prompt = "/" },
+    }) do
+      local u = ui()
+      u:receive({ MessageAdded = { message = {
+        id = "a1", role = "Assistant", created_at = 1,
+        content = { { type = "text", text = "NN here, nn there and nn again" } },
+      } } })
+      u:press(direction.key)
+      u:press("n")
+      u:press("<S-n>")
+      local function check(expected, editing)
+        local rows = u:text()
+        local top, bottom = box(rows)
+        local row = rows[editing and top + 1 or top]
+        assert.truthy(row:find(expected, 1, true), row)
+        assert.truthy(row:find(direction.prompt, 1, true), row)
+        assert.matches(rows[bottom], "n next  N back")
+        assert.falsy(table.concat(rows):find("after Enter", 1, true))
+        assert.falsy(rows[#rows]:find(expected, 1, true), rows[#rows])
+      end
+      check(direction.first, true)
+      assert.truthy(row_of(u:text(), "nN"))
+      u:press("<Enter>")
+      check(direction.first, false)
+      u:press("n")
+      check("[2/3]", false)
+      u:press("<S-n>")
+      check(direction.first, false)
+      u:press("i")
+      assert.falsy(row_of(u:text(), "n next"))
+    end
+  end)
+
+  it("includes folded thinking for one search and restores the fold on return to typing", function()
+    local u = ui()
+    u:receive({ MessageAdded = { message = {
+      id = "a1", role = "Assistant", created_at = 1, content = {
+        { type = "thinking", text = "Hidden cobalt detail\nLast line" },
+        { type = "text", text = "Done" },
+      },
+    } } })
+    u:press("<C-r>")
+    u:paste("cobalt")
+    assert.truthy(row_of(u:text(), "[no matches]"))
+    assert.truthy(row_of(u:text(), "^O thinking open"))
+    u:press("<C-o>")
+    assert.truthy(row_of(u:text(), "^O thinking all"))
+    assert.truthy(row_of(u:text(), "[1/1]"))
+    assert.truthy(row_of(u:text(), "Hidden cobalt detail"))
+    u:press("<Enter>")
+    assert.truthy(row_of(u:text(), "Hidden cobalt detail"))
+    u:press("i")
+    assert.falsy(row_of(u:text(), "Hidden cobalt detail"))
+    u:press("<C-r>")
+    u:paste("cobalt")
+    assert.truthy(row_of(u:text(), "[no matches]"))
+  end)
+
+  it("respects both the configured fold state and the default search scope", function()
+    for _, case in ipairs({
+      { options = "roles = { thinking = { collapsed = false } }", toggled = "[1/1]" },
+      { options = "search_collapsed_thinking = true", toggled = "[no matches]" },
+    }) do
+      local u = ui({ files = { ["init.lua"] = "rb.opt.ui.transcript = { " .. case.options .. " }" } })
+      u:receive({ MessageAdded = { message = {
+        id = "m", role = "Assistant", created_at = 1,
+        content = { { type = "thinking", text = "cobalt detail" } },
+      } } })
+      u:press("<C-r>")
+      u:paste("cobalt")
+      assert.truthy(row_of(u:text(), "[1/1]"))
+      u:press("<C-o>")
+      assert.truthy(row_of(u:text(), case.toggled))
+      u:press("<Esc>")
+      u:press("<C-f>")
+      u:paste("cobalt")
+      assert.truthy(row_of(u:text(), "[1/1]"))
+    end
+  end)
+
+  it("moves the count to the border when it would cover a long query", function()
+    local u = ui({ size = { width = 32, height = 16 } })
+    local query = "abcdefghijklmnopqrstuvwxy"
+    u:receive({ MessageAdded = { message = {
+      id = "a1", role = "Assistant", created_at = 1,
+      content = { { type = "text", text = query } },
+    } } })
+    u:press("<C-r>")
+    u:paste(query)
+    local rows = u:text()
+    local top = box(rows)
+    assert.matches(rows[top], "%[1/1%]")
+    assert.truthy(rows[top + 1]:find(query, 1, true))
+    u:press("<Enter>")
+    rows = u:text()
+    assert.matches(rows[box(rows)], "%?abc.*%[1/1%]")
+  end)
+
+  it("keeps the count and direction keys in a small focus layout after Enter", function()
+    local u = ui({ size = { width = 32, height = 16 },
+      files = { ["init.lua"] = 'rb.ui.layout.activate("focus")' } })
+    u:receive({ MessageAdded = { message = {
+      id = "a1", role = "Assistant", created_at = 1,
+      content = { { type = "text", text = "one two one" } },
+    } } })
+    u:press("<C-r>")
+    u:paste("one")
+    local rows = u:text()
+    assert.matches(rows[box(rows) + 1], "%? one.*%[2/2%]")
+    assert.truthy(row_of(rows, "n/N"))
+    u:press("<Enter>")
+    u:press("n")
+    rows = u:text()
+    assert.matches(rows[box(rows)], "%?one.*%[1/2%]")
+    assert.truthy(row_of(rows, "n next  N back"))
   end)
 end)
 

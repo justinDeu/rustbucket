@@ -113,7 +113,7 @@ impl TuiRuntime {
                 };
                 let open = item.get("open").and_then(|v| v.as_bool()).unwrap_or(false);
                 self.surface.transcript_cursor = Some(id);
-                self.surface.folds.insert(fold, !open);
+                self.set_transcript_fold(fold, !open);
                 self.surface.transcript_mouse_area = None;
                 true
             }
@@ -164,6 +164,7 @@ impl TuiRuntime {
     /// every block, those in view and those that stream in later, follows
     /// the flip.
     pub(crate) fn toggle_thinking(&mut self) {
+        self.restore_preview_fold();
         let thinking: Vec<String> = self
             .transcript_item_map()
             .iter()
@@ -174,6 +175,60 @@ impl TuiRuntime {
             self.surface.folds.remove(&fid);
         }
         self.surface.thinking_flipped = !self.surface.thinking_flipped;
+        self.refresh_search_scope();
+    }
+
+    /// A manual fold change takes precedence over temporary search previews.
+    pub(super) fn set_transcript_fold(&mut self, id: String, open: bool) {
+        if self
+            .surface
+            .search_nav
+            .preview_fold
+            .as_ref()
+            .is_some_and(|(key, _)| *key == id)
+        {
+            self.surface.search_nav.preview_fold = None;
+        }
+        self.surface.folds.insert(id, open);
+        if !self.surface.search_nav.include_collapsed
+            && (self.surface.search_query.is_some() || !self.surface.search_input.is_empty())
+        {
+            // The same numerical hit can now refer to a different block.
+            self.surface.current_match_idx = None;
+            self.search_cache = SearchCache::default();
+        }
+    }
+
+    pub(super) fn toggle_search_thinking(&mut self) {
+        self.surface.search_nav.include_collapsed = !self.surface.search_nav.include_collapsed;
+        self.refresh_search_scope();
+    }
+
+    fn refresh_search_scope(&mut self) {
+        self.restore_preview_fold();
+        self.search_cache = SearchCache::default();
+        if self.surface.mode == "search" || self.surface.search_query.is_some() {
+            self.search_input_changed();
+        }
+    }
+
+    fn thinking_filter(&self) -> impl Fn(&str, usize) -> bool + '_ {
+        let open = self
+            .lua
+            .registries
+            .options
+            .lock()
+            .is_ok_and(|o| o.transcript.thinking_open)
+            ^ self.surface.thinking_flipped;
+        move |message, index| {
+            self.surface.search_nav.include_collapsed
+                || self
+                    .surface
+                    .folds
+                    .get(&format!("{message}:{}", index + 1))
+                    .copied()
+                    .unwrap_or(open)
+        }
     }
 
     /// Scroll the transcript so the item under the navigation cursor is
@@ -488,11 +543,42 @@ impl TuiRuntime {
         self.snapshot.daemon.status = "Code block selection cancelled".to_string();
     }
 
-    /// Handle keys while `surface.mode == "search"`. The keys come from the
-    /// `search` keymap mode: `search.cancel` clears the query and returns to
-    /// insert, `search.commit` keeps it, drops to normal mode and scrolls the
-    /// first match into view, `search.delete_char` deletes. Any other
-    /// printable key appends to `search_input` (matches recompute live).
+    /// Search uses a separate input buffer. Capture the viewport before
+    /// changing the composer height, so Escape can undo live previews.
+    pub(super) fn enter_search(&mut self, reverse: bool) {
+        if self.surface.mode != "insert" {
+            return;
+        }
+        self.clear_search();
+        let offset = self.surface.scroll_offsets.get("transcript").copied();
+        let anchor = self
+            .surface
+            .panel_state
+            .get("transcript")
+            .filter(|_| offset.unwrap_or_default() > 0)
+            .and_then(|panel| {
+                Some(crate::state::SearchAnchor {
+                    id: panel["top_id"].as_str()?.to_owned(),
+                    row: panel["top_row"].as_u64()?,
+                })
+            });
+        self.surface.search_nav.origin = Some(crate::state::SearchOrigin {
+            cursor: self.surface.transcript_cursor.clone(),
+            offset,
+            anchor,
+        });
+        self.surface.search_nav.reverse = reverse;
+        self.surface.search_nav.include_collapsed = self
+            .lua
+            .registries
+            .options
+            .lock()
+            .is_ok_and(|o| o.transcript.search_collapsed_thinking);
+        self.surface.mode = "search".into();
+    }
+
+    /// The search keymap owns navigation and editing. Printable keys that
+    /// have no binding append to the query, leaving the draft untouched.
     pub(crate) async fn handle_search_key(&mut self, key: KeyEvent) -> Result<LoopControl> {
         if let Some(action) = self.modal_key_action("search", key) {
             return self.dispatch_action(action).await;
@@ -502,55 +588,88 @@ impl TuiRuntime {
         {
             // Control chords never sneak into the query as a control character.
             self.surface.search_input.push(typed_char(c, key.modifiers));
-            self.recompute_search_matches();
+            self.search_input_changed();
         }
         Ok(LoopControl::Continue)
     }
 
-    /// `search.cancel`: drop the query and return to insert mode.
+    fn restore_preview_fold(&mut self) {
+        if let Some((id, previous)) = self.surface.search_nav.preview_fold.take() {
+            if let Some(open) = previous {
+                self.surface.folds.insert(id, open);
+            } else {
+                self.surface.folds.remove(&id);
+            }
+        }
+    }
+
+    fn restore_search_origin(&mut self) {
+        self.restore_preview_fold();
+        self.surface.search_nav.seek = None;
+        self.surface.pending_cursor_visibility = None;
+        if let Some(origin) = self.surface.search_nav.origin.as_ref() {
+            self.surface.transcript_cursor.clone_from(&origin.cursor);
+            if let Some(offset) = origin.offset {
+                self.surface
+                    .scroll_offsets
+                    .insert("transcript".into(), offset);
+            } else {
+                self.surface.scroll_offsets.remove("transcript");
+            }
+            self.surface.search_nav.restore.clone_from(&origin.anchor);
+        }
+    }
+
     pub(crate) fn search_cancel(&mut self) {
         if self.surface.mode != "search" {
             return;
         }
+        self.restore_search_origin();
+        let restore = self.surface.search_nav.restore.take();
         self.clear_search();
-        self.surface.mode = "insert".to_string();
+        self.surface.search_nav.restore = restore;
+        self.surface.mode = "insert".into();
     }
 
-    /// `search.commit`: keep the in-progress query and drop into normal mode
-    /// so `n`/`N` navigation is available. Highlights stay active.
+    /// Accept the preview, including any navigation done while typing.
     pub(crate) fn search_commit(&mut self) {
         if self.surface.mode != "search" {
             return;
         }
-        let query = std::mem::take(&mut self.surface.search_input);
-        self.surface.search_query = if query.is_empty() { None } else { Some(query) };
-        self.recompute_search_matches();
-        self.surface.current_match_idx = if self.surface.search_matches.is_empty() {
-            None
-        } else {
-            Some(0)
-        };
-        self.surface.mode = "normal".to_string();
-        self.surface.focus = Some("transcript".to_string());
-        // The transcript cursor follows the active match so the nav gutter
-        // marks it too.
-        self.cursor_to_current_match();
-        self.ensure_cursor_visible();
-    }
-
-    /// `search.delete_char`: delete the last character of the query.
-    pub(crate) fn search_delete_char(&mut self) {
-        if self.surface.mode != "search" {
+        if self.surface.search_input.is_empty() {
+            self.search_cancel();
             return;
         }
-        if self.surface.search_input.pop().is_some() {
-            self.recompute_search_matches();
+        self.surface.search_query = Some(std::mem::take(&mut self.surface.search_input));
+        self.recompute_search_matches();
+        self.surface.mode = "normal".into();
+        self.surface.focus = Some("transcript".into());
+        self.surface.search_nav.origin = None;
+        self.surface.search_nav.older_pending = false;
+        self.show_search_match();
+    }
+
+    pub(crate) fn search_delete_char(&mut self) {
+        if self.surface.mode == "search" && self.surface.search_input.pop().is_some() {
+            self.search_input_changed();
         }
     }
 
-    /// Reset all search state. Used on Esc and when the transcript changes out
-    /// from under a committed query.
+    /// Refining a query starts at its newest (or oldest) match again.
+    /// A page arriving or a streaming update never restarts the search.
+    pub(super) fn search_input_changed(&mut self) {
+        self.surface.current_match_idx = None;
+        self.surface.search_nav.older_pending = false;
+        self.recompute_search_matches();
+        if self.surface.current_match_idx.is_none() {
+            self.restore_search_origin();
+        }
+    }
+
     pub(super) fn clear_search(&mut self) {
+        self.restore_preview_fold();
+        self.surface.search_nav = Default::default();
+        self.search_cache = SearchCache::default();
         self.surface.pending_cursor_visibility = None;
         self.surface.search_input.clear();
         self.surface.search_query = None;
@@ -558,38 +677,71 @@ impl TuiRuntime {
         self.surface.current_match_idx = None;
     }
 
-    /// The matches of `query` over the transcript. Reuses the last result for
-    /// the same query when the snapshot generation is unchanged, and when it
-    /// moved by one serialization keeps the matches among the leading messages
-    /// that serialization left alone and searches only the rest.
-    fn search_matches_for(&mut self, query: &str) -> Vec<usize> {
-        use rb_client::view::search::{extend_search_matches, find_search_matches};
-        if self.snapshot.observation.is_some() {
-            // The child's transcript is on screen, and the cache follows the
-            // serialization, which a child's stream does not mark.
-            self.search_cache = SearchCache::default();
-            return find_search_matches(&self.snapshot.displayed_transcript().messages, query);
+    /// Reuse the unchanged prefix. The panel only needs the set of messages
+    /// to decorate, even for a query matching thousands of times per message.
+    fn update_search_matches(&mut self, query: &str) {
+        use rb_client::view::search::extend_visible_search_matches;
+        // A child's stream does not mark the parent's serialization.
+        let generation = self.snapshot.observation.is_none().then(|| {
+            self.snapshot.serialized();
+            self.snapshot.generation()
+        });
+        let cache = &self.search_cache;
+        if generation.is_some() && cache.query == query && cache.generation == generation {
+            return;
         }
-        self.snapshot.serialized();
-        let generation = self.snapshot.generation();
-        let cache = &mut self.search_cache;
-        if cache.query == query && cache.generation == generation {
-            return cache.matches.clone();
-        }
-        let kept = (cache.query == query)
+        let kept = (generation.is_some() && cache.query == query)
             .then(|| self.snapshot.previous())
             .flatten()
-            .filter(|previous| previous.generation == cache.generation)
+            .filter(|previous| Some(previous.generation) == cache.generation)
             .map(|previous| previous.messages_kept)
             .unwrap_or(0);
-        let messages = &self.snapshot.transcript.messages;
-        let matches = extend_search_matches(messages, query, kept, &cache.matches);
-        *cache = SearchCache {
+        let hits = extend_visible_search_matches(
+            &self.snapshot.displayed_transcript().messages,
+            query,
+            kept,
+            &self.surface.search_matches,
+            self.thinking_filter(),
+        );
+        let messages = hits.chunk_by(|a, b| a == b).map(|group| group[0]).collect();
+        self.surface.search_matches = hits;
+        self.search_cache = SearchCache {
             query: query.to_string(),
             generation,
-            matches: matches.clone(),
+            messages,
         };
-        matches
+    }
+
+    /// Message index and zero-based occurrence in that message.
+    fn selected_hit(&self) -> Option<(usize, usize)> {
+        let at = self.surface.current_match_idx?;
+        let hits = &self.surface.search_matches;
+        let message = *hits.get(at)?;
+        Some((message, at - hits.partition_point(|&index| index < message)))
+    }
+
+    /// Shared by live frames and headless panel renders. Block and occurrence
+    /// are one-based for Lua. Existing message and cursor indices are zero-based.
+    pub(super) fn search_panel_ctx(&self) -> serde_json::Value {
+        let nav = &self.surface.search_nav;
+        let hit = self.selected_hit();
+        serde_json::json!({
+            "mode": self.surface.mode == "search",
+            "reverse": nav.reverse,
+            "include_collapsed": nav.include_collapsed,
+            "earlier": self.snapshot.displayed_transcript().earlier,
+            "seek": nav.seek.is_some() && nav.seek == self.surface.transcript_cursor,
+            "restore": nav.restore,
+            "input": self.surface.search_input,
+            "query": self.surface.search_query,
+            "matches": self.search_cache.messages,
+            "match_count": self.surface.search_matches.len(),
+            "current": self.surface.current_match_idx,
+            "current_message": hit.map(|(message, _)| message),
+            "occurrence": hit.map(|(_, position)| position + 1),
+            "block": nav.block_hit.map(|(block, _)| block + 1),
+            "block_occurrence": nav.block_hit.map(|(_, position)| position + 1),
+        })
     }
 
     /// Recompute `search_matches` from the committed query when one is active,
@@ -610,83 +762,116 @@ impl TuiRuntime {
                 .effects
                 .push(crate::lua::UiEffect::LoadEarlier);
         }
-        let new_matches = self.search_matches_for(&query);
-        // Clamp the cursor into the new match list.
-        self.surface.current_match_idx = match new_matches.len() {
-            0 => None,
-            _ => {
-                let cur = self.surface.current_match_idx.unwrap_or(0);
-                Some(cur.min(new_matches.len() - 1))
-            }
-        };
-        self.surface.search_matches = new_matches;
+        self.update_search_matches(&query);
+        let prior = self.surface.current_match_idx;
+        self.surface.current_match_idx =
+            self.surface
+                .search_matches
+                .len()
+                .checked_sub(1)
+                .map(|last| {
+                    prior
+                        .map(|cur| cur.min(last))
+                        .unwrap_or(if self.surface.search_nav.reverse {
+                            last
+                        } else {
+                            0
+                        })
+                });
+        if self.surface.current_match_idx.is_none() {
+            self.surface.search_nav.block_hit = None;
+            self.restore_preview_fold();
+        } else if prior != self.surface.current_match_idx {
+            self.show_search_match();
+        }
     }
 
-    /// `added` earlier messages went in front of the transcript: search
-    /// them now, and keep the match the user is on, which moved down by as
-    /// many messages, as the current one.
+    /// A prepended page shifts the selected message. Keep that message,
+    /// or finish a pending step backwards once an older hit is loaded.
     pub(crate) fn keep_current_match(&mut self, added: usize) {
-        let searching =
-            self.surface.search_query.is_some() || !self.surface.search_input.is_empty();
-        if !searching {
+        if self.surface.search_query.is_none() && self.surface.search_input.is_empty() {
             return;
         }
-        let current = self
-            .surface
-            .current_match_idx
-            .and_then(|i| self.surface.search_matches.get(i))
-            .map(|message| message + added);
+        let current = self.selected_hit();
         self.recompute_search_matches();
-        if let Some(message) = current
-            && let Some(at) = self
-                .surface
-                .search_matches
-                .iter()
-                .position(|m| *m == message)
-        {
+        if let Some((before, occurrence)) = current {
+            let message = before + added;
+            let hits = &self.surface.search_matches;
+            let at = hits.partition_point(|&index| index < message) + occurrence;
+            if hits.get(at) != Some(&message) {
+                return;
+            }
             self.surface.current_match_idx = Some(at);
+            if self.surface.search_nav.older_pending {
+                self.goto_search_match(-1);
+            }
         }
     }
 
-    /// Advance `current_match_idx` by `delta` (wrapping) within
-    /// `search_matches`, then scroll the matched message into view. No-op when
-    /// there are no matches or no committed query.
+    /// Move through messages in chronological order. Do not wrap to the
+    /// newest match before the older pages have had a chance to arrive.
     pub(crate) fn goto_search_match(&mut self, delta: i64) {
-        if self.surface.search_query.is_none() || self.surface.search_matches.is_empty() {
+        if self.surface.search_matches.is_empty()
+            || (self.surface.search_query.is_none() && self.surface.search_input.is_empty())
+        {
             return;
         }
         let len = self.surface.search_matches.len();
         let cur = self.surface.current_match_idx.unwrap_or(0);
-        // Wrap around both ends.
-        let next = ((cur as i64 + delta).rem_euclid(len as i64)) as usize;
-        self.surface.current_match_idx = Some(next);
-        self.cursor_to_current_match();
-        self.ensure_cursor_visible();
+        self.surface.search_nav.older_pending =
+            cur == 0 && delta < 0 && self.snapshot.displayed_transcript().earlier > 0;
+        if self.surface.search_nav.older_pending {
+            self.lua
+                .registries
+                .effects
+                .push(crate::lua::UiEffect::LoadEarlier);
+            return;
+        }
+        self.surface.current_match_idx = Some((cur as i64 + delta).rem_euclid(len as i64) as usize);
+        self.show_search_match();
     }
 
-    /// Point the transcript nav cursor at the message of the current match, so
-    /// the gutter marks it and `ensure_cursor_visible` scrolls it into view.
-    /// Best-effort: a match whose message produced no navigable item (e.g. only
-    /// tool-result blocks) leaves the cursor untouched.
-    fn cursor_to_current_match(&mut self) {
-        let Some(&msg_idx) = self
+    /// Keep the navigation cursor on the same item the panel will reveal.
+    /// Tool results live inside their call, and thinking inside its fold.
+    fn show_search_match(&mut self) {
+        use rb_ipc::ContentBlock;
+        self.restore_preview_fold();
+        let Some((idx, occurrence)) = self.selected_hit() else {
+            return;
+        };
+        let Some(msg) = self.snapshot.displayed_transcript().messages.get(idx) else {
+            return;
+        };
+        let query = self
             .surface
-            .current_match_idx
-            .and_then(|i| self.surface.search_matches.get(i))
-        else {
-            return;
-        };
-        let Some(msg) = self.snapshot.displayed_transcript().messages.get(msg_idx) else {
-            return;
-        };
-        self.surface.transcript_cursor = Some(msg.id.clone());
+            .search_query
+            .as_deref()
+            .unwrap_or(&self.surface.search_input);
+        let hit =
+            rb_client::view::search::search_block(msg, query, occurrence, self.thinking_filter());
+        self.surface.search_nav.block_hit = hit;
+        let fold = hit.and_then(|(i, _)| match &msg.content[i] {
+            ContentBlock::ToolResult { tool_use_id, .. } => Some(tool_use_id.clone()),
+            ContentBlock::ToolUse { id, .. } => Some(id.clone()),
+            ContentBlock::Thinking { .. } => Some(format!("{}:{}", msg.id, i + 1)),
+            _ => None,
+        });
+        let cursor = fold.clone().unwrap_or_else(|| msg.id.clone());
+        if let Some(id) = fold {
+            let prior = self.surface.folds.insert(id.clone(), true);
+            self.surface.search_nav.preview_fold = Some((id, prior));
+        }
+        self.surface.search_nav.restore = None;
+        self.surface.search_nav.seek = Some(cursor.clone());
+        self.surface.transcript_cursor = Some(cursor);
+        self.ensure_cursor_visible();
     }
 }
 
-/// See [`Runtime::search_matches_for`].
+/// See [`TuiRuntime::update_search_matches`].
 #[derive(Default)]
 pub(crate) struct SearchCache {
     query: String,
-    generation: u64,
-    matches: Vec<usize>,
+    generation: Option<u64>,
+    messages: Vec<usize>,
 }

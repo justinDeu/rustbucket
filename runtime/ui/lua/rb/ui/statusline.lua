@@ -36,6 +36,10 @@ rb.ui.statusline.segment("mode", {
 -- it makes plain both THAT you are navigating and WHERE in the transcript.
 rb.ui.statusline.segment("nav_position", {
   render = function(state)
+    -- A search already has its own position among occurrences. The item
+    -- number can stay fixed for several hits in a single message.
+    local search = state.ui and state.ui.search
+    if search and search.query and search.query ~= "" then return nil end
     local nav = state.ui and state.ui.nav
     if not (nav and nav.active and nav.count and nav.count > 0) then
       return nil
@@ -45,10 +49,9 @@ rb.ui.statusline.segment("nav_position", {
   end,
 })
 
--- Active transcript search. Shows the query and the current match position
--- (e.g. "search: foo [3/10]"), or "[no matches]" when the query hits nothing.
--- Appears while typing in search mode and while a committed query's highlights
--- are still active in normal mode.
+-- Search counts occurrences from oldest to newest in both directions.
+-- The box already shows a query while typing. Once the draft comes back,
+-- keep the count ahead of the committed query so long text cannot hide it.
 rb.ui.statusline.segment("search", {
   render = function(state)
     local search = state.ui and state.ui.search
@@ -58,19 +61,25 @@ rb.ui.statusline.segment("search", {
     -- The visible query: committed query wins, otherwise the in-progress input.
     local query = search.query or search.input
     if query == nil or query == "" then
+      if search.mode and search.reverse then
+        return { text = "newest first", style = "ui.statusline.mode.search" }
+      end
       return nil
     end
     local count = tonumber(search.match_count) or 0
-    local text
-    if count == 0 then
-      text = "search: " .. tostring(query) .. " [no matches]"
-    else
-      local cur = tonumber(search.current)
-      -- `current` is a 0-based index into the matches list; show as 1-based.
-      local pos = (cur == nil) and 1 or (cur + 1)
-      text = "search: " .. tostring(query) .. " [" .. tostring(pos) .. "/" .. tostring(count) .. "]"
+    local paging = (tonumber(search.earlier) or 0) > 0
+    local position = paging and "searching older messages…" or "no matches"
+    if count > 0 then
+      local pos = (tonumber(search.current) or 0) + 1
+      position = pos .. "/" .. count
     end
-    return { text = text, style = "ui.statusline.mode.search" }
+    local counter = "[" .. position .. "]"
+    local segment = { text = counter, style = "ui.statusline.mode.search" }
+    if not search.mode then
+      segment.text = counter .. " " .. tostring(query)
+      segment.forms = { { text = counter, style = segment.style } }
+    end
+    return segment
   end,
 })
 

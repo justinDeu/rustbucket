@@ -264,6 +264,7 @@ pub(crate) fn resolve_named_action(name: &str) -> Option<UiAction> {
         "copy.last_message" | "copy-last-message" => Some(UiAction::CopyLastAssistantMessage),
         "copy.code_block_mode" | "copy-code-block-mode" => Some(UiAction::EnterCodeBlockMode),
         "search.enter" | "search-enter" => Some(UiAction::EnterSearchMode),
+        "search.reverse" | "search-reverse" => Some(UiAction::EnterReverseSearchMode),
         "search.next" | "search-next" => Some(UiAction::SearchNext),
         "search.prev" | "search-prev" => Some(UiAction::SearchPrev),
         "mode.normal_enter" | "mode.normal-enter" => Some(UiAction::EnterNormalMode),

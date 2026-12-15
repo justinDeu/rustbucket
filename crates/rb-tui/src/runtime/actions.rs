@@ -468,6 +468,9 @@ impl TuiRuntime {
             }
 
             UiAction::ReturnToInsert => {
+                if self.surface.search_query.is_some() {
+                    self.clear_search();
+                }
                 self.surface.mode = "insert".to_string();
                 self.surface.focus = None;
                 Ok(LoopControl::Continue)
@@ -534,7 +537,7 @@ impl TuiRuntime {
                         item_field_str(entry, "fold_id").map(|fid| (fid, !open))
                     });
                 if let Some((fid, open)) = flip {
-                    self.surface.folds.insert(fid, open);
+                    self.set_transcript_fold(fid, open);
                 }
                 Ok(LoopControl::Continue)
             }
@@ -547,7 +550,7 @@ impl TuiRuntime {
                     .filter_map(|e| item_field_str(e, "fold_id"))
                     .collect();
                 for fid in foldable {
-                    self.surface.folds.insert(fid, open);
+                    self.set_transcript_fold(fid, open);
                 }
                 Ok(LoopControl::Continue)
             }
@@ -646,6 +649,12 @@ impl TuiRuntime {
             }
             UiAction::SearchCommit => {
                 self.search_commit();
+                Ok(LoopControl::Continue)
+            }
+            UiAction::SearchToggleThinking => {
+                if self.surface.mode == "search" {
+                    self.toggle_search_thinking();
+                }
                 Ok(LoopControl::Continue)
             }
             UiAction::SearchDeleteChar => {
@@ -818,28 +827,17 @@ impl TuiRuntime {
                 Ok(LoopControl::Continue)
             }
 
-            UiAction::EnterSearchMode => {
-                // Bound to `<C-f>` (insert mode). A dedicated chord means there
-                // is no conflict with slash commands, so we enter search from
-                // insert regardless of input contents (the main input box is
-                // left untouched; search is a separate mode).
-                if self.surface.mode == "insert" {
-                    self.surface.mode = "search".to_string();
-                    self.surface.search_input.clear();
-                    self.surface.search_query = None;
-                    self.surface.search_matches.clear();
-                    self.surface.current_match_idx = None;
-                }
+            UiAction::EnterSearchMode | UiAction::EnterReverseSearchMode => {
+                self.enter_search(matches!(action, UiAction::EnterReverseSearchMode));
                 Ok(LoopControl::Continue)
             }
 
-            UiAction::SearchNext => {
-                self.goto_search_match(1);
-                Ok(LoopControl::Continue)
-            }
-
-            UiAction::SearchPrev => {
-                self.goto_search_match(-1);
+            UiAction::SearchNext | UiAction::SearchPrev => {
+                // During query entry the arrows and Ctrl-R/F have fixed directions.
+                // After Enter, n repeats the search and N goes the other way.
+                let reverse = self.surface.search_nav.reverse && self.surface.mode != "search";
+                let older = matches!(action, UiAction::SearchPrev) ^ reverse;
+                self.goto_search_match(if older { -1 } else { 1 });
                 Ok(LoopControl::Continue)
             }
             UiAction::ToggleDictation => self.handle_dictation_toggle().await,

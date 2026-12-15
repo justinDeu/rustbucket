@@ -70,7 +70,7 @@ impl TuiRuntime {
         if !self.lua_overlay_open() && self.field_paste(pasted).await? {
             return Ok(());
         }
-        if self.snapshot.observation.is_some() {
+        if self.snapshot.observation.is_some() && self.surface.mode != "search" {
             // Text for the child: a steer or a resume carries no picture, so
             // pictures and paths stay the main session's.
             self.release_capturing_panel();
@@ -95,7 +95,7 @@ impl TuiRuntime {
             self.surface
                 .search_input
                 .push_str(&single_line_paste(pasted));
-            self.recompute_search_matches();
+            self.search_input_changed();
             return Ok(());
         }
         // The feedback for a plan is a text field of the approval card.
