@@ -82,6 +82,17 @@ impl Engine {
         from: &str,
         submission: Submission,
     ) -> Result<ServerEvent> {
+        self.submit_input_with_display(session_id, from, submission, None)
+            .await
+    }
+
+    pub async fn submit_input_with_display(
+        self: &Arc<Self>,
+        session_id: &str,
+        from: &str,
+        submission: Submission,
+        diagrams: Option<rb_ipc::Diagrams>,
+    ) -> Result<ServerEvent> {
         let mut operation = Some(self.admit_operation()?);
         self.note_activity();
         // A child agent that finished takes a message as any idle session
@@ -181,6 +192,7 @@ impl Engine {
                     blocks,
                     from.to_string(),
                     Some(owner_text),
+                    diagrams,
                 )
                 .map_err(|e| anyhow!("could not admit the message: {e}"))?
         } {

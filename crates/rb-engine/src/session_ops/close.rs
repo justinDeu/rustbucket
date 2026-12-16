@@ -377,3 +377,76 @@ impl Engine {
         }])
     }
 }
+
+impl Engine {
+    pub async fn export_diagram(
+        &self,
+        session_id: &str,
+        message_id: &str,
+        index: usize,
+        path: &str,
+    ) -> Result<Vec<ServerEvent>> {
+        use rb_schema::transcript::ContentBlock;
+        use std::path::PathBuf;
+        let record = self.store.peek(session_id).await?;
+        let message = record
+            .messages
+            .iter()
+            .find(|msg| msg.id == message_id)
+            .ok_or_else(|| anyhow!("Diagram message unavailable"))?;
+        let text = message
+            .content
+            .iter()
+            .filter_map(|b| match b {
+                ContentBlock::Text { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        let base = record
+            .working_dir
+            .as_deref()
+            .map(PathBuf::from)
+            .unwrap_or_else(|| self.paths.exports_dir.clone());
+        let dest = match path.strip_prefix("~/") {
+            Some(tail) => PathBuf::from(
+                std::env::var_os("HOME").ok_or_else(|| anyhow!("Missing home directory"))?,
+            )
+            .join(tail),
+            None => base.join(path),
+        };
+        let path = tokio::task::spawn_blocking(move || -> Result<String> {
+            use std::io::Write;
+            let (lang, source) = rb_diagrams::fences(&text)
+                .into_iter()
+                .nth(index)
+                .ok_or_else(|| anyhow!("Diagram unavailable"))?;
+            let format = dest
+                .extension()
+                .and_then(|s| s.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            anyhow::ensure!(
+                matches!(
+                    format.as_str(),
+                    "svg" | "png" | "jpg" | "jpeg" | "mmd" | "excalidraw"
+                ),
+                "Expected .svg, .png, .jpg, .mmd or .excalidraw"
+            );
+            let bytes = rb_diagrams::convert(&lang, &source, &format)?;
+            let mut file = std::fs::File::create_new(&dest)
+                .map_err(|e| anyhow!("Cannot create {}: {e}", dest.display()))?;
+            file.write_all(&bytes)?;
+            Ok(dest.display().to_string())
+        })
+        .await??;
+        Ok(vec![ServerEvent::PluginNotice {
+            session_id: Some(session_id.to_owned()),
+            source: "diagrams".into(),
+            title: Some("Diagram exported".into()),
+            text: path,
+            level: Default::default(),
+            desktop: false,
+        }])
+    }
+}

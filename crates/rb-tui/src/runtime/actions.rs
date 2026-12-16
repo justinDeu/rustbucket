@@ -1700,6 +1700,10 @@ impl TuiRuntime {
             }
 
             CommandResult::UiAction(name) => {
+                if name == "diagrams" {
+                    self.open_diagrams();
+                    return Ok((LoopControl::Continue, None));
+                }
                 if let Some(id) = name.strip_prefix("agent.control.") {
                     if self
                         .snapshot

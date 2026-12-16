@@ -17,8 +17,21 @@ impl TuiRuntime {
         &mut self,
         mouse: crossterm::event::MouseEvent,
     ) -> Result<bool> {
+        use crossterm::event::{MouseButton, MouseEventKind};
         if !self.mouse_wanted() || self.transcript_mouse_blocked() {
+            self.surface.transcript_selection = None;
             return Ok(false);
+        }
+        let clear = matches!(
+            mouse.kind,
+            MouseEventKind::Down(_) | MouseEventKind::ScrollDown | MouseEventKind::ScrollUp
+        ) && self
+            .surface
+            .transcript_selection
+            .take()
+            .is_some_and(|s| s.anchor != s.end);
+        if self.diagrams_open() {
+            return self.diagram_mouse(mouse).await;
         }
         // `/inspect` moves its crosshair to whatever the pointer touches.
         if let Some(consumed) = self.inspect_mouse(mouse) {
@@ -27,8 +40,49 @@ impl TuiRuntime {
         if let Some(consumed) = self.window_mouse(mouse).await? {
             return Ok(consumed);
         }
+        if matches!(
+            mouse.kind,
+            MouseEventKind::Drag(MouseButton::Left) | MouseEventKind::Up(MouseButton::Left)
+        ) && let Some(selection) = self
+            .surface
+            .transcript_selection
+            .as_mut()
+            .filter(|s| s.held)
+        {
+            let area = selection.area;
+            selection.end = Position::new(
+                mouse.column.clamp(area.left(), area.right() - 1),
+                mouse.row.clamp(area.top(), area.bottom() - 1),
+            );
+            selection.held = matches!(mouse.kind, MouseEventKind::Drag(_));
+            selection.copy = !selection.held && selection.end != selection.anchor;
+            return Ok(true);
+        }
         // No window under the pointer, or one that passed the event on.
-        Ok(self.transcript_mouse(mouse))
+        if self.diagram_mouse(mouse).await? {
+            return Ok(true);
+        }
+        if self.transcript_mouse(mouse) {
+            return Ok(true);
+        }
+        let pos = Position::new(mouse.column, mouse.row);
+        if mouse.kind == MouseEventKind::Down(MouseButton::Left)
+            && mouse.modifiers.is_empty()
+            && let Some(area) = self
+                .surface
+                .transcript_mouse_area
+                .filter(|r| r.contains(pos))
+        {
+            self.surface.transcript_selection = Some(crate::state::TranscriptSelection {
+                anchor: pos,
+                end: pos,
+                area,
+                scroll: self.surface.transcript_scroll,
+                held: true,
+                copy: false,
+            });
+        }
+        Ok(clear)
     }
 
     /// A mouse event over a window: `Some(consumed)` when a window was
@@ -178,5 +232,77 @@ impl TuiRuntime {
             }
         }
         Ok(())
+    }
+}
+
+impl TuiRuntime {
+    /// Select visible transcript cells after the text pass, before any image
+    /// escape sequences. A change of viewport invalidates the coordinates.
+    pub(super) fn paint_transcript_selection(&mut self, buffer: &mut ratatui::buffer::Buffer) {
+        let Some(mut selection) = self.surface.transcript_selection.take() else {
+            return;
+        };
+        if self.surface.transcript_mouse_area != Some(selection.area)
+            || self.surface.transcript_scroll != selection.scroll
+            || self.diagrams_open()
+            || self.transcript_mouse_blocked()
+            || self.focused_window_is_modal()
+        {
+            return;
+        }
+        let mut start = selection.anchor;
+        let mut end = selection.end;
+        if (end.y, end.x) < (start.y, start.x) {
+            std::mem::swap(&mut start, &mut end);
+        }
+        if start != end {
+            let mut copied = String::new();
+            for y in start.y..=end.y {
+                let left = if y == start.y {
+                    start.x
+                } else {
+                    selection.area.left()
+                };
+                let right = if y == end.y {
+                    end.x + 1
+                } else {
+                    selection.area.right()
+                };
+                let mut row = String::new();
+                let mut x = selection.area.left();
+                while x < right {
+                    let cell = &mut buffer[(x, y)];
+                    let symbol = cell.symbol();
+                    let shown = crate::hyperlink::label(symbol).unwrap_or(symbol);
+                    let next = x.saturating_add(crate::text::width(shown).max(1) as u16);
+                    if next > left {
+                        if selection.copy {
+                            row.push_str(shown);
+                        }
+                        cell.set_style(
+                            ratatui::style::Style::default()
+                                .add_modifier(ratatui::style::Modifier::REVERSED),
+                        );
+                    }
+                    x = next;
+                }
+                if selection.copy {
+                    if y > start.y {
+                        copied.push('\n');
+                    }
+                    copied.push_str(row.trim_end());
+                }
+            }
+            if selection.copy && !copied.trim().is_empty() {
+                let copy = self.lua.registries.clipboard.lock().unwrap().clone();
+                if !(copy.0)(&copied) {
+                    self.notice("Clipboard unavailable");
+                }
+                selection.copy = false;
+            }
+        }
+        if selection.held || start != end {
+            self.surface.transcript_selection = Some(selection);
+        }
     }
 }

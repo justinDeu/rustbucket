@@ -209,6 +209,7 @@ impl HeadlessUi {
                 }));
         }
         let mut rt = TuiRuntime {
+            diagrams: Default::default(),
             client: link,
             dictation_rx: tokio::sync::mpsc::unbounded_channel().1,
             dictation_tx: tokio::sync::mpsc::unbounded_channel().0,
@@ -250,6 +251,7 @@ impl HeadlessUi {
                 staged_approvals: Default::default(),
                 scroll_offsets: BTreeMap::new(),
                 panel_state: BTreeMap::new(),
+                transcript_selection: None,
                 transcript_mouse_area: None,
                 transcript_jump_hint: None,
                 modal_stack: Vec::new(),
@@ -772,11 +774,13 @@ impl HeadlessUi {
                 bg: themes.base_color("bg").unwrap_or(fallback.bg),
             }
         };
-        Ok(super::snapshot::svg(
+        let mut svg = super::snapshot::svg(
             self.terminal.backend().buffer(),
             self.observation.cursor.as_ref(),
             defaults,
-        ))
+        );
+        self.rt.diagrams.snapshot(&mut svg);
+        Ok(svg)
     }
 
     /// The last frame drawn, cell by cell, and where it put the cursor: what

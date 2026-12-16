@@ -25,7 +25,7 @@ pub const UI_BUILD: &str = BUILD;
 
 /// The verbs [`HarnessUi::verb`] takes.
 pub const UI_VERBS: &[&str] = &[
-    "type", "key", "paste", "cmd", "resize", "theme", "screen", "state",
+    "type", "key", "paste", "cmd", "resize", "theme", "screen", "state", "mouse",
 ];
 
 /// The words after a verb: flags first, by name, then what is left in
@@ -202,6 +202,13 @@ impl HarnessUi {
         ui.rt.client.send(open).await?;
         ui.rt.await_session_opened().await?;
         ui.rt.sync_ui_plugins()?;
+        if std::env::var_os("RB_HARNESS_GRAPHICS").is_some() {
+            ui.rt.diagrams.capture();
+        } else {
+            ui.rt.probe_graphics();
+            ui.rt.diagrams.defer_protocols();
+        }
+        ui.rt.diagram_begin();
         ui.rt.snapshot.connection = ui.rt.connected_view();
         ui.rt.announce_build_mismatch();
         ui.finish_effects().await?;
@@ -250,6 +257,17 @@ impl HarnessUi {
     /// A key as a terminal reported it. `true` when it asked the UI to quit.
     pub async fn press_event(&mut self, key: KeyEvent) -> Result<bool> {
         self.ui.press_event(key).await
+    }
+
+    pub fn mouse_wanted(&self) -> bool {
+        self.ui.rt.mouse_wanted()
+    }
+
+    pub async fn mouse_event(&mut self, mouse: crossterm::event::MouseEvent) -> Result<()> {
+        if self.ui.rt.handle_mouse(mouse).await? {
+            self.ui.finish_effects().await?;
+        }
+        Ok(())
     }
 
     pub async fn paste(&mut self, text: &str) -> Result<()> {
@@ -308,6 +326,7 @@ impl HarnessUi {
                     buffer[(x, y)] = frame[(x, y)].clone();
                 }
             }
+            self.ui.rt.diagrams.present(f);
             if let Some(cursor) = &cursor {
                 f.set_cursor_position((cursor.x, cursor.y));
             }
@@ -330,6 +349,30 @@ impl HarnessUi {
             "paste" => {
                 let text = words.content("paste needs text, or @file")?;
                 self.ui.paste(&text).await?;
+            }
+            "mouse" => {
+                use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+                let kind = match words.positional("mouse needs a gesture")?.as_str() {
+                    "click" | "down" => MouseEventKind::Down(MouseButton::Left),
+                    "drag" => MouseEventKind::Drag(MouseButton::Left),
+                    "up" => MouseEventKind::Up(MouseButton::Left),
+                    "wheel-up" => MouseEventKind::ScrollUp,
+                    "wheel-down" => MouseEventKind::ScrollDown,
+                    _ => {
+                        return Err(anyhow!(
+                            "mouse takes click, down, drag, up, wheel-up or wheel-down"
+                        ));
+                    }
+                };
+                let column = words.positional("mouse needs a column")?.parse()?;
+                let row = words.positional("mouse needs a row")?.parse()?;
+                self.mouse_event(MouseEvent {
+                    kind,
+                    column,
+                    row,
+                    modifiers: KeyModifiers::NONE,
+                })
+                .await?;
             }
             "resize" => {
                 // `resize 72 26` or `resize 72x26`.

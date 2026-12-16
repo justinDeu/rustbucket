@@ -7,6 +7,13 @@ local function rule(spec)
   ids[#ids + 1] = spec.id
 end
 
+-- This tool renders only the submitted JSON. It takes no path or URL.
+rule({
+  id = "rule.allow-preview-excalidraw",
+  effect = "allow",
+  when = { tool = "preview_excalidraw" },
+})
+
 rule({
   id = "rule.allow-read-file",
   effect = "allow",

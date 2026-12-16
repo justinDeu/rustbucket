@@ -1,3 +1,4 @@
+pub use rb_diagrams::worker as diagram_worker;
 pub mod actions;
 pub mod claims;
 pub mod clipboard;

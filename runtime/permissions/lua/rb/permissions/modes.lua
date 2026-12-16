@@ -18,6 +18,7 @@ mode("plan", {
   repo_programs = false,
   rules = {
     "rule.allow-read-file",
+    "rule.allow-preview-excalidraw",
     "rule.allow-grep",
     "rule.allow-glob",
     "rule.ask-path-scope-read",
@@ -52,6 +53,7 @@ mode("regular", {
   inherit_env = true,
   rules = {
     "rule.allow-read-file",
+    "rule.allow-preview-excalidraw",
     "rule.allow-grep",
     "rule.allow-glob",
     "rule.allow-ask",
@@ -90,6 +92,7 @@ mode("auto", {
   -- judges, apart from the asks below that only the owner answers.
   rules = {
     "rule.allow-read-file",
+    "rule.allow-preview-excalidraw",
     "rule.allow-grep",
     "rule.allow-glob",
     "rule.allow-use-skill",

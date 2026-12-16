@@ -569,6 +569,18 @@ async fn run_loop(
             options.visible_tools.as_deref(),
         )
         .await;
+        // A queued turn belongs to its submitting terminal. Keep this out of
+        // the session prompt, the saved log and the stable cache prefix.
+        if let Some(caps) = setup.state.get::<rb_schema::diagrams::Diagrams>() {
+            let review = request
+                .tools
+                .iter()
+                .any(|tool| tool.name == "preview_excalidraw");
+            request.system.push(rb_providers::SystemBlock {
+                text: request::diagram_instructions(*caps, review),
+                cache: false,
+            });
+        }
         // `build_request` leaves only an agent definition's own limit in
         // place. It wins over the per-model default, never over the model's
         // documented maximum.

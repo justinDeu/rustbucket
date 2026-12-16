@@ -2228,6 +2228,7 @@ const MODE_RULES: [(&str, &[&str]); 4] = [
         "plan",
         &[
             "rule.allow-read-file",
+            "rule.allow-preview-excalidraw",
             "rule.allow-grep",
             "rule.allow-glob",
             "rule.ask-path-scope-read",
@@ -2258,6 +2259,7 @@ const MODE_RULES: [(&str, &[&str]); 4] = [
         "auto",
         &[
             "rule.allow-read-file",
+            "rule.allow-preview-excalidraw",
             "rule.allow-grep",
             "rule.allow-glob",
             "rule.allow-use-skill",
@@ -2288,6 +2290,7 @@ const MODE_RULES: [(&str, &[&str]); 4] = [
         "regular",
         &[
             "rule.allow-read-file",
+            "rule.allow-preview-excalidraw",
             "rule.allow-grep",
             "rule.allow-glob",
             "rule.allow-ask",

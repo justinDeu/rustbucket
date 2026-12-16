@@ -201,6 +201,7 @@ pub(crate) struct FrameDrawTiming {
 // ---------------------------------------------------------------------------
 
 pub struct TuiRuntime {
+    diagrams: diagrams::Surface,
     client: Box<dyn DaemonLink>,
     snapshot: CachedSnapshot,
     surface: SurfaceState,
@@ -315,6 +316,7 @@ mod actions;
 pub(crate) use actions::{is_owner_command, owner_only, saves_settings};
 pub(crate) mod approval_card;
 mod convert;
+pub(crate) mod diagrams;
 mod dictation;
 mod draw;
 mod earlier;

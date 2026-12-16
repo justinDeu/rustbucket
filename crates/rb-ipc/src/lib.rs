@@ -92,3 +92,5 @@ pub const EVENT_VERSION: u32 = 2;
 
 #[cfg(test)]
 mod golden_tests;
+
+pub use rb_schema::diagrams::Diagrams;

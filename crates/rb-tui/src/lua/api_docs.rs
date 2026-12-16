@@ -87,6 +87,16 @@ fn descriptors() -> Vec<FnDoc> {
         "Cut a string to `max` terminal cells with a `…` where text was left out. `from_start` cuts the front instead, so the end of a path stays.",
     ));
     add(FnDoc::sig(
+        "rb.ui.markdown.diagram",
+        "fun(lang: string, source: string, width: integer): table?",
+        "Request an enabled diagram preview. Returns text, a picture id and rows, or a status message.",
+    ));
+    add(FnDoc::sig(
+        "rb.ui.markdown.diagram_health",
+        "fun(): string[]",
+        "The diagram features of this terminal.",
+    ));
+    add(FnDoc::sig(
         "rb.ui.markdown.parse",
         "fun(text: string, from: integer?): { blocks: table[], stable: integer, next: integer }",
         "Parse the Markdown of `text` from a byte offset into blocks. `stable` counts the leading blocks that appending cannot change.",

@@ -288,6 +288,40 @@ local function layout_code(block, width, st, out)
   local inner = math.max(1, width - 2)
   local lang = block.lang
   local text = block.text or ""
+  if lang == "mermaid" or lang == "excalidraw" then
+    local preview
+    if st.open_code then
+      preview = { message = "Receiving diagram…" }
+    else
+      preview = md.diagram(lang, text, inner)
+    end
+    if preview then
+      local function action(key)
+        return "diagram-action/" .. key .. "/" .. preview.handle
+      end
+      if preview.text then
+        for row in preview.text:gmatch("[^\n]+") do
+          out[#out + 1] = line({ { text = "  " .. row, style = S.body, id = action("v") } })
+        end
+      elseif preview.rows then
+        for i = 0, preview.rows - 1 do
+          out[#out + 1] = line({ { text = " ", id = "diagram/" .. preview.id .. "/" .. i .. "/" .. preview.rows } })
+        end
+      else
+        out[#out + 1] = line({ { text = "  " .. preview.message, style = S.body } })
+      end
+      if preview.handle and width >= 20 then
+        out[#out + 1] = line({ { text = " " } })
+        out[#out + 1] = line({
+          { text = spaces(width - 20) },
+          { text = "[ Copy ]", style = S.link, id = action("c") },
+          { text = "  " },
+          { text = "[ Export ]", style = S.link, id = action("e") },
+        })
+      end
+      return
+    end
+  end
   local base = join(S.code_block, S.code)
 
   -- One panel row: a space of padding, the content, then padding to the

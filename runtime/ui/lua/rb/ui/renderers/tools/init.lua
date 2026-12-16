@@ -1095,6 +1095,7 @@ rb.ui.renderer.register("content.tool_use", {
 rb.ui.renderer.register("content.tool_result", {
   label = "Tool Result",
   render = function(block, ctx)
+    if block.tool_name == "preview_excalidraw" then return nil end
     ctx = ctx or {}
     if ctx.inline_tool and owns_result[block.tool_use_id] then
       return nil

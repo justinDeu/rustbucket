@@ -1069,3 +1069,13 @@ rb.ui.command.register("fork", {
     return require("rb.ui.turns").request("fork", ctx)
   end,
 })
+
+rb.ui.command.register("diagrams", {
+  description = "Browse, copy and export diagrams in the loaded conversation",
+  group = "Tools",
+  palette = true,
+  during_turn = "run",
+  slash = true,
+  args = {},
+  run = function() return { kind = "ui_action", action = "diagrams" } end,
+})

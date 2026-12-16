@@ -91,6 +91,9 @@ pub fn render_node_collecting(
         }
 
         RenderNode::Line(l) => {
+            if l.spans.iter().any(|s| s.id.is_some()) {
+                super::diagrams::mark(&l.spans, area);
+            }
             super::inspection::styled(l.style.as_deref(), area);
             let base_style = style_for(themes, l.style.as_deref());
             if super::inspection::recording() {

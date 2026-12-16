@@ -4,6 +4,13 @@ use super::*;
 impl TuiRuntime {
     pub(crate) async fn handle_key(&mut self, key: KeyEvent) -> Result<LoopControl> {
         if key.kind != KeyEventKind::Release {
+            if let Some(selection) = self.surface.transcript_selection.take()
+                && selection.anchor != selection.end
+                && key.code == KeyCode::Esc
+                && !self.transcript_mouse_blocked()
+            {
+                return Ok(LoopControl::Continue);
+            }
             self.surface.recap.activity(Instant::now());
         }
         if self.surface.input.text.is_empty() {
@@ -40,6 +47,9 @@ impl TuiRuntime {
         // those draw over the windows and park them.
         let approval_active =
             self.surface.mode == "approval" && !self.snapshot.approval.batch.is_empty();
+        if !approval_active && !self.question_open() && self.diagrams_open() {
+            return self.diagram_key(key).await;
+        }
         // `/inspect` is modal: while it runs, the crosshair owns the keyboard.
         // Native safety UI still wins — it draws over the inspection's float.
         if !approval_active && !self.question_open() && self.surface.inspection.is_some() {
@@ -474,6 +484,7 @@ impl TuiRuntime {
         if let Err(e) = self
             .client
             .send(ClientRequest::SubmitInput {
+                diagrams: Some(self.diagram_caps()),
                 session_id,
                 content: input,
                 mentions: found.files,
@@ -540,6 +551,7 @@ impl TuiRuntime {
                 continue;
             }
             let request = ClientRequest::SubmitInput {
+                diagrams: Some(self.diagram_caps()),
                 client_msg_id: pending.client_msg_id,
                 session_id: pending.session_id,
                 content: pending.content,

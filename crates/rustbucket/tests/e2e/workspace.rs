@@ -140,10 +140,12 @@ const NORMAL_EDGES: &[(&str, &[&str])] = &[
     ("rb-bundle", &[]),
     ("rb-client", &["rb-ipc", "rb-schema"]),
     ("rb-daemon", &["rb-engine", "rb-ipc", "rb-schema"]),
+    ("rb-diagrams", &[]),
     (
         "rb-engine",
         &[
             "rb-agent",
+            "rb-diagrams",
             "rb-ipc",
             "rb-lua",
             "rb-mcp",
@@ -220,8 +222,11 @@ const NORMAL_EDGES: &[(&str, &[&str])] = &[
     // scratch and `scripts/cargo` (in shell) make the parents it sweeps.
     ("rb-sweep", &[]),
     ("rb-testing", &["rb-sweep"]),
-    ("rb-tools", &["rb-schema"]),
-    ("rb-tui", &["rb-client", "rb-ipc", "rb-lua", "rb-schema"]),
+    ("rb-tools", &["rb-diagrams", "rb-schema"]),
+    (
+        "rb-tui",
+        &["rb-client", "rb-diagrams", "rb-ipc", "rb-lua", "rb-schema"],
+    ),
     (
         "rustbucket",
         &[

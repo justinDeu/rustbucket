@@ -173,3 +173,62 @@ fn a_child_sees_the_private_environment() {
         "{screen}"
     );
 }
+
+/// Exercise the real Markdown layout and the helper process. Each picture
+/// must sit between the two paragraphs in the same assistant message.
+#[test]
+fn diagrams_render_between_paragraphs_in_the_transcript() {
+    let dir = TestDir::new();
+    let run = |args: &[&str]| {
+        let out = harness(&dir)
+            .env("RB_HARNESS_GRAPHICS", "1")
+            .args(["--name", "diagrams"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    run(&["start", "--headless", "--size", "120x36"]);
+    let snapshot = dir.join("inline.svg");
+    let mut captures = Vec::new();
+    for (lang, source) in [
+        ("mermaid", "flowchart LR\n A --> B"),
+        (
+            "excalidraw",
+            r#"{"type":"excalidraw","version":2,"elements":[{"id":"box","type":"rectangle","x":0,"y":0,"width":120,"height":90}],"files":{}}"#,
+        ),
+    ] {
+        run(&["prompt", "Show the drawing"]);
+        run(&[
+            "say",
+            &format!("Before {lang}\n\n```{lang}\n{source}\n```\n\nAfter {lang}"),
+        ]);
+        let mut screen = run(&["screen"]);
+        for _ in 0..200 {
+            if !screen.contains("Rendering…") {
+                break;
+            }
+            run(&["wait", "100"]);
+            screen = run(&["screen"]);
+        }
+        run(&["snapshot", snapshot.to_str().unwrap()]);
+        let svg = std::fs::read_to_string(&snapshot).unwrap();
+        run(&["cmd", "/diagrams"]);
+        run(&["key", "s"]);
+        captures.push((lang, source, screen, svg, run(&["screen"])));
+        run(&["key", "esc"]);
+    }
+    run(&["stop"]);
+    for (lang, source, screen, svg, viewer) in captures {
+        let before = screen.find(&format!("Before {lang}")).unwrap();
+        let after = screen.find(&format!("After {lang}")).unwrap();
+        assert!(
+            screen[before..after].contains("[ Copy ]  [ Export ]"),
+            "{screen}"
+        );
+        assert!(!screen.contains("/diagrams"), "{screen}");
+        assert!(svg.contains("data:image/png;base64,"), "{screen}");
+        assert!(viewer.contains(&source[..10]), "{viewer}");
+    }
+}

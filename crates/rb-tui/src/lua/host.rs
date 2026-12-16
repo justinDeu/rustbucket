@@ -83,6 +83,7 @@ fn layout_measure_state(snapshot: &TuiSnapshot, width: u16, input_rows: u16) -> 
 }
 
 pub struct UiLuaHost {
+    pub(crate) diagrams: std::sync::Arc<Mutex<crate::runtime::diagrams::Cache>>,
     /// The VM. `lua` is the same VM, kept as a field because the host's own
     /// code and its tests read it often.
     pub(super) vm: rb_lua::Vm,
@@ -117,6 +118,23 @@ pub struct UiLuaHost {
 }
 
 impl UiLuaHost {
+    pub(crate) fn refresh_diagrams(&self) {
+        if let Err(err) = self
+            .lua
+            .load(
+                r#"
+            rb.ui.markdown.clear_cache()
+            require("rb.ui.panels.transcript").invalidate_presentation()
+        "#,
+            )
+            .exec()
+        {
+            tracing::debug!(%err,"diagram reflow");
+        }
+    }
+}
+
+impl UiLuaHost {
     /// Create a new UiLuaHost and register all rb.ui.* API namespaces.
     pub fn new() -> Result<Self> {
         let vm = rb_lua::Vm::new(rb_lua::VmOptions::default()).map_err(lua_err)?;
@@ -136,7 +154,10 @@ impl UiLuaHost {
         // `rb.dictation` is installed above, so `rb.has("dictation")` is true.
         vm.add_feature("dictation");
         rb_lua::lazy::install(&lua).map_err(lua_err)?;
+        let diagrams = std::sync::Arc::new(Mutex::new(crate::runtime::diagrams::Cache::default()));
+        lua.set_app_data(diagrams.clone());
         Ok(Self {
+            diagrams,
             vm,
             lua,
             registries,

@@ -382,6 +382,7 @@ impl<'a> Dispatcher<'a> {
             ClientRequest::ListQueue { session_id } => h.list_queue(reply, session_id).await,
             ClientRequest::RunQueue { session_id } => h.run_queue(reply, session_id).await,
             ClientRequest::SubmitInput {
+                diagrams,
                 session_id,
                 content,
                 mentions,
@@ -393,6 +394,7 @@ impl<'a> Dispatcher<'a> {
                 admission,
                 self.owned().submit_input(
                     reply,
+                    diagrams,
                     session_id,
                     rb_engine::turns::Submission {
                         content,
@@ -657,6 +659,20 @@ impl<'a> Dispatcher<'a> {
             ClientRequest::RenameSession { session_id, title } => {
                 tracing::info!(session_id, "renaming session");
                 reply.result(h.app.rename_session(&session_id, &title).await);
+            }
+            ClientRequest::ExportDiagram {
+                session_id,
+                message_id,
+                index,
+                path,
+            } => {
+                let app = h.app.clone();
+                spawn_admitted(admission, async move {
+                    reply.result(
+                        app.export_diagram(&session_id, &message_id, index, &path)
+                            .await,
+                    );
+                });
             }
             ClientRequest::ExportSession {
                 session_id,

@@ -1,0 +1,6 @@
+{
+  "mermaid": { "type": "boolean", "default": true, "description": "Render Mermaid fences and advertise them to the assistant." },
+  "excalidraw": { "type": "boolean", "default": true, "description": "Render Excalidraw scenes in graphics terminals." },
+  "display": { "type": "enum", "values": ["auto", "kitty", "sixel", "iterm2", "unicode", "ascii", "source"], "default": "auto", "description": "Detect or select a graphics protocol, or restrict previews to text or source." },
+  "review": { "type": "boolean", "default": true, "description": "Allow the active vision model up to three Excalidraw draft previews per turn." }
+}

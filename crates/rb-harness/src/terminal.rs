@@ -31,7 +31,11 @@ pub async fn run(
         result
     }
     .await;
-    let _ = crossterm::execute!(std::io::stdout(), crossterm::event::DisableBracketedPaste);
+    let _ = crossterm::execute!(
+        std::io::stdout(),
+        crossterm::event::DisableBracketedPaste,
+        crossterm::event::DisableMouseCapture
+    );
     ratatui::restore();
     result
 }
@@ -48,7 +52,16 @@ async fn drive(
     let mut keys = EventStream::new();
     let mut tick = tokio::time::interval(Duration::from_millis(50));
     host.ui.show(terminal)?;
+    let mut capture = false;
     loop {
+        if host.ui.mouse_wanted() != capture {
+            capture = host.ui.mouse_wanted();
+            if capture {
+                crossterm::execute!(std::io::stdout(), crossterm::event::EnableMouseCapture)?;
+            } else {
+                crossterm::execute!(std::io::stdout(), crossterm::event::DisableMouseCapture)?;
+            }
+        }
         tokio::select! {
             _ = term.recv() => return Ok(()),
             _ = int.recv() => return Ok(()),
@@ -61,6 +74,7 @@ async fn drive(
                             return Ok(());
                         }
                     }
+                    Event::Mouse(mouse) => host.ui.mouse_event(mouse).await?,
                     Event::Paste(text) => host.ui.paste(&text).await?,
                     Event::Resize(width, height) => host.ui.resize(width, height).await?,
                     _ => {}

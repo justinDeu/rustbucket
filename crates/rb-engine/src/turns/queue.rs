@@ -74,6 +74,8 @@ const REMOVED_KEPT: usize = 64;
 /// One waiting message.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct QueueItem {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diagrams: Option<rb_ipc::Diagrams>,
     pub client_msg_id: String,
     pub seq: u64,
     /// The id the message gets in the transcript.
@@ -112,6 +114,7 @@ impl QueueItem {
             message_id: uuid::Uuid::new_v4().to_string(),
             delivery,
             content,
+            diagrams: None,
             owner_text: None,
             from,
             created_at: rb_schema::transcript::now_unix(),
@@ -446,7 +449,7 @@ impl SessionQueue {
         from: String,
         owner_text: Option<String>,
     ) -> std::io::Result<Admitted> {
-        let admitted = self.admit_held(client_msg_id, delivery, content, from, owner_text)?;
+        let admitted = self.admit_held(client_msg_id, delivery, content, from, owner_text, None)?;
         if let Admitted::Fresh(item) = &admitted {
             self.release(&item.message_id);
         }
@@ -462,6 +465,7 @@ impl SessionQueue {
         content: Vec<ContentBlock>,
         from: String,
         owner_text: Option<String>,
+        diagrams: Option<rb_ipc::Diagrams>,
     ) -> std::io::Result<Admitted> {
         let mut state = self.lock();
         if let Some(result) = self.retry_locked(&mut state, client_msg_id)? {
@@ -477,6 +481,7 @@ impl SessionQueue {
         let seq = state.next_seq;
         let mut item = QueueItem::new(client_msg_id.to_string(), seq, delivery, content, from);
         item.owner_text = owner_text;
+        item.diagrams = diagrams;
         state.next_seq += 1;
         state.auth_revision = state.auth_revision.wrapping_add(1);
         state.seen.push_back(Seen {

@@ -279,6 +279,7 @@ impl TuiRuntime {
         let (dictation_tx, dictation_rx) = tokio::sync::mpsc::unbounded_channel();
 
         let mut rt = TuiRuntime {
+            diagrams: Default::default(),
             client,
             dictation_rx,
             dictation_tx,
@@ -316,6 +317,7 @@ impl TuiRuntime {
                 staged_approvals: Default::default(),
                 scroll_offsets: BTreeMap::new(),
                 panel_state: BTreeMap::new(),
+                transcript_selection: None,
                 transcript_mouse_area: None,
                 transcript_jump_hint: None,
                 modal_stack: Vec::new(),
@@ -407,6 +409,7 @@ impl TuiRuntime {
             rt.lua.open_builtin_picker("session")?;
         }
 
+        rt.probe_graphics();
         let terminal = terminal::enter(rt.mouse_wanted());
 
         let result = rt.run_loop(terminal).await;
@@ -474,6 +477,7 @@ impl TuiRuntime {
         let (dictation_tx, dictation_rx) = tokio::sync::mpsc::unbounded_channel();
 
         let mut rt = TuiRuntime {
+            diagrams: Default::default(),
             client,
             dictation_rx,
             dictation_tx,
@@ -511,6 +515,7 @@ impl TuiRuntime {
                 staged_approvals: Default::default(),
                 scroll_offsets: BTreeMap::new(),
                 panel_state: BTreeMap::new(),
+                transcript_selection: None,
                 transcript_mouse_area: None,
                 transcript_jump_hint: None,
                 modal_stack: Vec::new(),
@@ -589,6 +594,7 @@ impl TuiRuntime {
             .history
             .load_from_transcript(&rt.snapshot.transcript.messages);
 
+        rt.probe_graphics();
         let terminal = terminal::enter(rt.mouse_wanted());
 
         let result = rt.run_loop(terminal).await;
@@ -835,7 +841,9 @@ impl TuiRuntime {
                 Duration::from_millis(0)
             };
 
+            let ready = self.lua.diagrams.lock().unwrap().ready.clone();
             tokio::select! {
+                _ = ready.notified() => { needs_redraw=true; }
                 // Slow check that the files the UI was built from are still
                 // the files on disk: stat calls, nothing more.
                 _ = stale_tick.tick(), if !self.lua_ui.stale_shown() => {

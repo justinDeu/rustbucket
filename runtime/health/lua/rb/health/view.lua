@@ -27,7 +27,7 @@ M.TABS = {
     sections = { "plugins", "plugin options (session)", "wrong-vm calls (session)" },
   },
   { id = "providers", label = "Providers", sections = { "providers" } },
-  { id = "ui", label = "UI", sections = { "UI diagnostics", "wrong-vm calls (ui)", "plugin options (ui)" } },
+  { id = "ui", label = "UI", sections = { "UI diagnostics", "Diagrams", "wrong-vm calls (ui)", "plugin options (ui)" } },
   { id = "types", label = "Types", sections = { "type stubs" } },
 }
 
@@ -64,6 +64,8 @@ function M.ui_sections(plugins)
   local rep = report.new()
   local h = report.writer(rep, "ui")
   M.ui_diagnostics(h)
+  h.start("Diagrams")
+  for _, item in ipairs(rb.ui.markdown.diagram_health()) do h.info(item) end
   core.inert(h, "ui")
   core.setups(h, plugins or {}, "ui", "ui")
   return rep.sections

@@ -372,3 +372,115 @@ async fn window_mouse_yields_to_approvals_and_needs_mouse_enabled() {
             && win_log(&rt).as_object().is_none_or(|o| o.is_empty())
     );
 }
+
+fn hit_text(terminal: &ratatui::Terminal<TestBackend>, label: &str) -> MouseEvent {
+    screen_rows(terminal)
+        .iter()
+        .enumerate()
+        .find_map(|(i, row)| {
+            let (prefix, _) = row.split_once(label)?;
+            Some(click(crate::text::width(prefix) as u16, i as u16))
+        })
+        .unwrap_or_else(|| panic!("missing {label}: {:?}", screen_rows(terminal)))
+}
+
+fn capture_clipboard(rt: &mut TuiRuntime) -> std::sync::Arc<std::sync::Mutex<Vec<String>>> {
+    let copied = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = copied.clone();
+    *rt.lua.registries.clipboard.lock().unwrap() =
+        crate::lua::ClipboardCopy(std::sync::Arc::new(move |text: &str| {
+            seen.lock().unwrap().push(text.to_string());
+            true
+        }));
+    copied
+}
+
+#[tokio::test]
+async fn transcript_drag_highlights_and_copies_once_on_release() {
+    let (_dir, mut rt, _rx) = make_runtime().await;
+    let copied = capture_clipboard(&mut rt);
+    rt.snapshot.transcript.messages = vec![rb_ipc::TranscriptMessage::assistant_text(
+        "Select the gateway here.",
+    )];
+    let mut terminal = ratatui::Terminal::new(TestBackend::new(120, 36)).unwrap();
+    terminal.draw(|f| rt.draw(f).unwrap()).unwrap();
+    let start = hit_text(&terminal, "gateway");
+    let mut end = click(start.column + 6, start.row);
+    rt.handle_mouse(start).await.unwrap();
+    end.kind = MouseEventKind::Drag(MouseButton::Left);
+    assert!(rt.handle_mouse(end).await.unwrap());
+    terminal.draw(|f| rt.draw(f).unwrap()).unwrap();
+    assert!(
+        terminal.backend().buffer()[(start.column, start.row)]
+            .modifier
+            .contains(ratatui::style::Modifier::REVERSED)
+    );
+    assert!(copied.lock().unwrap().is_empty());
+    end.kind = MouseEventKind::Up(MouseButton::Left);
+    rt.handle_mouse(end).await.unwrap();
+    for _ in 0..2 {
+        terminal.draw(|f| rt.draw(f).unwrap()).unwrap();
+    }
+    assert_eq!(*copied.lock().unwrap(), ["gateway"]);
+    rt.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE))
+        .await
+        .unwrap();
+    assert!(rt.surface.transcript_selection.is_none());
+}
+
+#[tokio::test]
+async fn inline_actions_pick_the_clicked_scene_and_export_only_after_save() {
+    let (_dir, mut rt, log) = make_runtime_logging().await;
+    rt.snapshot.session_id = Some("diagrams".into());
+    let copied = capture_clipboard(&mut rt);
+    rt.snapshot.transcript.messages = vec![rb_ipc::TranscriptMessage::assistant_text(
+        "First\n\n```excalidraw\n{\"first\":true}\n```\n\nSecond\n\n```excalidraw\n{\"second\":true}\n```",
+    )];
+    let mut terminal = ratatui::Terminal::new(TestBackend::new(120, 36)).unwrap();
+    terminal.draw(|f| rt.draw(f).unwrap()).unwrap();
+    let export = hit_text(&terminal, "[ Export ]");
+    assert_eq!(
+        export.column + "[ Export ]".len() as u16,
+        terminal.backend().buffer().area.right() - 1,
+        "align actions to the transcript margin"
+    );
+    assert!(
+        rt.handle_mouse(hit_text(&terminal, "Copy ]"))
+            .await
+            .unwrap()
+    );
+    assert_eq!(*copied.lock().unwrap(), [r#"{"first":true}"#]);
+    assert!(
+        rt.handle_mouse(hit_text(&terminal, "Export ]"))
+            .await
+            .unwrap()
+    );
+    rt.handle_paste("drawing.svg").await.unwrap();
+    terminal.draw(|f| rt.draw(f).unwrap()).unwrap();
+    assert!(
+        sent(&log)
+            .await
+            .iter()
+            .all(|r| !matches!(r, ClientRequest::ExportDiagram { .. }))
+    );
+    rt.handle_mouse(hit_text(&terminal, "Save · Enter"))
+        .await
+        .unwrap();
+    assert!(sent(&log).await.iter().any(
+        |r| matches!(r, ClientRequest::ExportDiagram{index:0,path,..} if path=="drawing.svg")
+    ));
+    assert!(rt.surface.input.text.is_empty());
+    rt.open_diagrams();
+    terminal.draw(|f| rt.draw(f).unwrap()).unwrap();
+    hit_text(&terminal, "2 / 2");
+    rt.handle_mouse(hit_text(&terminal, "01  Excalidraw"))
+        .await
+        .unwrap();
+    terminal.draw(|f| rt.draw(f).unwrap()).unwrap();
+    hit_text(&terminal, "1 / 2");
+    let mut wheel = click(6, 3);
+    wheel.kind = MouseEventKind::ScrollDown;
+    rt.handle_mouse(wheel).await.unwrap();
+    terminal.draw(|f| rt.draw(f).unwrap()).unwrap();
+    hit_text(&terminal, "2 / 2");
+}

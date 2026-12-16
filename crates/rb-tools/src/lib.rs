@@ -1,4 +1,5 @@
 pub mod builtin;
+pub mod diagrams;
 pub mod edit_file;
 pub mod exec;
 #[cfg(target_os = "linux")]

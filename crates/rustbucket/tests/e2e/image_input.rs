@@ -647,3 +647,74 @@ async fn an_image_flag_goes_with_the_first_message_of_a_streaming_run() {
         "the second request holds the one picture of the first message"
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn diagram_preview_reaches_vision_and_a_text_turn_has_no_preview_tool() {
+    use crate::harness::Holder;
+    let scene = r#"{"type":"excalidraw","version":2,"elements":[{"id":"box","type":"rectangle","x":0,"y":0,"width":120,"height":90}],"files":{}}"#;
+    let final_scene = format!("```excalidraw\n{scene}\n```");
+    let env = Env::new(
+        Script::new()
+            .tool("p1", "preview_excalidraw", json!({"scene":scene}))
+            .text(&final_scene)
+            .text("Text answer"),
+    )
+    .await;
+    let daemon = env.serve().await;
+    let (mut owner, id) = Holder::open(&env, None).await;
+    for display in ["graphics", "unicode"] {
+        owner
+            .send(
+                json!({"SubmitInput":{"session_id":id,"content":"Show the architecture",
+            "diagrams":{"display":display,"mermaid":true,"excalidraw":true,"review":true}}}),
+            )
+            .await;
+        owner.until("TurnReady").await;
+    }
+    let requests = env.server.requests();
+    assert_eq!(requests.len(), 3);
+    assert!(
+        requests[0]
+            .to_string()
+            .contains("Excalidraw graphics available")
+    );
+    assert!(
+        requests[0]["tools"]
+            .to_string()
+            .contains("preview_excalidraw")
+    );
+    assert_eq!(pictures(&requests[1]).len(), 1, "{}", requests[1]);
+    assert!(requests[2].to_string().contains("Excalidraw unavailable"));
+    assert!(
+        !requests[2]["tools"]
+            .to_string()
+            .contains("preview_excalidraw")
+    );
+    let record = env.store().peek(&id).await.unwrap();
+    let msg = record
+        .messages
+        .iter()
+        .find(|m| {
+            m.content
+                .iter()
+                .any(|b| matches!(b,ContentBlock::Text{text} if text==&final_scene))
+        })
+        .unwrap();
+    for extension in ["excalidraw", "png", "svg", "jpeg"] {
+        let path = format!("result.{extension}");
+        let export =
+            json!({"ExportDiagram":{"session_id":id,"message_id":msg.id,"index":0,"path":path}});
+        owner.send(export.clone()).await;
+        owner.until("PluginNotice").await;
+        let data = std::fs::read(env.work_dir.join(&path)).unwrap();
+        match extension {
+            "excalidraw" => assert_eq!(data, scene.as_bytes()),
+            "svg" => assert!(String::from_utf8(data).unwrap().contains("<svg")),
+            _ => assert!(image::load_from_memory(&data).is_ok()),
+        }
+        owner.send(export).await;
+        owner.until("Error").await;
+    }
+    owner.leave().await;
+    env.stop(daemon).await;
+}

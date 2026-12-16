@@ -156,6 +156,7 @@ impl Handler {
     pub(crate) async fn submit_input(
         self,
         reply: ReplyTo,
+        diagrams: Option<rb_ipc::Diagrams>,
         session_id: String,
         submission: rb_engine::turns::Submission,
     ) {
@@ -180,7 +181,10 @@ impl Handler {
             return reply.event(rejected(refusal.to_string()));
         }
         let from = attachments.lock().await.client.clone();
-        match app.submit_input(&session_id, &from, submission).await {
+        match app
+            .submit_input_with_display(&session_id, &from, submission, diagrams)
+            .await
+        {
             Ok(admitted) => reply.event(admitted),
             Err(e) => reply.event(rejected(format!("{e:#}"))),
         }

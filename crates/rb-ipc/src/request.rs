@@ -192,6 +192,13 @@ pub enum ClientRequest {
     DeleteSession {
         session_id: String,
     },
+    /// Export one stored diagram. The daemon reads the source from the session.
+    ExportDiagram {
+        session_id: String,
+        message_id: String,
+        index: usize,
+        path: String,
+    },
     /// Write the session as Markdown or JSON lines. `path` names a file or a
     /// directory; relative paths start at the session's working directory.
     /// `None` writes a default name in `exports/` under the data directory.
@@ -768,6 +775,8 @@ pub enum ClientRequest {
     /// which the daemon keeps with the session on disk. For the session's
     /// owner only. Replies `InputAdmitted`, or `Error` when refused.
     SubmitInput {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        diagrams: Option<rb_schema::diagrams::Diagrams>,
         session_id: String,
         /// The typed text, as `SendMessage` takes it.
         content: String,
@@ -945,6 +954,7 @@ mod tests {
         // steers, and the daemon makes an id up.
         let json = r#"{"SubmitInput":{"session_id":"s1","content":"hi"}}"#;
         let ClientRequest::SubmitInput {
+            diagrams: None,
             session_id,
             content,
             mentions,

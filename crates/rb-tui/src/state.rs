@@ -538,7 +538,18 @@ pub(crate) struct SearchNavigation {
 }
 
 #[derive(Debug)]
+pub(crate) struct TranscriptSelection {
+    pub anchor: ratatui::layout::Position,
+    pub end: ratatui::layout::Position,
+    pub area: ratatui::layout::Rect,
+    pub scroll: Option<(u64, u64, u64)>,
+    pub held: bool,
+    pub copy: bool,
+}
+
+#[derive(Debug)]
 pub struct SurfaceState {
+    pub(crate) transcript_selection: Option<TranscriptSelection>,
     pub(crate) recap: crate::recap::Recap,
     /// The main session's draft while a child's view is open: the input
     /// belongs to the child then, and the draft comes back on return.

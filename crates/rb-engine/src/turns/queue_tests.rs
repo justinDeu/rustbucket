@@ -800,7 +800,7 @@ fn a_held_admission_is_listed_and_stored_but_no_turn_takes_it_until_released() {
     let queue = SessionQueue::new(Some(path.clone()));
     for (id, delivery) in [("s", Delivery::Steer), ("i", Delivery::Interrupt)] {
         let Admitted::Fresh(held) = queue
-            .admit_held(id, delivery, text(id), "tui".into(), None)
+            .admit_held(id, delivery, text(id), "tui".into(), None, None)
             .unwrap()
         else {
             panic!("{id} is new");
@@ -828,7 +828,7 @@ fn a_held_admission_is_listed_and_stored_but_no_turn_takes_it_until_released() {
 
 fn held(queue: &SessionQueue, id: &str, delivery: Delivery) -> QueueItem {
     let Admitted::Fresh(item) = queue
-        .admit_held(id, delivery, text(id), "tui".into(), None)
+        .admit_held(id, delivery, text(id), "tui".into(), None, None)
         .unwrap()
     else {
         panic!("{id} is new");

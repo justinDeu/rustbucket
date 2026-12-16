@@ -257,6 +257,7 @@ impl TuiRuntime {
 
     pub(super) fn draw_in_area(&mut self, frame: &mut ratatui::Frame, area: Rect) -> Result<()> {
         // A new frame names no cursor style until a layer places one.
+        self.diagram_begin();
         super::inspection::begin_frame();
         // The nodes-mode pickers' views, installed for the frame: their
         // render nodes read them wherever they land, and the frame records
@@ -266,7 +267,10 @@ impl TuiRuntime {
         let (result, hosts, previews) =
             super::picker_nodes::scope(views, || self.draw_frame(frame, area));
         // One owner for the cursor, chosen once the frame is drawn.
-        super::inspection::settle_cursor(frame, self.cursor_holder());
+        if !self.diagrams_open() || !self.snapshot.approval.batch.is_empty() || self.question_open()
+        {
+            super::inspection::settle_cursor(frame, self.cursor_holder());
+        }
         self.lua.approval_end_frame();
         // A frame that failed part-way leaves its grid behind; take it so the
         // next frame starts clean whatever it drew.
@@ -278,6 +282,8 @@ impl TuiRuntime {
         super::render::scrub_control_cells(frame.buffer_mut());
         let ground = self.lua.registries.themes.lock().unwrap().ground();
         super::ground::paint_ground(frame.buffer_mut(), area, ground);
+        self.paint_transcript_selection(frame.buffer_mut());
+        self.draw_diagrams(frame, area);
         result
     }
 

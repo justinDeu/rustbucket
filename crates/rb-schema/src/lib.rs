@@ -12,6 +12,7 @@ pub mod config_permissions;
 pub mod config_tools;
 pub mod config_ui;
 pub use agent_label::agent_focus;
+pub mod diagrams;
 pub mod event;
 pub mod hook;
 pub mod ipc;

@@ -135,6 +135,15 @@ pub fn mark(buffer: &mut Buffer, area: Rect, width: u16, url: &str) {
     }
 }
 
+/// Only the displayed text of an OSC 8 cell goes on the clipboard.
+pub(crate) fn label(symbol: &str) -> Option<&str> {
+    symbol
+        .strip_prefix(OPEN)?
+        .split_once(BEL)?
+        .1
+        .strip_suffix(CLOSE)
+}
+
 /// Whether `symbol` is a cell [`mark`] made: the sequence around one or two
 /// printable characters, with nothing else a terminal would act on.
 pub fn is_link_cell(symbol: &str) -> bool {

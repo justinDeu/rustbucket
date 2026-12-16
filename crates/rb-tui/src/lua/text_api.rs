@@ -185,6 +185,43 @@ fn text_namespace(lua: &Lua) -> mlua::Result<Table> {
 fn markdown_namespace(lua: &Lua) -> mlua::Result<Table> {
     let ns = lua.create_table()?;
 
+    type Shared = std::sync::Arc<std::sync::Mutex<crate::runtime::diagrams::Cache>>;
+    ns.set(
+        "diagram_health",
+        lua.create_function(|lua, ()| {
+            let shared = lua.app_data_ref::<Shared>().expect("UI diagram state");
+            Ok(shared.lock().unwrap().health())
+        })?,
+    )?;
+    ns.set(
+        "diagram",
+        lua.create_function(|lua, (lang, source, width): (String, String, u16)| {
+            use crate::runtime::diagrams::Preview;
+            let shared = lua.app_data_ref::<Shared>().expect("UI diagram state");
+            let Some((id, preview)) = shared.lock().unwrap().get(&lang, &source) else {
+                return Ok(None);
+            };
+            let out = lua.create_table()?;
+            out.set("handle", crate::runtime::diagrams::handle(&lang, &source))?;
+            match preview {
+                Preview::Evicted => out.set("message", "Open /diagrams to render again")?,
+                Preview::Loading => out.set("message", "Rendering…")?,
+                Preview::Failed(e) => out.set("message", e)?,
+                Preview::Text(text) => out.set("text", text)?,
+                Preview::Picture(pic) => {
+                    let (cw, ch) = shared.lock().unwrap().cells.unwrap_or((9, 19));
+                    let aspect = f64::from(cw) / f64::from(ch);
+                    let rows = (f64::from(width) * aspect * f64::from(pic.height())
+                        / f64::from(pic.width()))
+                    .ceil()
+                    .clamp(3., 16.) as u16;
+                    out.set("rows", rows)?;
+                    out.set("id", id)?;
+                }
+            }
+            Ok(Some(out))
+        })?,
+    )?;
     // rb.ui.markdown.parse(text, from): blocks of `text[from..]` (a 0-based
     // byte offset, default 0), each with a `hash` of its source. `stable` is
     // how many leading blocks can no longer change as text is appended and

@@ -52,6 +52,7 @@ crates/
                 `rb_tools::workspace::project_root`
   rb-providers  the `Provider` trait, drivers (anthropic, openai, openai
                 compat), provider kinds, auth, model catalog
+  rb-diagrams   local diagram worker, format conversion and fence extraction
   rb-tools      the `Tool` trait and the built-ins (file tools, shell, jobs,
                 web_fetch, use_skill), `Exec`, path scope, the permission
                 engine (`permissions/`), the JSON Schema subset check
@@ -98,7 +99,7 @@ crates/
 ```
 
 Dependencies point down this list: `rb-tui` links `rb-client`, `rb-ipc`,
-`rb-lua` and `rb-schema`, never providers, tools, agent or engine code.
+`rb-lua`, `rb-diagrams` and `rb-schema`, never providers, tools, agent or engine code.
 `rb-daemon` links the engine and never `rb-client`. Only `rb-engine`,
 `rb-daemon`, `rb-client`, `rb-tui` and `rustbucket` link `rb-ipc`, so a protocol edit
 leaves the providers, tools, agent, MCP, Lua and scripting crates built. A DTO
@@ -262,7 +263,7 @@ guide shows is `tests/fixtures/starter/`, and two tests load it.
 
 ### TUI Code
 
-- `rb-tui` imports only `rb-client`, `rb-ipc`, `rb-lua` and `rb-schema`.
+- `rb-tui` imports only `rb-client`, `rb-ipc`, `rb-lua`, `rb-diagrams` and `rb-schema`.
 - Slash commands of the UI are registered in Lua
   (`runtime/ui/lua/rb/ui/commands.lua`) and parsed locally
   (`commands.rs`). The daemon's commands arrive in `CommandList` and are

@@ -3,6 +3,7 @@
 
 local PLAN = {
   "rule.allow-read-file",
+  "rule.allow-preview-excalidraw",
   "rule.allow-grep",
   "rule.allow-glob",
   "rule.ask-path-scope-read",
@@ -31,6 +32,7 @@ local PLAN = {
 
 local AUTO = {
   "rule.allow-read-file",
+  "rule.allow-preview-excalidraw",
   "rule.allow-grep",
   "rule.allow-glob",
   "rule.allow-use-skill",

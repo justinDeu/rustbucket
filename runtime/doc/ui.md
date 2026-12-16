@@ -34,6 +34,73 @@ Beside these, each restylable surface has options declared by a schema file
 under `runtime/ui/options/`, one per surface: `spinner.json` declares
 `rb.opt.ui.spinner`.
 
+## Diagrams
+
+Put Mermaid markup in a fenced `mermaid` block. For a custom drawing use a
+fenced `excalidraw` block containing a complete version 2 scene in JSON.
+You can write text before and after either block. Rustbucket renders the
+diagram locally with the installed binary. It needs no server, browser or
+additional command. The Rust renderers support a subset of each format.
+Keep the original source for editing and for features that render differently
+in other applications.
+
+Open `/health` and select **UI** to see this client's display mode, enabled
+formats and draft review setting. Each submitted turn tells the model which
+formats are visible on the submitting terminal.
+
+| Display | Mermaid | Excalidraw |
+|---|---|---|
+| Kitty, iTerm2 or Sixel graphics | Image | Image |
+| Unicode or ASCII | Text diagram for supported types, including flows and sequences | Source and export in the viewer |
+| Source or disabled format | Ordinary code fence | Ordinary code fence |
+
+Click a diagram to open it, or use `/diagrams` to open the newest diagram
+in the loaded conversation. With several diagrams the viewer shows a list
+on the left. Click a row or use the mouse wheel to browse. At fit size,
+Up and Down move through the list. Tab toggles the list for more space.
+Use `[` and `]` to browse at any zoom, `s` for source, `c` to copy source
+and `Esc` to close. Use `+` and `-` to zoom an image, arrow keys to pan
+and `0` to fit. If a preview fails, open the viewer for the source.
+
+With mouse capture on, dragging across visible transcript text highlights
+it and copies it on release. Esc clears the highlight. Use `/mouse off`
+to leave selection to your terminal. The **Copy** button below a diagram
+copies its complete editable source.
+
+Click **Export** below the diagram or press `e` in the viewer. Type or
+paste a filename and click **Save** or press Enter. The extension selects
+SVG, PNG, JPG or JPEG. Save `.mmd` or `.excalidraw` for editable source.
+The daemon creates a new file relative to the session directory or at an
+absolute or `~/` path. The parent directory must exist. Existing files are
+never overwritten. Rendering and export accept up to 256 KiB of source.
+
+The defaults in `init.lua` are
+
+```lua
+rb.opt.ui.diagrams = {
+  display = "auto",
+  mermaid = true,
+  excalidraw = true,
+  review = true,
+}
+```
+
+Set either format to `false` to disable it. The default uses terminal
+identifiers for Kitty, Ghostty, iTerm2, WezTerm, mintty and Sixel terminals.
+Other terminals, including tmux and screen, fall back to text. For an
+unrecognized graphics terminal, set `display` to `"kitty"`, `"iterm2"` or
+`"sixel"` when running directly in that terminal. Use `"unicode"`, `"ascii"`
+or `"source"` to restrict rendering.
+
+With Excalidraw graphics and a vision model, `review` enables up to three
+local draft previews per turn. The active model can inspect the PNG and
+revise the drawing. These calls are hidden from the normal transcript.
+Drafts remain in tool history and images go to the model provider like
+other tool images. Set `review = false` to turn this off.
+
+Run `rustbucket render-diagram excalidraw licenses </dev/null` to read
+the bundled renderer and font notices.
+
 ## Spinner and scrollbars
 
 One spinner clock serves every spinner. `rb.opt.ui.spinner` holds its data —

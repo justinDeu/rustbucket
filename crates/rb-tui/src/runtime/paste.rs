@@ -56,6 +56,10 @@ impl TuiRuntime {
         self.surface.recap.activity(std::time::Instant::now());
         // A paste is not part of a key sequence: drop any half-typed chord.
         self.reset_chord();
+        if self.diagrams_open() {
+            self.diagram_paste(pasted);
+            return Ok(());
+        }
         // The active `input` node of the window or panel with the keys. A
         // paste lands where typing would, and typing reaches a focused field
         // before the child-view branch below. A Lua overlay parks the fields

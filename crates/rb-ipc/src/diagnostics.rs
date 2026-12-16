@@ -19,6 +19,7 @@ impl ClientRequest {
             ClientRequest::ListSessions { .. } => "ListSessions",
             ClientRequest::RenameSession { .. } => "RenameSession",
             ClientRequest::DeleteSession { .. } => "DeleteSession",
+            ClientRequest::ExportDiagram { .. } => "ExportDiagram",
             ClientRequest::ExportSession { .. } => "ExportSession",
             ClientRequest::SendMessage { .. } => "SendMessage",
             ClientRequest::ListProviderUsage { .. } => "ListProviderUsage",

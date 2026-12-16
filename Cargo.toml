@@ -14,6 +14,7 @@ rb-agent = { path = "crates/rb-agent" }
 rb-bundle = { path = "crates/rb-bundle" }
 rb-client = { path = "crates/rb-client" }
 rb-daemon = { path = "crates/rb-daemon" }
+rb-diagrams = { path = "crates/rb-diagrams" }
 rb-engine = { path = "crates/rb-engine" }
 rb-engine-testing = { path = "crates/rb-engine-testing" }
 rb-ipc = { path = "crates/rb-ipc" }

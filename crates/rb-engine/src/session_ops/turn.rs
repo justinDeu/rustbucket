@@ -91,7 +91,23 @@ impl Engine {
         // only lock we hold is the per-session mutex, so other sessions
         // can run their own turns in parallel.
         let context = self.resolve_turn_context(session_id).await?;
-        let setup = self.lead_turn_setup(&context, session_id, cancel_token);
+        let mut setup = self.lead_turn_setup(&context, session_id, cancel_token);
+        if let Some(caps) = queued.as_ref().and_then(|item| item.diagrams) {
+            setup.state.insert(caps);
+            if caps.review
+                && caps.scenes()
+                && setup.model.images.vision
+                && self.image_converter.is_some()
+                && setup.tools.get("preview_excalidraw").is_none()
+            {
+                setup.tools = setup
+                    .tools
+                    .iter()
+                    .map(|(_, t)| t.clone())
+                    .chain([rb_tools::diagrams::preview_tool()])
+                    .collect();
+            }
+        }
         let settings = (
             context.provider_name.clone(),
             context.model.clone(),

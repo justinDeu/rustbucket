@@ -188,6 +188,12 @@ impl UiLuaHost {
                     .unwrap_or(100);
                 ui.spinner.set_options(&frames, interval);
             }
+            if options.get("diagrams").is_some() {
+                host.diagrams
+                    .lock()
+                    .unwrap()
+                    .configure(effective["ui.diagrams"].clone());
+            }
             if options.get("scrollbar").is_some() {
                 let value = &effective["ui.scrollbar"];
                 if let Some(track) = value
@@ -1677,6 +1683,24 @@ mod tests {
             assert!(rejects(&plugins, &dir), "{patch}");
         }
         old.host.lua.load("assert(rb ~= nil)").exec().unwrap();
+    }
+
+    #[test]
+    fn diagram_options_apply_to_the_client_and_its_prompt() {
+        let dir = scratch();
+        write(
+            &dir,
+            "init.lua",
+            "rb.opt.ui.diagrams = { mermaid = false, display = 'unicode', review = false }",
+        );
+        let loaded = load_plan(&bundled(), &dir);
+        let mut cache = loaded.host.diagrams.lock().unwrap();
+        cache.update(Some("Kitty".into()));
+        assert!(!cache.caps.mermaid);
+        assert!(!cache.caps.review);
+        assert!(cache.caps.excalidraw);
+        assert!(!cache.caps.scenes());
+        assert_eq!(cache.caps.display, rb_schema::diagrams::Display::Unicode);
     }
 
     #[test]

@@ -649,6 +649,7 @@ async fn the_trees_input_owner_sends_to_a_child_and_no_one_else_does() {
     attach_as_client(&mut owner, &s.id).await;
     let (child, task) = live_child(&s, &mut owner).await;
     let submit = |id: &str| ClientRequest::SubmitInput {
+        diagrams: None,
         session_id: child.clone(),
         content: "and then this".into(),
         mentions: Vec::new(),

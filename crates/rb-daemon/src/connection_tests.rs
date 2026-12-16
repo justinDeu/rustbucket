@@ -2868,6 +2868,7 @@ fn submit_input(
     id: &str,
 ) -> ClientRequest {
     ClientRequest::SubmitInput {
+        diagrams: None,
         session_id: s.id.clone(),
         content: text.to_string(),
         mentions: Vec::new(),

@@ -701,6 +701,7 @@ pub(super) fn make_runtime_with_client(client: impl DaemonLink + 'static) -> Tui
         .unwrap();
     let plugin_sources = crate::lua::test_support::sources(std::path::Path::new(""));
     TuiRuntime {
+        diagrams: Default::default(),
         client: Box::new(client),
         dictation_rx: tokio::sync::mpsc::unbounded_channel().1,
         dictation_tx: tokio::sync::mpsc::unbounded_channel().0,
@@ -741,6 +742,7 @@ pub(super) fn make_runtime_with_client(client: impl DaemonLink + 'static) -> Tui
             staged_approvals: Default::default(),
             scroll_offsets: BTreeMap::new(),
             panel_state: BTreeMap::new(),
+            transcript_selection: None,
             transcript_mouse_area: None,
             transcript_jump_hint: None,
             modal_stack: Vec::new(),

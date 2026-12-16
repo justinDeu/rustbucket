@@ -1021,6 +1021,7 @@ local function append_block_rows(body, block, width, ctx, results, call_ids, fol
   -- tool_use: may be a foldable card (read_file/shell/edit_file). The call
   -- and its result render together as one navigable item.
   if block_type == "tool_use" then
+    if block.name == "preview_excalidraw" then return end
     block_gap(body)
     local fold_type = tool_fold_type(block.name)
     local fold = nil
@@ -1663,7 +1664,7 @@ local function append_streaming_rows(rows, streaming, width, ctx)
       local calls = {}
       while index <= #blocks and blocks[index].type == "tool_use" do
         local call = (streaming.tool_uses or {})[blocks[index].index]
-        if call then calls[#calls + 1] = normalized_streaming_tool_use(call) end
+        if call and call.name ~= "preview_excalidraw" then calls[#calls + 1] = normalized_streaming_tool_use(call) end
         index = index + 1
       end
       index = index - 1
