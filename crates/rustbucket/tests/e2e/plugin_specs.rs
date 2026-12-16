@@ -79,6 +79,7 @@ macro_rules! plugin_specs {
 plugin_specs! {
     dictation_specs_pass: "plugins" / "dictation",
     git_specs_pass: "plugins" / "git",
+    notify_specs_pass: "plugins" / "notify",
     suggestions_specs_pass: "plugins" / "suggestions",
     vim_specs_pass: "plugins" / "vim",
     agents_specs_pass: "runtime" / "agents",

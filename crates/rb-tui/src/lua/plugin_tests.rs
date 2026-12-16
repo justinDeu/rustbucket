@@ -152,6 +152,7 @@ fn the_bundled_ui_plugins_come_dependencies_first() {
             "ui",
             "dictation",
             "health",
+            "notify",
             "suggestions",
             "update-ui",
             "usage-status",

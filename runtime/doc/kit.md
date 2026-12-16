@@ -379,7 +379,8 @@ A picker as a kit window: `rb.ui.kit.pick.open(opts)` opens a
 `render = "nodes"` picker and
 the window that shows it, in one of the layout presets. The command
 palette, `/help`, `/theme`, `/layout`, `/rewind` and `/fork` are built on
-it.
+it. Up and Down wrap between the first and last matches. Page Up and
+Page Down stop at the ends.
 
 ```lua
 rb.ui.kit.pick.open({

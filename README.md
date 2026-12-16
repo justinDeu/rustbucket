@@ -83,6 +83,8 @@ ends its session. The daemon keeps running.
 - `/settings` and `/plugins` open the General and Plugins tabs of the same window.
   Enable [suggestions](plugins/suggestions/doc/suggestions.md) there for
   optional Tab completion of a follow-up message. It costs an extra model request.
+- Enable [notify](plugins/notify/doc/notify.md) in `/plugins` and set
+  `terminal` to `bell` to ring when a turn ends or the agent needs an answer.
 - Tools: read, search, edit and write files, run shell commands, fetch
   web pages, run background jobs and watch them.
 - Permissions use Lua rules, standing approvals and workspace roots.

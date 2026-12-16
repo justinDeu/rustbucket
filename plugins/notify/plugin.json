@@ -1,0 +1,25 @@
+{
+  "name": "notify",
+  "version": "1.0.0",
+  "description": "Send a terminal notification when a turn ends or the agent needs input.",
+  "api": ">=1, <2",
+  "depends": { "ui": ">=1" },
+  "config": {
+    "terminal": {
+      "type": "enum",
+      "values": ["osc777", "osc9", "bell", "off"],
+      "default": "osc777",
+      "description": "How to send terminal notifications, including those requested by other plugins."
+    },
+    "on_turn_end": {
+      "type": "boolean",
+      "default": true,
+      "description": "Notify when a turn ends unless it was cancelled."
+    },
+    "on_input": {
+      "type": "boolean",
+      "default": true,
+      "description": "Notify when an approval or a question needs an answer."
+    }
+  }
+}

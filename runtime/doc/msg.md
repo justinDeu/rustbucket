@@ -228,7 +228,10 @@ when the first message reaches it.
 - **desktop** — raises the terminal notification for the message (`title`
   as its title) and draws nothing. A message that asked with `desktop =
   true` is not told twice: the core raises it at emit, whatever view shows
-  it.
+  it. The optional `notify` plugin selects the method. Set its `terminal`
+  option to `bell` for a terminal bell, `osc9` or `osc777` for desktop
+  messages, or `off` to silence terminal notifications. Without the plugin
+  the method is OSC 777.
 - **none** — nothing.
 
 ## The claim

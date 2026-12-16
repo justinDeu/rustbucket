@@ -392,7 +392,16 @@ async fn enabling_suggestions_loads_the_ui_and_tab_edits_the_draft_in_place() {
     let dir = TestDir::new();
     let mut h = host(&dir, None).await;
     ok(&mut h, &["cmd", "/plugins"]).await;
-    ok(&mut h, &["key", "down", "down", "enter", "enter"]).await;
+    let row = screen(&mut h)
+        .await
+        .lines()
+        .filter(|line| line.contains("Off  "))
+        .position(|line| line.contains("Off  suggestions"))
+        .expect("suggestions in the fresh plugin list");
+    for _ in 0..row {
+        ok(&mut h, &["key", "down"]).await;
+    }
+    ok(&mut h, &["key", "enter", "enter"]).await;
     let list = screen(&mut h).await;
     assert!(list.contains("On   suggestions"), "{list}");
     assert!(

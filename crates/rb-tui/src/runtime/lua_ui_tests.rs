@@ -483,12 +483,28 @@ async fn a_bad_notification_is_an_error_naming_the_field() {
     }
 }
 
+fn load_notify_config(runtime: &mut TuiRuntime, dir: &std::path::Path, init: &str) {
+    std::fs::write(dir.join("init.lua"), init).unwrap();
+    let sources = crate::lua::test_support::sources(dir);
+    let loaded = build_lua_host(dir, &sources.bundled()).unwrap();
+    assert!(loaded.problems.is_empty(), "{:?}", loaded.problems);
+    runtime.lua = loaded.host;
+    runtime.ui_plugins = loaded.plugins;
+}
+
 #[tokio::test]
-async fn a_desktop_notification_goes_out_by_the_method_the_notify_plugin_names() {
-    let (_dir, mut runtime) = rig().await;
+async fn explicit_notifications_default_to_osc777_without_the_notify_plugin() {
+    let (dir, mut runtime) = rig().await;
+    load_notify_config(&mut runtime, dir.path(), "");
     let heard = runtime.lua_ui.listen_for_desktop_notifications();
 
-    // With no notify plugin: OSC 777.
+    runtime
+        .handle_server_event(pending_approval())
+        .await
+        .unwrap();
+    settle(&mut runtime).await;
+    assert!(heard.try_recv().is_err(), "automatic alerts are opt-in");
+
     run(
         &runtime,
         r#"rb.ui.notify({ text = "done", desktop = true })"#,
@@ -504,26 +520,45 @@ async fn a_desktop_notification_goes_out_by_the_method_the_notify_plugin_names()
     run(&runtime, r#"rb.ui.notify({ text = "quiet" })"#);
     settle(&mut runtime).await;
     assert!(heard.try_recv().is_err());
+}
 
-    // The plugin's `terminal` option picks the method.
-    for (method, want) in [("bell", Some("\x07")), ("off", None)] {
-        let plugin = rb_lua::plugin_api::KnownPlugin {
-            name: "notify".into(),
-            info: serde_json::json!({}),
-            root: rb_lua::PluginRoot::Dir(std::path::PathBuf::new()),
-            opts: serde_json::json!({ "terminal": method })
-                .as_object()
-                .cloned()
-                .unwrap(),
+#[tokio::test]
+async fn the_bundled_notify_plugin_uses_the_configured_terminal_for_events_and_notices() {
+    for (method, want) in [("bell", Some(b"\x07".as_slice())), ("off", None)] {
+        let (dir, mut runtime) = rig().await;
+        let init = format!(
+            r#"rb.plugins.setup({{ spec = {{ {{ "notify", opts = {{ terminal = "{method}" }} }} }} }})"#
+        );
+        load_notify_config(&mut runtime, dir.path(), &init);
+        let heard = runtime.lua_ui.listen_for_desktop_notifications();
+        let check = || {
+            assert_eq!(
+                heard.try_recv().ok().as_deref(),
+                want,
+                "terminal = {method}"
+            );
+            assert!(heard.try_recv().is_err(), "no duplicate alert");
         };
-        rb_lua::plugin_api::PluginApi::of(runtime.lua.raw()).set_plugins(vec![plugin]);
+        runtime
+            .handle_server_event(ServerEvent::TurnReady {
+                session_id: "s-1".into(),
+            })
+            .await
+            .unwrap();
+        settle(&mut runtime).await;
+        check();
+        runtime
+            .handle_server_event(pending_approval())
+            .await
+            .unwrap();
+        settle(&mut runtime).await;
+        check();
         run(
             &runtime,
-            &format!(r#"rb.ui.notify({{ text = "again {method}", desktop = true }})"#),
+            r#"rb.ui.notify({ text = "done", desktop = true })"#,
         );
         settle(&mut runtime).await;
-        let got = heard.try_recv().ok().map(|b| String::from_utf8(b).unwrap());
-        assert_eq!(got.as_deref(), want, "terminal = {method}");
+        check();
     }
 }
 
@@ -543,22 +578,6 @@ async fn desktop_notify_emits_the_sequence_without_a_toast() {
         runtime.lua_ui.toast_texts().is_empty(),
         "a desktop notification draws nothing on screen"
     );
-
-    // The `notify` plugin's `terminal` option picks the method here too.
-    let plugin = rb_lua::plugin_api::KnownPlugin {
-        name: "notify".into(),
-        info: serde_json::json!({}),
-        root: rb_lua::PluginRoot::Dir(std::path::PathBuf::new()),
-        opts: serde_json::json!({ "terminal": "bell" })
-            .as_object()
-            .cloned()
-            .unwrap(),
-    };
-    rb_lua::plugin_api::PluginApi::of(runtime.lua.raw()).set_plugins(vec![plugin]);
-    run(&runtime, r#"rb.ui.desktop_notify("again")"#);
-    settle(&mut runtime).await;
-    let bell = heard.try_recv().unwrap();
-    assert_eq!(bell.as_slice(), b"\x07");
 
     // A bad call names itself.
     let err = fails(&runtime, r#"rb.ui.desktop_notify("")"#);
@@ -896,6 +915,30 @@ async fn the_arrow_keys_move_the_selection() {
 }
 
 #[tokio::test]
+async fn arrows_cycle_only_through_matches_and_page_keys_stop_at_the_ends() {
+    let (_dir, mut runtime) = rig().await;
+    run(&runtime, FRUIT);
+    settle(&mut runtime).await;
+    typed(&mut runtime, "ap").await;
+    for (code, index) in [
+        (KeyCode::Up, Some(1)),
+        (KeyCode::PageDown, Some(1)),
+        (KeyCode::Down, Some(0)),
+        (KeyCode::PageUp, Some(0)),
+        (KeyCode::Char('z'), None),
+        (KeyCode::Up, None),
+        (KeyCode::Down, None),
+    ] {
+        runtime.handle_key(key(code)).await.unwrap();
+        assert_eq!(
+            runtime.lua_ui.overlays[0].selected_index(),
+            index,
+            "{code:?}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn the_best_fuzzy_match_comes_first() {
     let items: Vec<PickerItem> = ["src/main.rs", "docs/mail.md", "main.rs"]
         .iter()
@@ -1129,8 +1172,9 @@ async fn on_highlight_is_called_once_for_a_run_of_moves_and_not_for_a_return() {
         "one call for three moves"
     );
 
-    // Back on the entry it heard of last: nothing to say.
+    // Wrap to alpha and back to gamma before the preview fires.
     runtime.handle_key(key(KeyCode::Down)).await.unwrap();
+    runtime.handle_key(key(KeyCode::Up)).await.unwrap();
     runtime.expire_picker_pauses();
     assert_eq!(heard(&runtime), ["beta:", "gamma:"]);
 }

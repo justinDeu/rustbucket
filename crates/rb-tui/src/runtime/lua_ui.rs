@@ -262,6 +262,15 @@ impl PickerState {
         self.shown.get(self.selected).map(|s| s.index)
     }
 
+    /// Arrow keys cycle through the filtered list. Paging and marking an
+    /// entry with Tab still stop at the ends.
+    fn cycle(&mut self, delta: isize) {
+        if !self.shown.is_empty() {
+            self.selected =
+                (self.selected as isize + delta).rem_euclid(self.shown.len() as isize) as usize;
+        }
+    }
+
     fn move_by(&mut self, delta: isize) {
         if self.shown.is_empty() {
             return;
@@ -755,6 +764,9 @@ impl LuaUi {
             timer_due: None,
             in_timers: false,
             panel_field_cursor: None,
+            #[cfg(test)]
+            desktop: Box::new(|_| {}),
+            #[cfg(not(test))]
             desktop: Box::new(|bytes| {
                 use std::io::Write;
                 let mut out = std::io::stdout().lock();
@@ -2045,8 +2057,8 @@ impl TuiRuntime {
                 }
                 self.lua.forget_overlay(&spec.id);
             }
-            ("up", _) | ("p", true) | ("k", true) => picker.move_by(-1),
-            ("down", _) | ("n", true) | ("j", true) => picker.move_by(1),
+            ("up", _) | ("p", true) | ("k", true) => picker.cycle(-1),
+            ("down", _) | ("n", true) | ("j", true) => picker.cycle(1),
             ("pageup", _) => picker.move_by(-page),
             ("pagedown", _) => picker.move_by(page),
             ("home", _) => picker.selected = 0,

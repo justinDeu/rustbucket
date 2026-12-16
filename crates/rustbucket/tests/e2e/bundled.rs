@@ -73,7 +73,14 @@ async fn the_binary_runs_a_session_on_its_embedded_plugins_with_no_lua_on_disk()
     }
     assert_eq!(
         names(&plugins)[RUNTIME.len()..],
-        ["dictation", "git", "selfdev", "suggestions", "vim"]
+        [
+            "dictation",
+            "git",
+            "notify",
+            "selfdev",
+            "suggestions",
+            "vim"
+        ]
     );
 
     holder
