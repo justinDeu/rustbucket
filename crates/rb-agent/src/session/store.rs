@@ -1057,7 +1057,7 @@ impl SessionStore {
             .into_iter()
             .filter(|e| {
                 e.parent_id.is_none()
-                    && e.message_count > 0
+                    && (e.message_count > 0 || e.title.is_some())
                     && e.working_dir.as_deref() == Some(working_dir)
             })
             .map(|e| e.id)

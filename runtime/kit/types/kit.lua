@@ -656,6 +656,8 @@ function Pick:toggle_preview() end
 ---@field at integer?
 
 ---@class rb.ui.kit.ConfirmOpts
+---@field layout? "row"|"column"
+---@field cancel? string
 ---@field message? string|(string|{ text: string, style?: string })[]
 ---@field choices? string[]
 ---@field default? integer|false

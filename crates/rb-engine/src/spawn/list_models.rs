@@ -26,7 +26,8 @@ impl ListModelsTool {
             descriptor: ToolDescriptor {
                 name: "list_models".into(),
                 description:
-                    "Find provider and model names for spawn in the session's model menu. \
+                    "Resolve 'an X agent' by searching for X in the session's model menu. \
+                    Use the exact provider and model for spawn with a separate task role. \
                     Returns catalog facts when known, including configured effort choices. \
                     No network requests. Missing fields are unknown. Use next_offset for more."
                         .into(),
@@ -87,38 +88,16 @@ impl Tool for ListModelsTool {
             return ToolOutput::error(format!("query exceeds {QUERY_LIMIT} characters"));
         }
         let query = search.query.trim().to_lowercase();
-        let Ok(registry) = self.engine.providers_for_session(&ctx.session_id).await else {
+        let Ok(matches) = matching(&self.engine, &ctx.session_id, &query).await else {
             return ToolOutput::error("Could not read the session's providers");
         };
-        let mut matches = BTreeSet::new();
-        for provider in registry.iter().filter(|p| p.registered) {
-            // Like /model, prefer a served menu, respect Lua filters, skip
-            // empty providers and never fall back to an unregistered entry.
-            let Ok(list) = self
-                .engine
-                .providers
-                .list_models_in(Some(&provider.name), Some(&ctx.session_id), &registry)
-                .await
-            else {
-                continue;
-            };
-            for model in list.models {
-                if query.is_empty()
-                    || format!("{}/{model}", provider.name)
-                        .to_lowercase()
-                        .contains(&query)
-                {
-                    matches.insert((provider.name.as_str(), model));
-                }
-            }
-        }
         let catalog = self.engine.model_catalog();
         let total = matches.len();
         let models: Vec<_> = matches
             .into_iter()
             .skip(search.offset)
             .take(PAGE_SIZE)
-            .map(|(provider, model)| describe(&catalog, provider, &model))
+            .map(|(provider, model)| describe(&catalog, &provider, &model))
             .collect();
         let next = search.offset + models.len();
         ToolOutput::ok(
@@ -129,6 +108,70 @@ impl Tool for ListModelsTool {
             .to_string(),
         )
     }
+}
+
+/// Both discovery and shorthand use the session's served, filtered menu.
+async fn matching(
+    engine: &Engine,
+    session: &str,
+    query: &str,
+) -> anyhow::Result<BTreeSet<(String, String)>> {
+    let registry = engine.providers_for_session(session).await?;
+    let mut matches = BTreeSet::new();
+    for provider in registry.iter().filter(|p| p.registered) {
+        let Ok(list) = engine
+            .providers
+            .list_models_in(Some(&provider.name), Some(session), &registry)
+            .await
+        else {
+            continue;
+        };
+        for model in list.models {
+            if query.is_empty()
+                || format!("{}/{model}", provider.name)
+                    .to_lowercase()
+                    .contains(query)
+            {
+                matches.insert((provider.name.clone(), model));
+            }
+        }
+    }
+    Ok(matches)
+}
+
+/// Resolve a bare model name only where it identifies one model. Exact
+/// slugs win over family matches, including on a served-only menu.
+/// Substring search alone would route "pro" to "prototype" or to every
+/// model of a provider named "pro".
+pub(super) async fn resolve_family(
+    engine: &Engine,
+    session: &str,
+    name: &str,
+) -> anyhow::Result<Option<(String, String)>> {
+    if name.is_empty() || name.contains('/') || name.len() > QUERY_LIMIT {
+        return Ok(None);
+    }
+    let query = name.to_lowercase();
+    let matches = matching(engine, session, &query).await?;
+    let exact = matches
+        .iter()
+        .any(|(_, model)| model.to_lowercase() == query);
+    let mut candidates = matches.into_iter().filter(|(_, slug)| {
+        let slug = slug.to_lowercase();
+        if exact {
+            return slug == query;
+        }
+        slug.match_indices(&query).any(|(at, _)| {
+            !slug[..at].ends_with(char::is_alphanumeric)
+                && !slug[at + query.len()..].starts_with(char::is_alphanumeric)
+        })
+    });
+    let choice = candidates.next();
+    anyhow::ensure!(
+        candidates.next().is_none(),
+        "several available models match {name:?}. Use list_models and ask which provider and model to use"
+    );
+    Ok(choice)
 }
 
 fn describe(catalog: &ModelCatalog, provider: &str, model: &str) -> Value {
@@ -237,6 +280,52 @@ mod tests {
                     "usd_per_million_tokens": { "input": 0.15, "output": 1.9 }
                 }]
             })
+        );
+    }
+
+    #[tokio::test]
+    async fn only_unique_model_names_in_the_served_menu_expand() {
+        let (_dir, engine, ctx) = setup(
+            r#"rb.providers.add { name = "mine", kind = "fake", default_model = "old",
+                models = { "old" } }"#,
+        );
+        engine
+            .providers
+            .record_model_listing(
+                "mine",
+                false,
+                ModelListing::Listed(ModelList {
+                    slugs: ["lab/luna-2", "prototype", "sol-v1", "sol-v2", "altair-3"]
+                        .map(String::from)
+                        .to_vec(),
+                    ..Default::default()
+                }),
+            )
+            .await;
+        for (query, expected) in [
+            ("Luna", "lab/luna-2"),
+            ("ALTAIR", "altair-3"),
+            ("altair-3", "altair-3"),
+        ] {
+            assert_eq!(
+                resolve_family(&engine, &ctx.session_id, query)
+                    .await
+                    .unwrap(),
+                Some(("mine".into(), expected.into()))
+            );
+        }
+        for unchanged in ["old", "proto", "mine", "lab/luna-2"] {
+            assert!(
+                resolve_family(&engine, &ctx.session_id, unchanged)
+                    .await
+                    .unwrap()
+                    .is_none()
+            );
+        }
+        assert!(
+            resolve_family(&engine, &ctx.session_id, "Sol")
+                .await
+                .is_err()
         );
     }
 

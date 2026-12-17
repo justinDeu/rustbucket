@@ -77,8 +77,9 @@ async fn resume_without_an_id_takes_the_only_session_without_a_picker() {
 #[tokio::test]
 async fn resume_with_an_id_or_without_the_flag_never_asks_the_daemon() {
     let (_dir, mut runtime, rx) = runtime_with_saved_sessions(5).await;
-    let choice = runtime.resume_choice(Some("abc".into())).await.unwrap();
-    assert_eq!(choice, (Some("abc".to_string()), false));
+    let id = uuid::Uuid::new_v4().to_string();
+    let choice = runtime.resume_choice(Some(id.clone())).await.unwrap();
+    assert_eq!(choice, (Some(id), false));
     assert_eq!(runtime.resume_choice(None).await.unwrap(), (None, false));
     drop(runtime);
     assert!(rx.await.is_err(), "no ListSessions was sent");
@@ -246,4 +247,53 @@ async fn a_picker_that_replaces_a_vanished_startup_picker_cannot_carry_the_flag(
         assert!(!opens[0].1 && !opens[0].2, "{how}: {opens:?}");
         assert!(!runtime.unlock, "{how}");
     }
+}
+
+#[tokio::test]
+async fn resume_resolves_exact_titles_and_refuses_ambiguous_names() {
+    let (_dir, mut rt, rx) = runtime_with_saved_sessions(1).await;
+    assert_eq!(
+        rt.resume_choice(Some("t".into())).await.unwrap(),
+        (Some("s0".into()), false)
+    );
+    assert!(matches!(
+        rx.await.unwrap(),
+        ClientRequest::ListSessions {
+            directory: None,
+            ..
+        }
+    ));
+    let (_dir, mut rt, _) = runtime_with_saved_sessions(2).await;
+    let error = rt
+        .resume_choice(Some("t".into()))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("ambiguous") && error.contains("s0") && error.contains("s1"));
+    let list = vec![
+        summary("a", "my important session", "", "/w", 1),
+        summary("b", "a", "", "/x", 2),
+    ];
+    for target in ["my important session", " my   important session ", "a"] {
+        assert_eq!(
+            rb_client::resolve_resume(list.clone(), target)
+                .unwrap()
+                .unwrap()
+                .id,
+            "a"
+        );
+    }
+    assert!(
+        rb_client::resolve_resume(list, "important")
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn exit_line_is_a_standalone_shell_command() {
+    use super::lifecycle::resume_command;
+    assert_eq!(resume_command("a-b"), "rustbucket --resume a-b");
+    assert_eq!(resume_command("-help"), "rustbucket --resume=-help");
+    assert_eq!(resume_command("a'b"), r"rustbucket --resume 'a'\''b'");
 }

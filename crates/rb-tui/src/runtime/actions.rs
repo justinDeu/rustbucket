@@ -72,7 +72,10 @@ impl TuiRuntime {
         self.surface.parent_draft = Some(std::mem::take(&mut self.surface.input));
         self.surface.autocomplete_selected = 0;
         self.surface.autocomplete_dismissed = None;
-        self.watch_child(child_session_id).await
+        self.watch_child(child_session_id.clone()).await?;
+        self.restore_rejected_submissions();
+        self.retry_submissions_for(&child_session_id).await;
+        Ok(())
     }
 
     /// Ask the daemon for the child's stream under a new watch, and start
@@ -121,6 +124,7 @@ impl TuiRuntime {
             self.surface.input = draft;
             self.surface.autocomplete_selected = 0;
             self.surface.autocomplete_dismissed = None;
+            self.restore_rejected_submissions();
         }
     }
 
@@ -128,11 +132,11 @@ impl TuiRuntime {
     /// direct child `child_id`. Returns whether the request went out.
     pub(crate) async fn send_child_steer(&mut self, child_id: &str, message: &str) -> Result<bool> {
         let Some(parent_id) = self.snapshot.session_id.clone() else {
-            self.notice("Steering needs the attached parent session.");
+            self.warning("Steering needs the attached parent session.");
             return Ok(false);
         };
         if !self.link_connected() {
-            self.notice("offline: the steer was not sent");
+            self.failure("offline: the steer was not sent");
             return Ok(false);
         }
         self.client
@@ -155,11 +159,11 @@ impl TuiRuntime {
         message: &str,
     ) -> Result<bool> {
         let Some(parent_session_id) = self.snapshot.session_id.clone() else {
-            self.notice("Resuming a child needs the attached parent session.");
+            self.warning("Resuming a child needs the attached parent session.");
             return Ok(false);
         };
         if !self.link_connected() {
-            self.notice("offline: the resume was not sent");
+            self.failure("offline: the resume was not sent");
             return Ok(false);
         }
         self.client
@@ -184,11 +188,11 @@ impl TuiRuntime {
         discard: bool,
     ) -> Result<bool> {
         let Some(session_id) = self.snapshot.session_id.clone() else {
-            self.notice("Applying a child's changes needs the attached parent session.");
+            self.warning("Applying a child's changes needs the attached parent session.");
             return Ok(false);
         };
         if !self.link_connected() {
-            self.notice("offline: the apply was not sent");
+            self.failure("offline: the apply was not sent");
             return Ok(false);
         }
         self.client
@@ -247,9 +251,7 @@ impl TuiRuntime {
             UiAction::CancelOrExit => self.handle_cancel_or_exit().await,
             UiAction::ClearOrCancel => {
                 if !self.surface.input.text.is_empty() {
-                    self.surface.input.text.clear();
-                    self.surface.input.cursor = 0;
-                    return Ok(LoopControl::Continue);
+                    return self.handle_input_action(InputAction::Clear).await;
                 }
                 self.handle_cancel_or_exit().await
             }
@@ -783,7 +785,7 @@ impl TuiRuntime {
                 // A command that returns `/itself`, or two that return each
                 // other, would never end.
                 if self.lua_ui.command_depth >= 8 {
-                    self.notice(format!(
+                    self.failure(format!(
                         "{line} was not run: commands started one another more than 8 deep"
                     ));
                     return Ok(LoopControl::Continue);
@@ -847,7 +849,6 @@ impl TuiRuntime {
             }
 
             UiAction::SetMouseCapture { enabled } => {
-                use rb_ipc::TranscriptMessage;
                 // Only the option changes here. The event loop applies it to
                 // the terminal before the next frame, the same way it applies
                 // what `init.lua` asked for.
@@ -866,10 +867,7 @@ impl TuiRuntime {
                 } else {
                     "mouse capture off: the terminal selects text, PageUp and PageDown scroll the transcript"
                 };
-                self.snapshot
-                    .transcript
-                    .messages
-                    .push(TranscriptMessage::system_text(message));
+                self.confirmation(message);
                 Ok(LoopControl::Continue)
             }
         }
@@ -1284,8 +1282,6 @@ impl TuiRuntime {
 
         match parse_result {
             Ok((name, args)) => {
-                use rb_ipc::TranscriptMessage;
-
                 // A command that acts on the attached session would act on
                 // the main session from a child's view, not on the child the
                 // screen shows: it is refused there. Daemon commands are all
@@ -1300,7 +1296,7 @@ impl TuiRuntime {
                         .get(&name)
                         .is_some_and(|spec| spec.session)
                 {
-                    self.notice(format!(
+                    self.warning(format!(
                         "/{name} acts on the main session, not this agent. Esc returns to it."
                     ));
                     return Ok(LoopControl::Continue);
@@ -1410,7 +1406,7 @@ impl TuiRuntime {
                         }
                         Err(e) => {
                             tracing::warn!(error = %e, command = %name, "command callback error");
-                            self.notice(format!("/{name} failed: {e}"));
+                            self.failure(format!("/{name} failed: {e}"));
                             return Ok(LoopControl::Continue);
                         }
                     }
@@ -1420,12 +1416,7 @@ impl TuiRuntime {
                 // neither a Lua run-callback nor a skill source. That means a
                 // registration without a `run` body — surface it rather than
                 // silently no-op, since every real command should dispatch.
-                self.snapshot
-                    .transcript
-                    .messages
-                    .push(TranscriptMessage::system_text(format!(
-                        "command /{name} is registered but has no action"
-                    )));
+                self.failure(format!("command /{name} is registered but has no action"));
                 self.diagnostics.push(UiDiagnostic {
                     kind: UiDiagnosticKind::UnknownCommand,
                     severity: UiDiagnosticSeverity::Warning,
@@ -1443,19 +1434,14 @@ impl TuiRuntime {
                     source: None,
                     registry_id: None,
                 });
-                // Show in transcript as system message.
-                use rb_ipc::TranscriptMessage;
-                self.snapshot
-                    .transcript
-                    .messages
-                    .push(TranscriptMessage::system_text(format!(
-                        "error: unknown command: /{name}\nNothing was sent. Open the command palette with Ctrl-P to choose a command."
-                    )));
+                self.failure(format!(
+                    "unknown command: /{name}\nNothing was sent. Open the command palette with Ctrl-P to choose a command."
+                ));
                 Ok(LoopControl::Continue)
             }
             Err(e) => {
                 tracing::warn!(error = %e, "command parse error");
-                self.notice(e.to_string());
+                self.failure(e.to_string());
                 Ok(LoopControl::Continue)
             }
         }
@@ -1570,7 +1556,7 @@ impl TuiRuntime {
                         }
                         Err(e) => {
                             tracing::warn!(error = %e, command = %name, "argument picker error");
-                            self.notice(format!("/{name} failed: {e}"));
+                            self.failure(format!("/{name} failed: {e}"));
                         }
                     }
                     return Ok(true);
@@ -1609,7 +1595,7 @@ impl TuiRuntime {
             .get(name)
             .is_some();
         if !known {
-            self.notice(format!("this UI has no '{name}' action"));
+            self.failure(format!("this UI has no '{name}' action"));
             return Ok(LoopControl::Continue);
         }
         Box::pin(self.dispatch_action(UiAction::LuaCallback {
@@ -1631,13 +1617,13 @@ impl TuiRuntime {
             CommandResult::Ipc(value) => {
                 match serde_json::from_value::<ClientRequest>(value) {
                     Ok(ref req) if owner_only(req) => {
-                        self.notice(
+                        self.warning(
                             "only the owner can do that: type /selfdev or /swap cancel in the input box",
                         );
                     }
                     // A command's result names no owner it can be held to.
                     Ok(ref req) if saves_settings(req) => {
-                        self.notice("only /settings and /theme save settings");
+                        self.warning("only /settings and /theme save settings");
                     }
                     Ok(ClientRequest::SetPermissionMode { ref session_id, .. })
                         if self.snapshot.session_id.as_ref() != Some(session_id)
@@ -1648,7 +1634,7 @@ impl TuiRuntime {
                                 .get(session_id)
                                 .is_some_and(|run| run["status"] == "running") =>
                     {
-                        self.notice("Child control expired; select a running child again.");
+                        self.warning("Child control expired; select a running child again.");
                     }
                     Ok(mut req) => {
                         self.note_history_request(&req);
@@ -1682,7 +1668,7 @@ impl TuiRuntime {
                         // otherwise looks as if it ran.
                         if let Err(e) = self.client.send(req).await {
                             tracing::warn!(error = %e, "command request not sent");
-                            self.notice(format!("the daemon was not reached: {e}"));
+                            self.failure(format!("the daemon was not reached: {e}"));
                         } else if pending_mode.is_some() {
                             self.mode_list_requested = pending_mode;
                         } else if let Some(id) = usage_request {
@@ -1691,7 +1677,7 @@ impl TuiRuntime {
                     }
                     Err(e) => {
                         tracing::warn!(error = %e, "command returned unparseable IPC value");
-                        self.notice(format!(
+                        self.failure(format!(
                             "the command sent a request the daemon does not know: {e}"
                         ));
                     }
@@ -1721,7 +1707,7 @@ impl TuiRuntime {
                             .await?;
                         self.mode_list_requested = Some((id.to_string(), self.next_mode_picker_id));
                     } else {
-                        self.notice("That child is no longer running.");
+                        self.warning("That child is no longer running.");
                     }
                     return Ok((LoopControl::Continue, None));
                 }
@@ -1735,14 +1721,14 @@ impl TuiRuntime {
                             .get(id)
                             .is_some_and(|row| row["status"] == "running")
                     {
-                        self.notice("That child is no longer running.");
+                        self.warning("That child is no longer running.");
                         return Ok((LoopControl::Continue, None));
                     }
                     // A child, running or finished, opens as a view inside the
                     // parent's attachment: a running one live, a finished one
                     // from its saved transcript. The parent is never left.
                     if !self.snapshot.runs.by_id.contains_key(id) {
-                        self.notice("agent not available in this session");
+                        self.warning("agent not available in this session");
                         return Ok((LoopControl::Continue, None));
                     }
                     self.leave_child_observation().await?;
@@ -1770,6 +1756,12 @@ impl TuiRuntime {
                 match name.as_str() {
                     "reconnect" => {
                         self.reconnect_now()?;
+                        Ok((LoopControl::Continue, None))
+                    }
+                    "restart_client" | "restart_client.keep" | "restart_client.regular" => {
+                        if let Err(error) = self.restart_client(&name).await {
+                            self.failure(format!("Could not restart: {error}"));
+                        }
                         Ok((LoopControl::Continue, None))
                     }
                     "restart_daemon" => {
@@ -1976,7 +1968,7 @@ impl TuiRuntime {
             .unwrap_or("");
         if !is_owner_command(typed) {
             if is_owner_command(name) {
-                self.notice(format!(
+                self.warning(format!(
                     "/{name} runs only as /{name}, typed in the input box"
                 ));
                 return Ok(Some(LoopControl::Continue));
@@ -1985,7 +1977,7 @@ impl TuiRuntime {
         }
         let name = typed;
         if self.lua_ui.owner_line.as_deref() != Some(input) {
-            self.notice(format!(
+            self.warning(format!(
                 "/{name} runs only when you type it in the input box"
             ));
             return Ok(Some(LoopControl::Continue));
@@ -2017,7 +2009,7 @@ impl TuiRuntime {
                     .map(|event| event.generation()),
             },
             _ => {
-                self.notice(format!(
+                self.warning(format!(
                     "usage: {}",
                     match name {
                         "selfdev" => "/selfdev [on|off]",

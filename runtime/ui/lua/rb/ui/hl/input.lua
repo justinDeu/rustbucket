@@ -24,6 +24,7 @@ M.defaults = {
   ["ui.input.placeholder"] = "ui.muted",
   ["ui.input.text"] = "ui.text",
   ["ui.input.cursor"] = { bg = "fg", fg = "bg" },
+  ["ui.input.image"] = "ui.input.prompt",
   ["ui.input.prompt"] = { fg = "accent", bold = true },
   -- The prompt's variants follow the border's.
   ["ui.input.prompt.busy"] = "ui.input.prompt",

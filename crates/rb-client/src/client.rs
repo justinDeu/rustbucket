@@ -29,9 +29,18 @@ const WELCOME_TIMEOUT: Duration = Duration::from_secs(5);
 /// reconnect, including one to a daemon that took over after a handoff,
 /// says the same id, so the daemon can give the client its input ownership
 /// back.
-fn process_instance() -> &'static str {
-    static INSTANCE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+static INSTANCE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// The identity to carry across a TUI exec, just as on reconnect.
+pub fn process_instance() -> &'static str {
     INSTANCE.get_or_init(|| uuid::Uuid::new_v4().to_string())
+}
+
+/// Restore the private identity before any new handshake for this process.
+pub fn restore_instance(instance: uuid::Uuid) -> Result<()> {
+    INSTANCE
+        .set(instance.to_string())
+        .map_err(|_| anyhow!("client identity already initialized"))
 }
 
 /// The most messages the client lets queue up unread before it drops the
@@ -413,6 +422,9 @@ impl Inbox {
 /// A connection to the daemon, speaking protocol 2. Clones share it.
 #[derive(Clone)]
 pub struct DaemonClient {
+    /// Hold the executable of the local socket peer across file replacement
+    /// and PID reuse. Only a standalone TUI may re-exec it.
+    pub(crate) peer_image: Option<Arc<std::fs::File>>,
     writer: Arc<Mutex<OwnedWriteHalf>>,
     inbox: Arc<Inbox>,
     waiters: Waiters,
@@ -427,6 +439,18 @@ pub struct DaemonClient {
     /// What this client told the daemon it is, and tells it again when it
     /// reconnects.
     kind: ClientKind,
+}
+
+// Take the PID from the kernel before the handshake. A pathname or PID
+// supplied through the protocol is never a program the client runs.
+fn peer_image(stream: &UnixStream) -> Option<std::fs::File> {
+    let peer = stream.peer_cred().ok()?;
+    // SAFETY: geteuid has no preconditions.
+    if peer.uid() != unsafe { libc::geteuid() } {
+        return None;
+    }
+    let pid = peer.pid().filter(|pid| *pid > 0)?;
+    std::fs::File::open(format!("/proc/{pid}/exe")).ok()
 }
 
 impl DaemonClient {
@@ -492,7 +516,14 @@ impl DaemonClient {
     /// [`DaemonClient::connect_as`] saying what `kind` of client this is.
     pub async fn connect_with(socket_path: &Path, name: &str, kind: ClientKind) -> Result<Self> {
         let stream = UnixStream::connect(socket_path).await?;
-        Self::connect_stream(stream, socket_path, name, kind).await
+        let peer_image = if kind == ClientKind::Tui {
+            peer_image(&stream)
+        } else {
+            None
+        };
+        let mut client = Self::connect_stream(stream, socket_path, name, kind).await?;
+        client.peer_image = peer_image.map(Arc::new);
+        Ok(client)
     }
 
     /// Say hello over `stream`, already connected to a daemon: one end of a
@@ -537,6 +568,7 @@ impl DaemonClient {
             MAX_INBOUND_QUEUED,
         ));
         Ok(Self {
+            peer_image: None,
             writer: Arc::new(Mutex::new(write_half)),
             inbox: Arc::new(inbox),
             waiters,
@@ -810,6 +842,7 @@ impl DaemonClient {
     /// be exercised in isolation.
     fn from_parts(writer: OwnedWriteHalf, rx: Inbox) -> Self {
         Self {
+            peer_image: None,
             writer: Arc::new(Mutex::new(writer)),
             inbox: Arc::new(rx),
             waiters: Arc::default(),

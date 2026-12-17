@@ -699,6 +699,7 @@ impl HeadlessUi {
             &self.rt.surface.input.text,
             self.rt.surface.input.cursor,
             self.rt.surface.input.selection,
+            self.rt.input_images(),
         )?;
         let ctx = serde_json::json!({
             "panel_id": panel,

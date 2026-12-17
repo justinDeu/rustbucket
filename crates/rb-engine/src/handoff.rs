@@ -290,7 +290,16 @@ impl Engine {
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
                     .iter()
-                    .map(|item| format!("{:?} {}", item.kind, item.title))
+                    .map(|item| {
+                        let mut label = format!("{:?} {}", item.kind, item.title);
+                        if !item.session.is_empty() {
+                            label.push_str(&format!(" (session {})", item.session));
+                        }
+                        if let Some(id) = &item.id {
+                            label.push_str(&format!(" [{id}]"));
+                        }
+                        label
+                    })
                     .collect::<Vec<_>>()
                     .join(", ");
                 let reason = format!(
@@ -347,7 +356,10 @@ impl Engine {
                 Some(parent) => (WaitKind::Child, parent),
                 None => (WaitKind::Turn, id.clone()),
             };
-            let title = titles.of(self, &id).await;
+            let mut title = titles.of(self, &id).await;
+            if kind == WaitKind::Child && title != id {
+                title.push_str(&format!(" [{id}]"));
+            }
             wait.push(WaitItem {
                 kind,
                 session,
@@ -383,14 +395,20 @@ impl Engine {
         let mut ids: Vec<String> = self.sessions.records().await.keys().cloned().collect();
         ids.sort();
         for id in &ids {
-            for run in self.spawns.running_background(id) {
+            for run in self
+                .spawns
+                .runs_of(id)
+                .into_iter()
+                .filter(|run| run.background && run.outcome.is_none())
+            {
+                let session = titles.of(self, id).await;
                 wait.push(WaitItem {
                     kind: WaitKind::Child,
                     session: id.clone(),
-                    title: format!("background agent {run}"),
-                    since: first_seen(seen, &format!("run:{run}")),
+                    title: format!("background agent {} ({}) · {session}", run.alias, run.agent),
+                    since: first_seen(seen, &format!("run:{}", run.id)),
                     pid: None,
-                    id: Some(run.clone()),
+                    id: Some(run.id),
                 });
             }
             let running = self.team_runtime.teams.read().await.running_members(id);
@@ -398,7 +416,7 @@ impl Engine {
                 wait.push(WaitItem {
                     kind: WaitKind::Child,
                     session: id.clone(),
-                    title: format!("team {team}: {member}"),
+                    title: format!("team {team}: {member} [{child}]"),
                     since: first_seen(seen, &format!("team:{child}")),
                     pid: None,
                     id: None,

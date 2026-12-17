@@ -4,13 +4,16 @@
 //! engine builds for the session. It reads where the session sits in the
 //! agent tree from its call's state and never locks the session.
 
-use crate::*;
+use super::{EndedRun, Launch, RunView, SpawnService};
+use crate::{Engine, script::LuaHost};
 use rb_agent::agents::{AgentDefinition, SPAWN_TOOL_NAME, SpawnContext, SpawnRequest};
 use rb_schema::model::ReasoningEffort;
 use rb_schema::session::WorkspaceRoot;
 use rb_tools::{
     Concurrency, ToolCategory, ToolContext, ToolDescriptor, ToolOutput, ToolPermissionSpec,
 };
+use rb_tools::{Tool, ToolSet};
+use std::sync::Arc;
 use std::time::Duration;
 
 pub(crate) const SPAWN_CANCEL_TOOL_NAME: &str = "spawn_cancel";
@@ -55,7 +58,7 @@ fn spawn_schema(background: bool, project_worktrees: bool) -> serde_json::Value 
     let mut schema = serde_json::json!({
         "type": "object",
         "properties": {
-            "agent": { "type": "string" },
+            "agent": { "type": "string", "description": "Registered role for the task. Required unless resuming. Put model names in model." },
             "task": {
                 "type": "string",
                 "description": "All the child sees: include the context it needs"
@@ -107,7 +110,7 @@ fn spawn_schema(background: bool, project_worktrees: bool) -> serde_json::Value 
     if background {
         schema["properties"]["background"] = serde_json::json!({
             "type": "boolean",
-            "description": "Return at once; a notice arrives when the child ends"
+            "description": "Omit for the session default (true interactively, false in headless runs). True returns immediately with a later completion notice. False waits until completion or input."
         });
     }
     schema
@@ -120,11 +123,12 @@ pub(super) fn spawn_descriptor(
 ) -> ToolDescriptor {
     let description = if background {
         format!(
-            "Run a child agent on a focused sub-task and return its final text. Several \
-             spawn calls in one reply run at once. With background: true the call returns \
-             {{spawn_id, alias, status: \"running\"}} at once and a notice arrives when the \
-             child ends: do not poll or report its results before then. With output_schema, \
-             read the reply's result, not the prose.\n\n{}",
+            "Omit background to use the session default. Interactive sessions launch in the \
+             background by default. Launch independent work together, keep working and respond \
+             to the user. Background calls return {{spawn_id, alias, status: \"running\"}} immediately \
+             and deliver a completion notice. Do not poll. Use wait or background: false only \
+             when progress depends on the result. Headless runs default to foreground and stop \
+             unfinished children on exit. With output_schema, read the result field when the run ends.\n\n{}",
             available_agents_section(agents)
         )
     } else {
@@ -168,7 +172,8 @@ fn spawn_cancel_descriptor() -> ToolDescriptor {
 fn wait_descriptor() -> ToolDescriptor {
     ToolDescriptor {
         name: WAIT_TOOL_NAME.to_string(),
-        description: "Wait until a watched background child ends, a message arrives, \
+        description: "Wait only when progress depends on the result. Do independent work first. \
+             Wait until a watched background child ends, a message arrives, \
              the user sends input or a job or monitor ends; returns why. `ids`: run ids \
              or aliases (default: all running). `until`: \"any\" or \"all\" (a message, \
              the user's input or the end of a job or monitor you started ends it either \
@@ -388,11 +393,23 @@ impl Tool for SpawnTool {
             Ok(parent) => parent,
             Err(output) => return output,
         };
-        let background = input
-            .get("background")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false);
-        if background && !self.allow_background {
+        let independent = self.allow_background && !parent.fork && parent.depth == 0;
+        let background = match input.get("background") {
+            // The input owner sets the lifetime of a one-shot run. An
+            // attached viewer must not change the session's default.
+            None | Some(serde_json::Value::Null) => {
+                independent
+                    && !self
+                        .engine
+                        .get_bus(&parent.session_id)
+                        .await
+                        .and_then(|bus| bus.input_owner().and_then(|id| bus.client_info(id)))
+                        .is_some_and(|owner| owner.kind == rb_ipc::ClientKind::Headless)
+            }
+            Some(serde_json::Value::Bool(value)) => *value,
+            Some(_) => return ToolOutput::error("spawn: background must be a boolean"),
+        };
+        if background && !independent && !parent.fork {
             return ToolOutput::error(
                 "only the top-level session may start a background child: drop \"background\"",
             );
@@ -406,123 +423,79 @@ impl Tool for SpawnTool {
                  foreground, or do the work yourself",
             );
         }
-        if let Some(resume) = input.get("resume") {
+        let turn = ctx.cancel.clone().unwrap_or_default();
+        if turn.is_cancelled() {
+            return ToolOutput::error("spawn: the turn was cancelled before launch");
+        }
+        let engine = self.engine.clone();
+        let operation = match engine.admit_operation() {
+            Ok(guard) => guard,
+            Err(e) => return ToolOutput::error(format!("spawn failed: {e:#}")),
+        };
+        let (mut plan, prepared) = if let Some(resume) = input.get("resume") {
             let ask = match resume_ask(resume, &input, ctx) {
                 Ok(ask) => ask,
                 Err(output) => return output,
             };
-            return self.run_resume(ask, ctx, parent, background).await;
-        }
-        let request = match request_of(&input, ctx, parent) {
-            Ok(request) => request,
-            Err(output) => return output,
+            match engine.prepare_resume(parent, &ask).await {
+                Ok(start) => start,
+                Err(e) => return ToolOutput::error(format!("resume failed: {e:#}")),
+            }
+        } else {
+            let request = match request_of(&input, ctx, parent) {
+                Ok(request) => request,
+                Err(output) => return output,
+            };
+            match engine.prepare_spawn(parent, &request, None).await {
+                Ok(start) => start,
+                Err(e)
+                    if independent
+                        && matches!(
+                            e.downcast_ref::<rb_agent::agents::SpawnRefusal>(),
+                            Some(rb_agent::agents::SpawnRefusal::UnknownAgent { .. })
+                        ) =>
+                {
+                    return ToolOutput::error(format!(
+                        "spawn failed: {e:#} If {:?} names a model, search list_models, choose a registered role for agent and pass provider and model separately.",
+                        request.agent
+                    ));
+                }
+                Err(e) => return ToolOutput::error(format!("spawn failed: {e:#}")),
+            }
         };
-        if background {
-            return match self.engine.clone().spawn_background(parent, request).await {
-                Ok((id, alias)) => ToolOutput::ok(
+        plan.parent_tool_use_id = Some(ctx.tool_use_id.clone());
+        let launch = if independent {
+            engine
+                .start_independent_run(plan, prepared, operation, (!background).then_some(&turn))
+                .await
+        } else {
+            // Nested sessions cannot outlive their parent or receive a later wake.
+            let id = plan.child_session_id.clone();
+            let outcome = engine
+                .run_child(plan, prepared, turn.child_token(), false)
+                .await;
+            Launch::Finished { id, outcome }
+        };
+        match launch {
+            Launch::Running { id, alias, queued } => {
+                let output = ToolOutput::ok(
                     serde_json::json!({ "spawn_id": id, "alias": alias, "status": "running" })
                         .to_string(),
-                ),
-                Err(e) => ToolOutput::error(format!("spawn failed: {e:#}")),
-            };
-        }
-        // A child of the turn's token: cancelling the turn stops the child,
-        // its tools and its own children.
-        let cancel = ctx
-            .cancel
-            .as_ref()
-            .map_or_else(CancellationToken::new, CancellationToken::child_token);
-        match self
-            .engine
-            .clone()
-            .spawn_foreground(parent, request, cancel)
-            .await
-        {
-            Ok(result) => {
-                // The same payload every spawn surface answers with; the
-                // output is cut to the cap, never the JSON around it, so the
-                // payload stays whole under the cap.
-                let outcome = RunOutcome {
-                    status: result.status,
-                    agent: result.agent,
-                    output: result.output,
-                    elapsed: Duration::from_secs(result.elapsed_seconds),
-                    alias: result.alias,
-                    usage: result.usage,
-                    result: result.result,
-                    changes: result.changes,
-                };
-                ToolOutput {
-                    text: outcome
-                        .payload(&result.child_session_id, cap_of(ctx))
-                        .to_string(),
-                    is_error: result.is_error,
-                    display: None,
-                    images: Vec::new(),
-                    stop_turn: false,
-                    park: false,
+                );
+                if queued {
+                    output.stopping_turn()
+                } else {
+                    output
                 }
             }
-            Err(e) => ToolOutput::error(format!("spawn failed: {e:#}")),
-        }
-    }
-}
-
-impl SpawnTool {
-    /// Another turn of a finished child, in its own session: the foreground
-    /// waits for it and answers with the common payload, the background
-    /// returns its id and alias at once.
-    async fn run_resume(
-        &self,
-        ask: super::ResumeAsk,
-        ctx: &ToolContext,
-        parent: &SpawnContext,
-        background: bool,
-    ) -> ToolOutput {
-        if background {
-            return match self.engine.clone().resume_background(parent, &ask).await {
-                Ok((id, alias)) => ToolOutput::ok(
-                    serde_json::json!({ "spawn_id": id, "alias": alias, "status": "running" })
-                        .to_string(),
-                ),
-                Err(e) => ToolOutput::error(format!("resume failed: {e:#}")),
-            };
-        }
-        // A child of the turn's token, like a foreground spawn: cancelling
-        // the turn stops the resumed child too.
-        let cancel = ctx
-            .cancel
-            .as_ref()
-            .map_or_else(CancellationToken::new, CancellationToken::child_token);
-        match self
-            .engine
-            .clone()
-            .resume_foreground(parent, &ask, Some(ctx.tool_use_id.clone()), cancel)
-            .await
-        {
-            Ok(result) => {
-                let outcome = RunOutcome {
-                    status: result.status,
-                    agent: result.agent,
-                    output: result.output,
-                    elapsed: Duration::from_secs(result.elapsed_seconds),
-                    alias: result.alias,
-                    usage: result.usage,
-                    result: result.result,
-                    changes: result.changes,
-                };
-                ToolOutput {
-                    text: outcome
-                        .payload(&result.child_session_id, cap_of(ctx))
-                        .to_string(),
-                    is_error: result.is_error,
-                    display: None,
-                    images: Vec::new(),
-                    stop_turn: false,
-                    park: false,
-                }
-            }
-            Err(e) => ToolOutput::error(format!("resume failed: {e:#}")),
+            Launch::Finished { id, outcome } => ToolOutput {
+                text: outcome.payload(&id, cap_of(ctx)).to_string(),
+                is_error: outcome.is_error(),
+                display: None,
+                images: Vec::new(),
+                stop_turn: false,
+                park: false,
+            },
         }
     }
 }

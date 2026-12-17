@@ -128,7 +128,7 @@ pub(super) fn guidance(options: &ModelOptions, lead: bool) -> String {
         " Omit provider, model and effort to use configured defaults. Honor explicit user choices.",
     );
     if lead {
-        text.push_str(" Use list_models when available to resolve a requested slug. Pass the exact provider and model separately. Ask if ambiguous or unavailable.");
+        text.push_str(" For 'start an X agent', search list_models for X even if no profile has that name. Put a registered task role in agent and the exact provider and model in their own fields. Ask if ambiguous or unavailable.");
     }
     if options.child.model.as_deref() == Some("auto") {
         text.push_str(" For automatic task routing set model to auto:small for bounded lookups, auto:medium for routine implementation or auto:large for complex reasoning. Unset tiers inherit.");

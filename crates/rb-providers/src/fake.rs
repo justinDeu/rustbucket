@@ -613,6 +613,15 @@ impl Provider for ScriptedProvider {
                         () = tx.closed() => return,
                     },
                 };
+                if matches!(piece, Piece::Text { .. } | Piece::Tool { .. } | Piece::End)
+                    && !thinking.is_empty()
+                {
+                    let _ = tx.send(Ok(ProviderEvent::ThinkingDone {
+                        text: std::mem::take(&mut thinking),
+                        signature: None,
+                        replay: None,
+                    }));
+                }
                 match piece {
                     Piece::Thinking { text, pause } => {
                         thinking.push_str(&text);
@@ -622,13 +631,6 @@ impl Provider for ScriptedProvider {
                         .await;
                     }
                     Piece::Text { text, pause } => {
-                        if !std::mem::take(&mut thinking).is_empty() {
-                            let _ = tx.send(Ok(ProviderEvent::ThinkingDone {
-                                text: String::new(),
-                                signature: None,
-                                replay: None,
-                            }));
-                        }
                         deltas(&tx, &text, pause, |text| ProviderEvent::TextDelta { text }).await;
                     }
                     Piece::Tool { id, name, input } => {
@@ -857,6 +859,7 @@ mod tests {
             .map(|event| match event {
                 Ok(ProviderEvent::TextDelta { text }) => format!("text {text}"),
                 Ok(ProviderEvent::ThinkingDelta { text }) => format!("thinking {text}"),
+                Ok(ProviderEvent::ThinkingDone { text, .. }) => format!("finished {text}"),
                 Ok(ProviderEvent::ToolUseStart { name, .. }) => format!("tool {name}"),
                 Ok(ProviderEvent::ToolUseDelta { partial_json, .. }) => {
                     format!("input {partial_json}")
@@ -903,6 +906,7 @@ mod tests {
             [
                 "MessageStart",
                 "thinking Read it first.",
+                "finished Read it first.",
                 "tool read_file",
                 r#"input {"path":"a.rs"}"#,
                 "ToolUseStop",

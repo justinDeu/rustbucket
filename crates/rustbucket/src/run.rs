@@ -22,6 +22,11 @@ use crate::{cli, cmd, logging, server_cmd, version};
 /// one command that must run without one.
 pub fn main() -> Result<()> {
     let cli = cli::Cli::parse_args();
+    #[cfg(feature = "tui")]
+    if cli.restart_probe {
+        println!("rustbucket-tui {}", version::BUILD_VERSION);
+        return Ok(());
+    }
     #[cfg(target_os = "linux")]
     if let Some(cli::Command::ExecSupervisor {
         lease_fd,
@@ -376,6 +381,22 @@ async fn run(cli: cli::Cli) -> Result<()> {
         }
         #[cfg(feature = "tui")]
         None => {
+            // Returning reserves input for our old Hello instance. An exec
+            // keeps the PID but resets process statics, so restore it first.
+            let resume_view = cli
+                .resume_view
+                .as_deref()
+                .map(rb_tui::runtime::resume_view::ResumeView::take)
+                .transpose()?;
+            if let Some(view) = &resume_view {
+                anyhow::ensure!(
+                    cli.resume.as_deref() == Some(&view.session_id),
+                    "mismatched resume view"
+                );
+                if let Some(instance) = &view.instance {
+                    rb_client::client::restore_instance(instance.parse()?)?;
+                }
+            }
             let launcher = daemon_launcher();
             ensure_daemon(&paths, &launcher).await?;
             let connected = DaemonClient::connect_supervised(
@@ -401,7 +422,7 @@ async fn run(cli: cli::Cli) -> Result<()> {
                     bundle: crate::bundle::FILES,
                     self_dev: cli.self_dev,
                     dangerous: cli.dangerous,
-                    resume_view: cli.resume_view,
+                    resume_view,
                 },
             )
             .await

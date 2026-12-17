@@ -68,6 +68,7 @@ impl ModelPatches {
     pub fn restore_baseline(&self, settings: &mut Settings, baseline: &Settings) {
         settings.provider = baseline.provider.clone();
         settings.max_retries = baseline.max_retries;
+        settings.max_retry_delay_secs = baseline.max_retry_delay_secs;
         settings.stream_idle_timeout_secs = baseline.stream_idle_timeout_secs;
         settings.max_output_tokens = baseline.max_output_tokens;
         settings.reasoning_effort = baseline.reasoning_effort;
@@ -80,6 +81,7 @@ impl ModelPatches {
         // A transport variable that does not parse does not win.
         let transport = rb_providers::TransportLimits::from_env();
         self.apply_with(settings, |name| match name {
+            "RUSTBUCKET_MAX_RETRY_DELAY_SECS" => transport.max_retry_delay_secs.is_some(),
             "RUSTBUCKET_MAX_RETRIES" => transport.max_retries.is_some(),
             "RUSTBUCKET_STREAM_IDLE_TIMEOUT_SECS" => transport.stream_idle_timeout_secs.is_some(),
             _ => std::env::var_os(name).is_some(),
@@ -106,6 +108,12 @@ impl ModelPatches {
             "max_retries",
             max_retries,
             "RUSTBUCKET_MAX_RETRIES"
+        );
+        field!(
+            self.transport,
+            "max_retry_delay_secs",
+            max_retry_delay_secs,
+            "RUSTBUCKET_MAX_RETRY_DELAY_SECS"
         );
         field!(
             self.transport,
@@ -152,6 +160,31 @@ impl ModelPatches {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn retry_wait_override_respects_the_environment_and_reloads() {
+        let mut lua = patches();
+        lua.transport = json!({"max_retry_delay_secs":15});
+        let baseline = Settings {
+            max_retry_delay_secs: Some(6),
+            ..Settings::default()
+        };
+        let mut settings = baseline.clone();
+        lua.apply_with(&mut settings, |var| {
+            var == "RUSTBUCKET_MAX_RETRY_DELAY_SECS"
+        });
+        assert_eq!(
+            settings.http_options().retry_policy().delay_cap,
+            Some(std::time::Duration::from_secs(6))
+        );
+        lua.apply_with(&mut settings, |_| false);
+        assert_eq!(
+            settings.http_options().retry_policy().delay_cap,
+            Some(std::time::Duration::from_secs(15))
+        );
+        lua.restore_baseline(&mut settings, &baseline);
+        assert_eq!(settings.max_retry_delay_secs, Some(6));
+    }
 
     fn patches() -> ModelPatches {
         ModelPatches {

@@ -69,7 +69,7 @@ fn descriptors() -> Vec<FnDoc> {
     add(FnDoc::sig(
         "rb.providers.register",
         "fun(name: string, opts: rb.providers.Options?)",
-        "Register a catalog entry. `opts` overrides `auth`, `default_model`, `base_url` and `models`, which is a list of names, a map of model id to metadata (`context_window`, `max_output_tokens`, `efforts`, `effort_names`, `default_effort`, `thinking`, `modalities`, `pricing`, `transport`) or a function over the merged list. For Chat Completions, `effort_names = { low = 'minimal' }` sends `reasoning_effort` at the mapped level. `transport = { max_retries, stream_idle_timeout_secs }` sets the limits for every model of the provider.",
+        "Register a catalog entry. `opts` overrides `auth`, `default_model`, `base_url` and `models`, which is a list of names, a map of model id to metadata (`context_window`, `max_output_tokens`, `efforts`, `effort_names`, `default_effort`, `thinking`, `modalities`, `pricing`, `transport`) or a function over the merged list. For Chat Completions, `effort_names = { low = 'minimal' }` sends `reasoning_effort` at the mapped level. `transport = { max_retries, max_retry_delay_secs, stream_idle_timeout_secs }` sets the limits for every model of the provider.",
     )
     .phase(Phase::Reg));
     add(FnDoc::sig(

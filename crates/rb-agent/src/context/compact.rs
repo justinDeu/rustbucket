@@ -1548,6 +1548,7 @@ async fn clear_outputs(
     );
     session.messages.push(marker.clone());
     session.last_context_tokens = tokens_after;
+    session.context_breakdown = None;
     session.touch();
     ctx.store.save(session).await?;
     tracing::info!(

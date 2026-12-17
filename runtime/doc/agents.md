@@ -11,6 +11,34 @@ agents name permission modes.
 Each module (`rb.agents.catalog`, `rb.agents.team_templates`,
 `rb.agents.pipelines`) returns `{ names }`.
 
+## Starting and interrupting work
+
+In an interactive session, `spawn` runs in the background by default, including a
+resume. The reply gives a `spawn_id` and alias. The parent can keep working
+and take input. A completion notice carries the child's result into the
+next request or wakes an idle parent. A `wait` that returns the result
+first consumes that notice.
+
+Use `wait` or `"background": false` only when the next step needs the
+result. Esc in the parent interrupts its turn and leaves the child working
+in the background. A user steer or a child's `steer` or `queue` message
+releases a foreground wait so the parent can respond. A passive message
+stays deferred. Queued user input runs in the next turn. To stop a child, cancel it in
+`/agents` or use `spawn_cancel`. Closing the session stops its children.
+Nested spawns run in the foreground and end with their parent.
+
+When a headless client such as `rustbucket run` owns the input, the default
+is foreground for both new and resumed children. A one-shot run closes its
+session after the lead replies. If you explicitly use `"background": true`,
+collect the result before the lead finishes or closing the session will
+cancel the child. A read-only viewer leaves the owner's default unchanged.
+
+In “start a Luna agent to find the parser”, Luna selects an available
+model. The lead checks `list_models` and selects a role such as `explore`
+for the search. The role controls the child's instructions and permissions.
+The model can have a different name. Specify the provider and exact model
+to distinguish several matches.
+
 ## Options
 
 `rb.opt.agents = { enabled = true }`. Set `rb.opt.agents.enabled = false` to
@@ -38,6 +66,10 @@ rb.agents.patch("executor", { permission = { mode = "regular" } })
 side task instead of starting fresh. It sets no prompt, tools or model of its
 own, and `rb.opt.spawn.fork_max_context` (default 0.6) bounds when a session
 may start one.
+
+`rb.opt.spawn.max_live` limits the number of children starting or running
+across the session's entire tree. Concurrent launches share this limit,
+including multiple calls in one reply. A refused launch frees its slot.
 
 ## Delegating on a Git branch
 

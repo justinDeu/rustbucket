@@ -35,9 +35,9 @@ M.LEVELS = { "debug", "info", "warn", "error" }
 ---they are what `rb.opt.ui.messages.routes` replaces.
 M.DEFAULT_ROUTES = {
   { filter = { kind = "progress" }, view = "mini" },
+  { filter = { kind = "echo" }, view = "none" },
   { filter = { level = "error" }, view = "toast" },
   { filter = { kind = "command" }, view = "transcript" },
-  { filter = { kind = "echo" }, view = "none" },
   { filter = { find = "^steer" }, view = "none", opts = { skip = true } },
   { filter = { min_lines = 6 }, view = "popup", opts = { timeout_ms = false } },
   { filter = {}, view = "toast" },

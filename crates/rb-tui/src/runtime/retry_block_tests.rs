@@ -103,7 +103,7 @@ async fn the_block_is_a_box_in_the_warning_palette_with_a_blank_row_below() {
 }
 
 #[tokio::test]
-async fn recap_uses_the_empty_composer_without_moving_the_last_message() {
+async fn recap_changes_only_the_statusline_and_preserves_the_composer() {
     let (_dir, mut runtime, _rx) = make_runtime().await;
     runtime.surface.mode = "insert".into();
     for n in 0..20 {
@@ -133,6 +133,12 @@ async fn recap_uses_the_empty_composer_without_moving_the_last_message() {
         during.iter().any(|line| line.contains("Saved the work")),
         "{during:#?}"
     );
+    let recap = during
+        .iter()
+        .position(|line| line.contains("Saved the work"))
+        .unwrap();
+    assert_eq!(recap, before.len() - 1, "{during:#?}");
+    assert_eq!(before[..recap], during[..recap]);
     assert_eq!(before[y], during[y]);
     runtime.surface.input.text = "a".into();
     let after = render(&mut runtime);

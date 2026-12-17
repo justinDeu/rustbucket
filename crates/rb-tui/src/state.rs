@@ -502,6 +502,8 @@ pub struct PendingSubmission {
     pub delivery: Delivery,
     /// Original chips and bytes, retained until an admission decision.
     pub attachments: Vec<crate::runtime::Attachment>,
+    /// Only a message that armed the current pre-admission spinner can undo it.
+    pub tentative_wait: Option<Instant>,
     /// A definite rejection is recoverable only in its original session.
     pub rejected: bool,
 }

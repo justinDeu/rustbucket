@@ -1,11 +1,14 @@
 //! The spawn service: the table of child agent runs, the permits their
 //! provider requests share, and the backend that runs them.
 
-use crate::*;
+use rb_ipc::ServerEvent;
 use rb_schema::transcript::AgentNoticeStatus;
+use std::collections::HashMap;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 use tokio::sync::Notify;
+use tokio_util::sync::CancellationToken;
 
 use rb_script::spawn::SpawnBackend;
 
@@ -39,10 +42,9 @@ impl RequestBudget {
 /// Owns every child agent run of the engine, foreground and background:
 /// their cancel tokens, how each ended, and who has heard of the end.
 ///
-/// A run's token is the cancel tree: a foreground child's is a child of its
-/// parent turn's token, so cancelling the turn stops it, and a background
-/// child's stands alone until `spawn_cancel` or the parent's close cancels
-/// it. Closing a session cancels every run it started.
+/// A lead's child has its own token even during a foreground wait. Nested
+/// calls and scripts still use the caller's cancel tree. Closing a session
+/// cancels every run it started.
 pub struct SpawnService {
     /// Provider requests child agents may have in flight at once. A child
     /// holds one only while a request streams, never while it waits for its
@@ -55,6 +57,9 @@ pub struct SpawnService {
     /// The backend set by the host. `None` runs children in the engine.
     backend: Option<Arc<dyn SpawnBackend>>,
     runs: std::sync::Mutex<HashMap<String, Run>>,
+    /// Child id to root for launches that passed max_live but have yet
+    /// to enter the run table. When holding both, take runs first.
+    preparing: std::sync::Mutex<HashMap<String, String>>,
     /// UI history, including foreground runs removed from the tool table.
     roster: std::sync::Mutex<Vec<rb_ipc::RunInfo>>,
     /// Tool calls a running child is still streaming, by (run id, tool use
@@ -109,6 +114,22 @@ pub struct SpawnService {
     pub(crate) refresh_pause: std::sync::Mutex<Option<Arc<(Notify, Notify)>>>,
 }
 
+/// Held through registration, including across any async preparation.
+pub(super) struct LiveSlot {
+    spawns: Arc<SpawnService>,
+    id: String,
+}
+
+impl Drop for LiveSlot {
+    fn drop(&mut self) {
+        self.spawns
+            .preparing
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.id);
+    }
+}
+
 /// The spawn facts of a [`ChildPlan`](rb_agent::agents::ChildPlan) a
 /// roster row carries for the view: where the child ran, what shape its
 /// context had and what it was asked to hand back. Fixed from the first
@@ -148,9 +169,10 @@ pub(crate) struct Run {
     pub(crate) focus: String,
     /// The name the parent addresses the run by, besides its id.
     pub(crate) alias: String,
-    /// Started in the background (`spawn` with `background`, or by a team):
-    /// it outlives the parent's turn and wakes the parent when it ends.
-    pub(crate) background: bool,
+    /// Keep the result until the parent hears it, even if it interrupts
+    /// the foreground wait while finish hooks are still running.
+    retain: bool,
+    background: bool,
     pub(crate) cancel: CancellationToken,
     pub(crate) started: Instant,
     /// What the child is doing, as its events say, while it runs.
@@ -398,6 +420,7 @@ impl SpawnService {
             max_depth,
             backend,
             runs: std::sync::Mutex::new(HashMap::new()),
+            preparing: Default::default(),
             roster: std::sync::Mutex::new(Vec::new()),
             tool_calls: std::sync::Mutex::new(HashMap::new()),
             contexts: std::sync::Mutex::new(HashMap::new()),
@@ -423,15 +446,34 @@ impl SpawnService {
         })
     }
 
-    /// How many of the tree rooted at `root`'s children are live right now:
-    /// registered, not ended and not cancelled, at any depth.
-    pub(crate) fn live_in_root(&self, root: &str) -> usize {
-        self.runs()
-            .values()
-            .filter(|run| {
-                run.root_session_id == root && run.outcome.is_none() && !run.cancel.is_cancelled()
-            })
-            .count()
+    /// Reserve capacity before hooks, fork reads and workspace creation
+    /// can yield to a sibling. A dropped or refused launch frees its slot.
+    pub(super) fn reserve_live(
+        self: &Arc<Self>,
+        id: &str,
+        root: &str,
+        limit: usize,
+    ) -> anyhow::Result<LiveSlot> {
+        let runs = self.runs();
+        let mut preparing = self.preparing.lock().unwrap_or_else(|e| e.into_inner());
+        // A registered run may still hold its reservation for an instant.
+        // Count it once. A resume can also have an old, ended row.
+        let live = preparing.values().filter(|r| *r == root).count()
+            + runs
+                .iter()
+                .filter(|(id, run)| {
+                    run.root_session_id == root
+                        && run.outcome.is_none()
+                        && !run.cancel.is_cancelled()
+                        && !preparing.contains_key(*id)
+                })
+                .count();
+        anyhow::ensure!(live < limit, super::live_cap_refusal(live, limit));
+        preparing.insert(id.to_owned(), root.to_owned());
+        Ok(LiveSlot {
+            spawns: self.clone(),
+            id: id.to_owned(),
+        })
     }
 
     pub(super) fn runs(&self) -> std::sync::MutexGuard<'_, HashMap<String, Run>> {
@@ -558,6 +600,7 @@ impl SpawnService {
                 agent: agent.to_string(),
                 focus: focus.to_string(),
                 alias: alias.clone(),
+                retain: background,
                 background,
                 cancel,
                 started,
@@ -650,6 +693,7 @@ impl SpawnService {
                 agent: agent.to_string(),
                 focus: focus.to_string(),
                 alias: alias.clone(),
+                retain: background,
                 background,
                 cancel,
                 started,
@@ -662,9 +706,22 @@ impl SpawnService {
         alias
     }
 
-    /// Record how run `id` ended, once. A foreground run leaves the table:
-    /// its tool result reports it. A background run stays until its parent
-    /// closes, for `wait`. `usage` is what the child's requests used;
+    /// A lead can release its wait at any point without forfeiting the
+    /// result. Update the live view and the UI history together.
+    pub(super) fn set_waiting(&self, id: &str, waiting: bool) {
+        let mut runs = self.runs();
+        if let Some(run) = runs.get_mut(id) {
+            run.background = !waiting;
+            let mut roster = self.roster.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(row) = roster.iter_mut().find(|row| row.run_id == id) {
+                row.background = !waiting;
+            }
+        }
+    }
+
+    /// Record how run `id` ended, once. Independent runs keep their full
+    /// outcome for the foreground waiter or a later notice and `wait`.
+    /// `usage` is what the child's requests used;
     /// a zero total is nothing measured, and the payload omits it. `changes`
     /// is what an isolated child changed in its workspace copy. Returns
     /// the outcome as recorded, with the time the run took, or `None` when
@@ -697,7 +754,7 @@ impl SpawnService {
             run.outcome = Some(outcome.clone());
             run.activity = None;
             let parent = run.parent_session_id.clone();
-            if !run.background {
+            if !run.retain {
                 runs.remove(id);
             }
             (parent, outcome)
@@ -1388,32 +1445,33 @@ impl SpawnService {
         let actions = self.messages.lock().unwrap_or_else(|e| e.into_inner());
         let mut pending: Vec<(String, String)> = actions
             .values()
-            .filter(|action| {
+            .filter_map(|action| {
                 let receipt = action.receipt.lock().unwrap_or_else(|e| e.into_inner());
-                receipt.target_session_id == target
+                (receipt.target_session_id == target
                     && receipt.status == rb_schema::agent_message::AgentMessageStatus::Queued
                     && action.request.delivery
-                        != rb_schema::agent_message::AgentMessageDelivery::Passive
-            })
-            .map(|action| {
-                let receipt = action.receipt.lock().unwrap_or_else(|e| e.into_inner());
-                (
-                    self.sender_name(&receipt.sender_session_id),
-                    action.request.action_id.clone(),
-                )
+                        != rb_schema::agent_message::AgentMessageDelivery::Passive)
+                    .then(|| {
+                        (
+                            receipt.sender_session_id.clone(),
+                            action.request.action_id.clone(),
+                        )
+                    })
             })
             .collect();
-        pending.sort();
+        // Admission takes runs before messages. Release the mailbox and all
+        // its receipts before looking up the senders' aliases.
+        drop(actions);
+        if !pending.is_empty() {
+            let runs = self.runs();
+            for (sender, _) in &mut pending {
+                if let Some(run) = runs.get(sender) {
+                    sender.clone_from(&run.alias);
+                }
+            }
+            pending.sort();
+        }
         pending
-    }
-
-    /// The name a delegation message names its sender by: the run's alias
-    /// when the sender is one of this service's runs, else its session id.
-    fn sender_name(&self, sender: &str) -> String {
-        self.runs()
-            .get(sender)
-            .map(|run| run.alias.clone())
-            .unwrap_or_else(|| sender.to_string())
     }
 }
 
@@ -2098,7 +2156,7 @@ mod tests {
 
     #[test]
     fn live_children_count_per_root_tree() {
-        let spawns = service();
+        let spawns = Arc::new(service());
         // Two live runs of root `p`, one of them nested below an ended
         // parent; one live run of another root.
         spawns.register(
@@ -2176,9 +2234,14 @@ mod tests {
                 Default::default(),
             )
             .unwrap();
-        assert_eq!(spawns.live_in_root("p"), 1);
-        assert_eq!(spawns.live_in_root("q"), 1);
-        assert_eq!(spawns.live_in_root("nobody"), 0);
+        for root in ["p", "q"] {
+            assert!(spawns.reserve_live("next", root, 1).is_err());
+            let preparing = spawns.reserve_live("next", root, 2).unwrap();
+            assert!(spawns.reserve_live("sibling", root, 2).is_err());
+            assert!(spawns.reserve_live("independent", "nobody", 1).is_ok());
+            drop(preparing);
+            assert!(spawns.reserve_live("sibling", root, 2).is_ok());
+        }
     }
 
     #[test]

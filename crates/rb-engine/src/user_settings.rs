@@ -195,7 +195,7 @@ impl Engine {
                         .await
                         .map(|rebuilt| rebuilt.quiet_events(&id))
                 } else {
-                    self.reload_session(&id, true).await
+                    self.reload_permissions(&id).await
                 }
             };
             slot.release();

@@ -23,6 +23,7 @@ fn test_config() -> AppConfig {
             provider: crate::config::providers::ProviderId::Custom("mock".to_string()),
             model: "mock-model".to_string(),
             max_retries: 2,
+            max_retry_delay_secs: None,
             stream_idle_timeout_secs: 30,
             max_output_tokens: None,
             reasoning_effort: rb_providers::ReasoningEffort::default(),

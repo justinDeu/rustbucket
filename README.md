@@ -62,12 +62,25 @@ ends its session. The daemon keeps running.
   again. An open checklist returns with its saved statuses. The agent gets
   a timestamped note about agents, jobs and monitors active at close. They
   stay stopped until you ask for them.
+- Use `/rename my important session` to name a session. Resume by ID or
+  exact title with `rustbucket --resume "my important session"`. IDs take
+  priority and UUIDs are reserved for IDs. If names collide, choose one of the listed
+  IDs. The same lookup works with `rustbucket run --resume`.
+- `/reload` rereads daemon and session config. Other affected sessions
+  pick it up when idle. Use it first for changes to project config or the
+  set of plugins the daemon supplies.
+- `/restart` restarts just this terminal client and reconnects to the
+  same live session using the running daemon’s executable. Finish active
+  work first. In dangerous mode, choose `[Y]` to keep it, `[N]` to switch to
+  regular, or `[Esc]` to cancel. With `/mouse on`, click a choice. Send or
+  remove draft images first.
 - Several clients can use one daemon. `rustbucket attach ID` opens a second
   view of a live session. `rustbucket ps` lists the live sessions with their
   agents and clients, and `rustbucket detach` detaches a client.
 - `rustbucket run "prompt"` is a client with no UI, for scripts and CI.
 - `rustbucket server restart` waits for active work, checkpoints sessions
-  and checks that interactive clients reconnect. Idle terminals can stay
+  and checks that interactive clients reconnect. While it waits it lists
+  the sessions and agents holding up the restart. Idle terminals can stay
   open. Ctrl-C cancels a pending drain. If builds are incompatible, finish
   the work, close the clients and resume with the matching build. A cold
   restart with `--force` can interrupt all sessions.

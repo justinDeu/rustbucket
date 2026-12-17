@@ -18,6 +18,7 @@ local SURFACES = {
   "agents",
   "approval",
   "autocomplete",
+  "context",
   "input",
   "live",
   "inspect",

@@ -1970,6 +1970,10 @@ fn has_boundary(messages: &[TranscriptMessage]) -> bool {
 #[tokio::test]
 async fn an_automatic_compaction_clears_old_outputs_and_writes_no_summary() {
     let harness = Harness::new(big_reads(8), 75_000);
+    harness.session.lock().await.context_breakdown = Some(rb_schema::status::ContextBreakdown {
+        messages: 75_000,
+        ..Default::default()
+    });
     let before = harness.messages().await;
     let provider = ScriptedProvider::new(vec![summary_reply("never asked")]);
 
@@ -1998,6 +2002,8 @@ async fn an_automatic_compaction_clears_old_outputs_and_writes_no_summary() {
     let session = harness.session.lock().await;
     assert!(session.last_context_tokens < 25_000, "{session:?}");
     assert_eq!(context_estimate(&session), session.last_context_tokens);
+    assert_eq!(session.context_breakdown, None);
+    let context_tokens = session.last_context_tokens;
     drop(session);
 
     // The client was told about the marker as a message, with no summary
@@ -2014,6 +2020,8 @@ async fn an_automatic_compaction_clears_old_outputs_and_writes_no_summary() {
     // A reload sends the same request.
     let persisted = harness.persisted().await;
     assert_eq!(wire(&provider_messages(&persisted.messages)), wire(&sent));
+    assert_eq!(persisted.last_context_tokens, context_tokens);
+    assert_eq!(persisted.context_breakdown, None);
 }
 
 #[tokio::test]

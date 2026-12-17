@@ -24,6 +24,8 @@ local text = require("rb.ui.kit.text")
 ---@class rb.ui.kit.ConfirmOpts
 ---@field message? string|(string|{ text: string, style?: string })[] The question: a string, or lines with a style each.
 ---@field choices? string[] Default `{ "&Yes", "&No" }`.
+---@field layout? "row"|"column" A column shows one clickable choice per row with bracketed hotkeys.
+---@field cancel? string Label for an additional Esc button.
 ---@field default? integer|false The choice Enter picks at first. Default 1; `false` or 0 starts on none, so Enter does nothing until a choice is selected.
 ---@field styles? { message?: string, button?: string, selected?: string, key?: string, selected_key?: string }
 
@@ -76,6 +78,10 @@ function Confirm:set_choices(choices, default)
   self._choices = {}
   for i, choice in ipairs(choices) do
     self._choices[i] = Confirm.parse(choice)
+  end
+  self._cancel_index = self.opts.cancel and #self._choices + 1
+  if self._cancel_index then
+    self._choices[self._cancel_index] = { label = self.opts.cancel }
   end
   if default == nil then
     default = 1
@@ -143,6 +149,10 @@ function Confirm:keys()
     ["<S-Tab>"] = "prev",
     ["<CR>"] = "submit",
   }
+  if self.opts.layout == "column" then
+    out["<Up>"] = "prev"
+    out["<Down>"] = "next"
+  end
   for index, choice in ipairs(self._choices) do
     if choice.key then
       local function pick(ctx)
@@ -187,16 +197,39 @@ end
 ---the key style.
 ---@return rb.ui.kit.Line
 function Confirm:buttons()
+  return self:_button_lines(math.huge, true)[1]
+end
+
+-- Keep each choice together. A narrow dialog must still show the way
+-- out, even when the choices need more than one row.
+function Confirm:_button_lines(width, single_row)
+  local column = self.opts.layout == "column"
   local line = text.line()
+  local rows = { line }
   for index, choice in ipairs(self._choices) do
+    local hint = ""
+    if index == self._cancel_index then
+      hint = "[Esc] "
+    elseif column and choice.key then
+      hint = "[" .. choice.key:upper() .. "] "
+    end
     if index > 1 then
-      line:append("  ")
+      if (column and not single_row) or line:width() + 4 + text.width(hint .. choice.label) > width then
+        line = text.line()
+        rows[#rows + 1] = line
+      else
+        line:append("  ")
+      end
     end
     local selected = index == self.index
-    local base = selected and self:style("selected", "ui.list.selected") or self:style("button", "ui.muted")
+    local base = selected and self:style("selected", "ui.list.selected")
+      or self:style("button", column and "ui.normal" or "ui.muted")
     local key_style = selected and self:style("selected_key", "ui.list.marker") or self:style("key", "ui.key")
     line:append(" ", base)
-    if choice.at then
+    if hint ~= "" then
+      line:append(hint, key_style)
+      line:append(choice.label, base)
+    elseif choice.at then
       local before = choice.label:sub(1, choice.at - 1)
       local rest = choice.label:sub(choice.at)
       local char = rest:match("^[%z\1-\127\194-\244][\128-\191]*") or rest:sub(1, 1)
@@ -212,13 +245,16 @@ function Confirm:buttons()
     end
     line:append(" ", base)
   end
-  return line
+  return rows
 end
 
 ---The width the message and the buttons want on one line each, in cells.
 ---@return integer
 function Confirm:preferred_width()
-  local widest = self:buttons():width()
+  local widest = 0
+  for _, row in ipairs(self:_button_lines(math.huge)) do
+    widest = math.max(widest, row:width())
+  end
   local message = self.opts.message
   if type(message) == "string" then
     message = { message }
@@ -241,7 +277,17 @@ function Confirm:render(ctx)
   if #lines > 0 then
     lines[#lines + 1] = text.line("")
   end
-  lines[#lines + 1] = self:buttons():truncate(width)
+  for index, row in ipairs(self:_button_lines(width)) do
+    local parts = row:width() <= width and { row } or text.wrap(row.spans, width)
+    for _, part in ipairs(parts) do
+      if self.opts.layout == "column" then
+        -- Every wrapped row belongs to the same choice. The host tracks
+        -- the painted cells, including after a resize.
+        part.id = "choice:" .. index
+      end
+      lines[#lines + 1] = part
+    end
+  end
   return text.stack(lines)
 end
 
@@ -269,6 +315,8 @@ function Confirm.open(opts, on_choice)
   local confirm = Confirm.new({
     message = opts.message,
     choices = opts.choices,
+    layout = opts.layout,
+    cancel = opts.cancel,
     default = opts.default,
     styles = opts.styles,
   })
@@ -290,6 +338,14 @@ function Confirm.open(opts, on_choice)
     -- It shows no session state: render on a key, a resize or redraw().
     redraw = "manual",
   }
+  if opts.layout == "column" then
+    spec.on_click = function(ctx, event)
+      local index = tonumber((event.node_id or ""):match("^choice:(%d+)$"))
+      if index then
+        return confirm:choose(index, ctx)
+      end
+    end
+  end
   for key, value in pairs(opts.win or {}) do
     spec[key] = value
   end
@@ -297,6 +353,9 @@ function Confirm.open(opts, on_choice)
   confirm:on("choose", function(_, index, _, ctx)
     win:unmount()
     if on_choice then
+      if index == confirm._cancel_index then
+        index = nil
+      end
       local result = on_choice(index, ctx)
       return type(result) == "table" and result or false
     end

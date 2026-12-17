@@ -20,7 +20,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 /// File name inside the sessions directory. The leading dot keeps it out
 /// of the session listing.
 pub const INDEX_FILE: &str = ".index.json";
-const INDEX_VERSION: u32 = 2;
+const INDEX_VERSION: u32 = 3;
 
 /// Size and modification time of the file an entry was built from.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -68,6 +68,10 @@ pub struct IndexEntry {
     pub forked_from: Option<String>,
     #[serde(default)]
     pub copied_turns: Option<usize>,
+    /// The prompt now at the inherited boundary. Compare with the source's
+    /// id before drawing an edge: either session can rewind past the split.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fork_prompt: Option<String>,
     #[serde(default)]
     pub checkout: Option<SessionCheckout>,
     /// Whether the session's turn is parked on a call that waits for a
@@ -104,6 +108,12 @@ impl IndexEntry {
                 .lineage
                 .as_ref()
                 .and_then(|lineage| lineage.copied_turns),
+            fork_prompt: record
+                .lineage
+                .as_ref()
+                .and_then(|lineage| lineage.copied_turns)
+                .and_then(|n| crate::session::rewind::turn_id(record, n))
+                .map(str::to_owned),
             checkout: record.checkout.clone(),
             parked: Some(record.parked.is_some()),
             stamp,

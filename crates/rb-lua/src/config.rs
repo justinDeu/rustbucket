@@ -794,6 +794,7 @@ mod tests {
             "transport",
             TransportOptions {
                 max_retries: 3,
+                max_retry_delay_secs: None,
                 stream_idle_timeout_secs: 90,
             },
             |_| Ok(()),
@@ -878,7 +879,7 @@ mod tests {
             assert(rb.opt.transport.stream_idle_timeout_secs == 90)
             local seen = 0
             for k, v in pairs(rb.opt.transport) do seen = seen + 1 end
-            assert(seen == 2)
+            assert(seen == 3)
             rb.opt.transport = { stream_idle_timeout_secs = 5 }
             assert(rb.opt.transport.max_retries == 9)
             assert(not pcall(function() rb.opt.transport.typo = 1 end))

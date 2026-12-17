@@ -294,7 +294,7 @@ async fn a_plugins_agent_file_is_an_agent_the_model_can_spawn() {
             Reply::Tools(vec![(
                 "call_spawn".into(),
                 "spawn".into(),
-                json!({ "agent": "kit:scout", "task": "look around" }),
+                json!({ "agent": "kit:scout", "background": false, "task": "look around" }),
             )])
         }
     }))

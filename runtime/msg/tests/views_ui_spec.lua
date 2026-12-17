@@ -67,6 +67,7 @@ describe("the shipped routes", function()
       msg.emit({ id = "e", text = "it broke", level = "error" })
       msg.emit({ id = "c", text = "ran /model", kind = "command", node = { type = "command_notice", title = "model" } })
       msg.emit({ id = "h", text = "attached", kind = "echo" })
+      msg.emit({ id = "f", text = "failed", kind = "echo", level = "error" })
       msg.emit({ id = "s", text = "steer: take the wheel" })
       msg.emit({ id = "l", text = "one\ntwo\nthree\nfour\nfive\nsix\nseven" })
       msg.emit({ id = "n", text = "plain words" })
@@ -76,12 +77,12 @@ describe("the shipped routes", function()
       { "toast", "e", "it broke", nil },
       { "transcript", "c", "ran /model", nil },
       { "none", "h", "attached", nil },
+      { "none", "f", "failed", nil },
       { "popup", "l", "one\ntwo\nthree\nfour\nfive\nsix\nseven", false },
       { "toast", "n", "plain words", nil },
     })
-    -- The echo shows nowhere and the steer is skipped: none of them was
-    -- asked to show, and both are in the history.
-    assert.equal(u:eval("return #rb.ui.msg.history()"), 7)
+    -- Even the failed echo and the skipped steer remain in history.
+    assert.equal(u:eval("return #rb.ui.msg.history()"), 8)
   end)
 end)
 

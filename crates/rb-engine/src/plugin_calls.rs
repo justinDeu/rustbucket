@@ -193,6 +193,7 @@ impl Engine {
         let Some(handle) = self.get_session(session_id).await else {
             return;
         };
+        let bus = self.get_bus(session_id).await;
         let mut record = handle.lock().await;
         let spend = record.book_response(provider, model, &pricing, usage);
         record.touch();
@@ -204,9 +205,13 @@ impl Engine {
             session_total: record.usage_total.clone(),
             last_context_tokens: record.last_context_tokens,
             session_cost: record.cost_usd,
-            breakdown: None,
+            breakdown: record.context_breakdown.clone(),
             spend: Some(spend),
         };
+        // Publish this snapshot before another turn can update the record.
+        if let Some(bus) = bus {
+            bus.send(event);
+        }
         drop(record);
         tracing::info!(
             target: "rustbucket::plugin",
@@ -218,9 +223,6 @@ impl Engine {
             output_tokens = usage.output_tokens,
             "a plugin's model request was booked to the session"
         );
-        if let Some(bus) = self.get_bus(session_id).await {
-            bus.send(event);
-        }
     }
 
     /// Where `session_id` sits in the agent tree: a child's own context, or a

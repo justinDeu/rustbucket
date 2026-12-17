@@ -515,7 +515,7 @@ async fn a_child_agent_runs_a_lua_tool_its_definition_names_for_its_own_session(
             ("lead", false) => tool_calls(&[(
                 "spawn-1",
                 "spawn",
-                json!({"agent": "scribe", "task": "write"}),
+                json!({"agent": "scribe", "background": false, "task": "write"}),
             )]),
             ("scribe", false) => tool_calls(&[("who-1", "whoami", json!({}))]),
             _ => text("done"),

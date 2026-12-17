@@ -222,3 +222,20 @@ fn a_cancel_is_pending_only_for_the_recorded_binary() {
     };
     assert_eq!(after_cancel(&data, &elsewhere).0, "unchanged");
 }
+
+#[test]
+fn restart_wait_identifies_the_owner_and_agent() {
+    let wait = WaitItem {
+        kind: rb_ipc::swap::WaitKind::Child,
+        session: "parent-42".into(),
+        title: "scout\nreview\u{1b}".into(),
+        since: 0,
+        pid: Some(15),
+        id: Some("agent-1".into()),
+    };
+    let line = describe_wait(&wait);
+    for label in ["scout review", "parent-42", "agent-1", "pid 15"] {
+        assert!(line.contains(label), "{line:?}");
+    }
+    assert!(!line.contains(char::is_control));
+}

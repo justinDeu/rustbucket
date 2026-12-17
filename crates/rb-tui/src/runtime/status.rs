@@ -7,6 +7,7 @@
 //! sent yet stays in the input box.
 
 use super::*;
+use crate::lua::ToastLevel;
 use rb_client::reconnect::{
     Backoff, LinkPhase, LinkView, MAX_ATTEMPTS, ReattachKind, Reattached, ReconnectHandle,
     ReconnectUpdate, ResumeTarget, build_mismatch,
@@ -100,13 +101,52 @@ impl TuiRuntime {
         }
     }
 
-    pub(super) fn notice(&mut self, text: impl Into<String>) {
-        let text = text.into();
+    /// A short confirmation, routed like rb.ui.notify. The message history
+    /// keeps it without adding a row to the conversation.
+    pub(super) fn confirmation(&mut self, text: &str) {
+        self.host_notice(super::lua_ui::HostNotice::notify(crate::lua::Toast {
+            text: text.into(),
+            level: ToastLevel::Info,
+            timeout_ms: None,
+            desktop: false,
+            source: "ui".into(),
+        }));
+    }
+
+    /// A notice already shown on screen. Keep the event and message
+    /// history for scripts even when the status line owns the display.
+    fn echo_notice(&mut self, text: &str, level: ToastLevel) {
         self.fire_ui_event(
             "notice",
-            || serde_json::json!({ "text": text, "level": "info", "source": "ui" }),
+            || serde_json::json!({ "text": text, "level": level.as_str(), "source": "ui" }),
         );
-        self.host_notice(super::lua_ui::HostNotice::ui(text.clone()));
+        self.host_notice(super::lua_ui::HostNotice::ui(text.into(), level));
+    }
+
+    pub(super) fn notice(&mut self, text: impl Into<String>) {
+        self.transcript_notice(ToastLevel::Info, text.into());
+    }
+
+    pub(super) fn failure(&mut self, text: impl Into<String>) {
+        self.transcript_notice(ToastLevel::Error, text.into());
+    }
+
+    pub(super) fn warning(&mut self, text: impl Into<String>) {
+        self.transcript_notice(ToastLevel::Warn, text.into());
+    }
+
+    /// Keep the original words for event handlers. The searchable transcript
+    /// carries the same severity prefix as the daemon's plain diagnostics.
+    fn transcript_notice(&mut self, level: ToastLevel, mut text: String) {
+        if text.trim().is_empty() {
+            return;
+        }
+        self.echo_notice(&text, level);
+        match level {
+            ToastLevel::Info => {}
+            ToastLevel::Warn => text.insert_str(0, "warning: "),
+            ToastLevel::Error => text.insert_str(0, "error: "),
+        }
         self.snapshot
             .transcript
             .messages
@@ -204,7 +244,7 @@ impl TuiRuntime {
             ..LinkView::default()
         };
         if !after_restart {
-            self.notice(lost_notice);
+            self.echo_notice(lost_notice, ToastLevel::Info);
         }
         self.status.reconnect = Some(self.client.reconnect(
             resume,
@@ -257,7 +297,7 @@ impl TuiRuntime {
                 if view.phase == LinkPhase::GaveUp {
                     let error = view.error.clone().unwrap_or_default();
                     self.snapshot.daemon.status = "offline".into();
-                    self.notice(format!(
+                    self.failure(format!(
                         "could not reconnect after {} attempts: {error}. \
                          /reconnect tries again, /exit quits. With a draft in the \
                          box, pick them from the palette (Ctrl-P) to keep it.",
@@ -324,9 +364,9 @@ impl TuiRuntime {
         };
         self.snapshot.daemon.restarting = None;
         if turn_interrupted {
-            self.notice("reconnected. The turn in progress was interrupted.");
+            self.warning("reconnected. The turn in progress was interrupted.");
         } else if !planned {
-            self.notice("reconnected.");
+            self.echo_notice("reconnected.", ToastLevel::Info);
         }
         self.announce_build_mismatch();
 
@@ -582,23 +622,15 @@ mod tests {
         assert!(runtime.link_connected());
         assert_eq!(runtime.snapshot.transcript.streaming.text, "half a reply");
         assert!(runtime.snapshot.transcript.streaming.waiting);
-        let last = runtime.snapshot.transcript.messages.last().unwrap();
-        assert_eq!(
-            rb_client::view::search::collect_search_text(last),
-            "reconnected."
-        );
+        assert!(runtime.snapshot.transcript.messages.is_empty());
     }
 
     #[tokio::test]
-    async fn a_reconnect_with_no_turn_running_says_only_reconnected() {
+    async fn an_idle_reconnect_stays_out_of_the_transcript() {
         let (_dir, mut runtime) = runtime_with_successor(TEST_BUILD, vec![]).await;
         runtime.begin_reconnect().unwrap();
         settle(&mut runtime).await;
-        let last = runtime.snapshot.transcript.messages.last().unwrap();
-        assert_eq!(
-            rb_client::view::search::collect_search_text(last),
-            "reconnected."
-        );
+        assert!(runtime.snapshot.transcript.messages.is_empty());
     }
 
     #[tokio::test]
@@ -656,7 +688,7 @@ mod tests {
         let last = runtime.snapshot.transcript.messages.last().unwrap();
         let text = rb_client::view::search::collect_search_text(last);
         assert!(
-            text.contains("could not reconnect after 2 attempts"),
+            text.contains("error: could not reconnect after 2 attempts"),
             "{text}"
         );
         assert!(text.contains("/reconnect"), "{text}");

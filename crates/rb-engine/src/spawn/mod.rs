@@ -39,6 +39,28 @@ use rb_schema::transcript::AgentNoticeStatus;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
+/// All start paths carry the tree's capacity reservation until the run
+/// takes its place. A resume also holds the child's session claim.
+pub(crate) struct PreparedRun {
+    backend: Arc<dyn SpawnBackend>,
+    resume: Option<ResumeStart>,
+    slot: service::LiveSlot,
+}
+
+/// What the lead gets back from a child with its own lifetime. Input
+/// during a foreground wait turns it into an ordinary background launch.
+enum Launch {
+    Running {
+        id: String,
+        alias: String,
+        queued: bool,
+    },
+    Finished {
+        id: String,
+        outcome: RunOutcome,
+    },
+}
+
 impl Engine {
     pub(crate) async fn refresh_spawn_permits(&self, root: &str) -> Arc<permits::Permits> {
         loop {
@@ -134,10 +156,10 @@ impl Engine {
         backend: Option<&str>,
     ) -> Result<SpawnResult> {
         let _operation = self.admit_operation()?;
-        let (plan, backend) = self.prepare_spawn(parent, &request, backend).await?;
+        let (plan, prepared) = self.prepare_spawn(parent, &request, backend).await?;
         let child_session_id = plan.child_session_id.clone();
         let agent = plan.agent.name.clone();
-        let outcome = self.run_child(plan, backend, None, cancel, false).await;
+        let outcome = self.run_child(plan, prepared, cancel, false).await;
         Ok(SpawnResult {
             child_session_id,
             agent,
@@ -157,15 +179,15 @@ impl Engine {
     /// fail here, before anything runs. When the child ends, its notice goes
     /// to the parent: with the parent's next request, or as a wake if it is
     /// idle.
+    #[cfg(test)]
     pub(crate) async fn spawn_background(
         self: Arc<Self>,
         parent: &SpawnContext,
         request: SpawnRequest,
     ) -> Result<(String, String)> {
         let operation = self.admit_operation()?;
-        let (plan, backend) = self.prepare_spawn(parent, &request, None).await?;
-        self.start_background_run(plan, backend, None, operation)
-            .await
+        let (plan, prepared) = self.prepare_spawn(parent, &request, None).await?;
+        self.start_background_run(plan, prepared, operation).await
     }
 
     /// The body of a background start: the run is in the table before this
@@ -175,10 +197,29 @@ impl Engine {
     async fn start_background_run(
         self: Arc<Self>,
         plan: ChildPlan,
-        backend: Arc<dyn SpawnBackend>,
-        resume: Option<ResumeStart>,
+        prepared: PreparedRun,
         operation: crate::Operation,
     ) -> Result<(String, String)> {
+        match self
+            .start_independent_run(plan, prepared, operation, None)
+            .await
+        {
+            Launch::Running { id, alias, .. } => Ok((id, alias)),
+            Launch::Finished { .. } => unreachable!("only a foreground call waits"),
+        }
+    }
+
+    /// Register before the first poll. A lead's explicit foreground wait
+    /// drives the very same future a background launch would. On input we
+    /// transfer it, including the admission guard, to the daemon. No restart,
+    /// no gap between checking for completion and relinquishing the wait.
+    async fn start_independent_run(
+        self: Arc<Self>,
+        plan: ChildPlan,
+        prepared: PreparedRun,
+        operation: crate::Operation,
+        wait: Option<&CancellationToken>,
+    ) -> Launch {
         let id = plan.child_session_id.clone();
         let agent = plan.agent.name.clone();
         let parent_session_id = plan.lineage.parent_session_id.clone();
@@ -190,7 +231,7 @@ impl Engine {
         let cancel = CancellationToken::new();
         // In the table before this returns, so the id is good at once.
         let facts = service::RunPlanFacts::of(&plan);
-        let alias = match &resume {
+        let alias = match &prepared.resume {
             // Same id and alias as the first run, fresh token, unreported.
             Some(start) => self.spawns.reopen(
                 &id,
@@ -220,26 +261,64 @@ impl Engine {
         // resumed run's notice must not collide with, or be mistaken for,
         // the run before it.
         let generation = self.spawns.generation(&id);
-        let engine = self.clone();
+        let mut run = Box::pin(self.clone().run_child(plan, prepared, cancel, true));
+        let mut queued = false;
+        if let Some(turn) = wait {
+            self.spawns.set_waiting(&id, true);
+            tokio::select! {
+                biased;
+                outcome = &mut run => {
+                    // Finish hooks and the lifecycle announcement have also
+                    // completed. The tool result alone reports this run.
+                    self.spawns.runs().remove(&id);
+                    return Launch::Finished { id, outcome };
+                }
+                stop = self.foreground_interrupted(&parent_session_id, turn) => queued = stop,
+            }
+            self.spawns.set_waiting(&id, false);
+        }
+        let detached = wait.is_some();
         let run_id = id.clone();
         tokio::spawn(async move {
             let _operation = operation;
-            let outcome = engine
-                .clone()
-                .run_child(plan, backend, resume, cancel, true)
-                .await;
-            engine
-                .queue_run_notice(
-                    &parent_session_id,
-                    &run_id,
-                    &agent,
-                    generation,
-                    outcome,
-                    cap,
-                )
-                .await;
+            if detached {
+                self.push_roster(&parent_session_id).await;
+            }
+            let outcome = run.await;
+            self.queue_run_notice(
+                &parent_session_id,
+                &run_id,
+                &agent,
+                generation,
+                outcome,
+                cap,
+            )
+            .await;
         });
-        Ok((id, alias))
+        Launch::Running { id, alias, queued }
+    }
+
+    /// As in `wait`, read pending input after subscribing, and leave delivery
+    /// to the turn loop. A queued turn needs this one to stop first.
+    async fn foreground_interrupted(&self, parent: &str, turn: &CancellationToken) -> bool {
+        let mut news = self.inbox.subscribe(parent);
+        let queue = self.session_queue(parent).await;
+        let notes = self.inject_queue(parent);
+        loop {
+            news.borrow_and_update();
+            // A child asking for guidance can itself be waiting for a reply.
+            // Its message goes to the parent's next request just like a steer.
+            if turn.is_cancelled() || queue.has_steers() || notes.has_actionable_message() {
+                return false;
+            }
+            if queue.has_queued() {
+                return true;
+            }
+            tokio::select! {
+                () = turn.cancelled() => return false,
+                changed = news.changed() => if changed.is_err() { return false; },
+            }
+        }
     }
 
     /// Queue the note that tells the parent's model how a background child
@@ -294,6 +373,7 @@ impl Engine {
     /// history: a refusal is an `Err`, a run that happened is a
     /// [`SpawnResult`], an error one when it failed or was cancelled
     /// through `cancel`.
+    #[cfg(test)]
     pub(crate) async fn resume_foreground(
         self: Arc<Self>,
         parent: &SpawnContext,
@@ -302,13 +382,11 @@ impl Engine {
         cancel: CancellationToken,
     ) -> Result<SpawnResult> {
         let _operation = self.admit_operation()?;
-        let (mut plan, backend, resume) = self.prepare_resume(parent, ask).await?;
+        let (mut plan, prepared) = self.prepare_resume(parent, ask).await?;
         plan.parent_tool_use_id = parent_tool_use_id;
         let child_session_id = plan.child_session_id.clone();
         let agent = plan.agent.name.clone();
-        let outcome = self
-            .run_child(plan, backend, Some(resume), cancel, false)
-            .await;
+        let outcome = self.run_child(plan, prepared, cancel, false).await;
         Ok(SpawnResult {
             child_session_id,
             agent,
@@ -333,9 +411,8 @@ impl Engine {
         ask: &ResumeAsk,
     ) -> Result<(String, String)> {
         let operation = self.admit_operation()?;
-        let (plan, backend, resume) = self.prepare_resume(parent, ask).await?;
-        self.start_background_run(plan, backend, Some(resume), operation)
-            .await
+        let (plan, prepared) = self.prepare_resume(parent, ask).await?;
+        self.start_background_run(plan, prepared, operation).await
     }
 
     /// Resume the finished child `child_session_id` of `parent_session_id`,
@@ -620,7 +697,7 @@ impl Engine {
         self: &Arc<Self>,
         parent: &SpawnContext,
         ask: &ResumeAsk,
-    ) -> Result<(ChildPlan, Arc<dyn SpawnBackend>, ResumeStart)> {
+    ) -> Result<(ChildPlan, PreparedRun)> {
         anyhow::ensure!(!ask.task.trim().is_empty(), "a resume needs a task");
         let child_id = self
             .resolve_saved_child(&parent.session_id, &ask.name)
@@ -663,7 +740,7 @@ impl Engine {
         ask: &ResumeAsk,
         child_id: String,
         claim: rb_script::spawn::SpawnClaim,
-    ) -> Result<(ChildPlan, Arc<dyn SpawnBackend>, ResumeStart)> {
+    ) -> Result<(ChildPlan, PreparedRun)> {
         anyhow::ensure!(
             self.get_bus(&child_id).await.is_none(),
             "the child's session is open in this daemon, so it cannot be resumed while it is"
@@ -671,9 +748,8 @@ impl Engine {
         // The last run's end must have reached the model before another
         // starts. A resume that ran ahead of the notice would leave the
         // parent never hearing how the run it asked about ended, and the
-        // two runs' notes would fight over one report. Only a background
-        // run is still in the table with an outcome: a foreground run
-        // reported itself through its tool result.
+        // two runs' notes would fight over one report. A foreground
+        // waiter releases its entry when it returns the tool result.
         if let Some(run) = self.spawns.view(&child_id) {
             anyhow::ensure!(
                 run.outcome.is_none() || run.reported,
@@ -877,10 +953,9 @@ impl Engine {
         // The tree's live-children cap, as for a fresh spawn: one tree's
         // runs are bounded together.
         let max_live = self.spawns.options(&runtime.host).max_live;
-        let live = self.spawns.live_in_root(&parent.root_session_id);
-        if live >= max_live {
-            return Err(anyhow!(live_cap_refusal(live, max_live)));
-        }
+        let slot =
+            self.spawns
+                .reserve_live(&plan.child_session_id, &parent.root_session_id, max_live)?;
         // Only this daemon can run another turn of one of its sessions, so
         // the resume always runs in-process, whatever a fresh spawn of this
         // agent would choose.
@@ -914,11 +989,14 @@ impl Engine {
         self.clear_owner_stop(&child_id).await;
         Ok((
             plan,
-            backend,
-            ResumeStart {
-                record: Box::new(record),
-                noted_model,
-                claim,
+            PreparedRun {
+                backend,
+                slot,
+                resume: Some(ResumeStart {
+                    record: Box::new(record),
+                    noted_model,
+                    claim,
+                }),
             },
         ))
     }
@@ -1009,7 +1087,7 @@ impl Engine {
         parent: &SpawnContext,
         request: &SpawnRequest,
         backend: Option<&str>,
-    ) -> Result<(ChildPlan, Arc<dyn SpawnBackend>)> {
+    ) -> Result<(ChildPlan, PreparedRun)> {
         let runtime = self.get_runtime(&parent.session_id).await.ok_or_else(|| {
             anyhow!(
                 "parent session {} has no permission runtime",
@@ -1040,10 +1118,9 @@ impl Engine {
         // The tree's live-children cap, whatever depth the new child sits
         // at: one tree's runs are bounded together.
         let max_live = self.spawns.options(&runtime.host).max_live;
-        let live = self.spawns.live_in_root(&parent.root_session_id);
-        if live >= max_live {
-            return Err(anyhow!(live_cap_refusal(live, max_live)));
-        }
+        let slot =
+            self.spawns
+                .reserve_live(&plan.child_session_id, &parent.root_session_id, max_live)?;
 
         if plan.is_fork() {
             // The fork replays the parent's prefix, so the context it
@@ -1090,6 +1167,14 @@ impl Engine {
             {
                 plan.provider = provider.to_owned();
                 plan.model = name.to_owned();
+            } else if parent.depth == 0
+                && request.parent_tool_use_id.is_some()
+                && plan.agent.model.provider.is_none()
+                && let Some((provider, model)) =
+                    list_models::resolve_family(self, &parent.session_id, &plan.model).await?
+            {
+                plan.provider = provider;
+                plan.model = model;
             } else if plan.agent.model.provider.is_none()
                 && let Some(inferred) = rb_providers::provider_for_model(&plan.model, &providers)
                 && inferred != plan.provider
@@ -1170,7 +1255,14 @@ impl Engine {
                 plan.task = format!("{}{}", worktrees::isolation_note(&worktree), plan.task);
             }
         }
-        Ok((plan, backend))
+        Ok((
+            plan,
+            PreparedRun {
+                backend,
+                slot,
+                resume: None,
+            },
+        ))
     }
 
     /// What a fork of a top-level session lists: the same tools as the
@@ -1227,11 +1319,15 @@ impl Engine {
     pub(crate) async fn run_child(
         self: Arc<Self>,
         plan: ChildPlan,
-        backend: Arc<dyn SpawnBackend>,
-        resume: Option<ResumeStart>,
+        prepared: PreparedRun,
         cancel: CancellationToken,
         background: bool,
     ) -> RunOutcome {
+        let PreparedRun {
+            backend,
+            resume,
+            slot,
+        } = prepared;
         let parent_id = plan.lineage.parent_session_id.clone();
         let root_id = plan.lineage.root_session_id.clone();
         let id = plan.child_session_id.clone();
@@ -1286,6 +1382,7 @@ impl Engine {
                 facts,
             )
         };
+        drop(slot);
         if !background {
             self.spawns
                 .set_model(&id, &format!("{}/{}", plan.provider, plan.model));
@@ -1305,6 +1402,7 @@ impl Engine {
                 child_session_id: id.clone(),
                 agent: agent.clone(),
                 focus: Some(focus.clone()),
+                parent_tool_use_id: plan.parent_tool_use_id.clone(),
                 surface: plan.surface,
             });
         }
@@ -1556,7 +1654,7 @@ fn live_cap_refusal(live: usize, max_live: usize) -> String {
     };
     format!(
         "too many live child agents: {live} {child} of this session's \
-         tree {verb} still running, at the rb.opt.spawn.max_live limit \
+         tree {verb} still running or starting, at the rb.opt.spawn.max_live limit \
          of {max_live}. Wait for one to end with wait or stop one \
          with spawn_cancel before starting another."
     )

@@ -1,6 +1,6 @@
 //! `/dictation` is a command of the dictation plugin, over `rb.dictation.*`.
 
-use super::tests::{make_runtime, simulate_turn_in_progress};
+use super::tests::{make_runtime, msg_texts, simulate_turn_in_progress};
 use super::*;
 use crate::dictation::DictationPhase;
 
@@ -81,29 +81,25 @@ async fn the_subcommands_run_over_the_host_api() {
     let config = tempfile::tempdir().unwrap();
     load_plugins(&mut runtime, config.path(), &[]);
 
-    assert_eq!(
-        run(&mut runtime, "/dictation on").await,
-        "dictation enabled"
-    );
-    assert!(enabled(&runtime));
-    assert_eq!(run(&mut runtime, "/dict off").await, "dictation disabled");
-    assert!(!enabled(&runtime));
-    assert_eq!(
-        run(&mut runtime, "/dictation model base.en").await,
-        "dictation STT model set to base.en"
-    );
-    assert_eq!(
-        run(&mut runtime, "/dictation model").await,
-        "dictation STT model override cleared (using config/env)"
-    );
-    assert_eq!(
-        run(&mut runtime, "/dictation refine on").await,
-        "dictation refine enabled"
-    );
-    assert_eq!(
-        run(&mut runtime, "/dictate refine off").await,
-        "dictation refine disabled"
-    );
+    for (line, confirmation) in [
+        ("/dictation on", "dictation enabled"),
+        ("/dict off", "dictation disabled"),
+        (
+            "/dictation model base.en",
+            "dictation STT model set to base.en",
+        ),
+        (
+            "/dictation model",
+            "dictation STT model override cleared (using config/env)",
+        ),
+        ("/dictation refine on", "dictation refine enabled"),
+        ("/dictate refine off", "dictation refine disabled"),
+    ] {
+        run(&mut runtime, line).await;
+        assert_eq!(msg_texts(&runtime)[0], confirmation, "{line}");
+        assert!(runtime.snapshot.transcript.messages.is_empty(), "{line}");
+        assert_eq!(enabled(&runtime), line == "/dictation on", "{line}");
+    }
     assert_eq!(
         run(&mut runtime, "/dictation refine maybe").await,
         "usage: /dictation refine on|off"

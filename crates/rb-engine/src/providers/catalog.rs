@@ -126,6 +126,9 @@ pub(crate) fn without_env_set(
     if env.max_retries.is_some() {
         limits.max_retries = None;
     }
+    if env.max_retry_delay_secs.is_some() {
+        limits.max_retry_delay_secs = None;
+    }
     if env.stream_idle_timeout_secs.is_some() {
         limits.stream_idle_timeout_secs = None;
     }
@@ -403,6 +406,7 @@ mod tests {
     fn limits(retries: Option<u32>, idle: Option<u64>) -> rb_providers::TransportLimits {
         rb_providers::TransportLimits {
             max_retries: retries,
+            max_retry_delay_secs: None,
             stream_idle_timeout_secs: idle,
         }
     }
@@ -498,7 +502,12 @@ mod tests {
                 limits(Some(6), Some(1800))
             );
         }
-        assert_eq!(env("7"), limits(Some(7), Some(7)));
+        let all = rb_providers::TransportLimits {
+            max_retry_delay_secs: Some(7),
+            ..limits(Some(7), Some(7))
+        };
+        assert_eq!(env("7"), all);
+        assert_eq!(without_env_set(all, env("7")), limits(None, None));
     }
 
     #[test]

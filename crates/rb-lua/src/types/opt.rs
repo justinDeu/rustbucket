@@ -63,6 +63,7 @@ pub const REFINED: &[(&str, &str)] = &[
     ("prompt.use", "table<string, string>"),
     ("prompt.remove", "string[]"),
     ("tools.disabled", "string[]"),
+    ("transport.max_retry_delay_secs", "integer"),
     ("ui.dictation.hotkey", "string"),
     ("ui.dictation.refine.command", "string[]"),
     ("ui.dictation.refine.prompt", "string"),

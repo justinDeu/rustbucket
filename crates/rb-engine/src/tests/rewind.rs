@@ -580,6 +580,34 @@ async fn a_rewind_needs_the_session_open() {
 }
 
 #[tokio::test]
+async fn a_failed_first_fork_save_refuses_the_copy_and_keeps_the_source() {
+    let (s, _) = session().await;
+    s.send("turn 1", CancellationToken::new()).await;
+    let source = s.app.store.session_dir(&s.id).unwrap();
+    let workspace = source.parent().unwrap();
+    let parked = workspace.with_extension("saved");
+    // A regular file in the way denies creation even when running as root.
+    std::fs::rename(workspace, &parked).unwrap();
+    std::fs::write(workspace, b"blocked").unwrap();
+    let result = s.app.fork_session(&s.id, None, None).await;
+    std::fs::remove_file(workspace).unwrap();
+    std::fs::rename(parked, workspace).unwrap();
+    assert_eq!(
+        refusal(result.unwrap()),
+        (HistoryOp::Fork, HistoryRefusal::CopyFailed)
+    );
+    assert_eq!(s.app.store.list().await.unwrap().len(), 1);
+    assert!(matches!(
+        s.app
+            .fork_session(&s.id, None, None)
+            .await
+            .unwrap()
+            .as_slice(),
+        [ServerEvent::SessionForked { .. }]
+    ));
+}
+
+#[tokio::test]
 async fn a_rewind_that_cannot_be_saved_leaves_the_live_session_alone() {
     let (s, _requests) = session().await;
     s.send("turn 1", CancellationToken::new()).await;
@@ -768,6 +796,44 @@ async fn a_fork_continues_on_its_own_and_names_its_parent() {
 }
 
 #[tokio::test]
+async fn a_replacement_prompt_never_inherits_an_old_fork() {
+    let (s, _requests) = session().await;
+    s.send("first", CancellationToken::new()).await;
+    s.app.rename_session(&s.id, "Plan").await.unwrap();
+    let (revision, prompts) = turns(&s.app, &s.id).await;
+    let events = s
+        .app
+        .fork_session(&s.id, None, Some(revision))
+        .await
+        .unwrap();
+    let [ServerEvent::SessionForked { session_id, .. }] = &events[..] else {
+        panic!("expected a fork, got {events:?}");
+    };
+    let fork = s.app.store.peek(session_id).await.unwrap();
+    assert_eq!(fork.title.unwrap().text, "Plan (fork)");
+    s.app
+        .clone()
+        .rewind_session(
+            &s.id,
+            &prompts[0].message_id,
+            revision,
+            rb_ipc::SnapshotRestore::Conversation,
+        )
+        .await
+        .unwrap();
+    // Same ordinal and text, different message id.
+    s.send("first", CancellationToken::new()).await;
+    for id in [&s.id, session_id] {
+        let events = s.app.list_turns(id).await.unwrap();
+        let [ServerEvent::TurnList { branches, .. }] = &events[..] else {
+            panic!("expected turns, got {events:?}");
+        };
+        assert_eq!(branches.len(), 1);
+        assert_eq!(branches[0].after_turn, None);
+    }
+}
+
+#[tokio::test]
 async fn a_fork_of_a_session_that_is_only_on_disk_copies_it_whole() {
     let app = Arc::new(build_engine(fake_config()).expect("build_engine"));
     let mut record = SessionRecord::new("anthropic", "claude-sonnet-4-5", "/work");
@@ -808,6 +874,20 @@ async fn a_fork_is_refused_while_a_turn_runs_and_for_an_unknown_turn() {
         (HistoryOp::Fork, HistoryRefusal::TurnRunning)
     );
     s.app.free_turn_for_test(&s.id);
+
+    let busy = s.handle.lock().await;
+    let events = tokio::time::timeout(
+        Duration::from_secs(2),
+        s.app.fork_session(&s.id, None, None),
+    )
+    .await
+    .expect("fork must not block the connection on a busy record")
+    .unwrap();
+    drop(busy);
+    assert_eq!(
+        refusal(events),
+        (HistoryOp::Fork, HistoryRefusal::TurnRunning)
+    );
 
     let events = s.app.fork_session(&s.id, Some("nope"), None).await.unwrap();
     assert_eq!(

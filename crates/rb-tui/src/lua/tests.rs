@@ -72,7 +72,7 @@ fn stdlib_registers_required_panels() {
 }
 
 #[test]
-fn focus_layout_solves_to_transcript_and_input_only() {
+fn focus_layout_keeps_the_optional_config_hint_above_input() {
     use ratatui::layout::Rect;
 
     let host = make_host();
@@ -86,12 +86,13 @@ fn focus_layout_solves_to_transcript_and_input_only() {
     keys.sort();
     assert_eq!(
         keys,
-        vec![&"input".to_string(), &"transcript".to_string()],
-        "focus layout is transcript + input only (no statusline)"
+        vec!["config_hint", "input", "transcript"],
+        "the hint collapses at measurement time, no statusline"
     );
 
     let transcript = rects["transcript"];
     let input = rects["input"];
+    assert_eq!(rects["config_hint"].bottom(), input.y);
     // Input sits at the bottom, full width, one text row and its frame when
     // empty (no measurement here); transcript fills the rest above it.
     assert_eq!(input.height, 3, "input keeps its declared height");
@@ -725,6 +726,7 @@ fn the_stdlib_commands_run_during_a_turn_but_the_ones_that_need_the_session() {
         "messages",
         "copy",
         "reconnect",
+        "restart",
         "restart-daemon",
         "layout",
         "mouse",
@@ -5404,6 +5406,21 @@ fn transcript_marks_assistant_turn_once() {
     );
 }
 
+fn line_styles(node: &RenderNode, needle: &str) -> Option<Vec<String>> {
+    match node {
+        RenderNode::Line(line) => {
+            let text: String = line.spans.iter().map(|s| s.text.as_str()).collect();
+            text.contains(needle)
+                .then(|| line.spans.iter().filter_map(|s| s.style.clone()).collect())
+        }
+        RenderNode::Card(card) => card.children.iter().find_map(|n| line_styles(n, needle)),
+        RenderNode::VStack(stack) | RenderNode::HStack(stack) => {
+            stack.children.iter().find_map(|n| line_styles(n, needle))
+        }
+        _ => None,
+    }
+}
+
 #[test]
 fn transcript_styles_lightweight_markdown_without_eating_malformed_input() {
     let host = make_host();
@@ -5428,21 +5445,6 @@ fn transcript_styles_lightweight_markdown_without_eating_malformed_input() {
             }),
         )
         .expect("panel render ok");
-
-    fn line_styles(node: &RenderNode, needle: &str) -> Option<Vec<String>> {
-        match node {
-            RenderNode::Line(line) => {
-                let text: String = line.spans.iter().map(|s| s.text.as_str()).collect();
-                text.contains(needle)
-                    .then(|| line.spans.iter().filter_map(|s| s.style.clone()).collect())
-            }
-            RenderNode::Card(card) => card.children.iter().find_map(|n| line_styles(n, needle)),
-            RenderNode::VStack(stack) | RenderNode::HStack(stack) => {
-                stack.children.iter().find_map(|n| line_styles(n, needle))
-            }
-            _ => None,
-        }
-    }
 
     let heading_styles = line_styles(&node, "Styled heading").unwrap();
     assert!(
@@ -5765,6 +5767,12 @@ fn a_notice_is_told_from_the_model_and_an_error_from_a_notice() {
                 "mode": "insert",
                 "state": { "transcript": { "streaming": {}, "messages": [
                     { "id": "1", "role": "System", "content": "error: the provider said no" },
+                    { "id": "3", "role": "system", "content": [
+                        { "type": "text", "text": "plugin warning: test.lua" }
+                    ] },
+                    { "id": "4", "role": "system", "content": [
+                        { "type": "text", "text": "← researcher succeeded" }
+                    ] },
                     { "id": "2", "role": "System", "content":
                         "agents:\n  explore \u{2014} Read-only codebase exploration and a long tail" },
                 ] } },
@@ -5772,7 +5780,16 @@ fn a_notice_is_told_from_the_model_and_an_error_from_a_notice() {
         )
         .expect("panel render ok");
     let text = collect_text(&node);
-    assert!(text.contains("error: the provider said no"), "{text}");
+    for (line, style) in [
+        ("✗ error: the provider said no", "command.err"),
+        ("! plugin warning: test.lua", "command.warn"),
+        ("• agents:", "command.key"),
+        ("← researcher succeeded", "command.key"),
+    ] {
+        let styles = line_styles(&node, line).unwrap_or_else(|| panic!("missing {line}: {text}"));
+        assert!(styles.iter().any(|s| s == style), "{line}: {styles:?}");
+    }
+    assert!(!text.contains("• ←"), "{text}");
     // An entry of the list wraps under its own text, not at the edge.
     let wrapped: Vec<&str> = text
         .lines()

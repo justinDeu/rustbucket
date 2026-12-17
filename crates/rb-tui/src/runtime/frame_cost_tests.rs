@@ -813,6 +813,7 @@ async fn coverage_setup(runtime: &mut TuiRuntime, case: CoverageCase, items: usi
                     session_id: "s-1".into(),
                     revision: 7,
                     turns,
+                    branches: Vec::new(),
                     snapshot_refusal: None,
                 })
                 .await

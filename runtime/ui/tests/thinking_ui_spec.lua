@@ -64,7 +64,7 @@ describe("collapsed thinking", function()
       return node.children[1].spans
     ]])
     assert.equal("2", spans[2].text)
-    assert.equal("  ❤️❤️…", spans[3].text)
+    assert.equal("  ❤️…", spans[3].text)
   end)
 
   it("follows the stream and keeps the line once the message commits", function()
@@ -80,7 +80,10 @@ describe("collapsed thinking", function()
     u:eval("tick = 32")
     assert.matches(text(u), "Thinking  Re")
     assert.falsy(text(u):find("Second"))
-    -- Committed text is immediately readable, even during animation.
+    -- Neither the first live answer nor its commit expands the excerpt.
+    u:receive({ AssistantTextDelta = { text = "Answer." } })
+    assert.matches(text(u), "Thinking  Re")
+    assert.falsy(text(u):find("Second"))
     u:receive({ AssistantMessageFinished = { message = {
       id = "a1", role = "Assistant", created_at = 1,
       content = {
@@ -88,7 +91,10 @@ describe("collapsed thinking", function()
         { type = "text", text = "Answer." },
       },
     } } })
-    assert.matches(text(u), "Thinking  Second thoughts arrive here")
+    assert.matches(text(u), "Thinking  Re")
+    assert.falsy(text(u):find("Second"))
+    u:press("<C-o>")
+    assert.matches(text(u), "Second thoughts arrive here")
   end)
 
   it("holds, erases and types the next page one grapheme at a time", function()
@@ -97,7 +103,7 @@ describe("collapsed thinking", function()
       local preview = require("rb.ui.thinking_preview")
       local s, out = {}, {}
       local original = rb.ui.monotonic_ms
-      for _, t in ipairs({ 0, 31, 32, 2231, 2232, 2248, 2264 }) do
+      for _, t in ipairs({ 0, 15, 16, 1115, 1116, 1124, 1140 }) do
         rb.ui.monotonic_ms = function() return t end
         out[#out + 1] = preview.frame(s, "❤️a\nNext", 16)
       end
@@ -119,6 +125,78 @@ describe("collapsed thinking", function()
       return { reflowed, table.concat(s.chars), preview.frame(s, "", 20) }
     ]])
     assert.same({ "abcdef", "new", "" }, steps)
+  end)
+
+  it("wraps at words, prefers sentences and never resumes inside an identifier", function()
+    local u = ui()
+    local result = u:eval([[
+      local p, out = require("rb.ui.thinking_preview"), {}
+      for _, text in ipairs({ "Alpha beta gamma delta", "One two five six", "Done. Next sentence here",
+        "extraordinaryidentifier next", "界界界 test sample" }) do
+        local s = {}
+        p.frame(s, text, 15)
+        out[#out + 1] = { table.concat(s.chars), text:sub(s.next) }
+      end
+      return out
+    ]])
+    assert.same({
+      { "Alpha beta…", "gamma delta" }, { "One two…", "five six" }, { "Done.", "Next sentence here" },
+      { "extraordina…", "next" }, { "界界界 test…", "sample" },
+    }, result)
+  end)
+
+  it("keeps the visible prefix when a streamed word moves the break back", function()
+    local u = ui()
+    local result = u:eval([[
+      local p, s, now = require("rb.ui.thinking_preview"), {}, 0
+      local original = rb.ui.monotonic_ms
+      rb.ui.monotonic_ms = function() return now end
+      local input = "Hi. more text"
+      for i = 1, #input - 1 do
+        now = now + 20
+        p.frame(s, input:sub(1, i), 15)
+      end
+      local before = s.visible
+      now = now + 20
+      local after = p.frame(s, input, 15)
+      rb.ui.monotonic_ms = original
+      return { before, after, input:sub(s.next) }
+    ]])
+    assert.equal(result[1], result[2])
+    assert.equal("more text", result[3])
+  end)
+
+  it("never assigns a second reasoning item to the first committed card", function()
+    local u = ui()
+    assert.truthy(u:eval([[
+      local p = require("rb.ui.thinking_preview")
+      local ctx = { vm = { index = 4 } }
+      p.bind(ctx, {}, 1, true)
+      p.frame(ctx.preview, "First", 25)
+      local s = ctx.preview
+      s.start, s.page_head, s.visible = 8, "Second", "Sec"
+      ctx.vm.message_id = "a1"
+      p.bind(ctx, { text = "First" }, 1, false)
+      return ctx.excerpt == nil
+    ]]))
+  end)
+
+  it("does not dump a burst after waiting for a provider", function()
+    local u = ui()
+    local result = u:eval([[
+      local original = rb.ui.monotonic_ms
+      local p, s, now, out = require("rb.ui.thinking_preview"), {}, 0, {}
+      rb.ui.monotonic_ms = function() return now end
+      out[1] = p.frame(s, "A", 33)
+      now = 5000
+      out[2] = p.frame(s, "A whole sentence.", 33)
+      out[3] = p.frame(s, "A whole sentence.", 33)
+      now = 5016
+      out[4] = p.frame(s, "A whole sentence.", 33)
+      rb.ui.monotonic_ms = original
+      return out
+    ]])
+    assert.same({ "A", "A ", "A ", "A w" }, result)
   end)
 
   it("opens in full with collapsed = false", function()

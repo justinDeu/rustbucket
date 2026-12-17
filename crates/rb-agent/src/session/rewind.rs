@@ -63,6 +63,16 @@ fn first_line(text: &str) -> &str {
         .unwrap_or("")
 }
 
+/// The same numbering as the turn list, without constructing previews.
+pub fn turn_id(record: &SessionRecord, index: usize) -> Option<&str> {
+    record
+        .messages
+        .iter()
+        .filter(|message| is_user_turn(message))
+        .nth(index.checked_sub(1)?)
+        .map(|message| message.id.as_str())
+}
+
 /// The session's user turns, oldest first.
 pub fn user_turns(messages: &[TranscriptMessage]) -> Vec<TurnInfo> {
     let total = messages.len();
@@ -190,6 +200,7 @@ pub fn rewind(record: &SessionRecord, message_id: &str) -> Result<Rewound, Unkno
     next.prompt_epochs.retain(|epoch| epoch.at_message <= at);
     next.revision += 1;
     next.last_context_tokens = context_tokens(&next.messages);
+    next.context_breakdown = None;
     next.touch();
     let settings = next.turn_settings.last().cloned();
     Ok(Rewound {
@@ -515,11 +526,16 @@ mod tests {
     fn rewind_keeps_the_spend_and_estimates_the_context_again() {
         let mut record = session();
         record.last_context_tokens = 50_000;
+        record.context_breakdown = Some(rb_schema::status::ContextBreakdown {
+            messages: 49_000,
+            ..Default::default()
+        });
         let done = rewind(&record, "u2").unwrap();
         assert_eq!(done.record.usage_total.input_tokens, 900);
         assert_eq!(done.record.cost_usd, Some(1.5));
         assert!(done.record.last_context_tokens > 0);
         assert!(done.record.last_context_tokens < 1_000);
+        assert_eq!(done.record.context_breakdown, None);
     }
 
     #[test]
@@ -557,8 +573,8 @@ mod tests {
         let copy = fork(&record, Some("u3")).unwrap();
         assert_ne!(copy.id, record.id);
         assert_eq!(texts(&copy), ["turn 1\nsecond line", "turn 2\nsecond line"]);
-        // Same ids, so a boundary in the copy still finds its messages.
-        assert_eq!(copy.messages[0].id, "u1");
+        // Includes the complete tool round with the same message and call ids.
+        assert_eq!(copy.messages, record.messages[..6]);
         let lineage = copy.lineage.as_ref().unwrap();
         assert_eq!(lineage.parent_session_id, "parent");
         assert_eq!(lineage.cut_before_message_id.as_deref(), Some("u3"));
@@ -567,6 +583,23 @@ mod tests {
         assert_eq!(copy.working_dir.as_deref(), Some("/work"));
         assert_eq!(copy.revision, 0);
         assert_eq!(copy.parent_id, None);
+    }
+
+    #[test]
+    fn fork_repairs_an_interrupted_tool_round_in_the_copy_only() {
+        let mut record = session();
+        let missing = record.messages.remove(4);
+        let original = record.messages.clone();
+        let call_id = &record.messages[3].id;
+        for invalid in [call_id, &missing.id] {
+            assert_eq!(fork(&record, Some(invalid)).err(), Some(UnknownTurn));
+        }
+        let copy = fork(&record, Some("u3")).unwrap();
+        assert_eq!(copy.messages.len(), 6);
+        assert_eq!(copy.messages[4].role, Role::Tool);
+        assert!(matches!(&copy.messages[4].content[..],
+            [ContentBlock::ToolResult { tool_use_id, is_error: true, .. }] if tool_use_id == "call-2"));
+        assert_eq!(record.messages, original);
     }
 
     #[test]
@@ -614,7 +647,9 @@ mod tests {
     #[test]
     fn fork_refuses_a_message_that_is_not_a_turn() {
         let record = session();
-        assert_eq!(fork(&record, Some("a2")).err(), Some(UnknownTurn));
+        for message in record.messages.iter().filter(|msg| !is_user_turn(msg)) {
+            assert_eq!(fork(&record, Some(&message.id)).err(), Some(UnknownTurn));
+        }
     }
 
     #[test]

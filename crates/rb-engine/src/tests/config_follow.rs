@@ -133,7 +133,7 @@ impl Fleet {
         &self.seen[at]
     }
 
-    /// How many "config reloaded" notices session `at` has been sent.
+    /// How many reload results session `at` has been sent.
     fn reloaded_notices(&mut self, at: usize) -> usize {
         notices_in(self.events(at))
     }
@@ -203,14 +203,18 @@ impl Fleet {
 }
 
 fn notices_in(events: &[ServerEvent]) -> usize {
-    events
-        .iter()
-        .filter(|event| {
+    assert!(
+        !events.iter().any(|event| {
             matches!(event, ServerEvent::MessageAdded { message }
             if message.content.iter().any(|block| {
                 matches!(block, ContentBlock::Text { text } if text == "config reloaded")
             }))
-        })
+        }),
+        "the typed reload result must not be echoed as a second transcript line"
+    );
+    events
+        .iter()
+        .filter(|event| matches!(event, ServerEvent::PermissionsReloaded { .. }))
         .count()
 }
 
@@ -654,7 +658,7 @@ async fn a_saved_setting_waits_for_a_session_paused_on_an_approval() {
 }
 
 /// A session in a turn when a setting is saved reloads when the turn ends,
-/// with no "config reloaded" notice.
+/// with no reload notice.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_saved_setting_reloads_a_busy_session_quietly_after_its_turn() {
     let scratch = TestDir::new();

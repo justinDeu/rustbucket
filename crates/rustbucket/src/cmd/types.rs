@@ -598,6 +598,7 @@ mod tests {
         for key in [
             "todo.enabled",
             "transport.max_retries",
+            "transport.max_retry_delay_secs",
             "ui.key_hints.delay_ms",
             "format.formatters_by_ft",
         ] {

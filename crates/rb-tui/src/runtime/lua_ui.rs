@@ -342,7 +342,7 @@ pub(super) enum NoticeKind {
     /// A command's structured answer, which the transcript shows when no
     /// msg layer takes it.
     Command,
-    /// Words the transcript shows already (`self.notice`'s system line): a
+    /// Words the transcript or connection indicator already covers. A
     /// msg layer keeps them in the history and shows them nowhere.
     Echo,
 }
@@ -416,13 +416,13 @@ impl HostNotice {
         }
     }
 
-    /// A notice the host made itself, which the transcript also shows: an
+    /// A notice the host made itself, already covered on screen: an
     /// `echo` for the msg layer, which routes the kind nowhere.
-    pub(super) fn ui(text: String) -> Self {
+    pub(super) fn ui(text: String, level: ToastLevel) -> Self {
         Self {
             text,
             title: None,
-            level: ToastLevel::Info,
+            level,
             kind: NoticeKind::Echo,
             source: "ui".into(),
             desktop: false,
@@ -631,7 +631,7 @@ pub(super) struct LuaUi {
     /// The files the UI VM was built from.
     stamp: crate::lua::ConfigStamp,
     /// The stale marker is up. It stays until a build replaces the VM.
-    stale_shown: bool,
+    config_hint: Option<&'static str>,
     /// A chord is started and the key hints wait for its next key.
     pub(super) key_hint: KeyHint,
     /// How many `/name` command results are running inside one another.
@@ -752,7 +752,7 @@ impl LuaUi {
             failures: std::sync::Mutex::new(Vec::new()),
             earlier: Default::default(),
             stamp: Default::default(),
-            stale_shown: false,
+            config_hint: None,
             key_hint: KeyHint::default(),
             frozen_now: None,
             command_depth: 0,
@@ -780,19 +780,14 @@ impl LuaUi {
     /// the marker down.
     pub fn set_stamp(mut self, stamp: crate::lua::ConfigStamp) -> Self {
         self.stamp = stamp;
-        self.stale_shown = false;
+        self.config_hint = None;
         self
     }
 
     /// [`LuaUi::set_stamp`] for the VM a rebuild just made.
-    /// Whether the stale marker is up, which ends the checks.
-    pub fn stale_shown(&self) -> bool {
-        self.stale_shown
-    }
-
     pub fn take_stamp(&mut self, stamp: crate::lua::ConfigStamp) {
         self.stamp = stamp;
-        self.stale_shown = false;
+        self.config_hint = None;
     }
 
     /// The UI VM was built again: what pointed into the old one is gone.
@@ -1007,6 +1002,7 @@ impl TuiRuntime {
                     self.lua_ui.lua_wrote_input = !text.is_empty();
                     self.surface.input.text = text;
                     self.surface.input.cursor = cursor;
+                    self.prune_images();
                     // The buffer was replaced: any selection is gone. A
                     // caller that wants one selects again after the set.
                     self.surface.input.selection = None;
@@ -1024,6 +1020,7 @@ impl TuiRuntime {
                     input.text.insert_str(at, &text);
                     input.cursor = at + text.len();
                     input.selection = None;
+                    self.prune_images();
                     self.surface.autocomplete_selected = 0;
                     changed = true;
                 }
@@ -2858,23 +2855,41 @@ impl TuiRuntime {
         self.fire_ui_event("focus", || json!({ "focused": focused }));
     }
 
-    /// Whether the files the UI was built from changed since: the marker goes
-    /// up, once, as a diagnostic (the statusline shows it) and a notice.
-    /// The UI is never rebuilt here. Returns whether the marker just went up.
+    /// Keep checking for project edits while the client already needs a
+    /// restart. Project bytes come from the daemon, so they need a reload first.
     pub(super) fn check_config_stale(&mut self) -> bool {
-        if self.lua_ui.stale_shown || !self.lua_ui.stamp.is_stale() {
+        if self.lua_ui.config_hint == Some(PROJECT_NOTICE) {
             return false;
         }
-        self.lua_ui.stale_shown = true;
+        let now = std::time::SystemTime::now();
+        if self.lua_ui.stamp.project_changed(now) {
+            self.show_config_hint(PROJECT_NOTICE);
+        } else if self.lua_ui.config_hint.is_none() && self.lua_ui.stamp.local_changed(now) {
+            self.show_config_hint(STALE_UI_NOTICE);
+        } else {
+            return false;
+        }
+        true
+    }
+
+    pub(super) fn config_reloaded(&mut self) {
+        self.check_config_stale();
+        if self.lua_ui.config_hint == Some(PROJECT_NOTICE) {
+            self.lua_ui.stamp.project_reloaded();
+            self.show_config_hint(STALE_UI_NOTICE);
+        }
+    }
+
+    fn show_config_hint(&mut self, message: &'static str) {
+        self.lua_ui.config_hint = Some(message);
+        self.diagnostics.clear_kind(UiDiagnosticKind::ConfigStale);
         self.diagnostics.push(UiDiagnostic {
             kind: UiDiagnosticKind::ConfigStale,
             severity: UiDiagnosticSeverity::Info,
-            message: STALE_UI_NOTICE.to_string(),
+            message: message.into(),
             source: None,
             registry_id: None,
         });
-        self.notice(STALE_UI_NOTICE);
-        true
     }
 
     /// The terminal changed size.
@@ -2921,4 +2936,5 @@ impl TuiRuntime {
 }
 
 /// What the user is told when the files the UI was built from change.
-pub(crate) const STALE_UI_NOTICE: &str = "config changed: restart to apply UI changes";
+pub(crate) const STALE_UI_NOTICE: &str = "/restart — config updated";
+const PROJECT_NOTICE: &str = "/reload then /restart — project config updated";

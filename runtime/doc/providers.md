@@ -80,6 +80,23 @@ signed.
 The files are read when the provider's driver is built, and a bad one fails
 that provider with the field and the path in the message.
 
+Set `rb.opt.transport.max_retry_delay_secs = 15` in `init.lua` to wait at
+most 15 seconds between attempts, even when the provider asks for a minute.
+Retry counts still apply. Zero disables retries. With no override, model
+requests keep their 30-second backoff cap and report hints longer than
+60 seconds instead of retrying. The global limit also caps the backoff for
+small HTTP requests such as model lists.
+
+For model requests, a model's `transport` overrides its provider's, then
+the global setting. `RUSTBUCKET_MAX_RETRY_DELAY_SECS` overrides all three.
+To limit only one provider, put the setting in its registration.
+
+```lua
+rb.providers.register("anthropic", {
+  transport = { max_retry_delay_secs = 15 },
+})
+```
+
 ```lua
 rb.providers.register("anthropic", {
   base_url = "https://llm-proxy.corp.example",

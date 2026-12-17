@@ -339,10 +339,14 @@ async fn team_policy_concurrency_one_and_two_bound_actual_overlap() {
             None,
             Some("work".into()),
         ));
+        // The provider updates active before max_active. Observe its last
+        // write before asserting on either count. Both requests remain
+        // parked until this test grants their permits.
         wait_until("expected active children", || {
-            controls.active.load(Ordering::SeqCst) == expected
+            controls.max_active.load(Ordering::SeqCst) >= expected
         })
         .await;
+        assert_eq!(controls.active.load(Ordering::SeqCst), expected);
         assert_eq!(controls.max_active.load(Ordering::SeqCst), expected);
         if cap == 1 {
             assert_eq!(
@@ -447,9 +451,10 @@ async fn collect_continues_with_queued_member_after_failure() {
         Some("work".into()),
     ));
     wait_until("collect starts queued member", || {
-        controls.started.lock().unwrap().len() == 3
+        controls.max_active.load(Ordering::SeqCst) >= 2
     })
     .await;
+    assert_eq!(controls.started.lock().unwrap().len(), 3);
     assert_eq!(controls.active.load(Ordering::SeqCst), 2);
     controls.permits.add_permits(2);
     let events = tokio::time::timeout(std::time::Duration::from_secs(5), task)

@@ -204,8 +204,8 @@ The tool-call cards of the transcript: a call's header, the preview or diff
 of what it will do, and the output it produced. `U renderers/tools/` is the
 driver — `init.lua` (the vm, the built-ins, the generic card), `diff.lua`
 (the diff rows) and one file per tool family (`shell`, `files`, `search`,
-`web`, `agents`) with the family's built-in summaries, headers and result
-rows.
+`web`, `agents`, `structured`) with the family's built-in summaries,
+headers and result rows.
 
 **Groups** (`hl/tool.lua`, each a default link to a generic): `glyph.pending`,
 `glyph.streaming`, `glyph.ok`, `glyph.err`, `label`, `summary`, `connector`,
@@ -266,10 +266,14 @@ result whose call is not in view: the orphan draws no card of its own.
 
 The four compact tools (`shell`, `read_file`, `grep`, `glob`) fold their
 result into the call's card through `tool.result`; every other tool draws
-the call and the result as two cards. Launch-grouped children run the
-hooks too — their vm says `grouped = "launch"`, and a hook that does not
-want them returns nil. Harness notices (a daemon reload, a guidance pause)
-are not tool cards at all: no hook sees them.
+the call and the result as two cards. The structured built-ins draw a
+readable preview and expose the full result when the user opens its fold.
+List previews honor `collapsed_lines` and its per-tool override. The
+original output is available as `vm.result.text` in every fold state.
+Launch-grouped children run the hooks too — their vm says
+`grouped = "launch"`, and a hook that does not want them returns nil.
+Harness notices (a daemon reload, a guidance pause) are not tool cards
+at all: no hook sees them.
 
 ### transcript
 

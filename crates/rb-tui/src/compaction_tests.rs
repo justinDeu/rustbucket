@@ -290,7 +290,7 @@ fn compaction_events_drive_the_spinner_and_the_transcript() {
     let note = snapshot.transcript.messages.last().unwrap();
     assert!(matches!(
         &note.content[0],
-        ContentBlock::Text { text } if text == "compaction failed: boom"
+        ContentBlock::Text { text } if text == "error: compaction failed: boom"
     ));
 }
 

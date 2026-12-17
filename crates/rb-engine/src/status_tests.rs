@@ -153,8 +153,16 @@ fn a_response_without_usage_keeps_the_last_split() {
 #[test]
 fn a_compactions_request_is_not_the_last_response() {
     let mut tracker = seeded("p", "m", Some(100_000));
-    tracker.observe(&usage_event(anthropic_response(), 90_000, Some(1.0)));
+    let mut response = usage_event(anthropic_response(), 90_000, Some(1.0));
+    if let ServerEvent::UsageUpdated { breakdown, .. } = &mut response {
+        *breakdown = Some(rb_schema::status::ContextBreakdown {
+            messages: 90_000,
+            ..Default::default()
+        });
+    }
+    tracker.observe(&response);
     let before = tracker.current().last_usage;
+    assert!(tracker.current().breakdown.is_some());
     let summary = Usage {
         input_tokens: 90_000,
         output_tokens: 2_000,
@@ -165,6 +173,7 @@ fn a_compactions_request_is_not_the_last_response() {
         message: rb_schema::transcript::TranscriptMessage::system_text("summary"),
         last_context_tokens: 8_000,
     });
+    assert_eq!(tracker.current().breakdown, None);
     tracker.observe(&usage_event(summary, 8_000, Some(1.2)));
     let status = tracker.current();
     assert_eq!(status.last_usage, before);
@@ -200,6 +209,7 @@ fn running_jobs_and_agents_are_counted_and_leave_when_they_end() {
         child_session_id: "c1".into(),
         agent: "explore".into(),
         focus: None,
+        parent_tool_use_id: None,
         surface: Default::default(),
     });
     assert_eq!(tracker.current().running_agents, 1);
@@ -329,6 +339,51 @@ fn a_status_follows_the_usage_that_changed_it() {
     };
     assert_eq!(status.context.percent, Some(42));
     assert_eq!(status.session_cost, Some(0.84));
+}
+
+#[test]
+fn an_outputs_cleared_marker_publishes_the_smaller_context_without_old_attribution() {
+    use rb_schema::transcript::{Role, TranscriptMessage};
+
+    let (bus, mut rx) = seeded_bus();
+    let mut response = usage_event(anthropic_response(), 84_120, Some(0.84));
+    if let ServerEvent::UsageUpdated { breakdown, .. } = &mut response {
+        *breakdown = Some(rb_schema::status::ContextBreakdown {
+            messages: 84_000,
+            ..Default::default()
+        });
+    }
+    bus.send_in_turn(response, "t1");
+    let before = bus.status().unwrap();
+    assert!(before.breakdown.is_some());
+    events(&mut rx);
+
+    bus.send_in_turn(
+        ServerEvent::MessageAdded {
+            message: TranscriptMessage::new(
+                Role::System,
+                vec![ContentBlock::OutputsCleared {
+                    tool_use_ids: vec!["old".into()],
+                    cleared_at: 1,
+                    tokens_before: 84_120,
+                    tokens_after: 20_000,
+                }],
+            ),
+        },
+        "t2",
+    );
+    let got = events(&mut rx);
+    let [marker, update] = got.as_slice() else {
+        panic!("expected the marker and its status update: {got:?}");
+    };
+    assert!(matches!(marker.event, Event::SystemMessage { .. }));
+    let Event::Status { status } = &update.event else {
+        panic!("expected a status update: {update:?}");
+    };
+    assert_eq!(status.context, ContextStatus::of(20_000, Some(200_000)));
+    assert_eq!(status.breakdown, None);
+    assert_eq!(status.session_cost, before.session_cost);
+    assert_eq!(status.last_usage, before.last_usage);
 }
 
 #[test]

@@ -1501,7 +1501,7 @@ async fn result_hooks_patch_what_a_spawn_returns_to_the_parent() {
         0 => tool_calls(&[(
             "spawn-1",
             "spawn",
-            json!({ "agent": "reader", "task": "say hi" }),
+            json!({ "agent": "reader", "background": false, "task": "say hi" }),
         )]),
         1 => text("child done"),
         _ => text("parent done"),

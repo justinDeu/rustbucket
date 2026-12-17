@@ -224,7 +224,7 @@ async fn an_isolated_child_works_in_its_copy_and_lists_its_changes() {
         ("lead", 0) => tool_calls(&[(
             "call-spawn",
             "spawn",
-            json!({ "agent": "writer", "task": "add a note", "isolation": "worktree" }),
+            json!({ "agent": "writer", "background": false, "task": "add a note", "isolation": "worktree" }),
         )]),
         ("writer", 0) => tool_calls(&[(
             "child-write",
@@ -314,7 +314,7 @@ async fn nested_repositories_are_skipped_not_reported_as_changes() {
         ("lead", 0) => tool_calls(&[(
             "call-spawn",
             "spawn",
-            json!({ "agent": "writer", "task": "write files", "isolation": "worktree" }),
+            json!({ "agent": "writer", "background": false, "task": "write files", "isolation": "worktree" }),
         )]),
         ("writer", 0) => tool_calls(&[
             (
@@ -393,7 +393,7 @@ async fn a_copy_directory_over_the_file_cap_is_named_as_skipped() {
         ("lead", 0) => tool_calls(&[(
             "call-spawn",
             "spawn",
-            json!({ "agent": "writer", "task": "add a note", "isolation": "worktree" }),
+            json!({ "agent": "writer", "background": false, "task": "add a note", "isolation": "worktree" }),
         )]),
         ("writer", 0) => tool_calls(&[(
             "child-write",
@@ -449,7 +449,7 @@ async fn committed_tracked_files_over_the_limits_are_named_as_skipped() {
         ("lead", 0) => tool_calls(&[(
             "call-spawn",
             "spawn",
-            json!({ "agent": "writer", "task": "add a note", "isolation": "worktree" }),
+            json!({ "agent": "writer", "background": false, "task": "add a note", "isolation": "worktree" }),
         )]),
         ("writer", 0) => tool_calls(&[(
             "child-write",
@@ -593,7 +593,7 @@ async fn an_isolated_child_reads_the_real_tree_but_cannot_write_it() {
             ("lead", 0) => tool_calls(&[(
                 "call-spawn",
                 "spawn",
-                json!({ "agent": "writer", "task": "clobber the real file", "isolation": "worktree" }),
+                json!({ "agent": "writer", "background": false, "task": "clobber the real file", "isolation": "worktree" }),
             )]),
             ("writer", 0) => tool_calls(&[(
                 "child-read",
@@ -652,7 +652,7 @@ async fn a_child_of_an_isolated_child_cannot_write_the_real_tree_either() {
             ("lead", 0) => tool_calls(&[(
                 "call-spawn",
                 "spawn",
-                json!({ "agent": "mid", "task": "delegate", "isolation": "worktree" }),
+                json!({ "agent": "mid", "background": false, "task": "delegate", "isolation": "worktree" }),
             )]),
             ("mid", 0) => tool_calls(&[(
                 "call-helper",
@@ -877,12 +877,12 @@ async fn spawning_past_max_worktrees_is_refused_with_the_count() {
         ("lead", 0) => tool_calls(&[(
             "call-first",
             "spawn",
-            json!({ "agent": "writer", "task": "one", "isolation": "worktree" }),
+            json!({ "agent": "writer", "background": false, "task": "one", "isolation": "worktree" }),
         )]),
         ("lead", 1) => tool_calls(&[(
             "call-second",
             "spawn",
-            json!({ "agent": "writer", "task": "two", "isolation": "worktree" }),
+            json!({ "agent": "writer", "background": false, "task": "two", "isolation": "worktree" }),
         )]),
         _ => text("done"),
     });
@@ -911,7 +911,7 @@ async fn a_workspace_snapshots_refuse_gives_no_isolated_child() {
         ("lead", 0) => tool_calls(&[(
             "call-spawn",
             "spawn",
-            json!({ "agent": "writer", "task": "one", "isolation": "worktree" }),
+            json!({ "agent": "writer", "background": false, "task": "one", "isolation": "worktree" }),
         )]),
         _ => text("done"),
     });
@@ -943,14 +943,14 @@ async fn a_resume_of_an_isolated_child_goes_back_to_its_copy() {
         ("lead", 0) => tool_calls(&[(
             "call-spawn",
             "spawn",
-            json!({ "agent": "writer", "task": "one", "isolation": "worktree" }),
+            json!({ "agent": "writer", "background": false, "task": "one", "isolation": "worktree" }),
         )]),
         ("lead", 1) => {
             let ids = spawn_ids_in(request);
             tool_calls(&[(
                 "call-resume",
                 "spawn",
-                json!({ "resume": ids[0], "task": "two" }),
+                json!({ "resume": ids[0], "background": false, "task": "two" }),
             )])
         }
         ("writer", 0) => tool_calls(&[(
@@ -1003,7 +1003,7 @@ async fn a_resume_is_refused_when_the_copy_is_gone() {
         ("lead", 0) => tool_calls(&[(
             "call-spawn",
             "spawn",
-            json!({ "agent": "writer", "task": "one", "isolation": "worktree" }),
+            json!({ "agent": "writer", "background": false, "task": "one", "isolation": "worktree" }),
         )]),
         // The first turn ends without a resume, so the copy is gone before
         // one is asked for.
@@ -1013,7 +1013,7 @@ async fn a_resume_is_refused_when_the_copy_is_gone() {
             tool_calls(&[(
                 "call-resume",
                 "spawn",
-                json!({ "resume": ids[0], "task": "two" }),
+                json!({ "resume": ids[0], "background": false, "task": "two" }),
             )])
         }
         ("writer", _) => text("done"),
@@ -1047,7 +1047,7 @@ async fn deleting_the_session_removes_the_childs_copy() {
         ("lead", 0) => tool_calls(&[(
             "call-spawn",
             "spawn",
-            json!({ "agent": "writer", "task": "one", "isolation": "worktree" }),
+            json!({ "agent": "writer", "background": false, "task": "one", "isolation": "worktree" }),
         )]),
         ("writer", _) => text("done"),
         _ => text("ok"),
@@ -1087,7 +1087,7 @@ async fn deleting_the_session_while_an_apply_holds_the_child_is_refused() {
         ("lead", 0) => tool_calls(&[(
             "call-spawn",
             "spawn",
-            json!({ "agent": "writer", "task": "one", "isolation": "worktree" }),
+            json!({ "agent": "writer", "background": false, "task": "one", "isolation": "worktree" }),
         )]),
         ("writer", 0) => tool_calls(&[(
             "write-note",
@@ -1237,7 +1237,7 @@ async fn a_child_that_could_not_start_leaves_no_copy_behind() {
             "spawn",
             json!({
                 "agent": "writer",
-                "task": "one",
+                "background": false, "task": "one",
                 "isolation": "worktree",
                 "provider": "no-such-provider"
             }),
@@ -1272,7 +1272,7 @@ async fn a_marker_with_no_session_left_behind_is_swept() {
         ("lead", 0) => tool_calls(&[(
             "call-spawn",
             "spawn",
-            json!({ "agent": "writer", "task": "one", "isolation": "worktree" }),
+            json!({ "agent": "writer", "background": false, "task": "one", "isolation": "worktree" }),
         )]),
         ("writer", _) => text("done"),
         _ => text("ok"),
@@ -1355,7 +1355,7 @@ async fn a_sweep_that_cannot_read_the_store_takes_nothing() {
         ("lead", 0) => tool_calls(&[(
             "call-spawn",
             "spawn",
-            json!({ "agent": "writer", "task": "one", "isolation": "worktree" }),
+            json!({ "agent": "writer", "background": false, "task": "one", "isolation": "worktree" }),
         )]),
         ("writer", _) => text("done"),
         _ => text("ok"),
@@ -1420,7 +1420,7 @@ async fn a_copy_the_spawn_table_still_knows_is_not_swept() {
         ("lead", 0) => tool_calls(&[(
             "call-spawn",
             "spawn",
-            json!({ "agent": "writer", "task": "one", "isolation": "worktree" }),
+            json!({ "agent": "writer", "background": false, "task": "one", "isolation": "worktree" }),
         )]),
         ("writer", _) => text("done"),
         _ => text("ok"),
@@ -1480,7 +1480,7 @@ async fn a_marker_whose_stem_is_no_session_id_is_ignored() {
         ("lead", 0) => tool_calls(&[(
             "call-spawn",
             "spawn",
-            json!({ "agent": "writer", "task": "one", "isolation": "worktree" }),
+            json!({ "agent": "writer", "background": false, "task": "one", "isolation": "worktree" }),
         )]),
         ("writer", _) => text("done"),
         _ => text("ok"),
@@ -1529,7 +1529,7 @@ async fn deleting_a_session_removes_the_copy_after_the_workspace_is_gone() {
         ("lead", 0) => tool_calls(&[(
             "call-spawn",
             "spawn",
-            json!({ "agent": "writer", "task": "one", "isolation": "worktree" }),
+            json!({ "agent": "writer", "background": false, "task": "one", "isolation": "worktree" }),
         )]),
         ("writer", _) => text("done"),
         _ => text("ok"),
@@ -1654,7 +1654,7 @@ async fn a_full_apply_writes_the_childs_file_and_takes_the_copy() {
         ("lead", 0) => tool_calls(&[(
             "call-spawn",
             "spawn",
-            json!({ "agent": "writer", "task": "add a note", "isolation": "worktree" }),
+            json!({ "agent": "writer", "background": false, "task": "add a note", "isolation": "worktree" }),
         )]),
         ("lead", 1) => tool_calls(&[(
             "call-apply",
@@ -1723,7 +1723,7 @@ async fn a_full_apply_works_in_a_workspace_that_is_no_git_repository() {
         ("lead", 0) => tool_calls(&[(
             "call-spawn",
             "spawn",
-            json!({ "agent": "writer", "task": "add a note", "isolation": "worktree" }),
+            json!({ "agent": "writer", "background": false, "task": "add a note", "isolation": "worktree" }),
         )]),
         ("lead", 1) => tool_calls(&[(
             "call-apply",
@@ -1767,7 +1767,7 @@ async fn a_conflicted_apply_writes_nothing_and_names_the_path() {
         ("lead", 0) => tool_calls(&[(
             "call-spawn",
             "spawn",
-            json!({ "agent": "writer", "task": "edit the note", "isolation": "worktree" }),
+            json!({ "agent": "writer", "background": false, "task": "edit the note", "isolation": "worktree" }),
         )]),
         ("lead", 1) => tool_calls(&[(
             "parent-edit",
@@ -1845,7 +1845,7 @@ async fn a_partial_apply_keeps_the_copy_and_never_writes_over_a_parent_edit() {
         ("lead", 0) => tool_calls(&[(
             "call-spawn",
             "spawn",
-            json!({ "agent": "writer", "task": "add notes", "isolation": "worktree" }),
+            json!({ "agent": "writer", "background": false, "task": "add notes", "isolation": "worktree" }),
         )]),
         ("lead", 1) => tool_calls(&[(
             "apply-first",
@@ -1938,7 +1938,7 @@ async fn a_discard_removes_the_copy_without_applying_anything() {
         ("lead", 0) => tool_calls(&[(
             "call-spawn",
             "spawn",
-            json!({ "agent": "writer", "task": "add a note", "isolation": "worktree" }),
+            json!({ "agent": "writer", "background": false, "task": "add a note", "isolation": "worktree" }),
         )]),
         ("lead", 1) => tool_calls(&[(
             "call-discard",
@@ -2003,12 +2003,12 @@ async fn an_apply_and_a_discard_settle_the_roster_row_and_push_it() {
             (
                 "call-first",
                 "spawn",
-                json!({ "agent": "writer", "task": "add a note", "isolation": "worktree" }),
+                json!({ "agent": "writer", "background": false, "task": "add a note", "isolation": "worktree" }),
             ),
             (
                 "call-second",
                 "spawn",
-                json!({ "agent": "scriber", "task": "add another", "isolation": "worktree" }),
+                json!({ "agent": "scriber", "background": false, "task": "add another", "isolation": "worktree" }),
             ),
         ]),
         // The two children run at once, so they write different files: a
@@ -2146,12 +2146,12 @@ async fn listing_a_childs_changes_names_the_files_or_why_not() {
             (
                 "call-iso",
                 "spawn",
-                json!({ "agent": "writer", "task": "add a note", "isolation": "worktree" }),
+                json!({ "agent": "writer", "background": false, "task": "add a note", "isolation": "worktree" }),
             ),
             (
                 "call-shared",
                 "spawn",
-                json!({ "agent": "scriber", "task": "add another" }),
+                json!({ "agent": "scriber", "background": false, "task": "add another" }),
             ),
         ]),
         // The two children run at once, so they write different files: a
@@ -2254,7 +2254,7 @@ async fn an_apply_refuses_a_protected_path_and_applies_the_rest() {
         ("lead", 0) => tool_calls(&[(
             "call-spawn",
             "spawn",
-            json!({ "agent": "writer", "task": "add notes", "isolation": "worktree" }),
+            json!({ "agent": "writer", "background": false, "task": "add notes", "isolation": "worktree" }),
         )]),
         ("lead", 1) => tool_calls(&[(
             "call-apply",
@@ -2415,7 +2415,7 @@ async fn an_apply_refuses_links_that_escape_through_each_other() {
         ("lead", 0) => tool_calls(&[(
             "call-spawn",
             "spawn",
-            json!({ "agent": "writer", "task": "link things", "isolation": "worktree" }),
+            json!({ "agent": "writer", "background": false, "task": "link things", "isolation": "worktree" }),
         )]),
         ("writer", 0) => tool_calls(&[(
             "make-links",
@@ -2454,7 +2454,7 @@ async fn retarget_tools(links: &[(&str, &str)]) -> (crate::AppliedChanges, TestS
         ("lead", 0) => tool_calls(&[(
             "call-spawn",
             "spawn",
-            json!({ "agent": "writer", "task": "retarget a link", "isolation": "worktree" }),
+            json!({ "agent": "writer", "background": false, "task": "retarget a link", "isolation": "worktree" }),
         )]),
         ("writer", 0) => tool_calls(&[(
             "retarget",
@@ -2739,7 +2739,7 @@ async fn an_apply_lands_in_the_turns_snapshot_so_a_rewind_undoes_it() {
         ("lead", 0) => tool_calls(&[(
             "call-spawn",
             "spawn",
-            json!({ "agent": "writer", "task": "add a note", "isolation": "worktree" }),
+            json!({ "agent": "writer", "background": false, "task": "add a note", "isolation": "worktree" }),
         )]),
         ("lead", 1) => text("spawned"),
         ("lead", 2) => tool_calls(&[(
@@ -2827,7 +2827,7 @@ async fn a_rewound_apply_takes_its_paths_again() {
         ("lead", 0) => tool_calls(&[(
             "call-spawn",
             "spawn",
-            json!({ "agent": "writer", "task": "write files", "isolation": "worktree" }),
+            json!({ "agent": "writer", "background": false, "task": "write files", "isolation": "worktree" }),
         )]),
         ("lead", 1) => text("spawned"),
         ("lead", 2) => tool_calls(&[(
@@ -2959,7 +2959,7 @@ fn three_file_lead(
         ("lead", 0) => tool_calls(&[(
             "call-spawn",
             "spawn",
-            json!({ "agent": "writer", "task": "edit files", "isolation": "worktree" }),
+            json!({ "agent": "writer", "background": false, "task": "edit files", "isolation": "worktree" }),
         )]),
         ("lead", n) if n % 2 == 0 && n / 2 <= applies.len() => {
             let turn = n / 2;
@@ -3165,7 +3165,7 @@ async fn an_apply_is_refused_while_a_shared_background_child_runs() {
         ("lead", 0) => tool_calls(&[(
             "call-spawn",
             "spawn",
-            json!({ "agent": "writer", "task": "add a note", "isolation": "worktree" }),
+            json!({ "agent": "writer", "background": false, "task": "add a note", "isolation": "worktree" }),
         )]),
         ("lead", 1) => tool_calls(&[(
             "call-spawn-shared",
@@ -3350,7 +3350,7 @@ async fn an_apply_refuses_a_child_a_resume_has_claimed() {
         ("lead", 0) => tool_calls(&[(
             "call-spawn",
             "spawn",
-            json!({ "agent": "writer", "task": "add a note", "isolation": "worktree" }),
+            json!({ "agent": "writer", "background": false, "task": "add a note", "isolation": "worktree" }),
         )]),
         ("lead", 1) => text("ok"),
         ("writer", 0) => tool_calls(&[(
@@ -3431,7 +3431,7 @@ async fn a_client_apply_refuses_plan_mode_and_running_work() {
             (
                 "call-spawn",
                 "spawn",
-                json!({ "agent": "writer", "task": "add a note", "isolation": "worktree" }),
+                json!({ "agent": "writer", "background": false, "task": "add a note", "isolation": "worktree" }),
             ),
         ]),
         ("lead", 1) => text("ok"),
@@ -3545,7 +3545,7 @@ async fn a_client_apply_refuses_a_mode_change_made_while_it_waited() {
         ("lead", 0) => tool_calls(&[(
             "call-spawn",
             "spawn",
-            json!({ "agent": "writer", "task": "add a note", "isolation": "worktree" }),
+            json!({ "agent": "writer", "background": false, "task": "add a note", "isolation": "worktree" }),
         )]),
         ("writer", 0) => tool_calls(&[(
             "write-note",
@@ -3612,13 +3612,13 @@ async fn a_turn_that_spawns_isolated_during_a_client_apply_finishes() {
         ("lead", 0) => tool_calls(&[(
             "call-spawn",
             "spawn",
-            json!({ "agent": "writer", "task": "add a note", "isolation": "worktree" }),
+            json!({ "agent": "writer", "background": false, "task": "add a note", "isolation": "worktree" }),
         )]),
         ("lead", 1) => text("spawned"),
         ("lead", 2) => tool_calls(&[(
             "call-spawn-again",
             "spawn",
-            json!({ "agent": "writer", "task": "add another", "isolation": "worktree" }),
+            json!({ "agent": "writer", "background": false, "task": "add another", "isolation": "worktree" }),
         )]),
         ("lead", 3) => text("spawned again"),
         ("writer", 0) => tool_calls(&[(
@@ -3711,7 +3711,7 @@ async fn a_resumed_childs_new_edit_of_an_applied_path_comes_over() {
         ("lead", 0) => tool_calls(&[(
             "call-spawn",
             "spawn",
-            json!({ "agent": "writer", "task": "add notes", "isolation": "worktree" }),
+            json!({ "agent": "writer", "background": false, "task": "add notes", "isolation": "worktree" }),
         )]),
         ("lead", 1) => tool_calls(&[(
             "apply-first",
@@ -3793,7 +3793,7 @@ async fn an_apply_names_a_path_the_child_took_back_to_the_base() {
         ("lead", 0) => tool_calls(&[(
             "call-spawn",
             "spawn",
-            json!({ "agent": "writer", "task": "write files", "isolation": "worktree" }),
+            json!({ "agent": "writer", "background": false, "task": "write files", "isolation": "worktree" }),
         )]),
         ("lead", 1) => tool_calls(&[(
             "apply-first",
@@ -3902,7 +3902,7 @@ async fn an_apply_answers_a_path_the_workspace_already_holds() {
         ("lead", 0) => tool_calls(&[(
             "call-spawn",
             "spawn",
-            json!({ "agent": "writer", "task": "edit a", "isolation": "worktree" }),
+            json!({ "agent": "writer", "background": false, "task": "edit a", "isolation": "worktree" }),
         )]),
         ("lead", 1) => text("ok"),
         ("writer", 0) => tool_calls(&[
@@ -3972,7 +3972,7 @@ async fn an_apply_finds_the_child_after_a_daemon_restart() {
         ("lead", 0) => tool_calls(&[(
             "call-spawn",
             "spawn",
-            json!({ "agent": "writer", "task": "add a note", "isolation": "worktree" }),
+            json!({ "agent": "writer", "background": false, "task": "add a note", "isolation": "worktree" }),
         )]),
         ("lead", 1) => text("ok"),
         ("writer", 0) => tool_calls(&[
@@ -4059,7 +4059,7 @@ async fn an_apply_with_a_repeated_action_id_reports_the_first_reply() {
         ("lead", 0) => tool_calls(&[(
             "call-spawn",
             "spawn",
-            json!({ "agent": "writer", "task": "write files", "isolation": "worktree" }),
+            json!({ "agent": "writer", "background": false, "task": "write files", "isolation": "worktree" }),
         )]),
         ("lead", 1) => text("ok"),
         ("writer", 0) => tool_calls(&[
@@ -4176,7 +4176,7 @@ async fn an_apply_refuses_a_path_the_child_never_changed_or_never_copied() {
         ("lead", 0) => tool_calls(&[(
             "call-spawn",
             "spawn",
-            json!({ "agent": "writer", "task": "write a file", "isolation": "worktree" }),
+            json!({ "agent": "writer", "background": false, "task": "write a file", "isolation": "worktree" }),
         )]),
         ("lead", 1) => text("ok"),
         ("writer", 0) => tool_calls(&[(

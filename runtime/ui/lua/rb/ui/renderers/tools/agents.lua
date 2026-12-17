@@ -12,7 +12,7 @@ local M = {}
 -- one block per run, its alias (or the task's focus name), its status, its
 -- recorded result and its output. Returns nil when the text is not the
 -- JSON the daemon writes, so the plain rows stand.
-local function pretty(input, text, open)
+local function pretty(input, text, open, tool)
   local guarded = text:match("^%[harness:[^\n]*\n(.*)$")
   local source = guarded or text
   if not (source:match("^%s*{") or source:match("^%s*%[")) then
@@ -27,6 +27,9 @@ local function pretty(input, text, open)
       or agent_focus.name(type(input) == "table" and input.title,
         type(input) == "table" and input.task)
     local status = tostring(run.status or "running")
+    -- A spawn receipt records launch time. "Running" becomes misleading
+    -- when the completion arrives later in the transcript.
+    if tool == "spawn" and status == "running" and not open then status = "launched" end
     local output = type(run.output) == "string" and run.output or ""
     -- A schema child's recorded object: one compact line while the card is
     -- folded, an indented tree once it is open.
@@ -89,7 +92,7 @@ function M.install(T, dispatch, diff)
     if vm.result.is_error or vm.grouped == "launch" then
       return nil
     end
-    local text = pretty(vm.input, vm.result.text, vm.fold.open)
+    local text = pretty(vm.input, vm.result.text, vm.fold.open, vm.tool)
     -- An agent's answer is worth its length: no elision of the middle.
     return T.output_rows(vm, ctx, text or vm.result.text, true)
   end

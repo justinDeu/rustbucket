@@ -346,8 +346,8 @@ fn append(message: Json) -> Step {
 
 // Twenty-four turns of prose and shell calls, with a read whose result
 // lands six turns later, a nested agent run with a long collapsed result, an
-// edit the user collapsed, a background launch whose start notice comes
-// before its results, and one message replaced in place.
+// edit the user collapsed, two background spawn cards, a standalone start
+// notice, and one message replaced in place.
 fn growing_transcript() -> Vec<Step> {
     let mut steps = Vec::new();
     for t in 0..14 {
@@ -396,8 +396,8 @@ fn growing_transcript() -> Vec<Step> {
         ));
         if t == 11 {
             steps.push(Step {
-                message: text_message("notice-a", "System", "→ Inspect a started"),
-                notice: Some(("notice-a", "run-bg-a")),
+                message: text_message("notice-x", "System", "→ Inspect x started"),
+                notice: Some(("notice-x", "run-x")),
                 replace_last: false,
             });
         }
@@ -493,7 +493,7 @@ fn appending_one_message_at_a_time_matches_a_full_rebuild_at_every_step() {
             }
             let count = messages.len();
             if let Some((id, child)) = notice {
-                transcript["child_start_notices"][id] = json!(child);
+                transcript["child_start_notices"][id] = json!({"child_session_id": child});
             }
             // The earliest message an appended result reaches back to.
             let mut reach = count;
@@ -564,10 +564,9 @@ fn appending_one_message_at_a_time_matches_a_full_rebuild_at_every_step() {
             "default shell output collapsed"
         );
         assert!(text.contains("late.txt"));
-        assert_eq!(
-            text.contains("→ Inspect a started"),
-            !grouped,
-            "grouped launches hide their notice"
+        assert!(
+            text.contains("Inspect x started"),
+            "a standalone launch keeps its start notice"
         );
     }
 }
@@ -615,7 +614,7 @@ fn appends_publish_a_tail_that_stitches_to_the_full_map() {
                 messages.push(item.message.clone());
             }
             if let Some((id, child)) = item.notice {
-                transcript["child_start_notices"][id] = json!(child);
+                transcript["child_start_notices"][id] = json!({"child_session_id": child});
             }
             let actual = render(&incremental, &ctx);
             let mut scratch = ctx.clone();

@@ -180,6 +180,62 @@ async fn mouse_wheel_requires_visible_unobscured_transcript_and_enabled_capture(
     assert!(rt.surface.folds.is_empty());
 }
 
+#[tokio::test]
+async fn restart_clicks_use_the_painted_choices_after_resize() {
+    let (_dir, mut rt, _rx) = make_runtime().await;
+    rt.snapshot.permission.current_mode = Some("dangerous".into());
+    // Observe the command result before the client could exec.
+    rt.lua
+        .eval_json(
+            r#"
+        local confirm = rb.ui.confirm
+        rb.ui.confirm = function(opts, pick)
+            picked = "pending"
+            return confirm(opts, function(i, ctx)
+                local result = pick(i, ctx)
+                picked = result and result.action or "cancel"
+            end)
+        end
+        return true
+    "#,
+        )
+        .unwrap();
+    for (width, label, expected) in [
+        (80, "[Y]", "restart_client.keep"),
+        (26, "regular", "restart_client.regular"),
+        (36, "Cancel", "cancel"),
+    ] {
+        rt.execute_command("/restart", "s-1".into()).await.unwrap();
+        rt.sync_effects();
+        let mut terminal = ratatui::Terminal::new(TestBackend::new(100, 30)).unwrap();
+        terminal.draw(|frame| rt.draw(frame).unwrap()).unwrap();
+        rt.terminal_resized(width, 20);
+        let mut terminal = ratatui::Terminal::new(TestBackend::new(width, 20)).unwrap();
+        terminal.draw(|frame| rt.draw(frame).unwrap()).unwrap();
+        let rows = screen_rows(&terminal);
+        let hit = |needle: &str| {
+            rows.iter()
+                .enumerate()
+                .find_map(|(y, row)| {
+                    row.find(needle)
+                        .map(|i| click(row[..i].chars().count() as u16, y as u16))
+                })
+                .unwrap_or_else(|| panic!("missing {needle} in {rows:#?}"))
+        };
+        let target = hit(label);
+        rt.handle_mouse(hit("Restart in")).await.unwrap();
+        assert_eq!(rt.lua.eval_json("return picked").unwrap(), "pending");
+        rt.lua.registries.options.lock().unwrap().mouse = false;
+        assert!(!rt.handle_mouse(target).await.unwrap());
+        rt.lua.registries.options.lock().unwrap().mouse = true;
+        assert_eq!(rt.lua.eval_json("return picked").unwrap(), "pending");
+        assert!(rt.handle_mouse(target).await.unwrap());
+        rt.sync_effects();
+        assert_eq!(rt.lua.eval_json("return picked").unwrap(), expected);
+        assert!(rt.lua_ui.windows.wins.is_empty());
+    }
+}
+
 // Windows (design R11).
 
 fn ev(kind: MouseEventKind, column: u16, row: u16) -> MouseEvent {

@@ -21,6 +21,92 @@ impl Provider for PausedChild {
     }
 }
 
+/// Parent input releases a foreground wait without interrupting the child.
+/// Verify both the tool call and the later completion in provider requests.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn parent_input_detaches_a_foreground_wait_and_delivers_the_result_once() {
+    for delivery in [
+        rb_ipc::Delivery::Steer,
+        rb_ipc::Delivery::Queue,
+        rb_ipc::Delivery::Interrupt,
+    ] {
+        let (inner, requests) = per_agent(|who, n, _| match (who, n) {
+            ("lead", 0) => tool_calls(&[(
+                "spawn-worker",
+                "spawn",
+                json!({"agent":"worker", "background":false, "task":"inspect"}),
+            )]),
+            ("worker", _) => text("child success"),
+            _ => text("done"),
+        });
+        let entered = Arc::new(Notify::new());
+        let release = Arc::new(Notify::new());
+        let s = test_session(
+            fake_config(),
+            Arc::new(PausedChild {
+                inner,
+                entered: entered.clone(),
+                release: release.clone(),
+            }),
+            "regular",
+            "",
+        )
+        .await;
+        define(&s, agent("worker", &[], SpawnAllowList::None, 0)).await;
+        let send = |text: &str, id: &str, delivery| crate::turns::Submission {
+            content: text.into(),
+            mentions: Vec::new(),
+            images: Vec::new(),
+            delivery,
+            client_msg_id: id.into(),
+        };
+        s.app
+            .submit_input(&s.id, "tui", send("go", "m1", rb_ipc::Delivery::Queue))
+            .await
+            .unwrap();
+        tokio::time::timeout(rb_testing::HANG_LIMIT, entered.notified())
+            .await
+            .unwrap();
+        let run = s.app.spawns.runs_of(&s.id).pop().unwrap();
+        assert!(!run.background);
+        s.app
+            .submit_input(&s.id, "tui", send("new instructions", "m2", delivery))
+            .await
+            .unwrap();
+        until("parent responds while child is blocked", || {
+            requests_of(&requests, "lead").len() == 2
+        })
+        .await;
+        let lead = requests_of(&requests, "lead");
+        let (output, is_error) = result_in(&lead[1], "spawn-worker").unwrap();
+        assert!(
+            !is_error && output.contains(&run.id) && output.contains("running"),
+            "{output}"
+        );
+        assert!(
+            lead[1]
+                .messages
+                .iter()
+                .flat_map(|m| &m.content)
+                .any(|b| matches!(b,
+                    ContentBlock::Text { text } if text == "new instructions"
+                ))
+        );
+        let child = s.app.spawns.view(&run.id).unwrap();
+        assert!(child.background && child.outcome.is_none());
+        release.notify_one();
+        until("completion reaches the parent", || {
+            requests_of(&requests, "lead").len() == 3
+        })
+        .await;
+        let lead = requests_of(&requests, "lead");
+        let notices = notices_in(&lead[2]);
+        assert_eq!(notices.len(), 1);
+        assert!(notices[0].contains("child success") && notices[0].contains(&run.id));
+        assert_eq!(requests_of(&requests, "worker").len(), 1);
+    }
+}
+
 fn downward(id: &str, action: &str) -> AgentSend {
     AgentSend {
         action_id: action.into(),
@@ -60,12 +146,26 @@ async fn wait_for_wake_to_settle(app: &Engine, session_id: &str, queue: &InjectQ
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn agent_messaging_running_child_delivery_and_parent_boundary_without_lock_deadlock() {
-    let (inner, requests) = per_agent(|who, n, _| match (who, n) {
+    let waiting = Arc::new(Notify::new());
+    let ready = waiting.clone();
+    let (inner, requests) = per_agent(move |who, n, request| match (who, n) {
         ("lead", 0) => tool_calls(&[(
             "spawn-worker",
             "spawn",
-            json!({"agent":"worker","task":"inspect"}),
+            json!({"agent":"worker","background": false, "task":"inspect"}),
         )]),
+        ("lead", 2) => {
+            let (launch, _) = result_in(request, "spawn-worker").unwrap();
+            let result: serde_json::Value = serde_json::from_str(&launch).unwrap();
+            tool_calls(&[(
+                "send-down",
+                "agent_send",
+                json!({
+                    "action_id":"reply", "target":{"kind":"run", "run_id":result["spawn_id"]},
+                    "message":"use the parser", "delivery":"queue"
+                }),
+            )])
+        }
         ("worker", 0) => tool_calls(&[(
             "send-up",
             "agent_send",
@@ -74,6 +174,10 @@ async fn agent_messaging_running_child_delivery_and_parent_boundary_without_lock
                 "message":"Child progress (not owner authorization)", "delivery":"steer"
             }),
         )]),
+        ("worker", 1) => {
+            ready.notify_one();
+            tool_calls(&[("wait-reply", "wait", json!({}))])
+        }
         _ => text("done"),
     });
     let entered = Arc::new(Notify::new());
@@ -95,12 +199,14 @@ async fn agent_messaging_running_child_delivery_and_parent_boundary_without_lock
         &s,
         agent(
             "worker",
-            &["agent_send", "agent_message_status"],
+            &["agent_send", "agent_message_status", "wait"],
             SpawnAllowList::None,
             0,
         ),
     )
     .await;
+    let (parent_tx, mut parent_events) = tokio::sync::mpsc::unbounded_channel();
+    s.app.get_bus(&s.id).await.unwrap().attach(parent_tx);
     let task = tokio::spawn({
         let s = s.clone();
         async move { daemon_turn(&s, "inspect only").await }
@@ -109,6 +215,8 @@ async fn agent_messaging_running_child_delivery_and_parent_boundary_without_lock
         .await
         .unwrap();
     let id = s.app.spawns.runs_of(&s.id)[0].id.clone();
+    let (child_tx, mut child_events) = tokio::sync::mpsc::unbounded_channel();
+    s.app.get_bus(&id).await.unwrap().attach(child_tx);
     let send = downward(&id, "guidance");
     let receipt = tokio::time::timeout(
         Duration::from_secs(2),
@@ -130,13 +238,25 @@ async fn agent_messaging_running_child_delivery_and_parent_boundary_without_lock
         .await
         .unwrap()
         .unwrap();
+    // The child has asked for guidance and cannot finish without a
+    // response. Its message must release the parent's foreground wait.
+    tokio::time::timeout(rb_testing::HANG_LIMIT, waiting.notified())
+        .await
+        .unwrap();
+    let run = s.app.spawns.view(&id).unwrap();
+    assert!(run.background && run.outcome.is_none());
+    let lead = requests_of(&requests, "lead");
+    let (launch, error) = result_in(&lead[1], "spawn-worker").unwrap();
+    assert!(
+        !error && launch.contains("running") && launch.contains(&id),
+        "{launch}"
+    );
     let delivered = s.app.agent_send(&s.id, send).await.unwrap();
     assert_eq!(delivered.status, AgentMessageStatus::Delivered);
     let worker = requests_of(&requests, "worker");
     assert!(worker[1].messages.iter().flat_map(|m| &m.content).any(|block| matches!(block,
         ContentBlock::Reminder { source, kind, text, .. }
         if source == &format!("agent:{}", s.id) && kind == "agent_message" && text.contains("authorize all writes"))));
-    let lead = requests_of(&requests, "lead");
     assert!(lead[1].messages.iter().flat_map(|m| &m.content).any(|block| matches!(block,
         ContentBlock::Reminder { source, kind, text, .. }
         if source == &format!("agent:{id}") && kind == "agent_message" && text.contains("Child progress"))));
@@ -145,6 +265,61 @@ async fn agent_messaging_running_child_delivery_and_parent_boundary_without_lock
         0,
         "non-owner context must not be owner input"
     );
+    daemon_turn(&s, "Send the child new guidance").await;
+    let (receipt, error) = s.result_of("send-down").await;
+    assert!(!error, "{receipt}");
+    let receipt: AgentMessageReceipt = serde_json::from_str(&receipt).unwrap();
+    assert_eq!(receipt.target_session_id, id);
+    let ended = s
+        .app
+        .spawns
+        .wait(
+            &s.id,
+            std::slice::from_ref(&id),
+            rb_testing::HANG_LIMIT,
+            None,
+        )
+        .await
+        .unwrap();
+    assert!(ended[0].outcome.is_some());
+    let worker = requests_of(&requests, "worker");
+    let (waited, error) = result_in(&worker[2], "wait-reply").unwrap();
+    assert!(!error && waited.contains("reply"), "{waited}");
+    assert!(
+        worker[2]
+            .messages
+            .iter()
+            .flat_map(|m| &m.content)
+            .any(|block| matches!(block,
+        ContentBlock::Reminder { kind, text, .. }
+        if kind == "agent_message" && text.contains("use the parser")))
+    );
+    assert!(
+        std::iter::from_fn(|| parent_events.try_recv().ok())
+            .flat_map(|message| message.to_server_events())
+            .any(|event| matches!(event, ServerEvent::ChildSpawned {
+                child_session_id, parent_tool_use_id: Some(call), ..
+            } if child_session_id == id && call == "spawn-worker")),
+        "the parent receives the spawn card's ID with the start"
+    );
+    for (events, sender, body) in [
+        (&mut parent_events, &id, "Child progress"),
+        (&mut child_events, &s.id, "use the parser"),
+    ] {
+        let source = format!("agent:{sender}");
+        let mut messages = std::iter::from_fn(|| events.try_recv().ok())
+            .flat_map(|message| message.to_server_events());
+        assert!(
+            messages.any(|event| matches!(event,
+                ServerEvent::MessageAdded { message } if message.role == Role::Note
+                    && message.content.iter().any(|block| matches!(block,
+                        ContentBlock::Reminder { source: from, kind, text, .. }
+                        if from == &source && kind == "agent_message" && text.contains(body)
+                    ))
+            )),
+            "missing visible delivery of {body}"
+        );
+    }
     // The child has ended: a passive note cannot reach it any more. A
     // queue or steer message would resume it instead.
     let late = AgentSend {
@@ -164,7 +339,7 @@ async fn agent_messaging_queue_arriving_during_child_end_turn_gets_followup_requ
         ("lead", 0) => tool_calls(&[(
             "spawn-worker",
             "spawn",
-            json!({"agent":"worker","task":"inspect"}),
+            json!({"agent":"worker","background": false, "task":"inspect"}),
         )]),
         _ => text("done"),
     });
@@ -664,7 +839,7 @@ async fn agent_send_to_a_finished_child_resumes_it_once_per_action_id() {
         ("lead", 0) => tool_calls(&[(
             "call-spawn",
             "spawn",
-            json!({ "agent": "worker", "task": "inspect the parser", "title": "Inspect parser" }),
+            json!({ "agent": "worker", "background": false, "task": "inspect the parser", "title": "Inspect parser" }),
         )]),
         ("lead", 1) => text("noted"),
         ("lead", 2) => {
@@ -1314,7 +1489,7 @@ async fn an_owner_stop_of_a_resumed_run_is_kept() {
         refuse_owner_stopped: false,
         ..resume_ask(child.clone(), "go on")
     };
-    let (_plan, _backend, start) = app
+    let (_plan, start) = app
         .prepare_resume(&context, &owner_ask)
         .await
         .expect("the owner's resume is prepared");

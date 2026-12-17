@@ -234,10 +234,11 @@ impl Engine {
             .search(&filter)
             .await?
             .into_iter()
-            // Sessions a parent agent spawned are not something to resume,
-            // and neither is one nobody has written to: every launch makes
-            // one.
-            .filter(|entry| entry.parent_id.is_none() && entry.message_count > 0);
+            // Every launch makes an empty session. A user who named one
+            // before sending a prompt can still return to it by name.
+            .filter(|entry| {
+                entry.parent_id.is_none() && (entry.message_count > 0 || entry.title.is_some())
+            });
         let mut summaries = Vec::new();
         for entry in entries {
             summaries.push(SessionSummary {
@@ -263,6 +264,10 @@ impl Engine {
 
     pub async fn rename_session(&self, session_id: &str, title: &str) -> Result<Vec<ServerEvent>> {
         let _operation = self.admit_operation()?;
+        anyhow::ensure!(
+            uuid::Uuid::try_parse(title.trim()).is_err(),
+            "UUIDs are reserved for session IDs. Choose another name"
+        );
         let title = self.store.rename(session_id, title).await?;
         Ok(vec![ServerEvent::SessionRenamed {
             session_id: session_id.to_string(),

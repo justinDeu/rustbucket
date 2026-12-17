@@ -48,6 +48,10 @@ pub struct TransportLimits {
     /// Retries after the first attempt. Zero disables retrying.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_retries: Option<u32>,
+    /// Maximum delay between streaming request retries, in seconds. This
+    /// caps both exponential backoff and a provider's Retry-After hint.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_retry_delay_secs: Option<u64>,
     /// Seconds of silence tolerated before the request is abandoned. Zero
     /// waits forever.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -63,6 +67,7 @@ impl TransportLimits {
     pub fn or(self, lower: Self) -> Self {
         Self {
             max_retries: self.max_retries.or(lower.max_retries),
+            max_retry_delay_secs: self.max_retry_delay_secs.or(lower.max_retry_delay_secs),
             stream_idle_timeout_secs: self
                 .stream_idle_timeout_secs
                 .or(lower.stream_idle_timeout_secs),
@@ -70,9 +75,14 @@ impl TransportLimits {
     }
 
     /// The names of the fields a table may state.
-    pub const FIELDS: &'static [&'static str] = &["max_retries", "stream_idle_timeout_secs"];
+    pub const FIELDS: &'static [&'static str] = &[
+        "max_retries",
+        "max_retry_delay_secs",
+        "stream_idle_timeout_secs",
+    ];
 
-    /// The limits the environment states: `RUSTBUCKET_MAX_RETRIES` and
+    /// The limits the environment states: `RUSTBUCKET_MAX_RETRIES`,
+    /// `RUSTBUCKET_MAX_RETRY_DELAY_SECS` and
     /// `RUSTBUCKET_STREAM_IDLE_TIMEOUT_SECS`. A variable wins only when it
     /// parses. One that is set but does not parse is skipped, with one
     /// warning for the life of the process.
@@ -113,6 +123,7 @@ impl TransportLimits {
         };
         Self {
             max_retries: read("RUSTBUCKET_MAX_RETRIES").and_then(|n| u32::try_from(n).ok()),
+            max_retry_delay_secs: read("RUSTBUCKET_MAX_RETRY_DELAY_SECS"),
             stream_idle_timeout_secs: read("RUSTBUCKET_STREAM_IDLE_TIMEOUT_SECS"),
         }
     }
@@ -187,16 +198,19 @@ mod tests {
     fn limits_fall_back_field_by_field() {
         let model = TransportLimits {
             max_retries: Some(6),
+            max_retry_delay_secs: Some(15),
             stream_idle_timeout_secs: None,
         };
         let provider = TransportLimits {
             max_retries: Some(2),
+            max_retry_delay_secs: Some(20),
             stream_idle_timeout_secs: Some(120),
         };
         assert_eq!(
             model.or(provider),
             TransportLimits {
                 max_retries: Some(6),
+                max_retry_delay_secs: Some(15),
                 stream_idle_timeout_secs: Some(120)
             }
         );

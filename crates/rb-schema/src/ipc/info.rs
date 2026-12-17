@@ -306,4 +306,6 @@ pub enum HistoryRefusal {
     NotOwner,
     /// A rewind needs the session open in the daemon.
     NotOpen,
+    /// The new session could not be populated from the source.
+    CopyFailed,
 }

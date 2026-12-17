@@ -279,6 +279,7 @@ fn spawn_activity_names_only_the_background_child() {
             child_session_id: "child".into(),
             agent: "explore".into(),
             focus: None,
+            parent_tool_use_id: Some("call".into()),
             surface: Default::default(),
         },
     )

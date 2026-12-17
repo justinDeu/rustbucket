@@ -974,9 +974,12 @@ impl TuiRuntime {
                 self.surface.input.selection,
             )
         };
-        let input = self
-            .lua
-            .input_value(input_text, input_cursor, input_selection)?;
+        let input = self.lua.input_value(
+            input_text,
+            input_cursor,
+            input_selection,
+            self.input_images(),
+        )?;
         Ok(PanelFrameCtx {
             waiting_ms,
             nav_index,

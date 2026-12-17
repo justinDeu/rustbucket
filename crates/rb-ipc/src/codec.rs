@@ -7,11 +7,9 @@ use serde::de::DeserializeOwned;
 ///
 /// Both ends read frames into memory whole, so a bound is what keeps a peer
 /// from holding an unbounded amount of it. The bound has to stay above the
-/// biggest honest frame: a message can carry pasted images inline, base64 in
-/// JSON, and the client accepts a picture up to 40 MiB (the TUI's clipboard
-/// cap), which is ~53 MiB once base64 puts four bytes on every three. Two of
-/// those and the envelope still fit under 128 MiB; anything bigger is refused
-/// by the reader, not absorbed by it.
+/// biggest honest frame. Pasted images travel inline in JSON. The composer
+/// accepts up to 25 MiB per image and 64 MiB per message before base64,
+/// about 86 MiB on the wire. Text and file mentions need room too.
 pub const MAX_FRAME_BYTES: usize = 128 * 1024 * 1024;
 
 /// Serialized JSON size, without allocating a frame. Stops at `limit`.

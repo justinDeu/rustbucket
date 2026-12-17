@@ -74,8 +74,6 @@ impl TuiRuntime {
     /// Tap-to-start / tap-to-send toggle. Idle→record; Recording→stop +
     /// transcribe (+ refine) + insert; busy phases are ignored.
     pub(crate) async fn handle_dictation_toggle(&mut self) -> Result<LoopControl> {
-        use rb_ipc::TranscriptMessage;
-
         let (enabled, phase) = {
             let reg = self
                 .lua
@@ -87,12 +85,9 @@ impl TuiRuntime {
         };
 
         if !enabled {
-            self.snapshot
-                .transcript
-                .messages
-                .push(TranscriptMessage::system_text(
-                    "dictation is disabled — run `/dictation on` or call rb.dictation.enable()",
-                ));
+            self.notice(
+                "dictation is disabled — run `/dictation on` or call rb.dictation.enable()",
+            );
             return Ok(LoopControl::Continue);
         }
 
@@ -249,7 +244,6 @@ impl TuiRuntime {
             !self.lua_ui.isolated,
             "dictation capture is unavailable in an isolated UI"
         );
-        use rb_ipc::TranscriptMessage;
 
         let eff = {
             let reg = self
@@ -286,12 +280,7 @@ impl TuiRuntime {
             .map(|s| s.muted)
             .unwrap_or(false);
             if muted {
-                self.snapshot
-                    .transcript
-                    .messages
-                    .push(TranscriptMessage::system_text(
-                        "dictation: mic appears muted — check input volume",
-                    ));
+                self.warning("dictation: mic appears muted — check input volume");
             }
         }
 
@@ -320,8 +309,6 @@ impl TuiRuntime {
     /// pipeline in a spawned task. Prompts are resolved here (Lua functions
     /// evaluated on the runtime thread) so the background task touches no Lua.
     async fn dictation_stop_and_transcribe(&mut self) -> Result<LoopControl> {
-        use rb_ipc::TranscriptMessage;
-
         // Finalize the WAV (ffmpeg flushes + updates chunk sizes on stop).
         let wav = match self.take_dictation_capture() {
             Some(handle) => match handle.stop().await {
@@ -391,12 +378,7 @@ impl TuiRuntime {
                     })
                 }
                 _ => {
-                    self.snapshot
-                        .transcript
-                        .messages
-                        .push(TranscriptMessage::system_text(
-                            "dictation: refine enabled but provider/model unset; inserting raw transcript".to_string(),
-                        ));
+                    self.warning("dictation: refine enabled but provider/model unset. Inserting raw transcript.");
                     None
                 }
             }
@@ -428,7 +410,6 @@ impl TuiRuntime {
         &mut self,
         ev: DictationEvent,
     ) -> Result<LoopControl> {
-        use rb_ipc::TranscriptMessage;
         match ev {
             DictationEvent::PhaseChanged(phase) => {
                 self.set_dictation_phase(phase);
@@ -466,10 +447,7 @@ impl TuiRuntime {
                 self.dictation_pipeline = None;
                 self.dictation_refine = None;
                 self.set_dictation_error(msg.clone());
-                self.snapshot
-                    .transcript
-                    .messages
-                    .push(TranscriptMessage::system_text(format!("dictation: {msg}")));
+                self.failure(format!("dictation: {msg}"));
             }
         }
         Ok(LoopControl::Continue)

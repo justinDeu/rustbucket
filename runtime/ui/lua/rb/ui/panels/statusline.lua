@@ -21,7 +21,11 @@ rb.ui.panel.register("statusline", {
         indent = math.min(indent, math.floor(width / 4))
         width = width - 2 * indent
       end
-      local node = rb.ui.statusline.render("default", state, width)
+      local node
+      if state.recap and width then
+        node = require("rb.ui.panels.recap").footer(state, width)
+      end
+      node = node or rb.ui.statusline.render("default", state, width)
       if node then
         if indent > 0 and node.kind == "line" then
           local pad = { text = string.rep(" ", indent) }

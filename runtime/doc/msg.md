@@ -110,9 +110,9 @@ rb.opt.ui.messages = {
   history = 500,
   routes = {
     { filter = { kind = "progress" }, view = "mini" },
+    { filter = { kind = "echo" }, view = "none" },
     { filter = { level = "error" }, view = "toast" },
     { filter = { kind = "command" }, view = "transcript" },
-    { filter = { kind = "echo" }, view = "none" },
     { filter = { find = "^steer" }, opts = { skip = true } },
     { filter = { min_lines = 6 }, view = "popup", opts = { timeout_ms = false } },
     { filter = {}, view = "toast" },
@@ -247,7 +247,7 @@ and the kind says what it becomes:
 | Notice | Enters as |
 |---|---|
 | `kind = "command"` | A message of kind `command` carrying the `node` (or the text): the shipped routes put it in the transcript. |
-| `kind = "echo"` | A message of kind `echo`: the transcript shows the words already, so the shipped routes keep it in the history and show it nowhere. |
+| `kind = "echo"` | A message of kind `echo`: the transcript or connection indicator covers the event already, so the shipped routes keep it in the history and show it nowhere. |
 | `kind = "daemon"` | Itself — the shipped routes toast it. |
 | `kind = "error"` | Itself — a failed UI callback, toasted longer by the error route. |
 | otherwise (`notify`) | Itself. A `rb.ui.notify` call is one message per level and text (its id is made of them), so the same words again keep the one message up — the rule the native toast held. |

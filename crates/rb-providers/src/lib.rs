@@ -63,9 +63,19 @@ pub use transport::{StreamOptions, TransportLimits};
 /// Model requests do not use this client. They stream, so they go through
 /// [`transport::streaming_client`] and are retried by [`RetryingProvider`],
 /// which honors `retry-after` and also covers failures after a `200`.
-pub fn build_retrying_client(max_retries: u32, tls: &tls::ClientTls) -> ClientWithMiddleware {
-    let retry_max = if max_retries == 0 { 0 } else { max_retries };
-    let policy = ExponentialBackoff::builder().build_with_max_retries(retry_max);
+pub fn build_retrying_client(
+    max_retries: u32,
+    cap_secs: Option<u64>,
+    tls: &tls::ClientTls,
+) -> ClientWithMiddleware {
+    let retry_max = if cap_secs == Some(0) { 0 } else { max_retries };
+    let mut policy = ExponentialBackoff::builder().build_with_max_retries(retry_max);
+    if let Some(secs) = cap_secs {
+        policy.max_retry_interval = policy
+            .max_retry_interval
+            .min(std::time::Duration::from_secs(secs));
+        policy.min_retry_interval = policy.min_retry_interval.min(policy.max_retry_interval);
+    }
     tracing::info!(
         max_retries = retry_max,
         "building HTTP client with retry middleware (429 + 5xx + transient)"

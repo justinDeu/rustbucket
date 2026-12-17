@@ -200,7 +200,7 @@ async fn a_fork_through_the_daemon_copies_the_turns_before_the_cut_and_leaves_th
     )
     .await;
     without_notes(&env);
-    let _daemon = env.serve().await;
+    let daemon = env.serve().await;
     let (mut holder, id) = Holder::open(&env, None).await;
     say(&mut holder, &id, "one").await;
     say(&mut holder, &id, "two").await;
@@ -241,6 +241,20 @@ async fn a_fork_through_the_daemon_copies_the_turns_before_the_cut_and_leaves_th
         before,
         "a turn in the fork writes nothing to the source"
     );
+
+    // Restart with neither session live. Both directions must resolve to
+    // the original fork point, even though the fork now has two turns.
+    env.stop_with_clients(daemon).await;
+    let _restarted = env.serve().await;
+    for (session, other, relation) in [(&id, &fork_id, "fork"), (&fork_id, &id, "source")] {
+        let (mut resumed, opened) = Holder::open(&env, Some(session)).await;
+        assert_eq!(&opened, session);
+        let list = list_turns(&mut resumed, session).await;
+        assert_eq!(list["turns"][0]["message_id"], turns[0]["message_id"]);
+        assert_eq!(list["branches"][0]["session_id"], other.as_str());
+        assert_eq!(list["branches"][0]["after_turn"], 1);
+        assert_eq!(list["branches"][0]["relation"], relation);
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

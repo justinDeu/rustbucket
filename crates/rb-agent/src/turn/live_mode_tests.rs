@@ -1758,6 +1758,7 @@ async fn only_the_reviewer_s_requests_carry_its_idle_timeout() {
         requests[1].transport,
         rb_providers::TransportLimits {
             max_retries: Some(0),
+            max_retry_delay_secs: None,
             stream_idle_timeout_secs: Some(10),
         },
         "the reviewer's request: no retries under it, a 10 s stall timeout"

@@ -737,7 +737,9 @@ impl Run {
             )
             .await?;
         match (&args.resume, args.continue_session) {
-            (Some(id), _) => Ok(sessions.into_iter().find(|s| s.id == *id)),
+            (Some(id), _) => {
+                rb_client::resolve_resume(sessions, id).map_err(|e| Stop::usage(e.to_string()))
+            }
             // A session with no message is what an aborted run leaves
             // behind. The one before it is the one to go on with.
             (None, true) => sessions

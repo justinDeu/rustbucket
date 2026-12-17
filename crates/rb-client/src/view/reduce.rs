@@ -4,6 +4,45 @@ use super::*;
 use rb_ipc::ContentBlock;
 use rb_ipc::{ServerEvent, WorkspaceRootOrigin};
 use rb_schema::transcript::CommandStatus;
+use std::collections::HashSet;
+
+fn spawn_call_ids(message: &TranscriptMessage) -> impl Iterator<Item = &str> {
+    message.content.iter().filter_map(|block| match block {
+        ContentBlock::ToolUse { id, name, .. } if name == "spawn" => Some(id.as_str()),
+        _ => None,
+    })
+}
+
+impl TranscriptSnapshot {
+    /// A start may precede its card in the view, for example while newer
+    /// events arrive and the client is paging in earlier transcript messages.
+    fn suppress_child_starts(&mut self, incoming: &[TranscriptMessage]) {
+        if self.child_start_notices.is_empty() {
+            return;
+        }
+        let calls: HashSet<_> = incoming.iter().flat_map(spawn_call_ids).collect();
+        if calls.is_empty() {
+            return;
+        }
+        let mut suppressed = HashSet::new();
+        self.child_start_notices.retain(|id, notice| {
+            if notice
+                .parent_tool_use_id
+                .as_deref()
+                .is_some_and(|call| calls.contains(call))
+            {
+                suppressed.insert(id.clone());
+                false
+            } else {
+                true
+            }
+        });
+        if !suppressed.is_empty() {
+            self.messages
+                .retain(|message| !suppressed.contains(&message.id));
+        }
+    }
+}
 
 /// A command's answer for the transcript, for the Lua renderer of a
 /// `command_notice` to draw.
@@ -522,6 +561,9 @@ pub fn reduce(snapshot: &mut SessionView, event: ServerEvent) -> anyhow::Result<
                     snapshot.transcript.reviewing.retain(|id| id != tool_use_id);
                 }
             }
+            snapshot
+                .transcript
+                .suppress_child_starts(std::slice::from_ref(&message));
             snapshot.transcript.messages.push(message);
             snapshot.daemon.status = "ready".into();
         }
@@ -717,6 +759,9 @@ pub fn reduce(snapshot: &mut SessionView, event: ServerEvent) -> anyhow::Result<
                 })
                 .collect();
             snapshot.transcript.streaming = StreamingSnapshot::default();
+            snapshot
+                .transcript
+                .suppress_child_starts(std::slice::from_ref(&message));
             snapshot.transcript.messages.push(message);
             if has_tool_uses {
                 snapshot.transcript.streaming.tools_executing = true;
@@ -803,7 +848,7 @@ pub fn reduce(snapshot: &mut SessionView, event: ServerEvent) -> anyhow::Result<
             let note = if error == "cancelled" {
                 "compaction cancelled".to_string()
             } else {
-                format!("compaction failed: {error}")
+                format!("error: compaction failed: {error}")
             };
             snapshot
                 .transcript
@@ -1221,6 +1266,7 @@ pub fn reduce(snapshot: &mut SessionView, event: ServerEvent) -> anyhow::Result<
                 && transcript.messages.first().map(|m| m.id.as_str()) == Some(before.as_str())
                 && earlier + messages.len() == transcript.earlier
             {
+                transcript.suppress_child_starts(&messages);
                 transcript.messages.splice(0..0, messages);
                 transcript.earlier = earlier;
             }
@@ -1234,7 +1280,7 @@ pub fn reduce(snapshot: &mut SessionView, event: ServerEvent) -> anyhow::Result<
             session_id,
             revision,
             turns,
-            snapshot_refusal: _,
+            ..
         } => {
             if snapshot.session_id.as_deref() == Some(session_id.as_str()) {
                 snapshot.history = HistorySnapshot { revision, turns };
@@ -1338,10 +1384,12 @@ pub fn reduce(snapshot: &mut SessionView, event: ServerEvent) -> anyhow::Result<
                     }
                     lines.push_str(&notice);
                 }
-                snapshot
-                    .transcript
-                    .messages
-                    .push(rb_ipc::TranscriptMessage::system_text(lines));
+                if !lines.trim().is_empty() {
+                    snapshot
+                        .transcript
+                        .messages
+                        .push(rb_ipc::TranscriptMessage::system_text(lines));
+                }
                 snapshot.daemon.status = "rewound".into();
             }
         }
@@ -1832,15 +1880,30 @@ pub fn reduce(snapshot: &mut SessionView, event: ServerEvent) -> anyhow::Result<
             child_session_id,
             agent,
             focus,
+            parent_tool_use_id,
             ..
         } => {
             let focus = focus.unwrap_or_else(|| agent.clone());
-            let msg = rb_ipc::TranscriptMessage::system_text(format!("→ {focus} started"));
-            snapshot
-                .transcript
-                .child_start_notices
-                .insert(msg.id.clone(), child_session_id.clone());
-            snapshot.transcript.messages.push(msg);
+            let transcript = &mut snapshot.transcript;
+            let has_card = parent_tool_use_id.as_deref().is_some_and(|call| {
+                transcript
+                    .messages
+                    .iter()
+                    .rev()
+                    .flat_map(spawn_call_ids)
+                    .any(|id| id == call)
+            });
+            if !has_card {
+                let msg = TranscriptMessage::system_text(format!("→ {focus} started"));
+                transcript.child_start_notices.insert(
+                    msg.id.clone(),
+                    ChildStartNotice {
+                        child_session_id: child_session_id.clone(),
+                        parent_tool_use_id,
+                    },
+                );
+                transcript.messages.push(msg);
+            }
             // A RunList may already have this run (including its background
             // flag), or a finish may have arrived before a replayed start.
             if !snapshot.runs.by_id.contains_key(&child_session_id) {
@@ -1958,7 +2021,9 @@ pub fn reduce(snapshot: &mut SessionView, event: ServerEvent) -> anyhow::Result<
         ServerEvent::CommandReply {
             session_id, text, ..
         } => {
-            if snapshot.session_id.as_deref() == Some(session_id.as_str()) {
+            if snapshot.session_id.as_deref() == Some(session_id.as_str())
+                && !text.trim().is_empty()
+            {
                 snapshot
                     .transcript
                     .messages
@@ -3193,6 +3258,31 @@ mod tests {
     }
 
     #[test]
+    fn only_nonblank_replies_for_this_session_are_searchable_notices() {
+        let mut snap = SessionView {
+            session_id: Some("here".into()),
+            ..Default::default()
+        };
+        let detail = "  config reloaded\n  by a script";
+        for (session, text) in [("other", "foreign"), ("here", " \n "), ("here", detail)] {
+            reduce(
+                &mut snap,
+                ServerEvent::CommandReply {
+                    session_id: session.into(),
+                    command: "inspect".into(),
+                    text: text.into(),
+                },
+            )
+            .unwrap();
+        }
+        assert_eq!(snap.transcript.messages.len(), 1);
+        assert_eq!(
+            search::collect_search_text(&snap.transcript.messages[0]),
+            detail
+        );
+    }
+
+    #[test]
     fn provider_changed_pushes_single_qualified_notice() {
         let mut snap = SessionView::default();
 
@@ -3280,7 +3370,7 @@ mod tests {
     #[test]
     fn child_start_notice_identity_is_client_only_and_cleared_on_replacement() {
         let mut snap = SessionView::default();
-        for child in ["a", "b"] {
+        for (child, call) in [("a", Some("spawn-a")), ("b", None)] {
             reduce(
                 &mut snap,
                 ServerEvent::ChildSpawned {
@@ -3288,13 +3378,21 @@ mod tests {
                     child_session_id: child.into(),
                     agent: "explore".into(),
                     focus: Some("same title".into()),
+                    parent_tool_use_id: call.map(str::to_owned),
                     surface: Default::default(),
                 },
             )
             .unwrap();
         }
-        for (message, child) in snap.transcript.messages.iter().zip(["a", "b"]) {
-            assert_eq!(snap.transcript.child_start_notices[&message.id], child);
+        for (message, (child, call)) in snap
+            .transcript
+            .messages
+            .iter()
+            .zip([("a", Some("spawn-a")), ("b", None)])
+        {
+            let notice = &snap.transcript.child_start_notices[&message.id];
+            assert_eq!(notice.child_session_id, child);
+            assert_eq!(notice.parent_tool_use_id.as_deref(), call);
         }
         let old: super::super::TranscriptSnapshot =
             serde_json::from_value(serde_json::json!({"messages": [], "streaming": {
@@ -3367,6 +3465,7 @@ mod tests {
                 child_session_id: "c".into(),
                 agent: "explore".into(),
                 focus: Some("Inspect parser".into()),
+                parent_tool_use_id: None,
                 surface: Default::default(),
             },
         )
@@ -3402,6 +3501,7 @@ mod tests {
                 child_session_id: "c".into(),
                 agent: "explore".into(),
                 focus: Some("Inspect parser".into()),
+                parent_tool_use_id: None,
                 surface: Default::default(),
             },
         )
@@ -3425,6 +3525,7 @@ mod tests {
                 child_session_id: "c".into(),
                 agent: "explore".into(),
                 focus: Some("Inspect parser".into()),
+                parent_tool_use_id: None,
                 surface: Default::default(),
             },
         )
@@ -3458,6 +3559,7 @@ mod tests {
                 child_session_id: "s-2-superlong".into(),
                 agent: "worker".into(),
                 focus: None,
+                parent_tool_use_id: None,
                 surface: rb_schema::session::SpawnSurface::Inline,
             },
         )
@@ -4719,6 +4821,55 @@ mod tests {
             messages: numbered(range),
             missing: false,
         }
+    }
+
+    #[test]
+    fn a_paged_spawn_card_replaces_only_its_synthetic_start_notice() {
+        let mut view = SessionView {
+            session_id: Some("s".into()),
+            ..SessionView::default()
+        };
+        view.transcript.messages = numbered(1..2);
+        view.transcript.earlier = 1;
+        for parent_tool_use_id in [Some("page-call".into()), None] {
+            reduce(
+                &mut view,
+                ServerEvent::ChildSpawned {
+                    parent_session_id: "s".into(),
+                    child_session_id: "run".into(),
+                    agent: "explore".into(),
+                    focus: Some("Same title".into()),
+                    parent_tool_use_id,
+                    surface: Default::default(),
+                },
+            )
+            .unwrap();
+        }
+        let standalone = view.transcript.messages[2].clone();
+        let card = TranscriptMessage::new(
+            rb_ipc::Role::Assistant,
+            vec![ContentBlock::ToolUse {
+                id: "page-call".into(),
+                name: "spawn".into(),
+                input: serde_json::json!({}),
+                preview: None,
+            }],
+        );
+        reduce(
+            &mut view,
+            ServerEvent::TranscriptPage {
+                session_id: "s".into(),
+                before: "m1".into(),
+                messages: vec![card.clone()],
+                earlier: 0,
+                missing: false,
+            },
+        )
+        .unwrap();
+        assert_eq!(view.transcript.messages[0], card);
+        assert_eq!(view.transcript.messages[2], standalone);
+        assert_eq!(view.transcript.messages.len(), 3);
+        assert_eq!(view.transcript.child_start_notices.len(), 1);
     }
 
     #[test]

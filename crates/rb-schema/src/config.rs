@@ -90,6 +90,7 @@ object!(ModelOptions {
 });
 object!(TransportOptions {
     max_retries: u32,
+    max_retry_delay_secs: Option<u64>,
     stream_idle_timeout_secs: u64
 });
 object!(SpawnOptions {
@@ -410,6 +411,7 @@ mod tests {
     fn typed_patch_is_atomic_and_rejects_unknown_fields() {
         let before = TransportOptions {
             max_retries: 3,
+            max_retry_delay_secs: None,
             stream_idle_timeout_secs: 90,
         };
         assert!(

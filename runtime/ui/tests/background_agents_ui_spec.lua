@@ -98,16 +98,18 @@ describe("background agent launch groups", function()
     assert.matches(text, "REPLACED_DENIAL")
   end)
 
-  it("hides only identified grouped successes in either event order, warm or cold", function()
+  it("hides only starts with matching cards in either event order, warm or cold", function()
     for _, starts_first in ipairs({ true, false }) do
       for _, warm in ipairs({ true, false }) do
         local u = ui()
         add(u, msg("assistant", "Assistant", { call("a"), call("b") }))
         local function starts()
-          for _, id in ipairs({ "a", "b", "external" }) do
+          for _, id in ipairs({ "a", "b" }) do
             u:receive({ ChildSpawned = { parent_session_id = "p", child_session_id = "run-" .. id,
-              agent = "explore", focus = "SAME TITLE" } })
+              agent = "explore", focus = "SAME TITLE", parent_tool_use_id = id } })
           end
+          u:receive({ ChildSpawned = { parent_session_id = "p", child_session_id = "run-a",
+            agent = "explore", focus = "SAME TITLE" } })
           add(u, msg("unrelated", "System", { { type = "text", text = "→ SAME TITLE started" } }))
         end
         local function results() add(u, msg("r", "Tool", { success("b"), success("a") })) end
@@ -116,7 +118,7 @@ describe("background agent launch groups", function()
         if starts_first then results() else starts() end
         local text = joined(u:text())
         local _, count = text:gsub("SAME TITLE started", "")
-        assert.equal(2, count) -- external and ordinary system message, despite identical titles
+        assert.equal(2, count) -- standalone restart of run-a and ordinary system message
         assert.equal(text, joined(u:text()))
         u:receive({ ChildFinished = { parent_session_id = "p", child_session_id = "run-a",
           agent = "explore", focus = "FINISH", is_error = true } })
@@ -125,40 +127,18 @@ describe("background agent launch groups", function()
     end
   end)
 
-  it("invalidates notice identity alone and never reuses hidden navigation rows", function()
-    local u = ui()
-    local state = { transcript = { messages = {
-      msg("assistant", "Assistant", { call("a"), call("b") }),
-      msg("notice", "System", { { type = "text", text = "NOTICE" } }),
-      msg("results", "Tool", { success("a"), success("b") }),
-    } } }
-    local visible = joined(u:text("transcript", state))
-    assert.matches(visible, "NOTICE")
-    state.transcript.child_start_notices = { notice = "run-a" }
-    local hidden = joined(u:text("transcript", state))
-    assert.falsy(hidden:find("NOTICE", 1, true))
-    assert.equal(hidden, joined(u:text("transcript", state)))
-    state.transcript.child_start_notices = {}
-    assert.equal(visible, joined(u:text("transcript", state)))
-  end)
-
-  it("preserves starts for opt-off, singletons, pending, errors, malformed and orphan results", function()
-    for _, scenario in ipairs({ "off", "singleton", "pending", "error", "malformed", "orphan" }) do
-      local u = scenario == "off" and rb.test.ui() or ui()
-      if scenario ~= "orphan" then
-        add(u, msg("assistant", "Assistant", scenario == "singleton" and { call("a") } or { call("a"), call("b") }))
-      end
-      u:receive({ ChildSpawned = { parent_session_id = "p", child_session_id = "run-a",
-        agent = "explore", focus = "KEEP" } })
-      u:text()
-      if scenario ~= "pending" then
-        local r = success("a")
-        if scenario == "error" then r.is_error = true end
-        if scenario == "malformed" then r.output = "not JSON" end
-        add(u, msg("r", "Tool", { r }))
-      end
-      assert.matches(joined(u:text()), "KEEP started")
-    end
+  it("shows the start until its pending card arrives, even with grouping off", function()
+    local u = rb.test.ui()
+    u:receive({ ChildSpawned = { parent_session_id = "p", child_session_id = "run-a",
+      agent = "explore", focus = "KEEP", parent_tool_use_id = "a" } })
+    assert.matches(joined(u:text()), "KEEP started")
+    add(u, msg("assistant", "Assistant", { call("a") }))
+    local text = joined(u:text())
+    assert.matches(text, "Inspect a")
+    assert.falsy(text:find("KEEP started", 1, true))
+    add(u, msg("r", "Tool", { success("a") }))
+    assert.falsy(joined(u:text()):find("KEEP started", 1, true))
+    assert.matches(joined(u:text()), "inspect%-a · launched")
   end)
 
   it("renders narrow groups and streaming partial inputs without claiming success", function()

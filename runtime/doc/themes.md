@@ -191,6 +191,7 @@ spans — has no default: it resolves to nothing until a theme defines it.
 | `ui.input.border.plan` | `ui.input.border` |
 | `ui.input.placeholder` | `ui.muted` |
 | `ui.input.text` | `ui.text` |
+| `ui.input.image` | `ui.input.prompt` |
 | `ui.input.cursor` | `{ bg = "fg", fg = "bg" }` |
 | `ui.input.prompt` | `{ fg = "accent", bold = true }` |
 | `ui.input.prompt.busy` | `ui.input.prompt` |
@@ -355,6 +356,24 @@ draws them with no entry of its own.
 |---|---|
 | `ui.scrollbar` | `{ fg = "border_dim" }` |
 | `ui.scrollbar.thumb` | `{ fg = "fg_dim" }` |
+
+### context
+
+The `/context` window uses the theme palette for both graphs. Counts and
+percentages are always labeled. [Context](ui.md#context)
+
+| Highlight group | Palette default |
+| --- | --- |
+| `ui.context.used` | `accent` |
+| `ui.context.over` | `err` |
+| `ui.context.track` | `border` |
+| `ui.context.system` | `purple` |
+| `ui.context.user` | `cyan` |
+| `ui.context.assistant` | `blue` |
+| `ui.context.tools` | `orange` |
+| `ui.context.skills` | `green` |
+| `ui.context.attachments` | `yellow` |
+| `ui.context.auxiliary` | `fg_alt` |
 
 ### inspect
 

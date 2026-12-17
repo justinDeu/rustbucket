@@ -1,104 +1,175 @@
--- `/context`: where the model's context window goes, in a kit window. A
--- gauge of the used share against the window, then a table of the categories
--- the last request was assembled from: the system prompt, the tool schemas,
--- the transcript by role and content, and attachments.
---
--- The status snapshot holds estimates for the last request. A missing
--- figure stays unknown. The provider can count tokens differently.
---
--- `rb.ui.context.rows(state, width)` returns the lines, so a panel or
--- another window can show the same thing.
+-- /context uses two scales: the session's last known occupancy against the
+-- model window, and estimated sources within the last request's input.
+-- rb.ui.context.rows(state, width) also works in other panels.
 
 local M = {}
 
-local function kit()
-  return rb.ui.kit
+local function tokens(value)
+  return (tostring(math.floor(value)):reverse():gsub("(%d%d%d)", "%1,"):reverse():gsub("^,", ""))
 end
 
-local function tokens(n)
-  n = math.max(0, math.floor((tonumber(n) or 0) + 0.5))
-  local function short(value, unit)
-    return (string.format("%.1f", value):gsub("%.0$", "")) .. unit
-  end
-  if n >= 1000000 then
-    return short(n / 1000000, "M")
-  elseif n >= 1000 then
-    return short(n / 1000, "k")
-  end
-  return tostring(n)
-end
-
--- Preserve the original totals for older session records. New records
--- divide the transcript into disjoint parts, without showing it twice.
-local function categories(breakdown)
-  local parts = breakdown.parts
-  if type(parts) ~= "table" then
-    return {
-      { "system prompt", breakdown.system },
-      { "tools", breakdown.tools },
-      { "transcript", breakdown.messages },
-      { "attachments", breakdown.attachments },
-    }
-  end
-  return {
-    { "system prompt", breakdown.system },
-    { "user", parts.user },
-    { "assistant", parts.assistant },
-    { "tool schemas", breakdown.tools },
-    { "tool calls", parts.tool_calls },
-    { "tool results", parts.tool_results },
-    { "skill catalog", parts.skill_list, true },
-    { "skills", parts.skills },
-    { "summary", parts.summary, true },
-    { "notes", parts.notes, true },
-    { "mentions", parts.mentions, true },
-    { "attachments", breakdown.attachments, true },
-    { "framing", parts.framing, true },
-  }
-end
-
-local function share(n, total)
-  if total <= 0 then
+local function percent(value, total)
+  if value == 0 then
     return "0%"
-  end
-  if n > 0 and n * 100 < total then
+  elseif value * 100 < total then
     return "<1%"
+  elseif value < total and value * 100 > total * 99 then
+    return ">99%"
   end
-  return string.format("%d%%", math.floor(n * 100 / total + 0.5))
+  return string.format("%d%%", math.floor(value * 100 / total + 0.5))
 end
 
-local function total_style(row)
-  return row.total and "ui.accent" or nil
+local function bar(line, value, total, width, style)
+  local filled = math.min(width, math.floor(value * width / total + 0.5))
+  if value < total then
+    filled = math.min(filled, width - 1)
+  end
+  -- A sliver marks a nonzero amount too small to fill a cell.
+  local sliver = value > 0 and filled == 0
+  line:append(sliver and "╺" or string.rep("━", filled), style)
+  line:append(string.rep("─", width - filled - (sliver and 1 or 0)), "ui.context.track")
+  return line
 end
 
----The table of categories: tokens and share of the whole, with the sum.
----@param breakdown table? `state.status.breakdown`
----@param width integer
----@return table node
-function M.breakdown_table(breakdown, width)
-  local k = kit()
-  local rows, total = {}, 0
-  for _, cat in ipairs(categories(breakdown or {})) do
-    local value = tonumber(cat[2]) or 0
-    if value > 0 or not cat[3] then
-      rows[#rows + 1] = { category = cat[1], tokens = tokens(value), value = value }
+local function capacity_rows(context, width)
+  local text = rb.ui.kit.text
+  local used = tonumber(context.used) or 0
+  local window = tonumber(context.window) or 0
+  local header = text.line():append("Last known context", "ui.title")
+  if window <= 0 or used <= 0 then
+    local known = used > 0 and (tokens(used) .. " used") or "Usage unavailable"
+    local capacity = window > 0 and (tokens(window) .. " capacity") or "Capacity unknown"
+    if #known + #capacity + 5 <= width then
+      return { header, text.line(known .. "  ·  " .. capacity) }
+    end
+    return { header, text.line(known), text.line(capacity) }
+  end
+
+  local share = percent(used, window)
+  local style = used > window and "ui.context.over" or "ui.context.used"
+  header:append(string.rep(" ", math.max(2, width - header:width() - #share)))
+  header:append(share, style)
+
+  local occupied = tokens(used) .. " used"
+  local capacity = tokens(window) .. " capacity"
+  local use = occupied .. " / " .. capacity
+  local remaining = tokens(math.max(0, window - used)) .. " remaining"
+  local lines = { header, bar(text.line(), used, window, width, style) }
+  if #use + #remaining + 5 <= width then
+    lines[#lines + 1] = text.line():append(use):append("  ·  " .. remaining, "ui.muted")
+  else
+    if #use <= width then
+      lines[#lines + 1] = text.line(use)
+    else
+      lines[#lines + 1] = text.line(occupied)
+      lines[#lines + 1] = text.line(capacity)
+    end
+    lines[#lines + 1] = text.line():append(remaining, "ui.muted")
+  end
+  if used > window then
+    lines[#lines + 1] = text.line():append(tokens(used - window) .. " over capacity", style)
+  end
+  return lines
+end
+
+local MESSAGE_CATEGORIES = {
+  { "User messages", "user", "user" },
+  { "Assistant", "assistant", "assistant" },
+  { "Tool calls", "tool_calls", "tools" },
+  { "Tool results", "tool_results", "tools" },
+  { "Skill catalog", "skill_list", "skills" },
+  { "Loaded skills", "skills", "skills" },
+  { "Summary", "summary", "auxiliary" },
+  { "Notes", "notes", "auxiliary" },
+  { "Mentions", "mentions", "auxiliary" },
+  { "Framing", "framing", "auxiliary" },
+}
+
+local function categories(breakdown)
+  local rows = {}
+  local total, label_width = 0, 0
+  local function add(label, value, role)
+    value = tonumber(value) or 0
+    if value > 0 then
+      rows[#rows + 1] = { label = label, value = value, style = "ui.context." .. role }
       total = total + value
+      label_width = math.max(label_width, #label)
     end
   end
-  for _, row in ipairs(rows) do
-    row.share = share(row.value, total)
+
+  add("System prompt", breakdown.system, "system")
+  add("Tool schemas", breakdown.tools, "tools")
+  local parts = breakdown.parts
+  local messages = tonumber(breakdown.messages) or 0
+  local attributed = 0
+  if type(parts) == "table" then
+    for _, category in ipairs(MESSAGE_CATEGORIES) do
+      attributed = attributed + (tonumber(parts[category[2]]) or 0)
+    end
   end
-  rows[#rows + 1] = { category = "total", tokens = tokens(total), share = share(total, total), total = true }
-  local tbl = k.Table.new({
-    columns = {
-      { key = "category", title = "category", style = total_style },
-      { key = "tokens", title = "tokens", align = "right", style = total_style },
-      { key = "share", title = "share", align = "right", style = total_style },
-    },
-    rows = rows,
-    gap = 3,
-  })
-  return tbl:render({ area = { width = width, height = #rows + 2 } })
+
+  if attributed > 0 and attributed <= messages then
+    for _, category in ipairs(MESSAGE_CATEGORIES) do
+      add(category[1], parts[category[2]], category[3])
+    end
+    add("Other messages", messages - attributed, "auxiliary")
+  else
+    -- Older records have a single transcript figure.
+    add("Transcript", messages, "assistant")
+  end
+  add("Attachments", breakdown.attachments, "attachments")
+  return rows, total, label_width
+end
+
+local function request_rows(lines, breakdown, width)
+  local text = rb.ui.kit.text
+  local title = width >= 30 and "Last request · estimated input" or "Estimated request input"
+  lines[#lines + 1] = text.line():append(title, "ui.title")
+  if type(breakdown) ~= "table" then
+    lines[#lines + 1] = text.line():append("Breakdown unavailable until a response reports it.", "ui.muted")
+    return
+  end
+
+  local rows, total, label_width = categories(breakdown)
+  if total == 0 then
+    lines[#lines + 1] = text.line("0 estimated input tokens")
+    return
+  end
+  local total_text = tokens(total)
+  local token_width = math.max(#total_text, #"Tokens")
+  local share_width = 4
+  local graph_width = width - label_width - token_width - share_width - 6
+  local compact = graph_width < 3
+
+  local function figures(line, count, share, style)
+    return line:append(text.pad(count, token_width, "right"), style):append("  ")
+      :append(text.pad(share, share_width, "right"), style)
+  end
+
+  if not compact then
+    local header = text.line():append(string.rep(" ", label_width + graph_width + 4))
+    lines[#lines + 1] = figures(header, "Tokens", "%", "ui.muted")
+  end
+  for _, row in ipairs(rows) do
+    local line = text.line():append(row.label, row.style)
+    if compact then
+      line:append("  " .. tokens(row.value) .. "  " .. percent(row.value, total))
+    else
+      line:append(string.rep(" ", label_width - #row.label + 2))
+      bar(line, row.value, total, graph_width, row.style):append("  ")
+      figures(line, tokens(row.value), percent(row.value, total))
+    end
+    lines[#lines + 1] = line
+  end
+  local label = compact and "Total" or "Estimated total"
+  local sum = text.line():append(label, "ui.title")
+  if compact then
+    sum:append("  " .. total_text .. " tokens", "ui.title")
+  else
+    sum:append(string.rep(" ", label_width + graph_width + 4 - #label))
+    figures(sum, total_text, "100%", "ui.title")
+  end
+  lines[#lines + 1] = sum
 end
 
 ---The lines of the view for `state` at `width`.
@@ -106,47 +177,12 @@ end
 ---@param width integer
 ---@return rb.ui.kit.Line[]
 function M.rows(state, width)
-  local k = kit()
-  local text = k.text
-  state = type(state) == "table" and state or {}
-  local status = type(state.status) == "table" and state.status or {}
+  local status = type(state) == "table" and state.status or nil
+  status = type(status) == "table" and status or {}
   local context = type(status.context) == "table" and status.context or {}
-  local used = tonumber(context.used) or 0
-  local window = tonumber(context.window)
-  local pct = tonumber(context.percent)
-  local lines = {}
-  if window and window > 0 then
-    lines[#lines + 1] = k.Gauge.new({
-      label = "context",
-      label_width = 12,
-      width = math.max(8, math.min(28, width - 12 - 30)),
-      ratio = pct and pct / 100 or used / window,
-      text = string.format("%d%%  %s / %s", math.floor((pct or used * 100 / window) + 0.5), tokens(used), tokens(window)),
-    }):render({ area = { width = width } })
-    lines[#lines + 1] = text.line({
-      { text = tokens(math.max(0, window - used)) .. " tokens remaining", style = "ui.muted" },
-    })
-  elseif used > 0 then
-    lines[#lines + 1] = text.line({
-      { text = tokens(used), style = "ui.kv.value" },
-      { text = "  the model's window is not known", style = "ui.muted" },
-    })
-  else
-    lines[#lines + 1] = text.line({ { text = "no response yet", style = "ui.muted" } })
-  end
-  lines[#lines + 1] = text.line("")
-  lines[#lines + 1] = text.rule(width, { text = "last request · estimated breakdown" })
-  local breakdown = type(status.breakdown) == "table" and status.breakdown or nil
-  if breakdown then
-    lines[#lines + 1] = M.breakdown_table(breakdown, width)
-    lines[#lines + 1] = text.line({
-      { text = "estimated at four bytes a token · share of request", style = "ui.muted" },
-    })
-  else
-    lines[#lines + 1] = text.line({
-      { text = used > 0 and "not reported yet: a response brings it, a compaction or a rewind clears it" or "no response yet", style = "ui.muted" },
-    })
-  end
+  local lines = capacity_rows(context, width)
+  lines[#lines + 1] = rb.ui.kit.text.line("")
+  request_rows(lines, status.breakdown, width)
   return lines
 end
 
@@ -155,7 +191,7 @@ local open_win
 ---Open the view, or bring the open one to the front.
 ---@return rb.ui.kit.Win
 function M.open()
-  local k = kit()
+  local k = rb.ui.kit
   if open_win and open_win:is_mounted() then
     open_win:focus()
     return open_win
@@ -165,17 +201,18 @@ function M.open()
   win = k.Win.new({
     name = "context",
     style = "dialog",
-    title = "context",
+    title = "Context",
+    width = 68,
     redraw = "manual",
     child = scroll,
     keys = { j = "next", k = "prev", gg = "first", G = "last" },
     render = function(_, ctx)
-      local width = math.max(20, (ctx.area and ctx.area.width or 72) - 1)
-      scroll:set_rows(M.rows(ctx.state, width))
+      scroll:set_rows(function(width)
+        return M.rows(ctx.state, width)
+      end)
       return scroll
     end,
   })
-  -- The figures all arrive in the status snapshot; nothing else moves them.
   local events = rb.ui.on("server.event", function()
     win:redraw()
   end, { types = { "StatusChanged" } })

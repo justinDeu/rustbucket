@@ -93,33 +93,59 @@ async fn resume_choice(
     client: &dyn DaemonLink,
     resume: Option<String>,
 ) -> Result<(Option<String>, bool)> {
-    if resume.as_deref() == Some("") && saved_sessions_here(client).await? > 1 {
-        return Ok((None, true));
+    let Some(target) = resume else {
+        return Ok((None, false));
+    };
+    // UUIDs are reserved for IDs. Re-exec and the copyable exit command
+    // must work even when the index is unavailable.
+    if uuid::Uuid::try_parse(&target).is_ok() {
+        return Ok((Some(target), false));
     }
-    Ok((resume, false))
-}
-
-/// How many resumable sessions the daemon has for the working directory.
-async fn saved_sessions_here(client: &dyn DaemonLink) -> Result<usize> {
-    let cwd = std::env::current_dir()
-        .unwrap_or_else(|_| std::path::PathBuf::from("."))
-        .to_string_lossy()
-        .to_string();
-    client
-        .send(ClientRequest::ListSessions {
-            directory: Some(cwd),
+    let directory = target.is_empty().then(|| {
+        std::env::current_dir()
+            .unwrap_or_else(|_| std::path::PathBuf::from("."))
+            .to_string_lossy()
+            .into_owned()
+    });
+    let events = client
+        .request(ClientRequest::ListSessions {
+            directory,
             text: None,
             updated_from: None,
             updated_to: None,
         })
         .await?;
-    loop {
-        match client.next_event().await {
-            Some(ServerEvent::SessionList { sessions }) => return Ok(sessions.len()),
-            Some(_) => {}
-            None => return Err(anyhow!("daemon disconnected while listing sessions")),
-        }
+    let sessions = events
+        .into_iter()
+        .find_map(|event| match event {
+            ServerEvent::SessionList { sessions } => Some(sessions),
+            _ => None,
+        })
+        .ok_or_else(|| anyhow!("the daemon returned no session list"))?;
+    if target.is_empty() {
+        return Ok(if sessions.len() > 1 {
+            (None, true)
+        } else {
+            (Some(target), false)
+        });
     }
+    let resolved = rb_client::resolve_resume(sessions, &target)?;
+    Ok((Some(resolved.map_or(target, |s| s.id)), false))
+}
+
+/// The daemon accepts alphanumerics, underscores and hyphens in IDs.
+/// A leading dash needs the equals form to keep clap from parsing a flag.
+pub(super) fn resume_command(id: &str) -> String {
+    let separator = if id.starts_with('-') { "=" } else { " " };
+    let arg = if id
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+    {
+        id.to_owned()
+    } else {
+        format!("'{}'", id.replace('\'', "'\\''"))
+    };
+    format!("rustbucket --resume{separator}{arg}")
 }
 
 /// The request that opens the session the TUI starts on.
@@ -219,7 +245,11 @@ impl TuiRuntime {
         // for the VM: opening one changes it (its open tool calls are marked
         // interrupted, its pending approvals voided) and another client may
         // have it open, so a start that fails must not have opened it.
-        let (resume, pick) = resume_choice(client.as_ref(), args.resume.clone()).await?;
+        let (resume, pick) = if args.resume.as_deref() == Some("") {
+            resume_choice(client.as_ref(), args.resume.clone()).await?
+        } else {
+            (args.resume.clone(), false)
+        };
         let opened_early = resume.is_none();
         let launch = LaunchFlag::of(args.dangerous, pick);
         let mut open_request = Some(open_session_request(
@@ -390,20 +420,33 @@ impl TuiRuntime {
             "tui runtime starting"
         );
 
-        if let Some(request) = open_request.take() {
-            send_open_session(rt.client.as_ref(), request).await?;
+        let view = args.resume_view;
+        if let Some(view) = &view
+            && view.live
+            && args.resume.as_deref() == Some(&view.session_id)
+        {
+            // Reopening a running record would void pending approvals and
+            // retire monitors. Subscribe to the live session held for us.
+            rt.resume_live(view).await?;
+        } else {
+            if let Some(mut request) = open_request.take() {
+                if let ClientRequest::OpenSession { resume, .. } = &mut request
+                    && resume.as_ref().is_some_and(|s| !s.is_empty())
+                    && view.is_none()
+                {
+                    *resume = resume_choice(rt.client.as_ref(), resume.take()).await?.0;
+                }
+                send_open_session(rt.client.as_ref(), request).await?;
+            }
+            rt.await_session_opened().await?;
         }
-        rt.await_session_opened().await?;
         rt.sync_ui_plugins()?;
         rt.snapshot.connection = rt.connected_view();
         rt.announce_build_mismatch();
         // A client of another build started this one after an update: its
         // view comes back.
-        if let Some(path) = &args.resume_view {
-            match super::resume_view::ResumeView::take(path) {
-                Ok(view) => rt.apply_resume_view(view),
-                Err(error) => tracing::warn!(%error, "the saved view was not read"),
-            }
+        if let Some(view) = view {
+            rt.apply_resume_view(view);
         }
         if pick {
             rt.lua.open_builtin_picker("session")?;
@@ -431,7 +474,7 @@ impl TuiRuntime {
             // Not `println!`: it panics when stdout is gone, which is exactly
             // the state an exit on a signal can leave behind.
             use std::io::Write;
-            let _ = writeln!(std::io::stdout(), "Resume: rustbucket --resume {sid}");
+            let _ = writeln!(std::io::stdout(), "{}", resume_command(&sid));
         }
 
         result
@@ -847,7 +890,7 @@ impl TuiRuntime {
                 _ = ready.notified() => { needs_redraw=true; }
                 // Slow check that the files the UI was built from are still
                 // the files on disk: stat calls, nothing more.
-                _ = stale_tick.tick(), if !self.lua_ui.stale_shown() => {
+                _ = stale_tick.tick() => {
                     if self.check_config_stale() {
                         needs_redraw = true;
                     }
@@ -1021,8 +1064,11 @@ impl TuiRuntime {
                             needs_redraw = true;
                         }
                         Some(Ok(Event::FocusGained)) => {
-                            needs_redraw |= self.diagrams.refresh_tmux_images();
+                            // tmux can attach a differently sized client while
+                            // this pane is unfocused. Remeasure even without images.
+                            self.diagrams.refresh_tmux_images();
                             self.terminal_focus(true).await;
+                            needs_redraw = true;
                         }
                         Some(Ok(Event::FocusLost)) => self.terminal_focus(false).await,
                         Some(Err(e)) => {

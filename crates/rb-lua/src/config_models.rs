@@ -73,6 +73,7 @@ pub fn register_model_options(collector: &mut ConfigCollector) -> Result<(), Str
         "transport",
         TransportOptions {
             max_retries: 3,
+            max_retry_delay_secs: None,
             stream_idle_timeout_secs: 600,
         },
         |_| Ok(()),

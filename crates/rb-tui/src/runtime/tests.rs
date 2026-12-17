@@ -172,7 +172,7 @@ fn test_theme_registry() -> ThemeRegistry {
 
 /// The texts of the messages the msg layer holds, newest first: what the
 /// notices a test makes become when the shipped layer stands.
-fn msg_texts(runtime: &TuiRuntime) -> Vec<String> {
+pub(super) fn msg_texts(runtime: &TuiRuntime) -> Vec<String> {
     runtime
         .lua
         .eval_json(
@@ -4490,6 +4490,53 @@ async fn reload_command_sends_reload_permissions() {
 }
 
 #[tokio::test]
+async fn a_project_edit_needs_a_session_reload_before_client_restart() {
+    let (dir, mut rt, _rx) = make_runtime().await;
+    let root = dir.path().join("workspace");
+    let file = root.join(".rustbucket/init.lua");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, "-- original").unwrap();
+    let project = rb_schema::plugin::ProjectConfig {
+        root: root.display().to_string(),
+        trusted: true,
+        files: [(file.display().to_string(), "-- original".into())].into(),
+    };
+    rt.lua_ui.take_stamp(crate::lua::ConfigStamp::take(
+        dir.path(),
+        Some(&project),
+        &[],
+    ));
+    rt.snapshot.session_id = Some("owner".into());
+    std::fs::write(dir.path().join("init.lua"), "-- local").unwrap();
+    assert!(rt.check_config_stale());
+    for edit in ["-- edited", "-- edited again"] {
+        std::fs::write(&file, edit).unwrap();
+        assert!(rt.check_config_stale());
+        for session in ["other", "owner"] {
+            rt.handle_server_event(ServerEvent::PermissionsReloaded {
+                session_id: session.into(),
+                mode: "regular".into(),
+                mode_stamp: None,
+                config_paths: vec![],
+            })
+            .await
+            .unwrap();
+            let mut hints = rt
+                .diagnostics
+                .all()
+                .iter()
+                .filter(|d| d.kind == UiDiagnosticKind::ConfigStale);
+            assert_eq!(
+                hints.next().unwrap().message.contains("/reload"),
+                session == "other"
+            );
+            assert!(hints.next().is_none());
+            assert!(!rt.check_config_stale());
+        }
+    }
+}
+
+#[tokio::test]
 async fn the_stale_marker_appears_when_the_files_change_and_a_restart_clears_it() {
     let config = tempfile::tempdir().unwrap();
     let init = config.path().join("init.lua");
@@ -4519,13 +4566,30 @@ async fn the_stale_marker_appears_when_the_files_change_and_a_restart_clears_it(
     std::fs::write(&init, "-- two\n").unwrap();
     assert!(rt.check_config_stale(), "an edit raises the marker");
     assert_eq!(marked(&rt), 1);
-    assert!(
-        rt.snapshot.transcript.messages.iter().any(|m| m
-            .content
+    assert!(rt.snapshot.transcript.messages.is_empty());
+    for (width, hint) in [(80, super::lua_ui::STALE_UI_NOTICE), (24, "/restart")] {
+        let mut terminal = ratatui::Terminal::new(TestBackend::new(width, 20)).unwrap();
+        terminal.draw(|frame| rt.draw(frame).unwrap()).unwrap();
+        let rows: Vec<String> = terminal
+            .backend()
+            .buffer()
+            .content()
+            .chunks(width.into())
+            .map(|row| row.iter().map(|cell| cell.symbol()).collect())
+            .collect();
+        let top = rows
             .iter()
-            .any(|b| matches!(b, rb_schema::transcript::ContentBlock::Text { text } if text == super::lua_ui::STALE_UI_NOTICE))),
-        "the notice says to restart"
-    );
+            .position(|line| line.contains(hint))
+            .unwrap_or_else(|| panic!("{rows:#?}"));
+        assert_eq!(rows[top].trim(), hint);
+        assert!(rows[top].ends_with(&format!("{hint} ")), "{rows:#?}");
+        assert!(
+            rows[top + 1].starts_with("╭──") && rows[top + 1].ends_with("──╮"),
+            "{rows:#?}"
+        );
+        assert!(rows[top + 2].contains('❯'), "{rows:#?}");
+        assert_eq!(rows.join("\n").matches("/restart").count(), 1);
+    }
     assert!(!rt.check_config_stale(), "it is raised once");
     assert_eq!(marked(&rt), 1);
 
@@ -7605,18 +7669,15 @@ async fn mouse_command_toggles_and_sets_capture() {
         .await
         .expect("/mouse");
     assert!(!runtime.mouse_wanted(), "bare /mouse toggles it off");
-    assert!(
-        last_transcript_text(&runtime).contains("mouse capture off"),
-        "the command must say what changed: {}",
-        last_transcript_text(&runtime)
-    );
+    assert!(msg_texts(&runtime)[0].contains("mouse capture off"));
 
     runtime
         .execute_command("/mouse", "s-1".into())
         .await
         .expect("/mouse");
     assert!(runtime.mouse_wanted(), "and back on");
-    assert!(last_transcript_text(&runtime).contains("mouse capture on"));
+    assert!(msg_texts(&runtime)[0].contains("mouse capture on"));
+    assert!(runtime.snapshot.transcript.messages.is_empty());
 
     runtime
         .execute_command("/mouse off", "s-1".into())
@@ -9027,7 +9088,9 @@ async fn editing_the_config_init_lua_suggests_a_reload_and_nothing_else_does() {
     runtime.config_file_edited(&cfg.path().join("init.lua"));
     let msgs = msg_texts(&runtime);
     assert_eq!(msgs.len(), 1, "{msgs:?}");
-    assert!(msgs[0].contains("/reload"), "{msgs:?}");
+    assert!(msgs[0].contains("/reload for sessions"), "{msgs:?}");
+    assert!(msgs[0].contains("/restart for the UI"), "{msgs:?}");
+    assert!(runtime.snapshot.transcript.messages.is_empty());
 }
 
 #[tokio::test]
@@ -11039,6 +11102,10 @@ async fn rejected_input_restores_text_and_images_without_replay_or_chip_collisio
         })
         .await
         .unwrap();
+    assert!(
+        !runtime.is_agent_running(),
+        "the failed submit owned the spinner"
+    );
     assert_eq!(
         runtime.surface.input.text,
         "original [Image #2]\nnew draft [Image #1]"
@@ -11056,6 +11123,148 @@ async fn rejected_input_restores_text_and_images_without_replay_or_chip_collisio
             .await
             .is_err()
     );
+}
+
+#[tokio::test]
+async fn rejecting_an_image_steer_keeps_the_original_turn_cancellable() {
+    let (link, mut daemon) = memory_link(TEST_BUILD);
+    let mut runtime = make_runtime_with_client(link);
+    runtime
+        .handle_server_event(ServerEvent::AssistantMessageStart)
+        .await
+        .unwrap();
+    assert!(runtime.is_agent_running());
+    let id = submit_picture(&mut runtime).await;
+    assert!(matches!(
+        daemon.next_request().await.unwrap().1,
+        ClientRequest::SubmitInput { .. }
+    ));
+    runtime
+        .handle_server_event(reject_picture(id))
+        .await
+        .unwrap();
+    assert!(runtime.is_agent_running());
+    assert_eq!(runtime.surface.attachments.len(), 1);
+    runtime
+        .handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE))
+        .await
+        .unwrap();
+    let (_, req) = tokio::time::timeout(Duration::from_secs(5), daemon.next_request())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        matches!(req, ClientRequest::InterruptForQueue { ref session_id, .. } if session_id == "s-1"),
+        "{req:?}"
+    );
+}
+
+async fn submit_picture(runtime: &mut TuiRuntime) -> String {
+    runtime.surface.input.text = "original [Image #1]".into();
+    runtime.surface.attachments.push(pasted_picture());
+    runtime
+        .handle_input_action(InputAction::Submit)
+        .await
+        .unwrap();
+    runtime.surface.pending_submissions[0].client_msg_id.clone()
+}
+
+fn reject_picture(client_msg_id: String) -> ServerEvent {
+    ServerEvent::InputRejected {
+        session_id: "s-1".into(),
+        client_msg_id,
+        message: "blocked".into(),
+    }
+}
+
+#[tokio::test]
+async fn pending_image_acknowledged_during_new_session_does_not_block_restart() {
+    let (link, daemon) = memory_link(TEST_BUILD);
+    let mut runtime = make_runtime_with_client(link);
+    knows_a_model(&mut runtime);
+    let client_msg_id = submit_picture(&mut runtime).await;
+    daemon.push(ServerEvent::InputAdmitted {
+        session_id: "s-1".into(),
+        client_msg_id: client_msg_id.clone(),
+        seq: 1,
+        delivery: Delivery::Steer,
+        outcome: rb_ipc::Admission::Pending,
+        note: None,
+    });
+    opens_what_is_asked(daemon);
+    runtime.open_new_session().await.unwrap();
+    assert_eq!(runtime.snapshot.session_id.as_deref(), Some("new-session"));
+    runtime.check_restart_input().unwrap();
+    assert!(!runtime.is_agent_running());
+
+    // The old session's queued message can still start a turn after we left.
+    runtime
+        .handle_server_event(ServerEvent::InputDelivered {
+            session_id: "s-1".into(),
+            client_msg_id,
+            seq: 1,
+            delivery: Delivery::Steer,
+            starts_turn: true,
+        })
+        .await
+        .unwrap();
+    assert!(!runtime.is_agent_running());
+}
+
+#[tokio::test]
+async fn pending_image_rejected_during_resume_returns_only_to_its_own_session() {
+    let (link, daemon) = memory_link(TEST_BUILD);
+    let mut runtime = make_runtime_with_client(link);
+    let id = submit_picture(&mut runtime).await;
+    daemon.push(reject_picture(id));
+    let requests = opens_what_is_asked(daemon);
+    assert!(runtime.switch_session("s-2".into(), false).await.unwrap());
+    assert!(runtime.surface.input.text.is_empty());
+    assert!(runtime.surface.attachments.is_empty());
+    let error = runtime.check_restart_input().unwrap_err().to_string();
+    assert!(
+        error.contains("s-1") && error.contains("rejected"),
+        "{error}"
+    );
+
+    assert!(runtime.switch_session("s-1".into(), false).await.unwrap());
+    assert_eq!(runtime.surface.input.text, "original [Image #1]");
+    assert_eq!(runtime.surface.attachments.len(), 1);
+    assert!(runtime.surface.pending_submissions.is_empty());
+    assert_eq!(
+        sent(&requests)
+            .await
+            .iter()
+            .filter(|r| matches!(r, ClientRequest::SubmitInput { .. }))
+            .count(),
+        1,
+        "never resend a rejected draft"
+    );
+}
+
+#[tokio::test]
+async fn pending_image_rejected_while_observing_a_child_returns_with_the_parent_draft() {
+    let (_dir, mut runtime, _log) = make_runtime_logging().await;
+    let id = submit_picture(&mut runtime).await;
+    runtime.surface.input.text = "new [Image #1]".into();
+    runtime.surface.attachments.push(pasted_picture());
+    runtime
+        .begin_child_observation("child".into())
+        .await
+        .unwrap();
+    runtime.surface.input.text = "for child".into();
+    runtime
+        .handle_server_event(reject_picture(id))
+        .await
+        .unwrap();
+    assert_eq!(runtime.surface.input.text, "for child");
+    runtime.leave_child_observation().await.unwrap();
+    assert_eq!(
+        runtime.surface.input.text,
+        "original [Image #2]\nnew [Image #1]"
+    );
+    assert_eq!(runtime.surface.attachments.len(), 2);
+    assert!(runtime.surface.pending_submissions.is_empty());
 }
 
 #[tokio::test]

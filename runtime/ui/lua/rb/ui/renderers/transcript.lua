@@ -203,7 +203,7 @@ rb.ui.renderer.register("content.thinking", {
         if ctx.preview then
           preview = require("rb.ui.thinking_preview").frame(ctx.preview, thinking, room)
         else
-          preview = rb.ui.text.ellipsize(latest_thinking_line(thinking), room)
+          preview = require("rb.ui.thinking_preview").clip(ctx.excerpt or latest_thinking_line(thinking), room)
         end
       end
       if preview ~= "" then

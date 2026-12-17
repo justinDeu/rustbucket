@@ -139,7 +139,7 @@ async fn saving_the_reviewer_brings_a_session_to_auto() {
     let told = told.join("\n");
     assert!(told.contains("PermissionModeChanged"), "{told}");
     assert!(
-        !told.contains("config reloaded"),
+        !told.contains("PermissionsReloaded"),
         "a saved setting is no /reload: {told}"
     );
 }

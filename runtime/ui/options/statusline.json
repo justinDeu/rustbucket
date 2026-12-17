@@ -14,7 +14,7 @@
     "type": "list",
     "items": "string",
     "default": [
-      "status", "connection", "config_stale", "auto_review", "dictation",
+      "status", "connection", "auto_review", "dictation",
       "jobs", "mcp", "team_status", "pipeline_status", "scroll"
     ],
     "description": "The center group's segments. The group follows the left one and gives way before the right group's tail does."

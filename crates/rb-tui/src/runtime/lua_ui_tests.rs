@@ -774,7 +774,10 @@ async fn a_host_notice_the_transcript_shows_draws_no_fallback_toast() {
         rb.ui.msg_claim(function(msg) msgs[#msgs + 1] = msg end)
         "#,
     );
+    let count = runtime.snapshot.transcript.messages.len();
+    runtime.notice(" \n ");
     runtime.notice("queued until the turn ends");
+    assert_eq!(runtime.snapshot.transcript.messages.len(), count + 1);
     assert_eq!(
         json_global(&runtime, "msgs"),
         serde_json::json!([
@@ -2441,6 +2444,15 @@ async fn notice_carries_the_text_the_level_and_where_it_came_from() {
         "heard = {}; rb.ui.on('notice', function(ctx) heard[#heard + 1] = ctx.source .. ':' .. ctx.level .. ':' .. ctx.text end)",
     );
     runtime.notice("from the ui");
+    runtime.failure("Could not restart: disconnected");
+    runtime.warning("turn interrupted");
+    assert_eq!(
+        runtime
+            .lua
+            .eval_json(r#"return rb.ui.msg.history({ level = "error" })[1].text"#)
+            .unwrap(),
+        "Could not restart: disconnected"
+    );
     runtime
         .handle_server_event(ServerEvent::Error {
             message: "from the daemon".into(),
@@ -2450,7 +2462,12 @@ async fn notice_carries_the_text_the_level_and_where_it_came_from() {
         .unwrap();
     assert_eq!(
         json_global(&runtime, "heard"),
-        serde_json::json!(["ui:info:from the ui", "daemon:error:from the daemon"])
+        serde_json::json!([
+            "ui:info:from the ui",
+            "ui:error:Could not restart: disconnected",
+            "ui:warn:turn interrupted",
+            "daemon:error:from the daemon"
+        ])
     );
 }
 
@@ -3234,6 +3251,7 @@ async fn a_tree_turn_list_releases_its_claim_before_the_next_operation() {
             session_id: "s-1".into(),
             revision: 1,
             turns: vec![],
+            branches: Vec::new(),
             snapshot_refusal: None,
         })
         .await

@@ -410,10 +410,12 @@ fn a_policy_provider_stamps_each_request_with_its_models_transport() {
             match model {
                 "slow-local" => TransportLimits {
                     max_retries: None,
+                    max_retry_delay_secs: None,
                     stream_idle_timeout_secs: Some(1800),
                 },
                 "flaky-hosted" => TransportLimits {
                     max_retries: Some(6),
+                    max_retry_delay_secs: None,
                     stream_idle_timeout_secs: None,
                 },
                 _ => TransportLimits::default(),

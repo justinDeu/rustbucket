@@ -143,6 +143,10 @@ impl ModelOverride {
             pricing,
             transport: crate::TransportLimits {
                 max_retries: differs(&self.transport.max_retries, &before.transport.max_retries),
+                max_retry_delay_secs: differs(
+                    &self.transport.max_retry_delay_secs,
+                    &before.transport.max_retry_delay_secs,
+                ),
                 stream_idle_timeout_secs: differs(
                     &self.transport.stream_idle_timeout_secs,
                     &before.transport.stream_idle_timeout_secs,
@@ -431,6 +435,7 @@ mod tests {
             fn transport(&self, _: &str, _: &str) -> crate::TransportLimits {
                 crate::TransportLimits {
                     max_retries: Some(5),
+                    max_retry_delay_secs: None,
                     stream_idle_timeout_secs: Some(30),
                 }
             }
@@ -442,6 +447,7 @@ mod tests {
             model: "m".into(),
             transport: crate::TransportLimits {
                 max_retries: Some(0),
+                max_retry_delay_secs: None,
                 stream_idle_timeout_secs: None,
             },
             ..Default::default()
@@ -459,6 +465,7 @@ mod tests {
             sent[0].transport,
             crate::TransportLimits {
                 max_retries: Some(0),
+                max_retry_delay_secs: None,
                 stream_idle_timeout_secs: Some(30),
             }
         );
@@ -466,6 +473,7 @@ mod tests {
             sent[1].transport,
             crate::TransportLimits {
                 max_retries: Some(5),
+                max_retry_delay_secs: None,
                 stream_idle_timeout_secs: Some(30),
             }
         );

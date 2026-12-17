@@ -20,7 +20,47 @@ use rb_schema::transcript::ImageRef;
 /// Most pictures one message carries.
 pub(crate) const MAX_ATTACHED_IMAGES: usize = 20;
 /// Largest image file taken, from the clipboard or from disk.
-pub(crate) const MAX_IMAGE_FILE_BYTES: usize = 25 * 1024 * 1024;
+pub(crate) const MAX_IMAGE_FILE_BYTES: usize = clipboard::MAX_CLIPBOARD_IMAGE_BYTES;
+/// Leave room in the 128 MiB IPC frame for base64 expansion, text and file mentions.
+const MAX_UPLOAD_BYTES: usize = 64 * 1024 * 1024;
+
+#[derive(Default)]
+pub(crate) struct ImageBudget {
+    count: usize,
+    bytes: usize,
+}
+
+impl ImageBudget {
+    pub(super) fn for_draft(attachments: &[Attachment]) -> Result<Self> {
+        let mut budget = Self::default();
+        for attachment in attachments {
+            budget.add(match &attachment.image {
+                ImageInput::Stored(_) => 0,
+                ImageInput::Upload(image) => {
+                    let data = image.data.as_str();
+                    (data.len() / 4 * 3)
+                        .saturating_sub(data.len() - data.trim_end_matches('=').len())
+                }
+            })?;
+        }
+        Ok(budget)
+    }
+
+    pub(super) fn add(&mut self, bytes: usize) -> Result<()> {
+        self.count += 1;
+        self.bytes += bytes;
+        if self.count > MAX_ATTACHED_IMAGES {
+            anyhow::bail!("a message takes {MAX_ATTACHED_IMAGES} images");
+        }
+        if self.bytes > MAX_UPLOAD_BYTES {
+            anyhow::bail!(
+                "a message takes at most {} MiB of image uploads",
+                MAX_UPLOAD_BYTES / (1024 * 1024)
+            );
+        }
+        Ok(())
+    }
+}
 
 /// A picture waiting in the input, under the chip with its number.
 #[derive(Clone, Debug)]
@@ -66,7 +106,16 @@ pub(crate) fn read_image_file(
     if !meta.is_file() || meta.len() > MAX_IMAGE_FILE_BYTES as u64 {
         return None;
     }
-    let data = std::fs::read(&full).ok()?;
+    use std::io::Read as _;
+    let mut data = Vec::new();
+    std::fs::File::open(full)
+        .ok()?
+        .take(MAX_IMAGE_FILE_BYTES as u64 + 1)
+        .read_to_end(&mut data)
+        .ok()?;
+    if data.len() > MAX_IMAGE_FILE_BYTES {
+        return None;
+    }
     let media_type = sniff_image(&data)?;
     Some((media_type, data))
 }
@@ -94,32 +143,125 @@ fn pasted_image_path(pasted: &str) -> Option<String> {
 }
 
 impl TuiRuntime {
-    /// Attach the image on the clipboard, with its chip at the cursor. The
-    /// action behind Ctrl-V, which says what went wrong.
+    /// Draft uploads never leave memory until submit. Restarting the client
+    /// would lose them even if the text survived.
+    pub(super) fn has_unsent_images(&self) -> bool {
+        !self.surface.attachments.is_empty()
+            || self
+                .surface
+                .pending_submissions
+                .iter()
+                .any(|s| !s.images.is_empty())
+    }
+
+    /// Only the numbers of live chips go to panels, never the uploads.
+    pub(super) fn input_images(&self) -> impl Iterator<Item = u32> {
+        let visible = self.snapshot.observation.is_none() && self.surface.mode != "search";
+        self.surface
+            .attachments
+            .iter()
+            .filter(move |_| visible)
+            .map(|a| a.number)
+    }
+
+    fn image_error(&mut self, message: impl Into<String>) {
+        let message = message.into();
+        self.snapshot.daemon.status.clone_from(&message);
+        self.failure(message);
+    }
+
+    /// Ctrl-V, Alt-V, or an empty bracketed paste. Nonempty pastes always
+    /// take the normal text/path route, even when a clipboard image exists.
     pub(crate) async fn paste_image_action(&mut self) -> Result<()> {
+        if self.snapshot.observation.is_some() {
+            self.image_error("Attach images in the main session.");
+            return Ok(());
+        }
         match self.read_clipboard_image().await {
             Ok(Some(image)) => self.attach_image(&image.data),
-            Ok(None) => {
-                self.snapshot.daemon.status = "no image on the clipboard".to_string();
-            }
-            Err(e) => {
-                self.snapshot.daemon.status = format!("{e}");
-            }
+            Ok(None) => self.image_error("no image on the clipboard"),
+            Err(e) => self.image_error(e.to_string()),
         }
         Ok(())
     }
 
-    /// A bracketed paste with no text may be a copied image: terminals send
-    /// the empty paste when the clipboard holds a picture and no text.
-    /// `true` when an image was attached.
-    pub(crate) async fn paste_image_if_clipboard_has_one(&mut self) -> bool {
-        match self.read_clipboard_image().await {
-            Ok(Some(image)) => {
-                self.attach_image(&image.data);
-                true
-            }
-            _ => false,
+    /// A draft can also change in an external editor or a Lua binding.
+    /// Drop the upload as soon as the last copy of its chip disappears.
+    pub(super) fn prune_images(&mut self) {
+        if self.snapshot.observation.is_none() {
+            let text = &self.surface.input.text;
+            self.surface
+                .attachments
+                .retain(|a| text.contains(&a.chip()));
         }
+    }
+
+    /// The chip under a leftward or rightward edit. Look back only as far
+    /// as the longest possible chip, even in a multi-megabyte paste.
+    fn image_at(&self, byte: usize) -> Option<std::ops::Range<usize>> {
+        if self.surface.attachments.is_empty() || self.snapshot.observation.is_some() {
+            return None;
+        }
+        let input = &self.surface.input;
+        let start = byte.saturating_sub("[Image #4294967295]".len());
+        let at = start
+            + input
+                .text
+                .as_bytes()
+                .get(start..=byte)?
+                .iter()
+                .rposition(|&ch| ch == b'[')?;
+        self.surface.attachments.iter().find_map(|a| {
+            let chip = a.chip();
+            (byte < at + chip.len() && input.text[at..].starts_with(&chip))
+                .then_some(at..at + chip.len())
+        })
+    }
+
+    /// A vertical move, a click or an editor can land inside a chip.
+    /// Keep insertion from splitting the label and losing the upload.
+    pub(super) fn snap_after_image(&mut self) {
+        let cursor = self.surface.input.cursor;
+        if let Some(range) = self.image_at(cursor)
+            && range.start < cursor
+        {
+            self.surface.input.cursor = range.end;
+        }
+    }
+
+    /// Apply ordinary editing keys to a whole live chip. Detached label
+    /// text (for example, a history entry) stays editable by character.
+    pub(super) fn edit_image(&mut self, action: &InputAction) -> bool {
+        use InputAction::*;
+        if self.surface.attachments.is_empty() || self.snapshot.observation.is_some() {
+            return false;
+        }
+        let input = &self.surface.input;
+        let cursor = input.cursor;
+        let before = || cursor.checked_sub(1).and_then(|i| self.image_at(i));
+        let range = match action {
+            MoveLeft | DeleteBefore => before(),
+            MoveRight | DeleteAt => self.image_at(cursor),
+            DeleteWordBefore => before()
+                .or_else(|| self.image_at(super::win_input::edit::word_left(&input.text, cursor))),
+            _ => return false,
+        };
+        let Some(range) = range else {
+            return false;
+        };
+        let input = &mut self.surface.input;
+        input.cursor = if *action == MoveRight {
+            range.end
+        } else {
+            range.start
+        };
+        if !matches!(action, MoveLeft | MoveRight) {
+            input
+                .text
+                .replace_range(range.start..range.end.max(cursor), "");
+            self.prune_images();
+        }
+        true
     }
 
     /// A paste that names an image file attaches the picture. `true` when it
@@ -146,39 +288,27 @@ impl TuiRuntime {
     /// input. The bytes' own header decides the media type.
     fn attach_image(&mut self, data: &[u8]) {
         let Some(media_type) = sniff_image(data) else {
-            self.snapshot.daemon.status =
-                "the clipboard holds something that is not a PNG, JPEG, GIF or WebP".to_string();
+            self.image_error("the clipboard holds something that is not a PNG, JPEG, GIF or WebP");
             return;
         };
         if data.len() > MAX_IMAGE_FILE_BYTES {
-            self.snapshot.daemon.status = format!(
-                "image not attached: {} MB is over the {} MB limit",
-                data.len() / (1024 * 1024),
+            self.image_error(format!(
+                "image not attached: over the {} MiB limit",
                 MAX_IMAGE_FILE_BYTES / (1024 * 1024)
-            );
+            ));
             return;
         }
-        if self.surface.attachments.len() >= MAX_ATTACHED_IMAGES {
-            self.snapshot.daemon.status =
-                format!("image not attached: a message takes {MAX_ATTACHED_IMAGES} images");
+        self.prune_images();
+        let attachments = &self.surface.attachments;
+        if let Err(error) =
+            ImageBudget::for_draft(attachments).and_then(|mut budget| budget.add(data.len()))
+        {
+            self.image_error(format!("image not attached: {error}"));
             return;
         }
-        let number = self
-            .surface
-            .attachments
-            .iter()
-            .map(|a| a.number)
-            .max()
-            .unwrap_or(0)
-            + 1;
-        self.surface.attachments.push(Attachment {
-            number,
-            image: ImageInput::Upload(ImagePayload {
-                name: format!("Image #{number}"),
-                media_type: media_type.to_string(),
-                data: base64::engine::general_purpose::STANDARD.encode(data),
-            }),
-        });
+        let used: Vec<_> = attachments.iter().map(|a| a.number).collect();
+        let number = next_number(&used);
+        self.snap_after_image();
         // A chip stands apart from the word before it.
         let input = &self.surface.input;
         let cursor = input.text.floor_char_boundary(input.cursor);
@@ -191,7 +321,20 @@ impl TuiRuntime {
         } else {
             chip(number)
         };
+        if input.text.len() + chip.len() > paste::MAX_INPUT_BYTES {
+            self.image_error("image not attached: the prompt is full");
+            return;
+        }
+        self.surface.attachments.push(Attachment {
+            number,
+            image: ImageInput::Upload(ImagePayload {
+                name: format!("Image #{number}"),
+                media_type: media_type.to_string(),
+                data: base64::engine::general_purpose::STANDARD.encode(data),
+            }),
+        });
         self.insert_into_input(&chip);
+        self.surface.autocomplete_selected = 0;
         self.snapshot.daemon.status = format!("attached Image #{number}");
     }
 
@@ -199,6 +342,9 @@ impl TuiRuntime {
     /// stand, with the chips' numbers so a message that never left can put
     /// them back. The rest are dropped, and the numbering starts over.
     pub(crate) fn take_attachments(&mut self, text: &str) -> Vec<Attachment> {
+        if self.snapshot.observation.is_some() {
+            return Vec::new();
+        }
         let mut found: Vec<(usize, Attachment)> = Vec::new();
         for attachment in std::mem::take(&mut self.surface.attachments) {
             if let Some(at) = text.find(&attachment.chip()) {
@@ -218,7 +364,10 @@ impl TuiRuntime {
     pub(crate) fn chips_without_pictures(&self, text: &str) -> Vec<String> {
         chips_in(text)
             .into_iter()
-            .filter(|number| self.surface.attachments.iter().all(|a| a.number != *number))
+            .filter(|number| {
+                self.snapshot.observation.is_some()
+                    || self.surface.attachments.iter().all(|a| a.number != *number)
+            })
             .map(chip)
             .collect()
     }
@@ -233,7 +382,7 @@ impl TuiRuntime {
         let mut renames = Vec::new();
         for mut attachment in attachments {
             if used.contains(&attachment.number) {
-                let fresh = used.iter().copied().max().unwrap_or(0) + 1;
+                let fresh = next_number(&used);
                 renames.push((attachment.number, fresh));
                 attachment.number = fresh;
                 match &mut attachment.image {
@@ -267,7 +416,7 @@ impl TuiRuntime {
             }
             seen.push(number);
             let number_now = if used.contains(&number) {
-                let fresh = used.iter().copied().max().unwrap_or(0) + 1;
+                let fresh = next_number(&used);
                 renames.push((number, fresh));
                 fresh
             } else {
@@ -288,9 +437,24 @@ impl TuiRuntime {
     }
 }
 
+/// A restored name may already use u32::MAX.
+fn next_number(used: &[u32]) -> u32 {
+    used.iter()
+        .copied()
+        .max()
+        .unwrap_or(0)
+        .checked_add(1)
+        .unwrap_or_else(|| {
+            (1..)
+                .find(|n| !used.contains(n))
+                .expect("bounded image count")
+        })
+}
+
 /// The numbers of the `[Image #N]` chips `text` holds, in order, once each.
 pub(super) fn chips_in(text: &str) -> Vec<u32> {
     let mut found = Vec::new();
+    let mut seen = BTreeSet::new();
     let mut rest = text;
     while let Some(at) = rest.find("[Image #") {
         rest = &rest[at + "[Image #".len()..];
@@ -298,7 +462,7 @@ pub(super) fn chips_in(text: &str) -> Vec<u32> {
         if digits > 0
             && rest[digits..].starts_with(']')
             && let Ok(number) = rest[..digits].parse()
-            && !found.contains(&number)
+            && seen.insert(number)
         {
             found.push(number);
         }
@@ -346,6 +510,27 @@ mod tests {
         assert_eq!(pasted_image_path("a.png"), None, "a relative path is text");
         assert_eq!(pasted_image_path("/tmp/notes.txt"), None);
         assert_eq!(pasted_image_path("/tmp/a.png\n/tmp/b.png"), None);
+    }
+
+    #[test]
+    fn cumulative_upload_budget_includes_base64_padding_and_excludes_stored_images() {
+        let attachments = [
+            Attachment {
+                number: 1,
+                image: ImageInput::Upload(ImagePayload {
+                    name: "Image #1".into(),
+                    media_type: "image/png".into(),
+                    data: "YQ==".into(),
+                }),
+            },
+            Attachment {
+                number: 2,
+                image: ImageInput::Stored(crate::runtime::image_tests::image_ref("Image #2")),
+            },
+        ];
+        let mut budget = ImageBudget::for_draft(&attachments).unwrap();
+        budget.add(MAX_UPLOAD_BYTES - 1).unwrap();
+        assert!(budget.add(1).is_err());
     }
 
     #[test]

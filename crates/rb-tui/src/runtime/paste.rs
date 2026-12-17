@@ -122,8 +122,8 @@ impl TuiRuntime {
 
         // A copied picture arrives as a paste with no text, and a dragged
         // file as a path: both attach the image.
-        if pasted.trim().is_empty() && self.paste_image_if_clipboard_has_one().await {
-            return Ok(());
+        if pasted.is_empty() {
+            return self.paste_image_action().await;
         }
         if self.paste_image_path(pasted) {
             return Ok(());
@@ -135,16 +135,12 @@ impl TuiRuntime {
         self.release_capturing_panel();
         let after = self.surface.input.text.len() + text.len();
         if after > MAX_INPUT_BYTES {
-            use rb_ipc::TranscriptMessage;
-            self.snapshot
-                .transcript
-                .messages
-                .push(TranscriptMessage::system_text(format!(
-                    "paste not inserted: the message would be {:.1} MB (limit {} MB). \
+            self.failure(format!(
+                "paste not inserted: the message would be {:.1} MB (limit {} MB). \
                      Save the text to a file and mention it with @path.",
-                    after as f64 / (1024.0 * 1024.0),
-                    MAX_INPUT_BYTES / (1024 * 1024),
-                )));
+                after as f64 / (1024.0 * 1024.0),
+                MAX_INPUT_BYTES / (1024 * 1024),
+            ));
             return Ok(());
         }
         self.insert_into_input(&text);
@@ -156,6 +152,7 @@ impl TuiRuntime {
 
     /// Insert `text` at the input cursor and leave the cursor after it.
     pub(super) fn insert_into_input(&mut self, text: &str) {
+        self.snap_after_image();
         let input = &mut self.surface.input;
         let cursor = input.text.floor_char_boundary(input.cursor);
         input.text.insert_str(cursor, text);

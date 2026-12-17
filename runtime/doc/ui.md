@@ -153,6 +153,19 @@ total, viewport }` (rows; the offset is 0 at the live bottom), and the
 runtime derives the share the statusline's scroll segment reads from
 `state.transcript.scroll_pct`.
 
+### Transcript notices
+
+Plain notices from commands, plugins and the daemon use the same markers
+as command results. A bullet marks information, `!` a warning and `✗` an
+error. Agent updates keep their directional arrows. Search and copy use
+the original text, including diagnostic details and command output.
+
+A successful `/reload` lists the permission mode and configuration paths
+once. Diagnostics follow it. Mouse capture, dictation settings and diagram copy
+confirmations appear as toasts. Reconnection progress appears in the status line. You can
+review these updates in `/messages`. A reconnect failure or an interrupted
+turn also leaves an explanation in the transcript.
+
 ### Following live output
 
 The transcript follows the newest output while its offset is 0. The wheel,
@@ -200,6 +213,24 @@ title, the build version (shown only when the client and the daemon differ)
 and the config path are not in the UI's state and read `not reported to the
 UI`. `require("rb.ui.status").rows(state, width)` returns the lines, for a
 panel of your own.
+
+## Tool results
+
+The transcript marks a successful skill load as **Used skill**. Skill
+discovery lists names and descriptions, model discovery shows
+provider-qualified models and available capabilities, and **Ask** shows
+the questions and answers, including any notes. Select a tool call in
+normal mode and press `za` to see its full output. The fold uses the same
+tool-card styles and options as the rest of the transcript.
+Sent agent messages show a preview. Expand the card to inspect the delivery
+receipt. Cancellations remain visible. Recipients see the sender and the
+message. Agent message, result
+submission and apply or discard cards show their full input inside the
+fold. Apply and discard receipts report whether the child's workspace was
+removed. Background agent results, job exits and monitor outcomes show
+the human-readable part of their notifications. The untrusted label
+identifies agent messages. The preview omits the delegation notice without
+changing the message sent to the model.
 
 ## Jobs
 
@@ -250,28 +281,36 @@ keys. `require("rb.ui.job_clock")` has `format`, `elapsed`, `describe` and
 ## Idle recap
 
 After a turn finishes and the keyboard and mouse have been idle for two
-minutes, the default layout borrows the empty input box for a recap. The
-transcript stays on the same rows when it appears or disappears. It extracts the outcome
+minutes, the default layout shows a one-line recap in the status bar.
+The permission mode stays visible. The composer and transcript keep their
+positions when it appears or disappears. It extracts the outcome
 and a follow-up from a long answer locally, without a new model call.
 Typing or scrolling dismisses it. Short answers, approvals and questions
 don't need another row. The recap stays out of the transcript and model
 context. The standalone `recap` panel remains available for custom layouts
-that replace the default input panel.
+that want two rows instead.
 
 ## Context
 
-`/context` is read-only. Its gauge shows window use and remaining space.
-The table estimates the last request by source. It lists system instructions,
-user and assistant content, tool schemas, calls and results, skill listings
-and loaded skills, summaries, notes, mentions, images and message framing.
-Rows show each source's share of the estimated request. An older record
-can show a single transcript row until the next response.
+`/context` shows the last known context count, the selected model's window
+capacity, and how many tokens remain. The meter normally uses the provider's
+prompt and reply counts. A response without usage leaves the previous count
+in place. Compaction and rewind supply estimates. An unknown count or capacity
+appears as such, and usage over capacity shows the overage.
 
-The estimate uses about four bytes per token for text and image dimensions
-for pictures. It can differ from the provider's count. The daemon reports
-the breakdown with a response. A compaction or rewind clears it until the
-next request. Models with unknown windows show usage without a gauge.
-The window redraws when the status snapshot changes.
+The chart below the meter shows the previous request's estimated input by
+source. Each bar and percentage uses the estimated input total as its scale.
+It includes system instructions, user and assistant messages, tool schemas,
+calls and results, skills, summaries, notes, mentions, attachments and message
+framing when present. A legacy record can show a single transcript row. The
+estimate uses about four bytes per text token and image dimensions for
+pictures. The daemon sends the breakdown with a response. Compaction and
+rewind clear it until a new response arrives.
+
+Related sources share a theme color. The chart uses distinct filled and empty
+glyphs, and every row has a label, count and percentage. Very narrow windows
+show those values in text. Use `j` and `k` to scroll if the chart runs beyond
+the window. The window updates when the status snapshot changes.
 `require("rb.ui.context").rows(state, width)` returns the lines, for a panel
 of your own.
 
@@ -300,6 +339,36 @@ hold. `enter` reads the whole message in a popup, `y` copies one, and
 `/messages clear` empties the ring (what a view shows stays up). The window
 renders when a message is reported, never per frame.
 
+## Attach screenshots
+
+Copy an image and press **Ctrl-V** in the main prompt. Use **Alt-V** if
+your terminal intercepts Ctrl-V. A highlighted `[Image #1]` appears at the
+cursor. Paste again to add another picture, and type around the labels,
+for example `Compare [Image #1] with [Image #2]`. Left and Right step over a
+label. Backspace just after it or Delete on it removes it. Ctrl-C clears
+the whole draft. Removing the last copy of a label releases its picture.
+
+The TUI reads the desktop clipboard on the machine running Rustbucket.
+Install `wl-clipboard` on Wayland, `xclip` on X11, or `pngpaste` on macOS.
+In tmux, use the same keys. Rustbucket checks the pane's session for
+`DISPLAY` and `WAYLAND_DISPLAY`. The clipboard helper needs access to that
+display. SSH and tmux's text buffers alone cannot supply image bytes.
+If the display is unavailable, drag an image file into the terminal or
+mention a file accessible to the client with `@path.png`.
+
+Your terminal's regular text paste still inserts text, including whitespace.
+An empty bracketed paste also checks for a picture. Some terminals send
+nothing for a copied screenshot, so use the dedicated image keys there.
+
+The prompt accepts PNG, JPEG, GIF and WebP. A message can contain up to
+20 images, including image mentions. Each upload can be up to 25 MiB,
+with 64 MiB total before encoding. Clipboard images stay in memory until
+sent or discarded. The daemon checks and resizes the bytes for the model,
+stores images with the session and keeps the original if it resizes one.
+A known text-only model rejects new pictures and leaves the draft editable.
+Use **Ctrl-P** to change models without clearing the prompt. Old images
+already in the conversation become text placeholders on a text-only model.
+
 ## Copy
 
 `/copy` opens the last assistant reply in a kit window (`rb.ui.copy`): the
@@ -312,10 +381,11 @@ path in Rust, so both copy the same text.
 
 ## Thinking
 
-Thinking blocks draw as one dim line, `Thinking` and the start of the latest
-thinking text cut to the width. During streaming, the preview types one
-character at a time with a blinking cursor. A full line pauses for about
-two seconds before the cursor erases it and types the next. Expanding the
+Thinking blocks draw as one dim line. The preview types one grapheme
+at a time, leaves room for the blinking cursor, and breaks at a sentence
+or word boundary. An ellipsis marks a cut. Each excerpt pauses for about
+a second before it erases quickly and the next one starts. The visible
+excerpt stays in place when the answer arrives. Expanding the
 block always shows all the text received so far. `rb.opt.ui.transcript.roles.thinking`
 holds the words and the default: `collapsed = false` starts every block open.
 
@@ -442,6 +512,7 @@ and answers `"run"` or `"queue"`. Every command the runtime ships says which.
 | `/model` `/effort` | the daemon applies the choice from the next turn. The turn that runs keeps its provider and reasoning setting |
 | `/mode` `/permissions` `/providers` `/monitor` `/selfdev` `/swap` | settings and views that act on the running turn on purpose |
 | `/reload` `/trust` | the daemon reloads at once and the session reloads when its turn ends, which its notice says |
+| `/restart` | requires an idle session and restarts this client. In dangerous mode, choose `[Y]` to keep it, `[N]` for regular mode or `[Esc]` to cancel |
 | `/skills` `/sessions` `/rename` `/export` `/reconnect` `/restart-daemon` `/exit` `/new` | a read, a record the turn does not hold, or the end of the client |
 | `/tree` `/rewind` `/undo` `/redo` `/fork` | the picker opens at once. The daemon refuses the change while a turn runs, and its notice says so |
 
@@ -453,6 +524,32 @@ and answers `"run"` or `"queue"`. Every command the runtime ships says which.
 A plugin that wants a read of its own to run during a turn registers a UI
 command with `during_turn = "run"` over an `rb.rpc` handler, as the `git`
 plugin does for `/diff`.
+
+### Prompt history
+
+`/rewind` and `/fork` (also `/branch`) open the same searchable history.
+The newest prompt is at the bottom, just above `● HEAD`, the current end
+of the conversation. Press Up to go back, Down to move forward, Home or
+End to jump, and Esc to leave. Type words to search full prompts, branch
+titles and session IDs. Ctrl-T hides or restores the preview.
+
+- `/fork` starts at HEAD. Enter there copies all messages to a new session.
+  On a numbered prompt, Enter copies everything **before** it. For example,
+  select prompt 4 to keep the first three turns, including their tool
+  calls and results. Edit the fourth prompt in the new input box. The
+  source stays intact. Forks share workspace files. Use `/new` to start
+  empty.
+- `/rewind` starts on the newest prompt. Enter previews a cut **before**
+  the selected prompt in this session. Check the message count and file
+  choices. A second Enter alone makes no changes. Use the highlighted key
+  to confirm or Esc to cancel. Shell effects stay in place.
+- `◆` leads to another saved session. Enter resumes it, with the usual
+  checks before leaving the current one. The tree shows the original
+  source, its other forks (siblings), and forks of this conversation.
+  Each connection appears after the last prompt copied at the split.
+  A `◇` at the top means the split could not be verified, for example
+  after a rewind past that point or with an older log. A repeated prompt
+  number alone never creates a connection. Use `/tree` for the folder.
 
 ### Session tree
 
@@ -736,11 +833,9 @@ This describes the launch acknowledgement, not the agent's current lifecycle.
 Children retain their call IDs, individual navigation and folds, hook and
 auto-approval attribution. Confirmed launch results are hidden when folded;
 expanding a child shows its original result (with the usual output limits).
-Client-generated “→ title started” notices are also hidden only when their
-child session ID matches a confirmed launch in a selected group. Titles are
-never used for matching; external starts, singletons, and finish/failure
-notices remain visible. Authoritative transcript replacements discard this
-client-only notice identity.
+An agent's start notice is hidden while its exact `spawn` card is in the
+transcript, including pending calls and individual cards. Standalone starts
+and finish notices stay visible.
 Errors, denials, cancellations, unknown payloads, and orphan results remain
 visible. Grouped children draw through the tool surface's built-ins unless a
 `tool.call` hook takes the card; a hook that wants a launch group's child
@@ -774,11 +869,13 @@ The `default` layout stacks, top to bottom:
 
 1. the transcript, which takes the free rows,
 2. the todo checklist, only while the model keeps a list, up to seven rows,
-3. the input box, one text row when empty, growing with what you type up to
+3. the config hint, one row while an update is pending,
+4. the input box, one text row when empty, growing with what you type up to
    ten text rows,
-4. the status line, one row under the box.
+5. the status line, one row under the box,
+6. the agent list while child runs are present.
 
-The `focus` layout is the transcript and the input. Nothing ships a sidebar.
+The `focus` layout keeps the transcript, the optional config hint and the input.
 
 ### The bottom area
 
@@ -840,6 +937,11 @@ A selection a script or the vim plugin sets (`rb.ui.input.select`) draws with
 the `ui.input.selection` style, which falls back to `ui.input.cursor` when a
 theme names no such style.
 
+The `config_hint` panel in both layouts puts `/restart — config updated`
+above the input, aligned right. It takes no space when the files are current.
+For project files that the daemon supplies, run `/reload` first. Custom layouts
+can include the same fitted panel or add the `config_stale` status segment.
+
 The status line is aligned with the typed text of the box. Its sections are
 named segments, joined with a dim ` │ ` (the groups and the separators are
 `rb.opt.ui.statusline`'s, the [statusline surface](surfaces.md#statusline)):
@@ -847,7 +949,7 @@ named segments, joined with a dim ` │ ` (the groups and the separators are
 | Group | Segments |
 |---|---|
 | left | `mode` (only outside insert mode), `nav_position`, `model`, `cwd` (the folder's name), `git` (the repository, [below](#the-git-segment)), then `context`, `limits` and `cost` (the `usage-status` component); the `vim` plugin inserts its `vim` chip after `mode` when it is on |
-| center | `status` (what the session is in: `paused` while a card waits, `reviewing` while the auto reviewer judges a batch, `agents: N` while children run, `cancelling…` while a cancel is under way; nothing for the model's own work or for the last event), then `connection`, `config_stale`, `auto_review` (`auto review blocked`, while the reviewer's circuit is open), `dictation`, `jobs` (`jobs:2 12m03s`: the count and the longest-running job's time), `mcp`, `team_status` (`teams: N`), `pipeline_status` (`pipes: N`), `scroll`, each only when it has something to show |
+| center | `status` (what the session is in: `paused` while a card waits, `reviewing` while the auto reviewer judges a batch, `agents: N` while children run, `cancelling…` while a cancel is under way; nothing for the model's own work or for the last event), then `connection`, `auto_review` (`auto review blocked`, while the reviewer's circuit is open), `dictation`, `jobs` (`jobs:2 12m03s`: the count and the longest-running job's time), `mcp`, `team_status` (`teams: N`), `pipeline_status` (`pipes: N`), `scroll`, each only when it has something to show |
 | right | `shortcuts` (`? shortcuts`, while idle), `permission_mode` (colored by `ui.statusline.perm.<mode>`) |
 
 `effort`, `provider`, `cwd_path` (the whole path), `status`, `tokens` and

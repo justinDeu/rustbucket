@@ -135,7 +135,11 @@ async fn a_lua_spawn_backend_runs_a_child_through_rb_process_spawn() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_model_spawns_through_a_lua_backend_and_the_hook_names_it() {
     let (provider, _) = FnProvider::new(|call, _| match call {
-        0 => tool_calls(&[("c1", "spawn", json!({ "agent": "worker", "task": "go" }))]),
+        0 => tool_calls(&[(
+            "c1",
+            "spawn",
+            json!({ "agent": "worker", "background": false, "task": "go" }),
+        )]),
         _ => text("done"),
     });
     let s = test_session(
@@ -381,8 +385,11 @@ async fn rb_model_complete_asks_the_session_model_with_no_tools_and_books_the_us
         ),
     )
     .await;
-    let events = s.send("go", CancellationToken::new()).await;
-    drop(events);
+    let bus = s.app.get_bus(&s.id).await.unwrap();
+    bus.seed_status(rb_schema::status::StatusSnapshot::default());
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    bus.attach(tx);
+    s.send("go", CancellationToken::new()).await;
     let (output, is_error) = s.result_of("c1").await;
     assert!(!is_error, "{output}");
     assert_eq!(output, "the completion|120|30|claude-sonnet-4-5");
@@ -402,21 +409,31 @@ async fn rb_model_complete_asks_the_session_model_with_no_tools_and_books_the_us
         assert_eq!(completion.system[0].text, "one word");
         assert_eq!(completion.max_tokens, Some(20));
     }
-    // Its usage is added to the session's total, once the turn that asked
-    // for it has released the record.
-    let started = Instant::now();
-    loop {
-        let total = s.handle.lock().await.usage_total.clone();
-        if total.input_tokens >= completion_usage.input_tokens {
-            assert!(total.output_tokens >= completion_usage.output_tokens);
-            break;
+    // The completion books spend after the turn releases the record. The
+    // usage event still describes the conversation's context breakdown.
+    let breakdown = tokio::time::timeout(rb_testing::HANG_LIMIT, async {
+        while let Some(message) = rx.recv().await {
+            for event in message.to_server_events() {
+                if let ServerEvent::UsageUpdated {
+                    turn,
+                    session_total,
+                    breakdown,
+                    ..
+                } = event
+                    && turn == completion_usage
+                {
+                    assert!(session_total.input_tokens >= completion_usage.input_tokens);
+                    assert!(session_total.output_tokens >= completion_usage.output_tokens);
+                    return breakdown.expect("the conversation's context breakdown");
+                }
+            }
         }
-        assert!(
-            started.elapsed() < rb_testing::HANG_LIMIT,
-            "never booked: {total:?}"
-        );
-        tokio::time::sleep(Duration::from_millis(25)).await;
-    }
+        panic!("the usage stream closed before booking");
+    })
+    .await
+    .expect("booked plugin completion usage");
+    assert_eq!(bus.status().unwrap().breakdown.as_ref(), Some(&breakdown));
+    assert_eq!(s.handle.lock().await.context_breakdown, Some(breakdown));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

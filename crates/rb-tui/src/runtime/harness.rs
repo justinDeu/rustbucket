@@ -243,6 +243,19 @@ impl HarnessUi {
         Ok(n)
     }
 
+    /// Match the terminal's Lua wakeups between ordinary harness ticks.
+    /// The headless clock measures time since the last tick.
+    pub fn next_tick(&self, heartbeat: std::time::Duration) -> Instant {
+        let rt = &self.ui.rt;
+        let delay = rt
+            .lua_ui
+            .next_wake()
+            .map(|due| due.saturating_duration_since(rt.ui_now()))
+            .unwrap_or(heartbeat)
+            .clamp(std::time::Duration::from_millis(1), heartbeat);
+        self.caught_up + delay
+    }
+
     /// Let the UI's clock catch up with the wall: spinners turn, toasts run
     /// out, countdowns count.
     pub async fn tick(&mut self) -> Result<()> {

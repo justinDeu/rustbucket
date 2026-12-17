@@ -140,6 +140,8 @@ pub struct Settings {
     /// (rate limit, overload, server error, dropped connection) is sent
     /// again before the failure is reported. Zero disables retrying.
     pub max_retries: u32,
+    /// Upper bound on backoff and provider retry hints. Zero disables retries.
+    pub max_retry_delay_secs: Option<u64>,
     /// Seconds a model request may go without receiving any data, before
     /// or during the response stream, until it is abandoned with an error.
     /// Zero waits forever. Defaults to
@@ -201,6 +203,7 @@ impl Default for Settings {
             provider: ProviderId::from_name(provider),
             model: default_model_for_provider(provider),
             max_retries: 3,
+            max_retry_delay_secs: None,
             stream_idle_timeout_secs: DEFAULT_STREAM_IDLE_TIMEOUT_SECS,
             max_output_tokens: None,
             reasoning_effort: ReasoningEffort::default(),
@@ -232,6 +235,7 @@ impl Settings {
         rb_providers::HttpOptions {
             stream: self.stream_options(),
             max_retries: self.max_retries,
+            max_retry_delay_secs: self.max_retry_delay_secs,
             tls: Default::default(),
         }
     }
@@ -458,6 +462,7 @@ impl AppConfig {
                 provider: ProviderId::from_name(&provider),
                 model,
                 max_retries,
+                max_retry_delay_secs: transport.max_retry_delay_secs,
                 stream_idle_timeout_secs,
                 max_output_tokens,
                 reasoning_effort,
@@ -671,6 +676,7 @@ mod tests {
     #[test]
     fn idle_timeout_comes_from_the_settings_and_zero_disables_it() {
         let mut settings = Settings {
+            max_retry_delay_secs: None,
             stream_idle_timeout_secs: 120,
             ..Settings::default()
         };

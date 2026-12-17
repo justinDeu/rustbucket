@@ -21,8 +21,14 @@
 local SUBCOMMANDS = { "on", "off", "setup", "doctor", "model", "refine", "toggle" }
 local USAGE = "on|off|setup|doctor|model <name>|refine on|off"
 
+-- Keep instructions and diagnostic output available for copy. Local
+-- switches only need a short confirmation, like a theme change.
 local function notice(text)
   return { kind = "notice", text = text }
+end
+
+local function confirm(text)
+  rb.ui.notify({ text = text })
 end
 
 local function dictation(ctx)
@@ -36,12 +42,12 @@ local function dictation(ctx)
     return { kind = "ui_action", action = "dictation.toggle" }
   elseif sub == "on" then
     rb.dictation.enable()
-    return notice("dictation enabled")
+    return confirm("dictation enabled")
   elseif sub == "off" then
     rb.dictation.disable()
     -- Aborts a recording in flight.
     rb.ui.action.run("dictation.cancel")
-    return notice("dictation disabled")
+    return confirm("dictation disabled")
   elseif sub == "setup" then
     return notice(rb.dictation.install_help())
   elseif sub == "doctor" then
@@ -49,16 +55,16 @@ local function dictation(ctx)
   elseif sub == "model" then
     rb.dictation.set_model(value)
     if value then
-      return notice("dictation STT model set to " .. value)
+      return confirm("dictation STT model set to " .. value)
     end
-    return notice("dictation STT model override cleared (using config/env)")
+    return confirm("dictation STT model override cleared (using config/env)")
   elseif sub == "refine" then
     if value == "on" then
       rb.dictation.refine_enable()
-      return notice("dictation refine enabled")
+      return confirm("dictation refine enabled")
     elseif value == "off" then
       rb.dictation.refine_disable()
-      return notice("dictation refine disabled")
+      return confirm("dictation refine disabled")
     end
     return notice("usage: /dictation refine on|off")
   end

@@ -17,7 +17,7 @@ pub(crate) struct PendingReload {
     /// The fingerprint the session's VM was built from.
     pub(crate) built_from: String,
     /// A saved setting asked for it, not a `/reload`: the session tells its
-    /// clients the mode it runs in, with no "config reloaded" notice, and
+    /// clients the mode it runs in, with no reload notice, and
     /// its MCP servers keep running.
     pub(crate) quiet: bool,
 }
@@ -30,9 +30,6 @@ impl From<String> for PendingReload {
         }
     }
 }
-
-/// The notice a reloaded session shows in its transcript.
-pub(crate) const RELOADED_NOTICE: &str = "config reloaded";
 
 fn system_event(text: impl Into<String>) -> ServerEvent {
     ServerEvent::MessageAdded {
@@ -56,7 +53,7 @@ impl Engine {
                 .load(std::sync::atomic::Ordering::Acquire)
     }
 
-    /// Reload `session_id` with `announce`, serialized with every other
+    /// Reload `session_id`, serialized with every other
     /// reload. Lock order is always the session's turn slot, then
     /// `config_reload`, and `config_reload` never waits on a session lock: a
     /// session in a turn would otherwise hold every reload up. A busy session
@@ -64,7 +61,6 @@ impl Engine {
     pub(crate) async fn reload_session_serialized(
         self: &Arc<Self>,
         session_id: &str,
-        announce: bool,
     ) -> Result<Option<Vec<ServerEvent>>> {
         let runner = crate::TurnRunner::new(self.clone());
         let slot = match runner.claim_checked(session_id).await {
@@ -77,7 +73,7 @@ impl Engine {
         };
         let events = {
             let _serial = self.config_reload.lock().await;
-            self.reload_session(session_id, announce).await
+            self.reload_permissions(session_id).await
         };
         slot.release();
         events.map(Some)
@@ -118,12 +114,12 @@ impl Engine {
                 Err(error) => {
                     tracing::warn!(%error, "the daemon scripts could not reload");
                     events.push(system_event(format!(
-                        "the daemon scripts could not reload: {error:#}"
+                        "error: the daemon scripts could not reload: {error:#}"
                     )));
                 }
             }
         }
-        let own = self.reload_session_serialized(session_id, true).await;
+        let own = self.reload_session_serialized(session_id).await;
         // The others follow whether or not this session's own reload worked.
         self.spawn_follow(Some(session_id.to_string()));
         match own? {
@@ -286,13 +282,15 @@ impl Engine {
                 .await
                 .map(|rebuilt| rebuilt.quiet_events(session_id))
         } else {
-            self.reload_session(session_id, true).await
+            self.reload_permissions(session_id).await
         };
         let events = match reloaded {
             Ok(events) => events,
             Err(error) => {
                 tracing::warn!(session_id, %error, "the session could not follow the reload");
-                vec![system_event(format!("config reload failed: {error:#}"))]
+                vec![system_event(format!(
+                    "error: config reload failed: {error:#}"
+                ))]
             }
         };
         if let Some(bus) = self.sessions.bus(session_id).await {

@@ -307,6 +307,7 @@ impl TuiRuntime {
                         // stay dropped (`chord_to_char` refuses them).
                         self.release_capturing_panel();
                     }
+                    self.snap_after_image();
                     self.surface.input.text.insert(self.surface.input.cursor, c);
                     self.surface.input.cursor += c.len_utf8();
                     self.surface.autocomplete_selected = 0;
@@ -338,6 +339,12 @@ impl TuiRuntime {
                 .to_string();
             return Ok(LoopControl::Continue);
         }
+        self.prune_images();
+        if is_command && self.snapshot.observation.is_none() && !self.surface.attachments.is_empty()
+        {
+            self.warning("Slash commands cannot send images. Remove the command or the image.");
+            return Ok(LoopControl::Continue);
+        }
         let raw = std::mem::take(&mut self.surface.input.text);
         self.surface.input.cursor = 0;
         let input = raw.trim().to_string();
@@ -358,7 +365,7 @@ impl TuiRuntime {
             self.chips_without_pictures(&input)
         };
         if !orphans.is_empty() {
-            self.notice(format!(
+            self.failure(format!(
                 "not sent: {} has no picture. Paste it again, or delete it from the message.",
                 orphans.join(", ")
             ));
@@ -387,6 +394,7 @@ impl TuiRuntime {
             return result;
         }
         let Some(input) = self.apply_submit_hooks(input).await? else {
+            self.prune_images();
             return Ok(LoopControl::Continue);
         };
         // A hook can consume a submission without sending anything.
@@ -436,19 +444,45 @@ impl TuiRuntime {
         // file-mention blocks ahead of the text block. Files that don't
         // exist / are binary are skipped (no block), preserving the typed
         // text intact.
-        let found = match self.snapshot.working_dir.as_deref() {
-            Some(cwd) => build_mention_payloads(
-                &input,
-                std::path::Path::new(cwd),
-                &self.snapshot.mcp.resources,
-            ),
-            None => Mentions::default(),
+        // Count both pasted and mentioned images, before copying them for IPC.
+        let attachments = self.take_attachments(&input);
+        let found = images::ImageBudget::for_draft(&attachments).and_then(|budget| {
+            match self.snapshot.working_dir.as_deref() {
+                Some(cwd) => build_mention_payloads(
+                    &input,
+                    std::path::Path::new(cwd),
+                    &self.snapshot.mcp.resources,
+                    budget,
+                ),
+                None => Ok(Mentions::default()),
+            }
+        });
+        let found = match found {
+            Ok(found) => found,
+            Err(error) => {
+                self.restore_unsent(&input, attachments);
+                self.failure(format!(
+                    "Message not sent: {error}. Remove an image and try again."
+                ));
+                return Ok(LoopControl::Continue);
+            }
         };
         // Pasted pictures first, in the order of their chips, then the ones
         // named with `@path`.
-        let attachments = self.take_attachments(&input);
         let mut images: Vec<ImageInput> = attachments.iter().map(|a| a.image.clone()).collect();
         images.extend(found.images);
+        if !images.is_empty()
+            && !found.files.is_empty()
+            && rb_ipc::frame_size(
+                &(&input, &found.files, &images),
+                rb_ipc::MAX_FRAME_BYTES - 4096,
+            )
+            .is_err()
+        {
+            self.restore_unsent(&input, attachments);
+            self.failure("Message not sent: the text and attachments exceed the 128 MiB frame limit. Remove a file or image and try again.");
+            return Ok(LoopControl::Continue);
+        }
 
         // A message that starts a turn flips the streaming-waiting flag
         // *before* the IPC send so the first redraw after submit already
@@ -456,8 +490,9 @@ impl TuiRuntime {
         // AssistantMessageStart event might not arrive for several hundred
         // milliseconds. One that joins a turn leaves the spinner as it is.
         // A child's view shows the child's own stream instead.
-        if !child_view && !self.is_agent_running() {
-            self.surface.waiting_since = Some(Instant::now());
+        let tentative_wait = (!child_view && !self.is_agent_running()).then(Instant::now);
+        if tentative_wait.is_some() {
+            self.surface.waiting_since = tentative_wait;
             self.snapshot.transcript.streaming.waiting = true;
             self.snapshot.daemon.status = "streaming".to_string();
         } else if delivery == Delivery::Interrupt {
@@ -476,6 +511,7 @@ impl TuiRuntime {
             images: images.clone(),
             delivery,
             attachments,
+            tentative_wait,
             rejected: false,
         };
         // Even a failed write can have reached the daemon. Keep the same id
@@ -494,11 +530,13 @@ impl TuiRuntime {
             })
             .await
         {
-            self.surface.waiting_since = None;
-            self.snapshot.transcript.streaming.waiting = false;
+            if tentative_wait.is_some() {
+                self.surface.waiting_since = None;
+                self.snapshot.transcript.streaming.waiting = false;
+            }
             self.snapshot.daemon.status =
                 format!("admission unknown; message kept for reconnect: {e}");
-            self.notice("Message and images retained until admission is confirmed; reconnect retries the same message id.");
+            self.warning("Message and images retained until admission is confirmed; reconnect retries the same message id.");
         }
         Ok(LoopControl::Continue)
     }
@@ -525,19 +563,23 @@ impl TuiRuntime {
             pending.session_id == session_id && pending.client_msg_id == client_msg_id
         }) {
             pending.rejected = true;
+            if self.snapshot.session_id.as_deref() == Some(session_id)
+                && pending.tentative_wait.is_some()
+                && pending.tentative_wait == self.surface.waiting_since
+            {
+                self.surface.waiting_since = None;
+                self.snapshot.transcript.streaming.waiting = false;
+            }
         }
-        self.restore_rejected_submissions();
     }
 
-    fn restore_rejected_submissions(&mut self) {
-        let mut at = 0;
-        while at < self.surface.pending_submissions.len() {
+    pub(super) fn restore_rejected_submissions(&mut self) {
+        // Each draft is prepended, so start with the newest.
+        for at in (0..self.surface.pending_submissions.len()).rev() {
             let pending = &self.surface.pending_submissions[at];
             if pending.rejected && self.snapshot.input_session_id() == Some(&pending.session_id) {
                 let pending = self.surface.pending_submissions.remove(at);
                 self.restore_unsent(&pending.content, pending.attachments);
-            } else {
-                at += 1;
             }
         }
     }
@@ -546,21 +588,36 @@ impl TuiRuntime {
     /// never remove entries: only the daemon's admission decision does.
     pub(crate) async fn retry_pending_submissions(&mut self) {
         self.restore_rejected_submissions();
-        for pending in self.surface.pending_submissions.clone() {
-            if pending.rejected || self.snapshot.session_id.as_ref() != Some(&pending.session_id) {
+        if let Some(session) = self.snapshot.session_id.clone() {
+            self.retry_submissions_for(&session).await;
+        }
+        if let Some(child) = self
+            .snapshot
+            .observation
+            .as_ref()
+            .map(|o| o.child_session_id.clone())
+        {
+            self.retry_submissions_for(&child).await;
+        }
+    }
+
+    pub(super) async fn retry_submissions_for(&mut self, session: &str) {
+        for at in 0..self.surface.pending_submissions.len() {
+            let pending = &self.surface.pending_submissions[at];
+            if pending.rejected || pending.session_id != session {
                 continue;
             }
             let request = ClientRequest::SubmitInput {
                 diagrams: Some(self.diagram_caps()),
-                client_msg_id: pending.client_msg_id,
-                session_id: pending.session_id,
-                content: pending.content,
-                mentions: pending.mentions,
-                images: pending.images,
+                client_msg_id: pending.client_msg_id.clone(),
+                session_id: pending.session_id.clone(),
+                content: pending.content.clone(),
+                mentions: pending.mentions.clone(),
+                images: pending.images.clone(),
                 delivery: pending.delivery,
             };
             if let Err(e) = self.client.send(request).await {
-                self.notice(format!(
+                self.failure(format!(
                     "message retained awaiting admission; retry failed: {e}"
                 ));
             }
@@ -631,6 +688,9 @@ impl TuiRuntime {
         // A child's view sends to the child the way the main view sends to
         // the main session (`send_input`).
         let child_view = self.snapshot.observation.is_some();
+        if self.edit_image(&action) {
+            return Ok(LoopControl::Continue);
+        }
         match action {
             InputAction::Submit => return self.submit_input(Delivery::Steer).await,
             InputAction::Queue => return self.submit_input(Delivery::Queue).await,
@@ -651,6 +711,7 @@ impl TuiRuntime {
             }
 
             InputAction::InsertNewline => {
+                self.snap_after_image();
                 let input = &mut self.surface.input;
                 input.text.insert(input.cursor, '\n');
                 input.cursor += 1;
@@ -698,7 +759,9 @@ impl TuiRuntime {
                     // waits is the main session's, so a child's view skips
                     // it.
                     self.pull_back_last_pending().await?;
-                } else if let Some(text) = self.surface.history.navigate_older(&input.text) {
+                } else if (child_view || self.surface.attachments.is_empty())
+                    && let Some(text) = self.surface.history.navigate_older(&input.text)
+                {
                     input.text = text.to_string();
                     input.cursor = input.text.len();
                 }
@@ -709,7 +772,7 @@ impl TuiRuntime {
                 let input = &mut self.surface.input;
                 if let Some(new_cursor) = new_cursor {
                     input.cursor = new_cursor;
-                } else {
+                } else if child_view || self.surface.attachments.is_empty() {
                     let was_navigating = self.surface.history.is_navigating();
                     if let Some(text) = self.surface.history.navigate_newer() {
                         input.text = text.to_string();
@@ -933,10 +996,11 @@ impl TuiRuntime {
         let text = deferred.join("\n");
         self.surface.input.cursor = text.len();
         self.surface.input.text = text;
+        self.surface.attachments.clear();
         match deferred.len() {
             0 => {}
-            1 => self.notice("1 queued command was not run. It is in the input box."),
-            n => self.notice(format!(
+            1 => self.warning("1 queued command was not run. It is in the input box."),
+            n => self.warning(format!(
                 "{n} queued commands were not run. They are in the input box."
             )),
         }

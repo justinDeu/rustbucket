@@ -76,6 +76,24 @@ local function search_footer(vm, width)
   end
 end
 
+-- Only a live attachment is highlighted. An old prompt recalled from
+-- history can have identical text without the bytes behind it.
+local function append_text(spans, text, images)
+  local from = 1
+  if images then
+    for first, number, after in text:gmatch("()%[Image #(%d+)%]()") do
+      if images[number] then
+        if first > from then
+          spans[#spans + 1] = { text = text:sub(from, first - 1), style = "ui.input.text" }
+        end
+        spans[#spans + 1] = { text = text:sub(first, after - 1), style = "ui.input.image" }
+        from = after
+      end
+    end
+  end
+  spans[#spans + 1] = { text = text:sub(from), style = "ui.input.text" }
+end
+
 rb.ui.surface.define("input", {
   version = 1,
   groups = { "border", "prompt", "text", "placeholder", "cursor", "title", "footer" },
@@ -85,6 +103,37 @@ rb.ui.surface.define("input", {
     -- out keeps the built-in's.
     decorate = { class = "card", keys = { "idle", "busy", "queued", "search", "dictation", "observe" } },
   },
+})
+
+-- A stale client is a property of this terminal, independent of the
+-- transcript. Take one row above the box only while an update is pending.
+local function config_hint(ctx)
+  local width = (ctx.area or {}).width or 0
+  for _, d in ipairs(ctx.state and ctx.state.diagnostics or {}) do
+    if d.kind == "config_stale" then
+      local label = d.message
+      if rb.ui.text.width(label) + 1 > width then
+        label = label:match("^/reload") and "/reload" or "/restart"
+      end
+      local cells = rb.ui.text.width(label)
+      if cells <= width then
+        return { kind = "line", align = "right", spans = {
+          { text = label .. (cells < width and " " or ""), style = "status.warn" },
+        } }
+      end
+    end
+  end
+end
+
+rb.ui.panel.register("config_hint", {
+  description = "How to apply a configuration change",
+  prepare = function(ctx)
+    local line = config_hint(ctx)
+    return line and 1 or 0, function() return line or { kind = "spacer", height = 0 } end
+  end,
+  render = function(ctx)
+    return config_hint(ctx) or { kind = "spacer", height = 0 }
+  end,
 })
 
 rb.ui.panel.register("input", {
@@ -238,6 +287,11 @@ rb.ui.panel.register("input", {
     -- entries first, and where they say nothing the dynamic ones — the
     -- phases of dictation, the child's alias, the cursor's row among hidden
     -- rows.
+    local images
+    if input.images and #input.images > 0 then
+      images = {}
+      for _, n in ipairs(input.images) do images[tostring(n)] = true end
+    end
     local title, footer
     if state == "dictation" and vm.dictation then
       local d = vm.dictation
@@ -259,6 +313,9 @@ rb.ui.panel.register("input", {
       -- The agent on screen, in the box's top-left corner.
       local alias = vm.observe.alias
       title = " " .. (type(alias) == "string" and alias ~= "" and alias or "agent") .. " "
+    end
+    if images and not footer and panel_width >= 34 then
+      footer = " Backspace removes an image "
     end
     local inline_count
     if state == "search" or committed then
@@ -342,7 +399,7 @@ rb.ui.panel.register("input", {
 
       local hint = merged.placeholder
       if M.suggestion and state == "idle" and mode == "insert" and v == 1 and text == ""
-        and not ctx.card_has_keys and not (ctx.state and ctx.state.recap) and content_width >= 16 then
+        and not ctx.card_has_keys and content_width >= 16 then
         M.visible_suggestion = M.suggestion
         hint = "Tab  " .. M.suggestion
       end
@@ -370,24 +427,16 @@ rb.ui.panel.register("input", {
           }
         end
         children[#children + 1] = { kind = "line", spans = spans }
-      elseif v == view.cursor.row then
-        children[#children + 1] = {
-          kind = "line",
-          spans = {
-            { text = prefix_text, style = prefix_style },
-            { text = view.cursor.before, style = "ui.input.text" },
-            { text = view.cursor.at, style = cursor_style },
-            { text = view.cursor.after, style = "ui.input.text" },
-          },
-        }
       else
-        children[#children + 1] = {
-          kind = "line",
-          spans = {
-            { text = prefix_text, style = prefix_style },
-            { text = row_text, style = "ui.input.text" },
-          },
-        }
+        local spans = { { text = prefix_text, style = prefix_style } }
+        if v == view.cursor.row then
+          append_text(spans, view.cursor.before, images)
+          spans[#spans + 1] = { text = view.cursor.at, style = cursor_style }
+          append_text(spans, view.cursor.after, images)
+        else
+          append_text(spans, row_text, images)
+        end
+        children[#children + 1] = { kind = "line", spans = spans }
       end
     end
 
@@ -404,23 +453,6 @@ rb.ui.panel.register("input", {
       panel_state.cursor_x = area_x + geometry.left + prefix_width + view.cursor.col
       panel_state.cursor_y = area_y + geometry.top + (warning_row and 1 or 0)
         + (view.cursor.row - view.first)
-    end
-    -- Borrow the empty composer's rows for a recap. The transcript gets
-    -- exactly the same viewport before, during and after the idle period.
-    if state == "idle" and text == "" and not ctx.card_has_keys and not card_title
-      and ctx.state and ctx.state.recap and total_height >= 3 then
-      local count, draw = require("rb.ui.panels.recap").prepare(ctx)
-      if count > 0 then
-        local node = draw()
-        node.children[total_height] = { kind = "line", spans = {
-          { text = "  › ", style = prompt_style },
-          { text = "Type to reply", style = "ui.input.placeholder" },
-        } }
-        for i = count + 1, total_height - 1 do node.children[i] = { kind = "line", spans = {} } end
-        panel_state.cursor_x, panel_state.cursor_y = area_x + 4, area_y + total_height - 1
-        rb.ui.state.set_panel("input", panel_state)
-        return node
-      end
     end
     rb.ui.state.set_panel("input", panel_state)
 

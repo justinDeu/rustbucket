@@ -76,7 +76,12 @@ async fn ask_makes_the_engines_card_and_the_answer_reaches_the_tool() {
     // The engine's ask tool took the answer; the model waits for more.
     assert!(h.script.waiting());
     let shown = screen(&mut h).await;
-    assert!(shown.contains("\"answer\":\"JSON lines\""), "{shown}");
+    assert!(
+        shown.contains("Q  Where should the session index live"),
+        "{shown}"
+    );
+    assert!(shown.contains("A  JSON lines"), "{shown}");
+    assert!(!shown.contains("\"answer\":"), "{shown}");
     assert!(shown.contains(long_answer), "{shown}");
     ok(&mut h, &["say", "Going", "with", "JSON", "lines."]).await;
     assert!(screen(&mut h).await.contains("Going with JSON lines."));

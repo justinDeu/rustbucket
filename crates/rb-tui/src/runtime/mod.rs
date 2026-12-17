@@ -66,7 +66,7 @@ pub struct TuiStartArgs {
     pub dangerous: bool,
     /// The view a TUI of another build saved before it started this binary
     /// in its place, after a daemon swap: restored once the session opens.
-    pub resume_view: Option<std::path::PathBuf>,
+    pub resume_view: Option<resume_view::ResumeView>,
 }
 
 /// The `--dangerous` flag of a startup that opened the session picker. It

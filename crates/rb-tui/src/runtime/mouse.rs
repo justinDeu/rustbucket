@@ -296,7 +296,7 @@ impl TuiRuntime {
             if selection.copy && !copied.trim().is_empty() {
                 let copy = self.lua.registries.clipboard.lock().unwrap().clone();
                 if !(copy.0)(&copied) {
-                    self.notice("Clipboard unavailable");
+                    self.failure("Clipboard unavailable");
                 }
                 selection.copy = false;
             }

@@ -32,6 +32,9 @@ pub struct RetryPolicy {
     /// through. A longer one is reported to the user instead: nobody wants
     /// a turn that silently sleeps for an hour.
     pub max_retry_after: Duration,
+    /// Explicit configuration clamps the delay even for long Retry-After
+    /// hints. None retains the separate default cutoff for such hints.
+    pub delay_cap: Option<Duration>,
 }
 
 impl RetryPolicy {
@@ -41,6 +44,7 @@ impl RetryPolicy {
             base_delay: Duration::from_secs(1),
             max_delay: Duration::from_secs(30),
             max_retry_after: Duration::from_secs(60),
+            delay_cap: None,
         }
     }
 
@@ -49,6 +53,16 @@ impl RetryPolicy {
     fn delay_for(&self, error: &ProviderError, retries_done: u32) -> Option<Duration> {
         if !error.kind.is_transient() || retries_done >= self.max_retries {
             return None;
+        }
+        if let Some(cap) = self.delay_cap {
+            if cap.is_zero() {
+                return None;
+            }
+            let delay = error
+                .retry_after
+                .unwrap_or_default()
+                .max(self.backoff(retries_done));
+            return Some(delay.min(cap));
         }
         match error.retry_after {
             // A reset time is a lower bound. Repeated zero or tiny hints
@@ -91,12 +105,17 @@ impl Provider for RetryingProvider {
     /// cancelled turn) also stops a connection attempt or a backoff wait.
     async fn send(&self, request: ProviderRequest) -> Result<ProviderEventStream> {
         let (tx, rx) = mpsc::unbounded_channel();
-        let policy = match request.transport.max_retries {
-            Some(max_retries) => RetryPolicy {
-                max_retries,
-                ..self.policy
-            },
-            None => self.policy,
+        let policy = RetryPolicy {
+            max_retries: request
+                .transport
+                .max_retries
+                .unwrap_or(self.policy.max_retries),
+            delay_cap: request
+                .transport
+                .max_retry_delay_secs
+                .map(Duration::from_secs)
+                .or(self.policy.delay_cap),
+            ..self.policy
         };
         tokio::spawn(drive(self.inner.clone(), request, policy, tx));
         Ok(Box::pin(ChannelStream::new(rx)))
@@ -228,6 +247,7 @@ fn final_error(error: anyhow::Error, retries_done: u32, policy: &RetryPolicy) ->
     };
     let mut message = typed.message.trim_end_matches('.').to_string();
     if let Some(wait) = typed.retry_after
+        && policy.delay_cap.is_none()
         && wait > policy.max_retry_after
     {
         message.push_str(&format!(
@@ -294,6 +314,7 @@ mod tests {
             base_delay: Duration::from_millis(2),
             max_delay: Duration::from_millis(8),
             max_retry_after: Duration::from_millis(200),
+            delay_cap: None,
         }
     }
 
@@ -551,6 +572,38 @@ mod tests {
         );
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn an_explicit_limit_retries_after_the_capped_wait() {
+        for hint in [60, 3600] {
+            let mut limited = ProviderError::new(ProviderErrorKind::RateLimited, "rate limited");
+            limited.retry_after = Some(Duration::from_secs(hint));
+            let provider = ScriptedProvider::new(vec![Script::SendFails(limited), good_reply()]);
+            let retrying = RetryingProvider::new(provider.clone(), RetryPolicy::new(1));
+            let mut req = request();
+            req.transport.max_retry_delay_secs = Some(15);
+            let mut stream = retrying.send(req).await.unwrap();
+            assert!(
+                matches!(stream.next().await, Some(Ok(ProviderEvent::Retry { delay, .. })) if delay == Duration::from_secs(15))
+            );
+            tokio::time::advance(Duration::from_secs(14)).await;
+            assert_eq!(provider.calls(), 1);
+            while let Some(item) = stream.next().await {
+                item.unwrap();
+            }
+            assert_eq!(provider.calls(), 2);
+        }
+    }
+
+    #[test]
+    fn the_configured_cap_bounds_backoff_and_zero_disables_retries() {
+        let mut policy = RetryPolicy::new(12);
+        policy.delay_cap = Some(Duration::from_secs(15));
+        assert_eq!(policy.delay_for(&overloaded(), 9), policy.delay_cap);
+        assert_eq!(policy.delay_for(&overloaded(), 12), None);
+        policy.delay_cap = Some(Duration::ZERO);
+        assert_eq!(policy.delay_for(&overloaded(), 0), None);
+    }
+
     /// A failure that is not worth retrying still tells the user how long
     /// the provider wants them to wait.
     #[tokio::test]
@@ -577,6 +630,7 @@ mod tests {
             base_delay: Duration::from_millis(100),
             max_delay: Duration::from_millis(1000),
             max_retry_after: Duration::from_secs(60),
+            delay_cap: None,
         };
         for (retries_done, nominal_ms) in
             [(0, 100), (1, 200), (2, 400), (3, 800), (4, 1000), (9, 1000)]
@@ -636,6 +690,7 @@ mod tests {
             base_delay: Duration::from_secs(600),
             max_delay: Duration::from_secs(600),
             max_retry_after: Duration::from_secs(600),
+            delay_cap: None,
         };
         let provider = ScriptedProvider::new(vec![Script::SendFails(overloaded())]);
         let retrying = RetryingProvider::new(provider.clone(), slow);

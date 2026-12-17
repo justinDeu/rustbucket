@@ -755,7 +755,7 @@ async fn a_child_approval_is_answered_while_its_parent_holds_the_turn_slot() {
         0 => tool_calls(&[(
             "spawn-worker",
             "spawn",
-            json!({"agent":"executor", "task":"write a file", "mode":"regular"}),
+            json!({"agent":"executor", "background": false, "task":"write a file", "mode":"regular"}),
         )]),
         1 => tool_calls(&[(
             "child-write",

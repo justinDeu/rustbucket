@@ -13,7 +13,7 @@
 ---@field thinking? "always"|"optional"|"never"
 ---@field modalities? { input: string[] }
 ---@field pricing? { input?: number, output?: number, cache_read?: number, cache_write?: number }
----@field transport? { max_retries?: integer, stream_idle_timeout_secs?: integer }
+---@field transport? { max_retries?: integer, max_retry_delay_secs?: integer, stream_idle_timeout_secs?: integer }
 
 ---@class rb.providers.Options
 ---@field models? string[]|table<string, rb.providers.Model>|(fun(list: rb.providers.Model[]): rb.providers.Model[]?)

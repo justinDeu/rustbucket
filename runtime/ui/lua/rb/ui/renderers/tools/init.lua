@@ -8,6 +8,7 @@
 -- modules beside this one; `diff.lua` draws the diffs.
 
 local M = {}
+local structured = require("rb.ui.renderers.tools.structured")
 
 rb.ui.surface.define("tool", {
   version = 1,
@@ -371,6 +372,16 @@ local function build_vm(spec, summary, summary_only)
   local status = summary_only and call_status(spec.input, nil)
     or call_status(spec.input, spec.result)
   local label = rb.ui.tool_label(spec.tool)
+  if spec.tool == "use_skill" and label == "Use skill" then
+    if status == "ok" and structured.skill_name(M.output_text(spec.result)) then
+      label = "Used skill"
+    elseif input and (input.skill == nil or input.skill == "") then
+      label = "List skills"
+    end
+  elseif spec.tool == "spawn_apply" and label == "Apply agent changes"
+    and type(input) == "table" and input.discard == true then
+    label = "Discard agent changes"
+  end
   if per and type(per.label) == "string" and per.label ~= "" then
     label = per.label
   end
@@ -521,8 +532,9 @@ end
 -- A result's text as connector rows. Collapsed: the first `collapsed_lines`
 -- lines, each capped in characters, then the expand hint. Open: every line,
 -- the middle elided past a cap with a count — unless `all` says the rows are
--- worth their length (an agent's answer).
-function M.output_rows(vm, ctx, text, all)
+-- worth their length (an agent's answer or expanded details). `continued`
+-- keeps the indentation when summary rows already drew the connector.
+function M.output_rows(vm, ctx, text, all, continued)
   local opts = ctx.opts or {}
   local style = M.output_style(vm)
   local limit = collapsed_lines(opts, vm.tool)
@@ -543,7 +555,7 @@ function M.output_rows(vm, ctx, text, all)
       rows[#rows + 1] = {
         kind = "line",
         spans = {
-          { text = M.gutter(opts, idx == 1), style = "ui.tool.connector" },
+          { text = M.gutter(opts, idx == 1 and not continued), style = "ui.tool.connector" },
           { text = clipped, style = style },
         },
       }
@@ -590,7 +602,7 @@ function M.output_rows(vm, ctx, text, all)
       rows[#rows + 1] = {
         kind = "line",
         spans = {
-          { text = M.gutter(opts, idx == 1), style = "ui.tool.connector" },
+          { text = M.gutter(opts, idx == 1 and not continued), style = "ui.tool.connector" },
           { text = entry.text, style = style },
         },
       }
@@ -1122,15 +1134,13 @@ rb.ui.renderer.register("content.tool_result", {
     -- A result without a tool's name (a legacy transcript) hooks as `*`.
     local spec = {
       id = block.tool_use_id,
-      tool = block.tool_name or "*",
-      input = block.input,
+      tool = block.tool_name or ctx.tool_name or "*",
+      input = block.input or ctx.tool_input,
       preview = nil,
       result = block,
       ctx = ctx,
     }
     local vm = build_vm(spec, nil)
-    -- An inline result carries no width of its own; the rows read the fold,
-    -- not the width, but a hook in the chain sees one.
     local rows = builtin_result_rows(vm, ctx, card_width(ctx))
     if type(rows) ~= "table" then
       return nil
@@ -1155,5 +1165,6 @@ require("rb.ui.renderers.tools.files").install(M, dispatch, diff)
 require("rb.ui.renderers.tools.search").install(M, dispatch, diff)
 require("rb.ui.renderers.tools.web").install(M, dispatch, diff)
 require("rb.ui.renderers.tools.agents").install(M, dispatch, diff)
+structured.install(M, dispatch)
 
 return M

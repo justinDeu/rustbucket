@@ -198,10 +198,10 @@ impl Engine {
         for top in tops {
             let reloaded = match self.vm_watch.engine() {
                 Some(engine) => engine
-                    .reload_session_serialized(top, false)
+                    .reload_session_serialized(top)
                     .await
                     .map(Option::unwrap_or_default),
-                None => self.reload_session(top, false).await,
+                None => self.reload_permissions(top).await,
             };
             match reloaded {
                 Ok(events) => self.tell_session(top, events).await,

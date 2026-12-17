@@ -113,7 +113,7 @@ impl TuiRuntime {
                 .iter()
                 .rposition(|entry| handle(&entry.lang, &entry.source) == id)
             else {
-                self.notice("Wait for the diagram to finish before opening it.");
+                self.warning("Wait for the diagram to finish before opening it.");
                 return;
             };
             at
@@ -122,11 +122,11 @@ impl TuiRuntime {
         };
         if action == 'c' {
             let copy = self.lua.registries.clipboard.lock().unwrap().clone();
-            self.notice(if (copy.0)(&items[at].source) {
-                "Diagram source copied"
+            if (copy.0)(&items[at].source) {
+                self.confirmation("Diagram source copied");
             } else {
-                "Clipboard unavailable"
-            });
+                self.failure("Clipboard unavailable");
+            }
             return;
         }
         self.diagrams.viewer = Some(Viewer {

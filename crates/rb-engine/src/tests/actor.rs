@@ -178,8 +178,16 @@ async fn two_children_in_parallel_see_their_own_session_in_their_hooks() {
             .any(|block| matches!(block, ContentBlock::ToolResult { .. }));
         match (agent_of(request).as_str(), answered) {
             ("lead", false) => tool_calls(&[
-                ("call-a", "spawn", json!({ "agent": "one", "task": "read" })),
-                ("call-b", "spawn", json!({ "agent": "two", "task": "read" })),
+                (
+                    "call-a",
+                    "spawn",
+                    json!({ "agent": "one", "background": false, "task": "read" }),
+                ),
+                (
+                    "call-b",
+                    "spawn",
+                    json!({ "agent": "two", "background": false, "task": "read" }),
+                ),
             ]),
             ("one", false) => tool_calls(&[("read-a", "read_file", json!({ "path": "note.txt" }))]),
             ("two", false) => tool_calls(&[("read-b", "read_file", json!({ "path": "note.txt" }))]),

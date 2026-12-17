@@ -82,7 +82,7 @@ impl TuiRuntime {
     }
 
     fn refuse_leaving_a_turn(&mut self) {
-        self.notice(
+        self.warning(
             "A turn is running in this session, and leaving it would end it: no other \
              client holds it. Wait for the turn or cancel it (Esc) first.",
         );
@@ -110,7 +110,7 @@ impl TuiRuntime {
             }
             Err(error) => {
                 self.leave.pending = None;
-                self.notice(format!("Could not ask before leaving the session: {error}"));
+                self.failure(format!("Could not ask before leaving the session: {error}"));
             }
         }
         Ok(())
@@ -203,7 +203,7 @@ impl TuiRuntime {
             if self.snapshot.runs.by_id.contains_key(&child) {
                 self.begin_child_observation(child).await?;
             } else {
-                self.notice("That agent is not in this session's tree.");
+                self.warning("That agent is not in this session's tree.");
             }
         }
         Ok(())
@@ -232,14 +232,14 @@ impl TuiRuntime {
             match event {
                 ServerEvent::SessionResolved { root, child, .. } => resolved = Some((root, child)),
                 ServerEvent::Error { message, .. } => {
-                    self.notice(format!("Cannot attach to {target}: {message}"));
+                    self.failure(format!("Cannot attach to {target}: {message}"));
                     return Ok(());
                 }
                 _ => {}
             }
         }
         let Some((root, focus)) = resolved else {
-            self.notice(format!(
+            self.failure(format!(
                 "Cannot attach to {target}: the daemon did not say."
             ));
             return Ok(());
@@ -288,6 +288,9 @@ impl TuiRuntime {
                     break reply.map_err(|_| anyhow!("daemon disconnected during attach"))?;
                 }
                 event = self.client.next_event() => match event {
+                    Some(event @ ServerEvent::InputRejected { .. }) => {
+                        self.record_submission_event(&event);
+                    }
                     Some(event) => Box::pin(self.handle_server_event(event)).await?,
                     None => return Err(anyhow!("daemon disconnected during attach")),
                 },
@@ -302,14 +305,16 @@ impl TuiRuntime {
                 | ServerEvent::Error {
                     message: reason, ..
                 } => {
-                    self.notice(format!("Cannot attach to {session_id}: {reason}"));
+                    self.restore_rejected_submissions();
+                    self.failure(format!("Cannot attach to {session_id}: {reason}"));
                     return Ok(false);
                 }
                 other => rest.push(other),
             }
         }
         let Some(accepted) = accepted else {
-            self.notice(format!(
+            self.restore_rejected_submissions();
+            self.failure(format!(
                 "Cannot attach to {session_id}: the daemon did not accept it."
             ));
             return Ok(false);
@@ -360,11 +365,20 @@ impl TuiRuntime {
     ) -> Result<()> {
         self.surface.abandoned_open = None;
         self.lua_ui.earlier.reset();
+        // A watch and its parked draft belonged to the old view. Do not
+        // restore them over the new session's input.
+        self.surface.parent_draft = None;
+        self.leave_child_observation().await?;
         self.leave_session(previous).await?;
         if switched {
+            // A late reply cannot carry the old conversation's draft here.
+            self.history_refused();
             // The launch's unlock covered the session left, not this one.
             self.unlock = false;
             self.launch_wait = LaunchWait::None;
+            // A submit in the session we left cannot keep this one busy.
+            self.surface.waiting_since = None;
+            self.snapshot.transcript.streaming.waiting = false;
             self.surface.parent_approval_ids.clear();
             self.surface.staged_approvals.clear();
         }
@@ -374,7 +388,9 @@ impl TuiRuntime {
         } else {
             self.surface.input.text.clear();
             self.surface.input.cursor = 0;
+            self.surface.attachments.clear();
         }
+        self.retry_pending_submissions().await;
         self.surface.scroll_offsets.clear();
         self.surface.modal_stack.clear();
         // The pickers go, and their ids go with them: the callbacks they
@@ -395,7 +411,7 @@ impl TuiRuntime {
     /// session on show may be left.
     pub(crate) async fn open_new_session(&mut self) -> Result<()> {
         if self.new_session_model().is_none() {
-            self.notice("No model is selected yet. Pick one with /model, then run /new.");
+            self.warning("No model is selected yet. Pick one with /model, then run /new.");
             return Ok(());
         }
         if !self.may_leave(LeaveThen::New, false).await? {
@@ -416,7 +432,7 @@ impl TuiRuntime {
 
     async fn open_new_session_now(&mut self) -> Result<()> {
         let Some((provider, model)) = self.new_session_model() else {
-            self.notice("No model is selected yet. Pick one with /model, then run /new.");
+            self.warning("No model is selected yet. Pick one with /model, then run /new.");
             return Ok(());
         };
         let cwd = self.snapshot.working_dir.clone().unwrap_or_else(|| {
@@ -464,12 +480,15 @@ impl TuiRuntime {
                 ServerEvent::Error { .. } => Some(false),
                 _ => None,
             };
-            let _ = reduce_server_event(&mut self.snapshot, &mut self.diagnostics, event);
+            if !self.record_submission_event(&event) {
+                let _ = reduce_server_event(&mut self.snapshot, &mut self.diagnostics, event);
+            }
             match done {
                 Some(true) => break,
                 Some(false) => {
                     self.surface.waiting_since = None;
                     self.surface.abandoned_open = previous;
+                    self.restore_rejected_submissions();
                     return Ok(());
                 }
                 None => {}
@@ -622,7 +641,9 @@ impl TuiRuntime {
                 ServerEvent::Error { .. } => Some(false),
                 _ => None,
             };
-            let _ = reduce_server_event(&mut self.snapshot, &mut self.diagnostics, event);
+            if !self.record_submission_event(&event) {
+                let _ = reduce_server_event(&mut self.snapshot, &mut self.diagnostics, event);
+            }
             if let Some(opened) = done {
                 break opened;
             }
@@ -630,6 +651,7 @@ impl TuiRuntime {
         if !opened {
             self.surface.waiting_since = None;
             self.surface.abandoned_open = previous;
+            self.restore_rejected_submissions();
             return Ok(false);
         }
         let switched = previous.is_some();

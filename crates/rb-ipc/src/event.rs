@@ -115,6 +115,26 @@ impl SessionWork {
     }
 }
 
+/// A resumable session adjacent to this conversation in the fork tree.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct HistoryBranch {
+    pub session_id: String,
+    pub title: String,
+    pub relation: BranchRelation,
+    /// One-based split point, only when both transcripts still contain
+    /// the same prompt there. Older logs can lack the original turn count.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after_turn: Option<usize>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BranchRelation {
+    Source,
+    Fork,
+    Sibling,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum ServerEvent {
     DevelopmentStatus {
@@ -593,6 +613,9 @@ pub enum ServerEvent {
         agent: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         focus: Option<String>,
+        /// The parent's spawn call, when this run was started by one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parent_tool_use_id: Option<String>,
         /// `Inline` for short-lived sub-agents the lead awaits; `Pane`
         /// for long-running team members or pipeline nodes the user
         /// is expected to watch directly.
@@ -848,6 +871,8 @@ pub enum ServerEvent {
         /// Send this back with `RewindSession` or `ForkSession`.
         revision: u64,
         turns: Vec<TurnInfo>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        branches: Vec<HistoryBranch>,
         /// Why the workspace's files are not snapshotted, when they are
         /// not: the counts above are zero because a rewind of this
         /// workspace cannot restore files, not because no turn changed

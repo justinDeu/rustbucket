@@ -12,7 +12,11 @@ local LABELS = {
   grep       = "Grep",
   glob       = "Glob",
   spawn            = "Agent",
+  spawn_apply      = "Apply agent changes",
   spawn_cancel     = "Stop agent",
+  agent_send       = "Send agent message",
+  agent_message_status = "Agent message status",
+  submit_result    = "Submit result",
   wait             = "Wait",
   monitor_cancel   = "Stop monitor",
   monitor_list     = "Monitors",
@@ -20,6 +24,9 @@ local LABELS = {
   exit_plan  = "Plan",
   web_fetch  = "Fetch",
   web_search = "Web search",
+  use_skill  = "Use skill",
+  list_skills = "List skills",
+  list_models = "List models",
 }
 
 for name, label in pairs(LABELS) do

@@ -48,6 +48,24 @@ describe("rb.ui.confirm", function()
     assert.same(u:eval("return _G.GOT"), { 2, 1 })
   end)
 
+  it("lets the arrows choose a column button or cancel once", function()
+    local u = ui()
+    u:eval([[
+      _G.GOT = {}
+      function _G.ASK()
+        rb.ui.confirm({ layout = "column", cancel = "Cancel", default = false },
+          function(i) table.insert(_G.GOT, i or 0) end)
+      end
+      _G.ASK()
+    ]])
+    u:press("<Down>")
+    u:press("<CR>")
+    u:eval("_G.ASK()")
+    u:press("<Up>")
+    u:press("<CR>")
+    assert.same(u:eval("return _G.GOT"), { 1, 0 })
+  end)
+
   it("calls back with nil when Esc closes it, and once only", function()
     local u = ui()
     u:eval([[

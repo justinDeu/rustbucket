@@ -64,7 +64,7 @@ impl TuiRuntime {
             }
         }
         for error in self.lua.expire_plugin_requests(Instant::now()) {
-            self.notice(format!("plugin request: {error:#}"));
+            self.failure(format!("plugin request: {error:#}"));
         }
     }
 
@@ -84,7 +84,7 @@ impl TuiRuntime {
 
     fn answer_plugin_request(&mut self, id: u64, answer: Answer) {
         if let Err(e) = self.lua.answer_plugin_request(id, answer) {
-            self.notice(format!("plugin request: {e:#}"));
+            self.failure(format!("plugin request: {e:#}"));
         }
     }
 }

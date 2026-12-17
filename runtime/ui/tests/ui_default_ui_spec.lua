@@ -237,11 +237,11 @@ describe("the statusline", function()
     local stale = u:eval([[
       return rb.ui.statusline.segment_render("config_stale", {
         diagnostics = {
-          { kind = "config_stale", severity = "info", message = "config changed: restart to apply UI changes" },
+          { kind = "config_stale", severity = "info", message = "/restart — config updated" },
         },
       })
     ]])
-    assert.equal(stale.text, "config changed: restart to apply UI changes")
+    assert.equal(stale.text, "/restart — config updated")
     local clean = u:eval([[
       return rb.ui.statusline.segment_render("config_stale", { diagnostics = {} }) == nil
     ]])

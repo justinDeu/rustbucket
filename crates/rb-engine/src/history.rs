@@ -8,7 +8,7 @@ use anyhow::{Result, anyhow};
 use rb_agent::host::SessionHandle;
 use rb_agent::session::SessionRecord;
 use rb_agent::session::rewind;
-use rb_ipc::{HistoryOp, HistoryRefusal, ServerEvent};
+use rb_ipc::{BranchRelation, HistoryBranch, HistoryOp, HistoryRefusal, ServerEvent, TurnInfo};
 use std::sync::Arc;
 
 fn refused(
@@ -48,9 +48,69 @@ impl Engine {
         Ok(vec![ServerEvent::TurnList {
             session_id: session_id.to_string(),
             revision: record.history_revision(),
+            branches: self.history_branches(&record, &turns).await?,
             turns,
             snapshot_refusal,
         }])
+    }
+
+    /// The index supplies one prompt id per fork. Only a fork viewing
+    /// its own source needs to read another log, since a source may have
+    /// many children and the index does not keep its entire transcript.
+    async fn history_branches(
+        &self,
+        record: &SessionRecord,
+        turns: &[TurnInfo],
+    ) -> Result<Vec<HistoryBranch>> {
+        let mut branches = Vec::new();
+        let source = record
+            .lineage
+            .as_ref()
+            .map(|l| l.parent_session_id.as_str());
+        for entry in self.store.list().await?.into_iter().rev() {
+            if entry.parent_id.is_some() || entry.message_count == 0 || entry.id == record.id {
+                continue;
+            }
+            let (relation, count, anchor) = if Some(entry.id.as_str()) == source {
+                let n = record.lineage.as_ref().and_then(|l| l.copied_turns);
+                let Ok(parent) = self.store.peek(&entry.id).await else {
+                    // Deleted between the listing and our read.
+                    continue;
+                };
+                (
+                    BranchRelation::Source,
+                    n,
+                    n.and_then(|i| rewind::turn_id(&parent, i))
+                        .map(str::to_owned),
+                )
+            } else if entry.forked_from.as_deref() == Some(&record.id) {
+                (
+                    BranchRelation::Fork,
+                    entry.copied_turns,
+                    entry.fork_prompt.clone(),
+                )
+            } else if source.is_some() && source == entry.forked_from.as_deref() {
+                (
+                    BranchRelation::Sibling,
+                    entry.copied_turns,
+                    entry.fork_prompt.clone(),
+                )
+            } else {
+                continue;
+            };
+            let after_turn = count.filter(|n| {
+                n.checked_sub(1)
+                    .and_then(|i| turns.get(i))
+                    .is_some_and(|turn| Some(&turn.message_id) == anchor.as_ref())
+            });
+            branches.push(HistoryBranch {
+                title: entry.display_title(),
+                session_id: entry.id,
+                relation,
+                after_turn,
+            });
+        }
+        Ok(branches)
     }
 
     /// What the session has spent: one row per model response, the totals
@@ -650,14 +710,6 @@ impl Engine {
         let op = HistoryOp::Fork;
         let record = match self.get_session(session_id).await {
             Some(handle) => {
-                if self.turn_slots.is_held(session_id) {
-                    return Ok(refused(
-                        session_id,
-                        op,
-                        HistoryRefusal::TurnRunning,
-                        TURN_RUNNING,
-                    ));
-                }
                 if self.session_awaiting_approval(session_id).await {
                     return Ok(refused(
                         session_id,
@@ -666,9 +718,28 @@ impl Engine {
                         APPROVAL_PENDING,
                     ));
                 }
-                let mut record = handle.lock().await.clone();
+                // The approval check can yield to a new turn. Take a
+                // consistent snapshot now, without waiting out a provider
+                // request while the connection is handling this fork.
+                let Some(live) = handle
+                    .try_lock()
+                    .ok()
+                    .filter(|_| !self.turn_slots.is_held(session_id))
+                else {
+                    return Ok(refused(
+                        session_id,
+                        op,
+                        HistoryRefusal::TurnRunning,
+                        TURN_RUNNING,
+                    ));
+                };
+                let mut record = live.clone();
                 // What plugins kept goes into the copy as it is now.
                 record.entries = self.store.entries(session_id);
+                // Renames live in the store, independently of the turn's record.
+                if let Some(entry) = self.store.cached_entry(session_id) {
+                    record.title = entry.title;
+                }
                 record
             }
             None => self.store.peek(session_id).await?,
@@ -699,7 +770,35 @@ impl Engine {
         if let Some(dir) = copy.working_dir.as_deref() {
             copy.checkout = rb_tools::git_status::starting_checkout(&self.exec, dir.as_ref()).await;
         }
-        self.log.save(&copy).await?;
+        if let Err(error) = self.save_fork(&record, &copy, message_id).await {
+            // Only this fresh UUID's staging directory. The first save
+            // may have acquired a writer lock before its write failed.
+            if self.store.delete(&copy.id).await.is_err() {
+                self.store.release(&copy.id).await;
+            }
+            return Ok(refused(
+                session_id,
+                op,
+                HistoryRefusal::CopyFailed,
+                &format!("could not create the fork: {error:#}"),
+            ));
+        }
+        // Nobody writes the copy yet. Whoever opens it takes its lock.
+        self.store.release(&copy.id).await;
+        tracing::info!(session_id, fork = %copy.id, messages = copy.messages.len(), "session forked");
+        Ok(vec![ServerEvent::SessionForked {
+            source_session_id: session_id.to_string(),
+            session_id: copy.id,
+            message_count: copy.messages.len(),
+        }])
+    }
+
+    async fn save_fork(
+        &self,
+        record: &SessionRecord,
+        copy: &SessionRecord,
+        message_id: Option<&str>,
+    ) -> Result<()> {
         // The copy refers to the pictures of its parent by hash. They come
         // along, so the fork opens with its images whatever becomes of the
         // parent. So do the pictures of the turn the fork was cut before: a
@@ -717,20 +816,19 @@ impl Engine {
             }
         }
         if !hashes.is_empty() {
-            let from = rb_agent::session::blobs::BlobStore::new(self.store.blob_dir_of(&record));
-            let to = rb_agent::session::blobs::BlobStore::new(self.store.blob_dir_of(&copy));
-            let moved = tokio::task::spawn_blocking(move || to.import(&from, &hashes)).await;
-            if let Ok(Err(e)) | Err(e) = moved.map_err(std::io::Error::other) {
-                tracing::warn!(fork = %copy.id, "the fork could not take its parent's images: {e}");
-            }
+            let from = rb_agent::session::blobs::BlobStore::new(self.store.blob_dir_of(record));
+            let to = rb_agent::session::blobs::BlobStore::new(self.store.blob_dir_of(copy));
+            tokio::task::spawn_blocking(move || -> Result<()> {
+                to.import(&from, &hashes)?;
+                anyhow::ensure!(
+                    hashes.iter().all(|hash| to.contains(hash)),
+                    "a picture is missing from the source session"
+                );
+                Ok(())
+            })
+            .await??;
         }
-        // Nobody writes the copy yet. Whoever opens it takes its lock.
-        self.store.release(&copy.id).await;
-        tracing::info!(session_id, fork = %copy.id, messages = copy.messages.len(), "session forked");
-        Ok(vec![ServerEvent::SessionForked {
-            source_session_id: session_id.to_string(),
-            session_id: copy.id,
-            message_count: copy.messages.len(),
-        }])
+        // Publish the new log only after every referenced blob is in place.
+        self.log.save(copy).await
     }
 }

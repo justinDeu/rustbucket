@@ -730,8 +730,14 @@ impl UiLuaHost {
         text: &str,
         cursor: usize,
         selection: Option<(usize, usize)>,
+        images: impl Iterator<Item = u32>,
     ) -> Result<Value> {
         let table = self.lua.create_table().map_err(lua_err)?;
+        let mut images = images.peekable();
+        if images.peek().is_some() {
+            let attached = self.lua.create_sequence_from(images).map_err(lua_err)?;
+            table.set("images", attached).map_err(lua_err)?;
+        }
         table.set("text", text).map_err(lua_err)?;
         table.set("cursor", cursor).map_err(lua_err)?;
         if let Some((start, stop)) = selection {

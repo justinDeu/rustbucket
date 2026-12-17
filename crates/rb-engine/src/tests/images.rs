@@ -38,6 +38,22 @@ async fn blob_dir(s: &TestSession, id: &str) -> std::path::PathBuf {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn an_image_can_steer_a_turn_that_holds_the_session() {
+    let (s, _) = session().await;
+    let record = s.app.get_session(&s.id).await.unwrap();
+    let held = record.lock().await;
+    let blocks = tokio::time::timeout(
+        std::time::Duration::from_secs(3),
+        s.app.image_blocks(&s.id, vec![payload("Image #1", &png())]),
+    )
+    .await
+    .expect("must not await the active turn")
+    .unwrap();
+    assert!(matches!(blocks.as_slice(), [ContentBlock::Image(_)]));
+    assert_eq!(s.app.store.blob_dir_of(&held), s.app.store.blob_dir(&s.id));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn an_upload_is_stored_in_the_sessions_blob_directory_and_named_by_its_hash() {
     let (s, _) = session().await;
     let data = png();
@@ -87,18 +103,64 @@ async fn an_upload_that_is_not_a_picture_is_refused_and_names_the_file() {
     assert!(!s.app.store.blob_dir_of(&record).exists());
 }
 
+#[tokio::test]
+async fn a_text_only_model_rejects_new_images_before_storage_or_admission() {
+    let config = fake_config();
+    std::fs::write(
+        config.paths.config_dir.join("init.lua"),
+        r#"rb.providers.register("anthropic", { models = {
+            ["claude-sonnet-4-5"] = { modalities = { input = { "text" } } }
+        } })"#,
+    )
+    .unwrap();
+    let (provider, requests) = FnProvider::new(|_, _| text("unexpected call"));
+    let s = test_session(config, provider, "regular", "").await;
+    let error = s
+        .app
+        .submit_input(
+            &s.id,
+            "tui",
+            crate::turns::Submission {
+                content: "describe [Image #1]".into(),
+                mentions: vec![],
+                images: vec![payload("Image #1", &png())],
+                delivery: rb_ipc::Delivery::Steer,
+                client_msg_id: "test-1".into(),
+            },
+        )
+        .await
+        .unwrap_err();
+    let message = error.to_string();
+    assert!(
+        message.contains("cannot read images") && message.contains("/model"),
+        "{message}"
+    );
+    assert!(s.app.queued_inputs(&s.id).is_empty());
+    assert!(!blob_dir(&s, &s.id).await.exists());
+    assert!(requests.lock().unwrap().is_empty());
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_turn_sends_the_model_the_bytes_of_its_pictures() {
     let (s, requests) = session().await;
     let data = png();
-    let mut blocks = s
+    let mut second = Vec::new();
+    image::DynamicImage::new_rgb8(11, 7)
+        .write_to(
+            &mut std::io::Cursor::new(&mut second),
+            image::ImageFormat::Png,
+        )
+        .unwrap();
+    let blocks = s
         .app
-        .image_blocks(&s.id, vec![payload("Image #1", &data)])
+        .user_blocks(
+            &s.id,
+            "compare [Image #2] with [Image #1]".into(),
+            vec![],
+            vec![payload("Image #2", &second), payload("Image #1", &data)],
+        )
         .await
         .unwrap();
-    blocks.push(ContentBlock::Text {
-        text: "look at [Image #1]".into(),
-    });
     let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
     s.app
         .clone()
@@ -117,8 +179,12 @@ async fn a_turn_sends_the_model_the_bytes_of_its_pictures() {
             _ => None,
         })
         .collect();
-    assert_eq!(hashes.len(), 1);
-    assert_eq!(request.images.get(hashes[0]), Some(&data[..]));
+    assert_eq!(hashes.len(), 2);
+    assert_eq!(request.images.get(hashes[0]), Some(&second[..]));
+    assert_eq!(request.images.get(hashes[1]), Some(&data[..]));
+    assert!(request.messages.iter().flat_map(|m| &m.content).any(|b| {
+        matches!(b, ContentBlock::Text { text } if text.contains("compare [Image #2] with [Image #1]"))
+    }));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -151,6 +217,26 @@ async fn a_fork_takes_the_pictures_of_its_parent_with_it() {
     assert_ne!(parent, fork);
     assert_eq!(std::fs::read(fork.join(&hash)).unwrap(), data);
     assert!(parent.join(&hash).is_file(), "the parent keeps its own");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_missing_image_does_not_publish_an_incomplete_fork() {
+    let (s, _) = session().await;
+    let data = png();
+    send_with_picture(&s, &data, "look at [Image #1]").await;
+    let hash = rb_agent::session::blobs::BlobStore::hash_of(&data);
+    std::fs::remove_file(blob_dir(&s, &s.id).await.join(hash)).unwrap();
+    let reply = s.app.fork_session(&s.id, None, None).await.unwrap();
+    assert!(matches!(
+        reply.as_slice(),
+        [ServerEvent::HistoryRefused {
+            reason: rb_ipc::HistoryRefusal::CopyFailed,
+            ..
+        }]
+    ));
+    let sessions = s.app.store.list().await.unwrap();
+    assert_eq!(sessions.len(), 1);
+    assert_eq!(sessions[0].id, s.id);
 }
 
 /// Send `text` with the picture `data` under the chip `[Image #1]`, as a

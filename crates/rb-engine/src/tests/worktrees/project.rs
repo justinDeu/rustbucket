@@ -18,7 +18,7 @@ fn start() -> Vec<ProviderEvent> {
         "begin",
         "spawn",
         json!({
-            "agent":"writer","task":"add notes","isolation":"project_worktree"
+            "agent":"writer","background": false, "task":"add notes","isolation":"project_worktree"
         }),
     )])
 }
@@ -28,7 +28,7 @@ fn resume(request: &ProviderRequest) -> Vec<ProviderEvent> {
         "again",
         "spawn",
         json!({
-            "resume":spawn_ids_in(request)[0],"task":"finish"
+            "resume":spawn_ids_in(request)[0],"background": false, "task":"finish"
         }),
     )])
 }

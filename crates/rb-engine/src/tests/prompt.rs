@@ -130,6 +130,7 @@ impl Fixture {
                 provider: crate::config::providers::ProviderId::Anthropic,
                 model: "claude-sonnet-4-5".to_string(),
                 max_retries: 0,
+                max_retry_delay_secs: None,
                 stream_idle_timeout_secs: 600,
                 max_output_tokens: None,
                 reasoning_effort: Default::default(),

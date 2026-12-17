@@ -1,8 +1,10 @@
-//! Child agents through the real daemon: cancelling a parent stops its
-//! foreground child and the command the child runs, and a background child
-//! that finishes wakes its idle parent with a notice.
+//! A parent interrupt detaches a running child. Cancelling the child
+//! itself stops it, including its command. A background result wakes
+//! the idle parent.
 
-use crate::harness::{Env, Holder, Reply, Script, open_tool_uses};
+use crate::harness::{
+    Env, Holder, Reply, Script, Wire, call_ids, open_tool_uses, per_dialect, result_ids,
+};
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
@@ -22,6 +24,119 @@ fn agent_lua(name: &str, tools: &str) -> String {
 
 fn for_agent(body: &Value, name: &str) -> bool {
     body.to_string().contains(&format!("[agent {name}]"))
+}
+
+per_dialect!(a_headless_run_waits_for_its_fork_and_sends_every_tool_result);
+
+async fn a_headless_run_waits_for_its_fork_and_sends_every_tool_result(wire: Wire) {
+    let env = Env::with_wire(
+        Script::new()
+            .reply(Reply::Tools(vec![
+                (
+                    "fork_it".into(),
+                    "spawn".into(),
+                    json!({"agent": "fork", "task": "find the parser"}),
+                ),
+                (
+                    "read_it".into(),
+                    "read_file".into(),
+                    json!({"path": "notes.txt"}),
+                ),
+            ]))
+            .text("child found src/parser.rs")
+            .text("parent done"),
+        wire,
+    )
+    .await;
+    env.write_file("notes.txt", "parent notes");
+    let out = env.rb(&["run", "--dangerous", "delegate it"]).await;
+    assert_eq!(out.code, Some(0), "{out:?}");
+    assert_eq!(out.stdout.trim(), "parent done");
+    let requests = env.server.requests();
+    assert_eq!(requests.len(), 3);
+    for request in &requests[1..] {
+        assert_eq!(call_ids(wire, request), ["fork_it", "read_it"]);
+        assert_eq!(result_ids(wire, request), ["fork_it", "read_it"]);
+    }
+    let fork = requests[1].to_string();
+    assert!(
+        fork.contains("Your task: find the parser") && fork.contains("Not run in this fork."),
+        "{fork}"
+    );
+    let lead = requests[2].to_string();
+    assert!(
+        lead.contains("child found src/parser.rs") && lead.contains("parent notes"),
+        "{lead}"
+    );
+}
+
+/// The fake holds any started child so the two launch attempts overlap.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn parallel_forks_share_the_live_limit() {
+    let env = Env::new(Script::with(|n, body| {
+        if n == 0 {
+            Reply::Tools(
+                ["a", "b"]
+                    .map(|id| {
+                        (
+                            id.into(),
+                            "spawn".into(),
+                            json!({"agent": "fork", "task": id}),
+                        )
+                    })
+                    .to_vec(),
+            )
+        } else if body.to_string().contains("You are a fork of the session") {
+            Reply::Hang
+        } else {
+            Reply::Text("launched".into())
+        }
+    }))
+    .await;
+    env.append_init_lua("rb.opt.spawn = { max_live = 1 }");
+    let _daemon = env.serve().await;
+    let (mut holder, id) = Holder::open_as(&env, Some("tui"), None, json!({})).await;
+    holder
+        .send(json!({"SendMessage":{"session_id": id, "content":"delegate both"}}))
+        .await;
+    holder.until("TurnReady").await;
+    env.server.wait_for_requests(3).await;
+    let requests = env.server.requests();
+    let lead = requests
+        .iter()
+        .find(|r| r.to_string().contains("rb.opt.spawn.max_live limit of 1"))
+        .expect("one launch was refused");
+    let replies: Vec<_> = lead["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|m| m["role"] == "tool")
+        .map(|m| m["content"].as_str().unwrap())
+        .collect();
+    assert_eq!(replies.len(), 2);
+    assert_eq!(
+        replies
+            .iter()
+            .filter(|r| r.contains("spawn_id") && r.contains("running"))
+            .count(),
+        1
+    );
+    assert_eq!(
+        replies
+            .iter()
+            .filter(|r| r.contains("too many live child agents"))
+            .count(),
+        1
+    );
+    let child = replies
+        .iter()
+        .find_map(|reply| serde_json::from_str::<Value>(reply).ok())
+        .expect("the launch acknowledgement");
+    holder
+        .send(json!({"CancelAgent":{"session_id": id, "child_session_id": child["spawn_id"]}}))
+        .await;
+    holder.until("ChildFinished").await;
+    holder.until("TurnReady").await;
 }
 
 /// A `sleep` with a duration no other process has, to find it by.
@@ -50,7 +165,7 @@ async fn until(what: &str, mut done: impl FnMut() -> bool) {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn cancelling_the_parent_stops_its_child_and_the_childs_command() {
+async fn cancelling_a_foreground_child_stops_its_command() {
     let sleep = unique_sleep();
     let command = sleep.clone();
     let env = Env::new(Script::with(move |_, body| {
@@ -60,18 +175,21 @@ async fn cancelling_the_parent_stops_its_child_and_the_childs_command() {
                 "shell".into(),
                 json!({ "command": command }),
             )])
+        } else if body.to_string().contains("call_spawn") {
+            Reply::Text("stopped".into())
         } else {
             Reply::Tools(vec![(
                 "call_spawn".into(),
                 "spawn".into(),
-                json!({ "agent": "runner", "task": "wait a minute" }),
+                json!({ "agent": "runner", "background": false, "task": "wait a minute" }),
             )])
         }
     }))
     .await;
     env.append_init_lua(&agent_lua("runner", r#""shell""#));
     let _daemon = env.serve().await;
-    let (mut holder, id) = Holder::open_with(&env, None, json!({"dangerous": true})).await;
+    let (mut holder, id) =
+        Holder::open_as(&env, Some("tui"), None, json!({"dangerous": true})).await;
     holder
         .send(json!({"SetPermissionMode": {"session_id": id, "mode": "dangerous"}}))
         .await;
@@ -87,7 +205,9 @@ async fn cancelling_the_parent_stops_its_child_and_the_childs_command() {
         .to_string();
     until("the child's command to start", || running(&sleep)).await;
 
-    holder.send(json!({"CancelTurn": {"session_id": id}})).await;
+    holder
+        .send(json!({"CancelAgent": {"session_id": id, "child_session_id": child_id}}))
+        .await;
     let mut events = Vec::new();
     loop {
         let (name, body) = holder
@@ -107,7 +227,7 @@ async fn cancelling_the_parent_stops_its_child_and_the_childs_command() {
     assert_eq!(finished["child_session_id"], child_id.as_str());
     assert_eq!(finished["is_error"], true);
     assert!(
-        events.iter().any(|(name, _)| name == "TurnCancelled"),
+        !events.iter().any(|(name, _)| name == "TurnCancelled"),
         "{events:?}"
     );
     until("the child's command to be gone", || !running(&sleep)).await;
@@ -138,7 +258,7 @@ async fn a_background_child_wakes_its_idle_parent() {
             Reply::Tools(vec![(
                 "call_async".into(),
                 "spawn".into(),
-                json!({ "agent": "scout", "task": "find the parser", "background": true }),
+                json!({ "agent": "scout", "task": "find the parser" }),
             )])
         }
     }))
@@ -175,22 +295,24 @@ async fn a_background_child_wakes_its_idle_parent() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn cancelling_the_parent_stops_a_child_that_waits_on_the_model() {
+async fn interrupting_the_parent_detaches_a_child_waiting_on_the_model() {
     let env = Env::new(Script::with(|_, body| {
         if for_agent(body, "runner") {
             Reply::Hang
+        } else if body.to_string().contains("call_spawn") {
+            Reply::Text("stopped".into())
         } else {
             Reply::Tools(vec![(
                 "call_spawn".into(),
                 "spawn".into(),
-                json!({ "agent": "runner", "task": "think about it" }),
+                json!({ "agent": "runner", "background": false, "task": "think about it" }),
             )])
         }
     }))
     .await;
     env.append_init_lua(&agent_lua("runner", ""));
     let _daemon = env.serve().await;
-    let (mut holder, id) = Holder::open(&env, None).await;
+    let (mut holder, id) = Holder::open_as(&env, Some("tui"), None, json!({})).await;
 
     holder
         .send(json!({"SendMessage": {"session_id": id, "content": "delegate"}}))
@@ -215,22 +337,41 @@ async fn cancelling_the_parent_stops_a_child_that_waits_on_the_model() {
         }
         events.push((name, body));
     }
-    let finished = events
-        .iter()
-        .find(|(name, _)| name == "ChildFinished")
-        .map(|(_, body)| body)
-        .expect("the child's end is announced");
-    assert_eq!(finished["child_session_id"], child_id.as_str());
-    assert_eq!(finished["is_error"], true);
+    assert!(events.iter().any(|(name, _)| name == "TurnCancelled"));
+    assert!(!events.iter().any(|(name, _)| name == "ChildFinished"));
+    // The session remains busy because the child is running. Its
+    // parent can still take and answer another message.
+    assert!(holder.busy(&id).await);
+    holder
+        .send(json!({"SendMessage": {"session_id": id, "content": "new instructions"}}))
+        .await;
+    holder.until("TurnReady").await;
     assert!(
-        events.iter().any(|(name, _)| name == "TurnCancelled"),
-        "{events:?}"
+        env.server.requests()[2]
+            .to_string()
+            .contains("new instructions")
     );
-
     let parent = env.store().peek(&id).await.expect("load the parent");
     assert_eq!(open_tool_uses(&parent), Vec::<String>::new());
+    assert!(
+        parent
+            .messages
+            .iter()
+            .flat_map(|m| &m.content)
+            .any(|block| {
+                matches!(block, rb_schema::transcript::ContentBlock::ToolResult { output, .. }
+            if output.contains(&child_id) && output.contains("running"))
+            })
+    );
+
+    holder
+        .send(json!({"CancelAgent": {"session_id": id, "child_session_id": child_id}}))
+        .await;
+    let finished = holder.until("ChildFinished").await;
+    assert_eq!(finished["child_session_id"], child_id.as_str());
+    assert_eq!(finished["is_error"], true);
+    holder.until("TurnReady").await;
+    assert!(!holder.busy(&id).await);
     let child = env.store().peek(&child_id).await.expect("load the child");
     assert_eq!(open_tool_uses(&child), Vec::<String>::new());
-    // The parent can go on: nothing is left holding its turn.
-    assert!(!holder.busy(&id).await);
 }

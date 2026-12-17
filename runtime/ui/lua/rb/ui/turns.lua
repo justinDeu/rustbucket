@@ -94,56 +94,110 @@ local function age(created_at)
   return string.format("%dd ago", diff // 86400)
 end
 
--- Every word of the query must be in the whole prompt, not only the row.
-local function matches(turn, words)
-  local haystack = tostring(turn.prompt or turn.preview or ""):lower()
-  for _, word in ipairs(words) do
-    if not haystack:find(word, 1, true) then
-      return false
-    end
-  end
-  return true
+local function visible(s)
+  return rb.ui.visible((tostring(s or ""):gsub("%s+", " ")))
 end
 
-local function items_for(mode, turns)
-  return function(query)
-    local words = {}
-    for word in tostring(query or ""):lower():gmatch("%S+") do
-      words[#words + 1] = word
-    end
-    local items = {}
-    if mode == "fork" and #words == 0 then
-      items[#items + 1] = { label = "(the whole conversation)", value = { whole = true } }
-    end
-    -- Newest first: the turn a rewind most often wants.
-    for i = #turns, 1, -1 do
-      local turn = turns[i]
-      if matches(turn, words) then
-        local detail = age(turn.created_at)
-        local files = tonumber(turn.files_changed) or 0
-        if files > 0 then
-          detail = string.format("%s, %d file%s", detail, files, plural(files))
-        end
-        items[#items + 1] = {
-          label = string.format("%3d  %s", turn.index or i, turn.preview or ""),
-          detail = detail,
-          value = { turn = turn },
-        }
-      end
-    end
-    return items
+-- The selected prompt is excluded, so a branch which copied prompt N
+-- belongs immediately below N. Unverified splits (old logs or a rewind)
+-- have no edge: matching a turn number alone could point at a new prompt.
+local function history_rows(turns, branches, session_id)
+  local by_turn, rows = {}, {}
+  local guide_width = 4 + math.max(2, #tostring(#turns))
+  for _, branch in ipairs(branches or {}) do
+    local at = branch.after_turn or 0
+    by_turn[at] = by_turn[at] or {}
+    table.insert(by_turn[at], branch)
   end
+
+  -- Keep the full prompt searchable without putting it on screen or
+  -- sending its images back through Lua for every cursor move.
+  local function add(guide, label, search, hint, value, style)
+    rows[#rows + 1] = {
+      label = label, detail = search, hint = hint, value = value,
+      columns = {
+        { text = guide, width = guide_width, style = style or "ui.muted" },
+        { text = label, label_from = 0 },
+      },
+    }
+  end
+
+  local function links(at)
+    for _, branch in ipairs(by_turn[at] or {}) do
+      local label = branch.relation .. "  " .. visible(branch.title)
+      add(at == 0 and "  ◇" or "├────◆", label, branch.session_id,
+        branch.session_id:sub(1, 8), { branch = branch }, "ui.accent")
+    end
+  end
+
+  links(0)
+  local latest
+  for i, turn in ipairs(turns) do
+    local hint = age(turn.created_at)
+    local files = turn.files_changed or 0
+    if files > 0 then
+      hint = string.format("%d file%s · %s", files, plural(files), hint)
+    end
+    local label = visible(turn.preview)
+    if label == "" then label = "(attachment)" end
+    local guide = string.format("%s─○ %02d", i == 1 and "╭" or "├", turn.index)
+    add(guide, label, turn.prompt, hint, { index = i })
+    latest = #rows
+    links(turn.index)
+  end
+  add("╰─●", "HEAD  ·  the whole conversation", session_id, "current", { whole = true }, "ui.accent")
+  return rows, latest
 end
 
--- A rewind asks again before it cuts. Only `y` cuts, so a habitual Enter is
--- safe. When files changed since the turn, the question says what happens
--- to them: the default brings them back with the conversation.
-function M.confirm_rewind(turn, revision, tree_session)
+local function preview(value, turns, mode, session_id)
+  local lines = {}
+  local function line(label, body)
+    lines[#lines + 1] = { kind = "line", spans = {
+      { text = label .. "  ", style = "ui.accent" },
+      { text = body },
+    } }
+  end
+  if value.branch then
+    local branch = value.branch
+    local at = branch.after_turn
+    line("Enter", "Resume " .. visible(branch.title))
+    line("Split", at and ("After turn " .. at) or "Outside the visible history")
+    line("ID", branch.session_id)
+  elseif value.whole then
+    line("HEAD", string.format("%d turn%s  ·  %s", #turns, plural(#turns), session_id:sub(1, 8)))
+    if mode == "fork" then
+      line("Enter", "Fork all turns into a new session")
+    else
+      line("↑", "Select a prompt to rewind")
+    end
+    line("Files", "Forks share the current folder")
+  else
+    local turn = turns[value.index]
+    local n = turn.index - 1
+    local heading = "Before turn " .. turn.index
+    if mode == "fork" then
+      line(heading, n > 0 and string.format("Copy %d turn%s", n, plural(n)) or "No earlier prompt to copy")
+      line("Files", "Forks share the current folder")
+    else
+      line(heading, string.format("Remove %d message%s", turn.removed_messages, plural(turn.removed_messages)))
+      local paths = {}
+      for _, path in ipairs(turn.snapshot_paths or {}) do paths[#paths + 1] = visible(path) end
+      local extra = (turn.files_changed or 0) - #paths
+      if extra > 0 then paths[#paths + 1] = "+" .. extra .. " more" end
+      line("Files", #paths > 0 and table.concat(paths, " · ") or "Conversation only")
+    end
+    line("Prompt", visible(turn.prompt))
+  end
+  return { kind = "vstack", children = lines }
+end
+
+-- Both history views insist on a deliberate choice before a restore.
+function M.confirm_rewind(turn, revision, session_id)
   local removed = tonumber(turn.removed_messages) or 0
   local files = tonumber(turn.files_changed) or 0
   local function rewind(restore, ctx)
-    if tree_session and tree_session ~= ctx.session_id then
-      rb.ui.notify({ text = "Session changed. Open /tree again.", level = "warn" })
+    if session_id ~= ctx.session_id then
+      rb.ui.notify({ text = "Session changed. Reopen the history.", level = "warn" })
       return nil
     end
     return ctx.ipc.request("RewindSession", {
@@ -154,10 +208,7 @@ function M.confirm_rewind(turn, revision, tree_session)
     })
   end
   if files == 0 then
-    local workspace = "No workspace files changed since, and shell effects stay as they are."
-    if tree_session then
-      workspace = "Workspace files and shell effects stay as they are."
-    end
+    local workspace = "Workspace files and shell effects stay as they are."
     rb.ui.confirm({
       title = "Rewind",
       message = string.format(
@@ -177,13 +228,11 @@ function M.confirm_rewind(turn, revision, tree_session)
     "Rewind to before turn %s? %d message%s leave the conversation and %d file%s changed since.",
     tostring(turn.index), removed, plural(removed), files, plural(files)
   )
-  if tree_session then
-    question = question .. " A code restore also replaces newer edits in the shared folder. Shell effects stay."
-  end
+  question = question .. " A code restore also replaces newer edits in the shared folder. Shell effects stay."
   rb.ui.confirm({
     title = "Rewind",
     message = question,
-    default = tree_session and 0 or 1,
+    default = 0,
     -- Distinct hotkeys: `c` is the conversation, so code takes `e` and the
     -- way out `n` (Esc closes too). The four buttons are wider than a
     -- dialog's usual cap, so the row is given room.
@@ -205,26 +254,40 @@ function M.confirm_rewind(turn, revision, tree_session)
   end)
 end
 
-local function open_picker(mode, revision, turns)
+local function open_picker(mode, payload, turns)
+  local session_id, revision = payload.session_id, payload.revision
   local rewind = mode == "rewind"
+  local rows, latest = history_rows(turns, payload.branches, session_id)
   rb.ui.kit.pick.open({
-    title = rewind and "Rewind to" or "Fork from",
-    items = items_for(mode, turns),
+    title = rewind and "Rewind to · History" or "Fork from · History",
+    preset = "vertical",
+    win = { min_width = 24, max_width = 104, max_height = math.max(14, #rows + 10) },
+    items = rows,
+    selected = rewind and latest or #rows,
+    match = "words",
+    preview = function(item) return preview(item.value, turns, mode, session_id) end,
     on_select = function(item, ctx)
-      local value = item.value or {}
-      if rewind then
-        if value.turn then
-          M.confirm_rewind(value.turn, revision)
+      local value = item.value
+      if session_id ~= ctx.session_id then
+        rb.ui.notify({ text = "Session changed. Reopen the history.", level = "warn" })
+      elseif value.branch then
+        rb.ui.session.resume(value.branch.session_id)
+      elseif rewind then
+        if value.index then
+          M.confirm_rewind(turns[value.index], revision, session_id)
+        else
+          rb.ui.notify({ text = "Already at HEAD. Choose an earlier prompt to rewind." })
         end
-        return nil
+      elseif value.index == 1 then
+        rb.ui.notify({ text = "No earlier prompt to copy. Use /new for a fresh session.", level = "warn" })
+      else
+        local turn = turns[value.index]
+        return ctx.ipc.request("ForkSession", {
+          session_id = session_id,
+          message_id = turn and turn.message_id or nil,
+          expected_revision = revision,
+        })
       end
-      -- A fork changes nothing, so it goes at once.
-      local turn = value.turn
-      return ctx.ipc.request("ForkSession", {
-        session_id = ctx.session_id,
-        message_id = turn and turn.message_id or nil,
-        expected_revision = turn and revision or nil,
-      })
     end,
   })
 end
@@ -281,7 +344,7 @@ rb.ui.on("server.event", function(ctx)
     rb.ui.notify({ text = "No turns yet. Talk to the model first.", level = "warn" })
     return
   end
-  open_picker(mode, payload.revision, turns)
+  open_picker(mode, payload, turns)
 end, { types = { "TurnList" } })
 
 return M

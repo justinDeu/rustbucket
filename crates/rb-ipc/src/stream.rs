@@ -285,6 +285,8 @@ pub enum Event {
         agent: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         focus: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parent_tool_use_id: Option<String>,
         #[serde(default)]
         surface: SpawnSurface,
         /// Whether the finished run failed. Absent when it started.
@@ -844,12 +846,14 @@ impl EventMapper {
                 child_session_id,
                 agent,
                 focus,
+                parent_tool_use_id,
                 surface,
             } if own(&parent_session_id) => Event::Subagent {
                 phase: SubagentPhase::Spawned,
                 child_session_id,
                 agent,
                 focus,
+                parent_tool_use_id,
                 surface,
                 is_error: None,
                 status: None,
@@ -866,6 +870,7 @@ impl EventMapper {
                 child_session_id,
                 agent,
                 focus,
+                parent_tool_use_id: None,
                 surface: SpawnSurface::default(),
                 is_error: Some(is_error),
                 status,
@@ -1232,6 +1237,7 @@ impl SessionEvent {
                 child_session_id,
                 agent,
                 focus,
+                parent_tool_use_id,
                 surface,
                 ..
             } => ServerEvent::ChildSpawned {
@@ -1239,6 +1245,7 @@ impl SessionEvent {
                 child_session_id: child_session_id.clone(),
                 agent: agent.clone(),
                 focus: focus.clone(),
+                parent_tool_use_id: parent_tool_use_id.clone(),
                 surface: *surface,
             },
             Event::Subagent {
@@ -1776,6 +1783,7 @@ mod tests {
                 child_session_id: "s3".into(),
                 agent: "a".into(),
                 focus: None,
+                parent_tool_use_id: None,
                 surface: SpawnSurface::Inline,
             },
             ServerEvent::JobList {

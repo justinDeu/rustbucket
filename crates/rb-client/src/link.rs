@@ -46,6 +46,11 @@ pub trait DaemonLink: Send + Sync {
     /// What the daemon said when the link opened.
     fn handshake(&self) -> Option<&Handshake>;
 
+    /// The same-user daemon's running binary, only on a local TUI socket.
+    fn peer_image(&self) -> Option<&std::fs::File> {
+        None
+    }
+
     /// The `seq` of the last event of `session_id`'s stream handed out.
     fn last_seq(&self, session_id: &str) -> Option<u64>;
 
@@ -100,6 +105,10 @@ impl DaemonLink for DaemonClient {
 
     async fn try_next_event(&self) -> Option<ServerEvent> {
         DaemonClient::try_next_event(self).await
+    }
+
+    fn peer_image(&self) -> Option<&std::fs::File> {
+        self.peer_image.as_deref()
     }
 
     fn handshake(&self) -> Option<&Handshake> {

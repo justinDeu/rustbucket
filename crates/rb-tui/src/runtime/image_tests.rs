@@ -56,6 +56,153 @@ async fn submitted(
     }
 }
 
+#[tokio::test]
+async fn paste_keys_attach_real_bytes_and_delete_whole_chips_around_unicode() {
+    let (_dir, mut runtime, rx) = make_runtime().await;
+    runtime.surface.mode = "insert".into();
+    runtime.clipboard_images = clipboard_with(PNG, "image/jpeg");
+    runtime.handle_paste("比較").await.unwrap();
+    runtime
+        .handle_key(KeyEvent::new(KeyCode::Char('v'), KeyModifiers::CONTROL))
+        .await
+        .unwrap();
+    runtime.handle_paste(" \t\r\n").await.unwrap();
+    runtime.clipboard_images = clipboard_with(JPEG, "image/png");
+    runtime
+        .handle_key(KeyEvent::new(KeyCode::Char('v'), KeyModifiers::ALT))
+        .await
+        .unwrap();
+    assert_eq!(runtime.surface.input.text, "比較 [Image #1] \t\n[Image #2]");
+    assert_eq!(runtime.surface.attachments.len(), 2);
+    assert!(runtime.has_unsent_images());
+
+    let mut terminal = ratatui::Terminal::new(TestBackend::new(72, 26)).unwrap();
+    terminal.draw(|frame| runtime.draw(frame).unwrap()).unwrap();
+    let buffer = terminal.backend().buffer();
+    let cell = buffer.content.iter().find(|cell| {
+        cell.symbol() == "[" && cell.modifier.contains(ratatui::style::Modifier::BOLD)
+    });
+    assert!(cell.is_some(), "the attached chip is accented");
+
+    runtime
+        .handle_key(KeyEvent::from(KeyCode::Left))
+        .await
+        .unwrap();
+    assert_eq!(runtime.surface.input.cursor, "比較 [Image #1] \t\n".len());
+    runtime
+        .handle_key(KeyEvent::from(KeyCode::Delete))
+        .await
+        .unwrap();
+    assert_eq!(runtime.surface.input.text, "比較 [Image #1] \t\n");
+    assert_eq!(runtime.surface.attachments.len(), 1);
+    let (_, _, images) = submitted(&mut runtime, rx).await;
+    assert_eq!(images.len(), 1);
+    assert_eq!(images[0].media_type, "image/png");
+    assert_eq!(images[0].data, b64(PNG));
+    assert!(runtime.has_unsent_images(), "waiting for admission");
+    let pending = runtime.surface.pending_submissions[0].clone();
+    runtime.submission_acknowledged(&pending.session_id, &pending.client_msg_id);
+    assert!(!runtime.has_unsent_images());
+}
+
+#[tokio::test]
+async fn backspace_and_ctrl_c_release_images_without_leaving_a_reusable_chip() {
+    let (_dir, mut runtime, _rx) = make_runtime().await;
+    runtime.surface.mode = "insert".into();
+    runtime.clipboard_images = clipboard_with(PNG, "image/png");
+    for key in [
+        KeyEvent::from(KeyCode::Backspace),
+        KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL),
+    ] {
+        runtime.handle_paste("").await.unwrap();
+        assert_eq!(runtime.surface.input.text, "[Image #1]");
+        runtime.handle_key(key).await.unwrap();
+        assert!(runtime.surface.input.text.is_empty());
+        assert!(!runtime.has_unsent_images());
+    }
+}
+
+#[tokio::test]
+async fn insertion_inside_a_chip_and_word_deletion_keep_it_atomic() {
+    let (_dir, mut runtime, _rx) = make_runtime().await;
+    runtime.surface.mode = "insert".into();
+    runtime.clipboard_images = clipboard_with(PNG, "image/png");
+    runtime.handle_paste("").await.unwrap();
+    runtime.surface.input.cursor = 3;
+    runtime.handle_paste("  ").await.unwrap();
+    assert_eq!(runtime.surface.input.text, "[Image #1]  ");
+    runtime
+        .handle_input_action(InputAction::DeleteWordBefore)
+        .await
+        .unwrap();
+    assert!(runtime.surface.input.text.is_empty());
+    assert!(!runtime.has_unsent_images());
+}
+
+#[tokio::test]
+async fn a_child_message_never_picks_up_or_drops_the_parked_parent_image() {
+    let (_dir, mut runtime, _log) = make_runtime_logging().await;
+    runtime.surface.mode = "insert".into();
+    runtime.clipboard_images = clipboard_with(PNG, "image/png");
+    runtime.handle_paste("").await.unwrap();
+    runtime
+        .begin_child_observation("child".into())
+        .await
+        .unwrap();
+    runtime.paste_image_action().await.unwrap();
+    assert!(runtime.surface.input.text.is_empty());
+    runtime.handle_paste("child request").await.unwrap();
+    runtime
+        .handle_input_action(InputAction::Submit)
+        .await
+        .unwrap();
+    assert_eq!(runtime.surface.attachments.len(), 1);
+    assert!(runtime.surface.pending_submissions[0].images.is_empty());
+    runtime.leave_child_observation().await.unwrap();
+    assert_eq!(runtime.surface.input.text, "[Image #1]");
+}
+
+#[tokio::test]
+async fn an_empty_bracketed_paste_reports_read_errors_without_altering_the_draft() {
+    struct Broken;
+    impl crate::clipboard::ClipboardImages for Broken {
+        fn read_image(&self) -> Result<Option<ClipboardImage>> {
+            anyhow::bail!("clipboard timed out")
+        }
+    }
+    let (_dir, mut runtime, _rx) = make_runtime().await;
+    runtime.surface.mode = "insert".into();
+    runtime.handle_paste("draft").await.unwrap();
+    runtime.clipboard_images = Arc::new(Broken);
+    runtime.handle_paste("").await.unwrap();
+    assert_eq!(runtime.surface.input.text, "draft");
+    assert!(runtime.surface.attachments.is_empty());
+    assert!(runtime.snapshot.daemon.status.contains("timed out"));
+    assert!(format!("{:?}", runtime.snapshot.transcript.messages.last()).contains("timed out"));
+}
+
+#[tokio::test]
+async fn mentions_and_pastes_share_the_image_limit_and_failure_keeps_the_draft() {
+    let (dir, mut runtime, mut rx) = make_runtime().await;
+    runtime.surface.mode = "insert".into();
+    runtime.snapshot.working_dir = Some(dir.path().to_string_lossy().into_owned());
+    std::fs::write(dir.path().join("extra.png"), PNG).unwrap();
+    runtime.clipboard_images = clipboard_with(PNG, "image/png");
+    for _ in 0..MAX_ATTACHED_IMAGES {
+        runtime.handle_paste("").await.unwrap();
+    }
+    runtime.handle_paste(" @extra.png").await.unwrap();
+    let draft = runtime.surface.input.text.clone();
+    runtime
+        .handle_input_action(InputAction::Submit)
+        .await
+        .unwrap();
+    assert_eq!(runtime.surface.input.text, draft);
+    assert_eq!(runtime.surface.attachments.len(), MAX_ATTACHED_IMAGES);
+    assert!(runtime.surface.pending_submissions.is_empty());
+    assert!(rx.try_recv().is_err());
+}
+
 /// The uploads among `images`. A test of a fresh paste expects nothing else.
 fn uploads(images: Vec<ImageInput>) -> Vec<ImagePayload> {
     images

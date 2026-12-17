@@ -6,6 +6,7 @@ rb.ui.layout.register("focus", {
     direction = "vertical",
     children = {
       { panel = "transcript", grow = 1, min_height = 5 },
+      { panel = "config_hint", height = 1, fit_content = true, optional = true },
       { panel = "input", height = 3, measure = [[function(s)
         return math.min(10, s.input.visual_rows) + s.input.frame_rows
       end]] },

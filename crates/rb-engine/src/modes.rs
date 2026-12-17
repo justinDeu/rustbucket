@@ -328,16 +328,6 @@ impl Engine {
     /// The active mode is preserved across reload. If the new registry
     /// removes it, reload fails rather than silently changing permissions.
     pub async fn reload_permissions(&self, session_id: &str) -> Result<Vec<ServerEvent>> {
-        self.reload_session(session_id, false).await
-    }
-
-    /// Rebuild the session's runtime. `announce` adds the "config reloaded"
-    /// notice ahead of the diagnostics.
-    pub(crate) async fn reload_session(
-        &self,
-        session_id: &str,
-        announce: bool,
-    ) -> Result<Vec<ServerEvent>> {
         let _operation = self.admit_operation()?;
         if !self.sessions.runtimes().await.contains_key(session_id) {
             return Err(anyhow!("unknown session"));
@@ -374,13 +364,10 @@ impl Engine {
         let mcp_events = self
             .open_mcp(session_id, std::path::Path::new(cwd_dir), mcp_roots)
             .await;
+        // PermissionsReloaded carries the result. Only diagnostics need
+        // additional transcript messages.
         let mut events = rebuilt.events(session_id, self.list_commands(session_id).await?);
         events.extend(mcp_events);
-        if announce {
-            events.push(ServerEvent::MessageAdded {
-                message: TranscriptMessage::system_text(crate::config_reload::RELOADED_NOTICE),
-            });
-        }
         events.extend(rebuilt.notices());
         Ok(events)
     }
@@ -747,12 +734,12 @@ impl Engine {
         tracing::info!(session_id, root = %trust.root().display(), "trusted the workspace");
         // A session in a turn is marked and reloads when the turn ends.
         let Some(engine) = self.vm_watch.engine() else {
-            return self.reload_session(session_id, false).await;
+            return self.reload_permissions(session_id).await;
         };
         // The workspace's other sessions load the project's code now too.
         engine.spawn_follow(Some(session_id.to_string()));
         Ok(engine
-            .reload_session_serialized(session_id, false)
+            .reload_session_serialized(session_id)
             .await?
             .unwrap_or_else(|| {
                 vec![ServerEvent::MessageAdded {
@@ -883,7 +870,7 @@ impl Rebuilt {
 
     /// The events of a reload no one asked for, such as one a saved setting
     /// caused when nothing else changed: the mode the session runs in now,
-    /// with no "config reloaded" answer.
+    /// with no reload notice.
     pub(crate) fn quiet_events(&self, session_id: &str) -> Vec<ServerEvent> {
         // Only what a saved setting changes: the mode, and the card when the
         // mode the session wants still cannot run. The files' notices were

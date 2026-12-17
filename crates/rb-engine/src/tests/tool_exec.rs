@@ -1062,7 +1062,7 @@ async fn a_spawn_in_a_batch_that_asks_waits_for_the_approval() {
             (
                 "call-spawn",
                 "spawn",
-                json!({ "agent": "explore", "task": "look around" }),
+                json!({ "agent": "explore", "background": false, "task": "look around" }),
             ),
             ("call-shell", "shell", json!({ "command": "echo hi" })),
         ]),

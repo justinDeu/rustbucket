@@ -11,6 +11,10 @@ impl TuiRuntime {
     /// that the copy should open when it exists.
     pub(crate) fn note_history_request(&mut self, req: &ClientRequest) {
         let message_id = match req {
+            ClientRequest::RewindSession {
+                restore: rb_ipc::SnapshotRestore::Code,
+                ..
+            } => None,
             ClientRequest::RewindSession { message_id, .. } => Some(message_id.as_str()),
             ClientRequest::ForkSession { message_id, .. } => message_id.as_deref(),
             _ => return,

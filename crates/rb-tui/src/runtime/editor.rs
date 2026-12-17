@@ -183,9 +183,7 @@ impl TuiRuntime {
             return;
         }
         self.host_notice(super::lua_ui::HostNotice::notify(crate::lua::Toast {
-            text: "init.lua edited. /reload applies it to sessions; the UI's own config needs a \
-                   restart"
-                .to_string(),
+            text: "init.lua edited. Use /reload for sessions and /restart for the UI.".into(),
             level: crate::lua::ToastLevel::Info,
             timeout_ms: Some(8000),
             desktop: false,
@@ -233,6 +231,7 @@ impl TuiRuntime {
             EditorJob::Input => {
                 self.surface.input.cursor = text.len();
                 self.surface.input.text = text;
+                self.prune_images();
             }
             // A file edit applies itself: `run_editor_job` already said what
             // the user needs to know.

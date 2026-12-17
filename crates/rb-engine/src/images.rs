@@ -31,14 +31,23 @@ impl Engine {
             .get_session(session_id)
             .await
             .ok_or_else(|| anyhow!("unknown session"))?;
-        let blob_dir = {
-            let record = session.lock().await;
-            self.store.blob_dir_of(&record)
-        };
         let provider = self.providers.selection(session_id).await.name;
-        let cwd = {
-            let record = session.lock().await;
-            std::path::PathBuf::from(record.working_dir.as_deref().unwrap_or("."))
+        // The active turn holds the record, sometimes while waiting for
+        // input. Read its fixed placement without blocking the input lane.
+        let (blob_dir, cwd) = if let Ok(record) = session.try_lock() {
+            (
+                self.store.blob_dir_of(&record),
+                std::path::PathBuf::from(record.working_dir.as_deref().unwrap_or(".")),
+            )
+        } else {
+            let working_dir = match self.store.cached_entry(session_id) {
+                Some(entry) => entry.working_dir,
+                None => self.store.peek(session_id).await?.working_dir,
+            };
+            (
+                self.store.blob_dir(session_id),
+                std::path::PathBuf::from(working_dir.as_deref().unwrap_or(".")),
+            )
         };
         let ingest = ImageIngest {
             store: BlobStore::new(blob_dir),

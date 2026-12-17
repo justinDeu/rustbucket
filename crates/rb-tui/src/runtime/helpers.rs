@@ -334,7 +334,8 @@ pub(crate) fn build_mention_payloads(
     input: &str,
     working_dir: &std::path::Path,
     resources: &[rb_ipc::McpResourceInfo],
-) -> Mentions {
+    mut budget: images::ImageBudget,
+) -> Result<Mentions> {
     use base64::Engine as _;
     let cap = mention_max_bytes();
     let mut found = Mentions::default();
@@ -354,15 +355,14 @@ pub(crate) fn build_mention_payloads(
             continue;
         }
         if let Some((media_type, data)) = images::read_image_file(&path, working_dir) {
-            if found.images.len() < images::MAX_ATTACHED_IMAGES {
-                found
-                    .images
-                    .push(rb_ipc::ImageInput::Upload(rb_ipc::ImagePayload {
-                        name: path,
-                        media_type: media_type.to_string(),
-                        data: base64::engine::general_purpose::STANDARD.encode(data),
-                    }));
-            }
+            budget.add(data.len())?;
+            found
+                .images
+                .push(rb_ipc::ImageInput::Upload(rb_ipc::ImagePayload {
+                    name: path,
+                    media_type: media_type.to_string(),
+                    data: base64::engine::general_purpose::STANDARD.encode(data),
+                }));
             continue;
         }
         if let MentionRead::Ok {
@@ -382,5 +382,5 @@ pub(crate) fn build_mention_payloads(
             });
         }
     }
-    found
+    Ok(found)
 }

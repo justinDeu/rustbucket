@@ -165,6 +165,9 @@ struct TreeStamp {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ConfigStamp {
     files: Vec<FileStamp>,
+    // An attached client receives these bytes from the session. The
+    // session must reload them before a new client can use the edits.
+    project_files: Vec<FileStamp>,
     trees: Vec<TreeStamp>,
 }
 
@@ -197,14 +200,14 @@ impl ConfigStamp {
             for rel in ["init.lua", "init.local.lua"] {
                 let path = rb_dir.join(rel);
                 if !project.files.contains_key(&path.display().to_string()) {
-                    stamp.files.push(read_file(&path, now));
+                    stamp.project_files.push(read_file(&path, now));
                 }
             }
             for (path, text) in &project.files {
                 let path = PathBuf::from(path);
                 // The daemon sent the text, not a stat of the file. `None`
                 // makes the first check read the file once and compare.
-                stamp.files.push(FileStamp {
+                stamp.project_files.push(FileStamp {
                     stat: None,
                     hash: Some(hex(&Sha256::digest(text.as_bytes()))),
                     path,
@@ -229,6 +232,10 @@ impl ConfigStamp {
 
     /// [`is_stale`](Self::is_stale) at a given time of day.
     pub fn is_stale_at(&mut self, now: SystemTime) -> bool {
+        self.project_changed(now) | self.local_changed(now)
+    }
+
+    pub(crate) fn local_changed(&mut self, now: SystemTime) -> bool {
         let mut stale = false;
         // Every file and tree is checked, not only up to the first change,
         // so each one that held records its verification.
@@ -239,6 +246,21 @@ impl ConfigStamp {
             stale |= tree.changed(now);
         }
         stale
+    }
+
+    pub(crate) fn project_changed(&mut self, now: SystemTime) -> bool {
+        self.project_files
+            .iter_mut()
+            .any(|file| file.changed(stat(&file.path), now))
+    }
+
+    // Only track *further* project edits after the session reports a
+    // reload. The VM still needs a restart and never runs these bytes.
+    pub(crate) fn project_reloaded(&mut self) {
+        let now = SystemTime::now();
+        for file in &mut self.project_files {
+            *file = read_file(&file.path, now);
+        }
     }
 }
 

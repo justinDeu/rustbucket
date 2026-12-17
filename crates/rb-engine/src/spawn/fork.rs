@@ -3,8 +3,8 @@
 //! directive that names the task.
 //!
 //! The inherited messages replay the parent's prefix, so the provider's
-//! cache holds everything up to the directive. The directive is one user
-//! message that answers every tool call the assistant message made: the
+//! cache holds everything up to the directive. A tool message answers
+//! every tool call the assistant message made: the
 //! fork's own spawn call with the task, the other spawn calls of the same
 //! message with a word that says they went to another fork, and every other
 //! call with a word that says it never ran here. A provider requires a
@@ -46,7 +46,20 @@ pub fn inherited_messages(
     };
     let mut messages = record.messages[..=cut].to_vec();
     let open = open_calls(&messages, parent_tool_use_id);
-    messages.push(directive_message(task, &open));
+    let directive = format!(
+        "You are a fork of the session above, a session of your own on a side \
+         task. You are not the one the user talks to: do not wait for input. \
+         Your task: {task}\n\nReply with your result. Do not repeat the work \
+         above."
+    );
+    if !open.is_empty() {
+        messages.push(answer_calls(&directive, &open));
+    }
+    // Script launches have no tool call to carry the task. Even if the
+    // script ran during an open round, give it a directive of its own.
+    if parent_tool_use_id.is_none() {
+        messages.push(TranscriptMessage::user_text(directive));
+    }
     Ok(messages)
 }
 
@@ -106,25 +119,15 @@ fn open_calls<'a>(messages: &'a [TranscriptMessage], fork_call: Option<&str>) ->
         .collect()
 }
 
-/// The directive: the fork's task, as the answer to the spawn call when one
-/// started it, or as a user message when a script did. The subagent note
-/// rides here, not in the system prompt, which stays the parent's.
-fn directive_message(task: &str, open: &[OpenCall<'_>]) -> TranscriptMessage {
-    let directive = format!(
-        "You are a fork of the session above, a session of your own on a side \
-         task. You are not the one the user talks to: do not wait for input. \
-         Your task: {task}\n\nReply with your result. Do not repeat the work \
-         above."
-    );
-    if open.is_empty() {
-        return TranscriptMessage::user_text(directive);
-    }
+/// Only the tool role carries results on every provider's wire. The
+/// subagent note rides here so the system prompt stays the parent's.
+fn answer_calls(directive: &str, open: &[OpenCall<'_>]) -> TranscriptMessage {
     let content = open
         .iter()
         .map(|call| ContentBlock::ToolResult {
             tool_use_id: call.id.to_string(),
             output: if call.is_fork_call {
-                directive.clone()
+                directive.to_string()
             } else if call.name == SPAWN_TOOL_NAME {
                 "Started in another fork.".to_string()
             } else {
@@ -139,7 +142,7 @@ fn directive_message(task: &str, open: &[OpenCall<'_>]) -> TranscriptMessage {
             modified_by: Vec::new(),
         })
         .collect();
-    TranscriptMessage::new(Role::User, content)
+    TranscriptMessage::new(Role::Tool, content)
 }
 
 /// The line a client sees in place of the inherited messages: the fork's
@@ -216,7 +219,7 @@ mod tests {
         ]);
         let messages = inherited_messages(&record, "side", Some("t2")).expect("the cut");
         let directive = messages.last().expect("the directive");
-        assert_eq!(directive.role, Role::User);
+        assert_eq!(directive.role, Role::Tool);
         let outputs: Vec<&str> = directive
             .content
             .iter()
@@ -248,8 +251,12 @@ mod tests {
             assistant_with_calls(&[("t1", "shell"), ("t2", "grep")]),
         ]);
         let messages = inherited_messages(&record, "side", None).expect("the cut");
-        let directive = messages.last().expect("the directive");
-        assert_eq!(directive.content.len(), 2);
+        assert_eq!(messages[2].role, Role::Tool);
+        assert_eq!(messages[2].content.len(), 2);
+        assert_eq!(messages[3].role, Role::User);
+        assert!(
+            matches!(&messages[3].content[0], ContentBlock::Text { text } if text.contains("Your task: side"))
+        );
     }
 
     #[test]

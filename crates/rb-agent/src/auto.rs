@@ -1530,6 +1530,7 @@ async fn ask_reviewer(
         // limits win over the provider's and the model's.
         transport: rb_providers::TransportLimits {
             max_retries: Some(0),
+            max_retry_delay_secs: None,
             stream_idle_timeout_secs: Some(u64::from(config.idle_timeout_ms.div_ceil(1000))),
         },
         ..Default::default()

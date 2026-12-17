@@ -10,6 +10,7 @@ use crate::Engine;
 use rb_ipc::ServerEvent;
 use rb_schema::model::ReasoningEffort;
 use rb_schema::status::{ContextStatus, StatusSnapshot, UsageSplit};
+use rb_schema::transcript::ContentBlock;
 use rb_schema::usage::SubscriptionUsage;
 use rb_tools::git_status::Reading;
 use std::collections::BTreeSet;
@@ -163,8 +164,20 @@ impl StatusTracker {
                     u64::from(*last_context_tokens),
                     self.snapshot.context.window,
                 );
+                self.snapshot.breakdown = None;
                 // The compaction's `UsageUpdated` follows at once.
                 self.compaction_usage_next = true;
+            }
+            ServerEvent::MessageAdded { message } => {
+                for block in &message.content {
+                    if let ContentBlock::OutputsCleared { tokens_after, .. } = block {
+                        self.snapshot.context = ContextStatus::of(
+                            u64::from(*tokens_after),
+                            self.snapshot.context.window,
+                        );
+                        self.snapshot.breakdown = None;
+                    }
+                }
             }
             ServerEvent::ProviderChanged { provider, .. } => {
                 if self.snapshot.provider != *provider {

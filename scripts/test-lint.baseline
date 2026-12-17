@@ -44,8 +44,8 @@ crates/rb-engine/src/tests/hooks.rs tokio-sleep 1
 crates/rb-engine/src/tests/jobs.rs tokio-sleep 16
 crates/rb-engine/src/tests/locking.rs instant-now 1
 crates/rb-engine/src/tests/locking.rs tokio-sleep 2
-crates/rb-engine/src/tests/lua_host_api.rs instant-now 3
-crates/rb-engine/src/tests/lua_host_api.rs tokio-sleep 4
+crates/rb-engine/src/tests/lua_host_api.rs instant-now 2
+crates/rb-engine/src/tests/lua_host_api.rs tokio-sleep 3
 crates/rb-engine/src/tests/mcp.rs tokio-sleep 1
 crates/rb-engine/src/tests/mod.rs instant-now 2
 crates/rb-engine/src/tests/mod.rs tokio-sleep 1

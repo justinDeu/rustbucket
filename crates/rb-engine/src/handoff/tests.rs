@@ -314,11 +314,14 @@ async fn a_drain_waits_on_agents_team_members_and_monitors_until_they_stop() {
         .map(|item| (item.kind, item.title.clone()))
         .collect();
     assert!(
-        titles.contains(&(WaitKind::Child, "background agent run-1".into())),
+        wait.iter().any(|item| item.kind == WaitKind::Child
+            && item.session == id
+            && item.id.as_deref() == Some("run-1")
+            && item.title.contains("explore")),
         "{titles:?}"
     );
     assert!(
-        titles.contains(&(WaitKind::Child, "team busy team: scout".into())),
+        titles.contains(&(WaitKind::Child, "team busy team: scout [child-1]".into())),
         "{titles:?}"
     );
     assert!(

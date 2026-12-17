@@ -628,12 +628,12 @@ rb.ui.command.register("status", {
   end,
 })
 
--- Where the context window goes: a gauge of the used share and the categories
--- of the last request. The view is rb.ui.context: replace it from an
+-- Window occupancy and a chart of the last request's estimated inputs.
+-- The view is rb.ui.context: replace it from an
 -- init.lua UI callback.
 rb.ui.command.register("context", {
   group       = "Config & health",
-  description = "Show context use by category: system prompt, tools, transcript, attachments",
+  description = "Chart model context usage, capacity and estimated request inputs",
   palette     = true,
   during_turn = "run",
   slash       = true,
@@ -732,6 +732,36 @@ rb.ui.command.register("reconnect", {
   args        = {},
   run = function(ctx)
     return { kind = "ui_action", action = "reconnect" }
+  end,
+})
+
+rb.ui.command.register("restart", {
+  session     = true,
+  group       = "Session",
+  description = "Restart this client and return to the live session",
+  palette     = true,
+  during_turn = "run",
+  slash       = true,
+  args        = {},
+  run = function(ctx)
+    local permission = ctx.state and ctx.state.permission
+    if not permission or permission.current_mode ~= "dangerous" then
+      return { kind = "ui_action", action = "restart_client" }
+    end
+    rb.ui.confirm({
+      title = "Restart this client",
+      message = { { text = "Restart in dangerous mode?", style = "ui.warn" } },
+      choices = { "&Yes, keep dangerous", "&No, use regular" },
+      layout = "column",
+      cancel = "Cancel",
+      default = false,
+    }, function(choice)
+      if choice == 1 then
+        return { kind = "ui_action", action = "restart_client.keep" }
+      elseif choice == 2 then
+        return { kind = "ui_action", action = "restart_client.regular" }
+      end
+    end)
   end,
 })
 
@@ -998,7 +1028,7 @@ rb.ui.command.register("rewind", {
   -- the turns before it ran under, and your prompt returns to the input box.
   -- The picker marks how many workspace files changed after each turn, and
   -- the question says whether they go back too. Shell effects are not undone.
-  description = "Rewind to before an earlier prompt, files included",
+  description = "Browse history and rewind before a prompt, optionally restoring files",
   -- The daemon refuses the rewind itself while a turn
   -- runs and the notice says so. Queued, the picker would open after the
   -- turn and take the keys typed meanwhile.
@@ -1057,9 +1087,9 @@ rb.ui.command.register("fork", {
   session     = true,
   group       = "Session",
   -- Copy the conversation into a new session and open it. Pick a turn to copy
-  -- only what came before it, or the top row for all of it. The original is
+  -- only what came before it, or HEAD for all of it. The original is
   -- not changed.
-  description = "Copy this conversation into a new session",
+  description = "Fork the conversation at a prompt or HEAD in the history tree",
   during_turn = "run",
   palette     = true,
   slash       = true,

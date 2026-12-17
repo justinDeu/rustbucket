@@ -34,6 +34,7 @@ fn list(revision: u64) -> ServerEvent {
             turn(2, "add retries\nwith backoff"),
             turn(3, "fix the lexer"),
         ],
+        branches: Vec::new(),
         snapshot_refusal: None,
     }
 }
@@ -97,6 +98,21 @@ async fn the_list_is_kept_in_the_view() {
 }
 
 #[tokio::test]
+async fn restoring_only_files_keeps_the_draft_and_does_not_reinsert_images() {
+    let (_dir, mut runtime, _rx) = with_turns().await;
+    runtime.surface.input.text = "pending draft".into();
+    runtime.note_history_request(&ClientRequest::RewindSession {
+        session_id: "s-1".into(),
+        message_id: "m2".into(),
+        expected_revision: 7,
+        restore: rb_ipc::SnapshotRestore::Code,
+    });
+    assert!(runtime.surface.turns.restore_prompt.is_none());
+    runtime.after_rewind();
+    assert_eq!(runtime.surface.input.text, "pending draft");
+}
+
+#[tokio::test]
 async fn a_rewind_notes_the_prompt_of_its_turn() {
     let (_dir, mut runtime, rx) = with_turns().await;
     ask(&mut runtime, rewind("m2")).await;
@@ -127,6 +143,34 @@ fn rewound(messages: Vec<rb_ipc::TranscriptMessage>) -> ServerEvent {
         code: None,
         notice: None,
     }
+}
+
+#[tokio::test]
+async fn late_history_replies_cannot_take_another_sessions_draft() {
+    let (_dir, mut runtime, _rx) = with_turns().await;
+    runtime.note_history_request(&fork(Some("m2")));
+    runtime.snapshot.session_id = Some("other".into());
+    runtime.complete_switch(None, true).await.unwrap();
+    assert!(!runtime.surface.turns.awaiting_fork);
+    assert!(runtime.surface.turns.restore_prompt.is_none());
+    runtime.surface.input.text = "new session".into();
+    runtime.surface.turns.restore_prompt = Some("new prompt".into());
+    runtime.surface.turns.awaiting_fork = true;
+    runtime
+        .handle_server_event(ServerEvent::SessionForked {
+            source_session_id: "s-1".into(),
+            session_id: "copy".into(),
+            message_count: 1,
+        })
+        .await
+        .unwrap();
+    runtime.handle_server_event(rewound(vec![])).await.unwrap();
+    assert!(runtime.surface.turns.awaiting_fork);
+    assert_eq!(runtime.surface.input.text, "new session");
+    assert_eq!(
+        runtime.surface.turns.restore_prompt.as_deref(),
+        Some("new prompt")
+    );
 }
 
 #[tokio::test]
@@ -398,6 +442,7 @@ async fn with_picture_turn() -> (
             session_id: "s-1".into(),
             revision: 7,
             turns: vec![picture_turn()],
+            branches: Vec::new(),
             snapshot_refusal: None,
         })
         .await

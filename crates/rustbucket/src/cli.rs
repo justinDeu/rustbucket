@@ -10,7 +10,8 @@ use std::time::Duration;
 // whether a running daemon is this build.
 #[command(version = crate::version::BUILD_VERSION)]
 pub struct Cli {
-    #[arg(long, value_name = "SESSION_ID", num_args = 0..=1, default_missing_value = "", hide_default_value = true)]
+    /// Resume by ID or exact session name. Omit the value to choose in this directory.
+    #[arg(long, value_name = "ID_OR_NAME", num_args = 0..=1, default_missing_value = "", hide_default_value = true)]
     pub resume: Option<String>,
 
     /// Add a directory to the session's workspace, with read and write
@@ -42,6 +43,11 @@ pub struct Cli {
     /// in its place, after an update. Not for people.
     #[arg(long = "resume-view", value_name = "FILE", hide = true)]
     pub resume_view: Option<std::path::PathBuf>,
+
+    /// Verify support for reattaching a live TUI before replacing a client.
+    #[cfg(feature = "tui")]
+    #[arg(long, hide = true)]
+    pub restart_probe: bool,
 
     #[command(subcommand)]
     pub command: Option<Command>,
@@ -531,8 +537,8 @@ pub struct RunArgs {
     #[arg(long, value_enum, default_value_t = InputFormat::Text)]
     pub input_format: InputFormat,
 
-    /// Continue a saved session.
-    #[arg(long, value_name = "SESSION_ID", conflicts_with = "continue_session")]
+    /// Continue a saved session by ID or exact session name.
+    #[arg(long, value_name = "ID_OR_NAME", conflicts_with = "continue_session")]
     pub resume: Option<String>,
 
     /// Continue the most recent session of the working directory.

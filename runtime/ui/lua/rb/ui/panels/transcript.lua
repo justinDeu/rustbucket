@@ -7,6 +7,7 @@
 local frame_roles, frame_spacing
 
 local job_clock = require("rb.ui.job_clock")
+local has_result_details = require("rb.ui.renderers.tools.structured").foldable
 
 local group_background_agents = false
 local group_agent_calls = false
@@ -380,7 +381,7 @@ end
 -- The fold_type for a foldable tool, or nil if the tool isn't foldable.
 local function tool_fold_type(name)
   local n = tostring(name or "")
-  return FOLD_TOOL_TYPES[n] and n or nil
+  return (FOLD_TOOL_TYPES[n] or has_result_details(n)) and n or nil
 end
 
 -- ── The transcript surface: role chrome ────────────────────────────────────
@@ -617,10 +618,10 @@ end
 local function message_vm(msg, index, ctx, streaming, turn)
   local state = ctx and ctx.state or {}
   local transcript = state.transcript or {}
-  local child = msg and msg.id ~= nil and transcript.child_start_notices
+  local start = msg and msg.id ~= nil and transcript.child_start_notices
     and transcript.child_start_notices[msg.id] or nil
-  local run = child and state.runs and state.runs.by_id
-    and state.runs.by_id[child] or nil
+  local run = start and state.runs and state.runs.by_id
+    and state.runs.by_id[start.child_session_id] or nil
   return {
     v = 1,
     role = string.lower(tostring(msg and msg.role or "unknown")),
@@ -762,23 +763,37 @@ local function append_assistant_text_rows(out, text, width, ctx, stream)
   return ok
 end
 
--- A notice from the client or the daemon (a command's answer, a failure). An
--- "error:" lead is told from the rest, and an indented line, an entry of a
--- list, wraps under its own text.
+-- System text includes daemon diagnostics, Lua replies, and notices from
+-- saved sessions. Give them the command result glyphs without changing the
+-- source text used for search and copy. Never interpret a notice as Markdown.
+local function notice_mark(line)
+  if line:match("^error:") or line:match("^config error:") then
+    return "✗ ", "command.err"
+  elseif line:match("^warning:") or line:match("^plugin warning:") then
+    return "! ", "command.warn"
+  end
+  -- An agent event already has a directional marker.
+  local arrow = line:match("^→ ") or line:match("^← ")
+  if arrow then return arrow, "command.key", #arrow end
+  return "• ", "command.key"
+end
+
 local function append_system_text_rows(rows, text, width)
-  local first_row = true
+  local first = true
   for line in (tostring(text or "") .. "\n"):gmatch("(.-)\n") do
+    local mark, style, consumed = "  ", "ui.transcript.system", nil
+    if first then
+      mark, style, consumed = notice_mark(line)
+      first = false
+    end
     local indent = #line:match("^ *")
-    local hang = indent > 0 and indent + 2 or 0
-    local wrapped = rb.ui.text.wrap({ { text = line, style = "body" } }, math.max(1, width), { hang = hang })
-    for _, spans in ipairs(wrapped) do
-      local lead = first_row and spans[1] and spans[1].text:match("^error:")
-      if lead then
-        spans[1] = { text = spans[1].text:sub(#lead + 1), style = "body" }
-        table.insert(spans, 1, { text = lead, style = "status.err" })
-      end
-      first_row = false
-      rows[#rows + 1] = #spans == 0 and line_node("", "body") or { kind = "line", spans = spans }
+    local spans = {
+      { text = mark, style = style },
+      { text = line:sub((consumed or 0) + 1), style = "command.desc" },
+    }
+    local hang = 2 + (indent > 0 and indent + 2 or 0)
+    for _, wrapped in ipairs(rb.ui.text.wrap(spans, math.max(1, width), { hang = hang })) do
+      rows[#rows + 1] = { kind = "line", spans = wrapped }
     end
   end
 end
@@ -967,6 +982,7 @@ local function append_block_rows(body, block, width, ctx, results, call_ids, fol
     local block_ctx = ctx_with_fold(ctx, fold)
     block_ctx.thinking = (ctx.chrome and ctx.chrome.roles and ctx.chrome.roles.thinking) or {}
     block_ctx.width = deco.content_width
+    require("rb.ui.thinking_preview").bind(block_ctx, block, block_index, false)
     local node = rb.ui.renderer.render("content.thinking", block, block_ctx)
     local card_rows = { title_rows = 0 }
     if node and append_render_node_rows(card_rows, node, deco.content_width, "body") then
@@ -1062,8 +1078,10 @@ local function append_block_rows(body, block, width, ctx, results, call_ids, fol
       if result then
         local rnode
         if not (ctx.group_launch_success and not open) then
-          rnode = rb.ui.renderer.render(
-            "content.tool_result", result, ctx_with(ctx_with_fold(ctx, fold), { inline_tool = true }))
+          rnode = rb.ui.renderer.render("content.tool_result", result,
+            ctx_with(ctx_with_fold(ctx, fold), {
+              inline_tool = true, width = width, tool_name = block.name, tool_input = block.input,
+            }))
         end
         if rnode then
           append_render_node_rows(body, rnode, width, "body")
@@ -1118,12 +1136,9 @@ local function launch_success(result)
   if type(text) ~= "string" then return false end
   text = text:match("^%[harness:[^\n]*\n(.*)$") or text
   local ok, payload = pcall(rb.json.decode, text)
-  if ok and type(payload) == "table"
+  return ok and type(payload) == "table"
     and type(payload.spawn_id) == "string" and payload.spawn_id ~= ""
-    and payload.status == "running" then
-    return payload.spawn_id
-  end
-  return false
+    and payload.status == "running"
 end
 
 local function launch_run_end(content, first)
@@ -1138,12 +1153,9 @@ local function launch_run_end(content, first)
   return last
 end
 
--- Whether one grouped `spawn` call is a background launch: its input says
--- so, or its result is a launch acknowledgement. A background call whose
--- result is a denial or an unknown payload stays one: it only turns
--- unconfirmed, so an own card cannot swallow it.
-local function background_call(block, result)
-  if launch_success(result) then return true end
+-- The input distinguishes background calls before they have a result, and
+-- after a denial or an unconfirmed launch.
+local function requested_background(block)
   if type(block.input) == "table" then return block.input.background == true end
   if type(block.input) == "string" then
     return block.input:find('"background"%s*:%s*true') ~= nil
@@ -1151,66 +1163,54 @@ local function background_call(block, result)
   return false
 end
 
--- Only selected groups prove a synthetic start notice redundant. Never infer
--- identity from the notice text, title, or the run list.
-local function grouped_launch_ids(messages, results)
-  local ids = {}
-  if not group_background_agents then return ids end
-  for _, msg in ipairs(messages) do
-    if tostring(msg.role):lower() == "assistant" and type(msg.content) == "table" then
-      local index = 1
-      while index <= #msg.content do
-        local last = launch_run_end(msg.content, index)
-        if last > index then
-          for i = index, last do
-            local block = msg.content[i]
-            local id = block.name == "spawn"
-              and background_call(block, results[block.id])
-              and launch_success(results[block.id])
-            if id then ids[id] = true end
-          end
-        end
-        index = math.max(index + 1, last + 1)
-      end
-    end
-  end
-  return ids
-end
-
 local function append_launch_group(body, content, first, last, width, ctx, results, call_ids, folds, emit_item, msg_id)
-  local synchronous = not background_call(content[first], results[content[first].id])
-  local launched, pending = 0, 0
+  local counts = { completed = 0, pending = 0, failed = 0, launched = 0, launching = 0, unconfirmed = 0 }
+  local children = {}
   for index = first, last do
-    local result = results[content[index].id]
-    if (synchronous and result and result.is_error ~= true)
-      or (not synchronous and launch_success(result)) then launched = launched + 1
-    elseif not result then pending = pending + 1 end
+    local block = content[index]
+    local result = results[block.id]
+    local confirmed = launch_success(result)
+    local launch = confirmed or requested_background(block)
+    local status
+    if launch then
+      status = confirmed and "launched" or (result and "unconfirmed" or "launching")
+    else
+      status = not result and "pending" or (result.is_error == true and "failed" or "completed")
+    end
+    counts[status] = counts[status] + 1
+    children[index] = { launch = launch, confirmed = confirmed }
   end
   local count = last - first + 1
-  local label = tostring(count) .. " background agents"
-  if launched == count then label = label .. " launched"
-  elseif pending == count then label = label .. " launching"
-  else label = label .. " · " .. launched .. " launched, " .. pending .. " launching, "
-    .. (count - launched - pending) .. " unconfirmed" end
-  if synchronous then
-    label = tostring(count) .. " agent calls"
-    if launched == count then label = label .. " completed"
-    elseif pending ~= count then
-      label = label .. " · " .. launched .. " completed, " .. pending .. " pending, "
-        .. (count - launched - pending) .. " failed"
+  local background = counts.launched + counts.launching + counts.unconfirmed
+  local label = tostring(count) .. " agent calls"
+  if background == count then
+    label = tostring(count) .. " background agents"
+    if counts.launched == count then label = label .. " launched"
+    elseif counts.launching == count then label = label .. " launching"
+    else label = label .. " · " .. counts.launched .. " launched, " .. counts.launching .. " launching, "
+      .. counts.unconfirmed .. " unconfirmed" end
+  elseif background == 0 then
+    if counts.completed == count then label = label .. " completed"
+    elseif counts.pending ~= count then
+      label = label .. " · " .. counts.completed .. " completed, " .. counts.pending .. " pending, "
+        .. counts.failed .. " failed"
     end
+  else
+    local parts = {}
+    for _, status in ipairs({ "completed", "pending", "failed", "launched", "launching", "unconfirmed" }) do
+      if counts[status] > 0 then parts[#parts + 1] = counts[status] .. " " .. status end
+    end
+    label = label .. " · " .. table.concat(parts, ", ")
   end
   block_gap(body)
   append_wrapped_rows(body, "● " .. label, "body.em", width)
   for index = first, last do
     local block = content[index]
-    local result = results[block.id]
     local rows, items = {}, {}
-    local launch = background_call(block, result)
     local child_ctx = ctx_with(ctx, {
       grouped_agent_call = true,
-      grouped_launch = launch,
-      group_launch_success = launch and launch_success(result),
+      grouped_launch = children[index].launch,
+      group_launch_success = children[index].confirmed,
     })
     append_block_rows(rows, block, math.max(1, width - 2), child_ctx, results, call_ids, folds,
       function(item) items[#items + 1] = item end, msg_id, index, "assistant")
@@ -1469,10 +1469,7 @@ local function make_streaming_thinking_row(line, _is_first)
   }
 end
 
--- Animate only the current block. Older blocks, including a thought
--- followed by a text response, settle into their ordinary folded cards.
-local preview
-local function append_streaming_thinking_line(streamed, block, width, ctx, active)
+local function append_streaming_thinking_line(streamed, block, width, ctx, index, active)
   if is_blank(block.text or "") then
     return true
   end
@@ -1480,13 +1477,7 @@ local function append_streaming_thinking_line(streamed, block, width, ctx, activ
   local block_ctx = ctx_with_fold(ctx, { foldable = true, open = false, fold_type = "thinking" })
   block_ctx.thinking = (ctx.chrome and ctx.chrome.roles and ctx.chrome.roles.thinking) or {}
   block_ctx.width = deco.content_width
-  if active then
-    local session = ctx.state and ctx.state.session_id
-    if not preview or preview.session ~= session or preview.active ~= active then
-      preview = { session = session, active = active }
-    end
-    block_ctx.preview = preview
-  end
+  require("rb.ui.thinking_preview").bind(block_ctx, block, index, active)
   local ok, node = pcall(rb.ui.renderer.render, "content.thinking", block, block_ctx)
   local card_rows = {}
   if not (ok and node and append_render_node_rows(card_rows, node, deco.content_width, "body")) then
@@ -1648,9 +1639,7 @@ local function append_streaming_rows(rows, streaming, width, ctx)
       blocks[#blocks + 1] = { type = "tool_use", index = index }
     end
   end
-  if thinking_default_open or not blocks[#blocks] or blocks[#blocks].type ~= "thinking" then
-    preview = nil
-  end
+  if #blocks == 0 then require("rb.ui.thinking_preview").idle() end
   local function noop_emit() end
   local index = 1
   while index <= #blocks do
@@ -1658,7 +1647,7 @@ local function append_streaming_rows(rows, streaming, width, ctx)
     local key = block.type .. tostring(index)
     if block.type == "thinking" then
       if not thinking_default_open and append_streaming_thinking_line(streamed, block, width, ctx,
-        index == #blocks and (#messages .. ":" .. index)) then
+        index, index == #blocks) then
         -- The collapsed line stands in for the block's rows.
         stream_cache[key] = nil
       else
@@ -1770,8 +1759,8 @@ end
 -- message than their call; a scan is published only once it completes.
 local function new_correlation()
   return {
-    results = {}, call_ids = {}, grouped_ids = {}, positions = {},
-    next_message = 1, grouping = false, regroup_from = 1,
+    results = {}, call_ids = {}, positions = {},
+    next_message = 1,
     -- Lowest message index whose rows a result has changed since a frame
     -- was last built from these maps.
     changed_from = math.huge,
@@ -1793,7 +1782,6 @@ local function correlate_message(scan, msg, index)
       local owner = scan.call_ids[id]
       if owner then
         scan.changed_from = math.min(scan.changed_from, owner)
-        scan.regroup_from = math.min(scan.regroup_from, owner)
       end
     elseif block.type == "tool_use" and block.id then
       fresh = fresh and scan.call_ids[block.id] == nil and scan.results[block.id] == nil
@@ -1999,9 +1987,6 @@ local function reopen_frame(frame, from, sig)
   end
   for i = #frame.msg_spans, from, -1 do
     frame.msg_spans[i], frame.item_marks[i] = nil, nil
-  end
-  for id, index in pairs(frame.hidden) do
-    if index >= from then frame.hidden[id] = nil end
   end
   frame.sig, frame.next_message, frame.count = sig, from, nil
   return frame
@@ -2348,7 +2333,6 @@ local function prepare(ctx)
       "n=" .. #messages,
       "last=" .. last_fingerprint,
       "earlier=" .. earlier,
-      "starts=" .. (group_background_agents and encode_value(transcript.child_start_notices or {}) or ""),
     }, "\31")
     -- Earlier messages paged in at the start: the messages the view was on
     -- moved down by as many. Keep the view on them. Messages appended in the
@@ -2422,9 +2406,7 @@ local function prepare(ctx)
     -- Correlation is independent of width, theme, folds and presentation. Keep
     -- completed maps across those invalidations, and scan changed history in
     -- bounded slices before any renderer can observe the new maps.
-    local correlation_scope = table.concat({ content_identity.session,
-      tostring(content_identity.first_id), tostring(group_background_agents),
-      tostring(group_agent_calls) }, "\31")
+    local correlation_scope = content_identity.session .. "\31" .. tostring(content_identity.first_id)
     local correlation_sig = correlation_scope .. "\31" .. #messages .. "\31" .. last_fingerprint
     if correlation_token ~= correlation_sig then
       correlation_token = correlation_sig
@@ -2434,7 +2416,7 @@ local function prepare(ctx)
       if base and base.scope == correlation_scope and #messages > base.count
         and messages[base.count] and messages[base.count].id == base.last_id
         and message_fingerprint(messages[base.count]) == base.last_fingerprint then
-        base.next_message, base.grouping, base.regroup_from = base.count + 1, false, base.count + 1
+        base.next_message = base.count + 1
         base.extending = true
         correlation, pending_correlation = nil, base
       else
@@ -2448,14 +2430,7 @@ local function prepare(ctx)
       repeat
         local msg = messages[scan.next_message]
         if msg then
-          local scanned = true
-          if scan.grouping then
-            for id in pairs(grouped_launch_ids({ msg }, scan.results)) do
-              scan.grouped_ids[id] = true
-            end
-          else
-            scanned = correlate_message(scan, msg, scan.next_message) or not scan.extending
-          end
+          local scanned = correlate_message(scan, msg, scan.next_message) or not scan.extending
           if scanned then
             scan.next_message = scan.next_message + 1
             correlation_progress = correlation_progress + 1
@@ -2465,16 +2440,10 @@ local function prepare(ctx)
           end
         end
         if scan.next_message > #messages then
-          if group_background_agents and not scan.grouping and #messages > 0 then
-            -- A launch can only change grouping in a message whose call got
-            -- its result in this scan, or in a message the scan added.
-            scan.grouping, scan.next_message = true, scan.regroup_from
-          else
-            scan.extending, scan.scope, scan.count = nil, correlation_scope, #messages
-            scan.last_id, scan.last_fingerprint = last_msg and last_msg.id, last_fingerprint
-            correlation, pending_correlation = scan, nil
-            break
-          end
+          scan.extending, scan.scope, scan.count = nil, correlation_scope, #messages
+          scan.last_id, scan.last_fingerprint = last_msg and last_msg.id, last_fingerprint
+          correlation, pending_correlation = scan, nil
+          break
         end
       until rb.ui.monotonic_ms() >= slice_deadline
       if pending_correlation then
@@ -2520,10 +2489,6 @@ local function prepare(ctx)
 
     -- Preview and full-index work go through exactly the same renderer/cache.
     local function message_rows(msg, index)
-      if correlation.grouped_ids[(transcript.child_start_notices or {})[msg.id]] then
-        pending_frame.hidden[msg.id] = correlation.positions[msg.id]
-        return {}, {}
-      end
       local sig = message_cache_sig(msg, pending_frame.results, folds, nil)
       local cached = msg.id and rows_cache[msg.id]
       if cached and cached.sig == sig then
@@ -2561,26 +2526,14 @@ local function prepare(ctx)
         if base and base.results == correlation.results then
           -- After an append, lay out again from the first message whose rows
           -- can differ: the last one the frame had (it may have grown), one
-          -- whose call got its result, or a start notice that hid or showed.
+          -- whose call got its result.
           local from = math.min(base.count, changed_from)
-          if group_background_agents then
-            local notices = transcript.child_start_notices or {}
-            for id, index in pairs(base.hidden) do
-              if not correlation.grouped_ids[notices[id]] then from = math.min(from, index) end
-            end
-            for id, spawn in pairs(notices) do
-              local index = correlation.positions[id]
-              if index and correlation.grouped_ids[spawn] and not base.hidden[id] then
-                from = math.min(from, index)
-              end
-            end
-          end
           pending_frame = reopen_frame(base, from, agg_sig)
         else
           pending_frame = {
             sig = agg_sig, next_message = 1,
             prefix_rows = {}, item_map = {}, msg_spans = {}, item_index = {},
-            item_marks = {}, hidden = {},
+            item_marks = {},
             results = correlation.results, call_ids = correlation.call_ids,
           }
           if #messages > 0 then

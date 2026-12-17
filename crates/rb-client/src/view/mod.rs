@@ -270,16 +270,23 @@ pub struct TranscriptSnapshot {
     /// front of `messages`. 0 when the client holds the whole transcript.
     #[serde(default)]
     pub earlier: usize,
-    /// Client-generated start notice message ids mapped to child session ids.
+    /// Client-generated start notice message ids mapped to their child runs.
     /// Not part of the authoritative transcript or daemon protocol.
     #[serde(default)]
-    pub child_start_notices: BTreeMap<String, String>,
+    pub child_start_notices: BTreeMap<String, ChildStartNotice>,
     pub streaming: StreamingSnapshot,
     /// Tool calls the auto reviewer is judging right now, by id. A call
     /// leaves the list when the batch settles it: its result arrives, it
     /// becomes an approval card, or the turn moves on.
     #[serde(default)]
     pub reviewing: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ChildStartNotice {
+    pub child_session_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_tool_use_id: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]

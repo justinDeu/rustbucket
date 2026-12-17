@@ -431,6 +431,13 @@ cursor starts on (default 1); `false` starts on none, so a habitual Enter
 does nothing. Methods: `choose(index, ctx)`, `move(delta)`, `choices()`,
 `buttons()`, `preferred_width()`. Event: `choose`.
 
+Use `layout = "column"` to put each choice on its own row with a bracketed
+hotkey. Up and Down also move between choices. In `rb.ui.confirm` a left
+click on a row picks it when mouse capture is on (`/mouse on`).
+Set `cancel = "Cancel"`
+to add a final `[Esc] Cancel` choice. Picking it calls `on_choice` with
+`nil`, just like pressing Esc.
+
 ### `kit.KeyHints` and the clue box
 
 `key desc` pairs, in a row or a column. It takes a kit keys table (the

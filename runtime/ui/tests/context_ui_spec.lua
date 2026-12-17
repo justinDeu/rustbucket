@@ -20,8 +20,14 @@ local function status(fields)
   return { StatusChanged = { status = snapshot } }
 end
 
+local function shows(text, expected)
+  for _, want in ipairs(expected) do
+    assert.truthy(text:find(want, 1, true), want .. "\n" .. text)
+  end
+end
+
 describe("/context", function()
-  it("gauges the used share and lists the categories with their share", function()
+  it("charts legacy categories against their estimated sum and shows occupancy separately", function()
     local u = ui()
     u:receive(status({
       context = { used = 84120, window = 200000, percent = 42 },
@@ -29,22 +35,16 @@ describe("/context", function()
     }))
     u:command("/context")
     local text = screen(u)
-    for _, want in ipairs({
-      "42%  84.1k / 200k",
-      "breakdown",
-      "system prompt", "tools", "transcript", "attachments",
-      "3.2k", "1.9k", "15.4k", "1.6k",
-      "total", "22.1k", "100%",
-    }) do
-      assert.truthy(text:find(want, 1, true), want .. "\n" .. text)
-    end
-    -- 15400 of 22100 is 70%; the shares are of the estimate, not the window.
-    assert.truthy(text:find("%s70%%", 1, false), text)
-    assert.truthy(text:find("estimated at four bytes a token", 1, true), text)
-    assert.truthy(text:find("context%s+━"), text)
+    shows(text, {
+      "42%", "84,120 used / 200,000 capacity", "115,880 remaining",
+      "Last request · estimated input", "System prompt", "Tool schemas", "Transcript", "Attachments",
+      "3,200", "1,900", "15,400", "1,600", "Estimated total", "22,100", "100%",
+    })
+    assert.truthy(text:match("Transcript%s+━[^\n]+15,400%s+70%%"), text)
+    assert.truthy(text:match("Tool schemas%s+━[^\n]+1,900%s+9%%"), text)
   end)
 
-  it("shows the request by role and source, with a separate window remainder", function()
+  it("shows disjoint request sources, including tiny shares", function()
     local u = ui()
     u:receive(status({
       context = { used = 6400, window = 10000, percent = 64 },
@@ -58,64 +58,76 @@ describe("/context", function()
     }))
     u:command("/context")
     local text = screen(u)
-    for _, want in ipairs({
-      "3.6k tokens remaining", "user", "assistant", "tool schemas", "tool calls",
-      "tool results", "skill catalog", "<1%", "skills", "summary", "framing", "5k", "100%",
-    }) do
-      assert.truthy(text:find(want, 1, true), want .. "\n" .. text)
-    end
-    assert.falsy(text:find("transcript", 1, true))
-    assert.truthy(text:find("tool results%s+1k%s+20%%"), text)
+    shows(text, {
+      "3,600 remaining", "User messages", "Assistant", "Tool schemas", "Tool calls",
+      "Tool results", "Skill catalog", "<1%", "Loaded skills", "Summary", "Framing", "5,000",
+    })
+    assert.falsy(text:find("Transcript", 1, true))
+    assert.truthy(text:match("Tool results%s+━[^\n]+1,000%s+20%%"), text)
+    assert.truthy(text:match("Skill catalog%s+╺"), text)
   end)
 
-  it("says what the daemon has not reported instead of making it up", function()
-    local u = ui()
-    u:command("/context")
-    local text = screen(u)
-    assert.truthy(text:find("no response yet", 1, true), text)
-    assert.falsy(text:find("%$"), "no cost figures in a context view")
-
-    u:press("q")
-    u:receive(status({ context = { used = 50000 }, breakdown = nil }))
-    u:command("/context")
-    text = screen(u)
-    assert.truthy(text:find("50k", 1, true), text)
-    assert.truthy(text:find("the model's window is not known", 1, true), text)
-    assert.truthy(text:find("not reported yet", 1, true), text)
-  end)
-
-  it("drops a stale breakdown until the next request reports one", function()
+  it("shows a partial partition without dropping unattributed messages", function()
     local u = ui()
     u:receive(status({
-      context = { used = 84120, window = 200000, percent = 42 },
-      breakdown = { system = 1, tools = 1, messages = 1, attachments = 1 },
+      breakdown = { messages = 600, parts = { user = 200 } },
     }))
     u:command("/context")
-    assert.truthy(screen(u):find("system prompt", 1, true))
-    -- A rewind or a compaction clears the breakdown with the shape it fit.
-    u:receive(status({ context = { used = 1000, window = 200000, percent = 1 } }))
-    u:frame()
     local text = screen(u)
-    -- The note can wrap inside the window, so match a fragment of its line.
-    assert.truthy(text:find("compaction or a rewind", 1, true), text)
-    assert.falsy(text:find("system prompt"), text)
+    assert.truthy(text:match("Other messages%s+━[^\n]+400%s+67%%"), text)
+    assert.truthy(text:match("Estimated total%s+600%s+100%%"), text)
   end)
 
-  it("follows the snapshot while it is open and opens once", function()
+  it("shows labeled values at narrow widths when there is no room for per-source bars", function()
+    local u = ui({ size = { width = 34, height = 28 } })
+    u:receive(status({
+      context = { used = 225000, window = 200000, percent = 100 },
+      breakdown = { system = 3200, messages = 9600, parts = { user = 9600 } },
+    }))
+    u:command("/context")
+    local text = screen(u)
+    shows(text, {
+      "113%", "225,000 used", "200,000 capacity", "0 remaining", "25,000 over capacity",
+      "System prompt", "3,200", "25%", "User messages", "9,600", "75%", "12,800 tokens",
+    })
+  end)
+
+  it("keeps unknown occupancy or capacity explicit", function()
+    local u = ui()
+    u:receive(status({}))
+    u:command("/context")
+    local text = screen(u)
+    shows(text, { "Usage unavailable", "200,000 capacity", "Breakdown unavailable" })
+    assert.falsy(text:find("remaining", 1, true), text)
+    assert.falsy(text:match("Last known context%s+0%%"), text)
+
+    u:receive(status({ context = { used = 50000 } }))
+    u:frame()
+    text = screen(u)
+    shows(text, { "50,000 used", "Capacity unknown", "Breakdown unavailable" })
+    assert.falsy(text:find("remaining", 1, true), text)
+  end)
+
+  it("drops a stale breakdown and follows the snapshot while its window is open", function()
     local u = ui()
     u:receive(status({
       context = { used = 20000, window = 200000, percent = 10 },
       breakdown = { system = 2000, tools = 1000, messages = 16000, attachments = 1000 },
     }))
     u:command("/context")
-    assert.truthy(screen(u):find("10%", 1, true))
+    shows(screen(u), { "10%", "System prompt" })
+    u:receive(status({ context = { used = 1000, window = 200000, percent = 1 } }))
+    u:frame()
+    local text = screen(u)
+    shows(text, { "<1%", "Breakdown unavailable" })
+    assert.falsy(text:find("System prompt", 1, true), text)
+
     u:receive(status({
       context = { used = 190000, window = 200000, percent = 95 },
       breakdown = { system = 2000, tools = 1000, messages = 184000, attachments = 3000 },
     }))
     u:frame()
-    assert.truthy(screen(u):find("95%", 1, true))
-    assert.truthy(screen(u):find("184k", 1, true))
+    shows(screen(u), { "95%", "184,000" })
     u:command("/context")
     assert.equal(u:eval("return #rb.ui.win.list()"), 1)
   end)

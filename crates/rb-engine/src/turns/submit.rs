@@ -161,7 +161,7 @@ impl Engine {
                 return Err(anyhow!("the message is empty"));
             }
             let blocks = self
-                .user_blocks(session_id, content, mentions, images)
+                .submission_blocks(session_id, content, mentions, images)
                 .await?;
             self.screen_prompt(session_id, &blocks).await?;
             blocks
@@ -301,6 +301,38 @@ impl Engine {
         }
     }
 
+    /// SubmitInput and EditQueued can return an unsupported attachment to
+    /// the draft. SendMessage (including `run -i`) keeps the image in the
+    /// transcript and gives a text-only model its usual placeholder.
+    async fn submission_blocks(
+        &self,
+        session_id: &str,
+        content: String,
+        mentions: Vec<MentionPayload>,
+        images: Vec<ImageInput>,
+    ) -> Result<Vec<ContentBlock>> {
+        if !images.is_empty() {
+            let selected = self.providers.selection(session_id).await;
+            let policy = self.image_policy(&selected.name, &selected.model);
+            if !policy.vision {
+                anyhow::bail!(
+                    "{}/{} cannot read images. Choose a vision model with /model or remove the images",
+                    selected.name,
+                    selected.model
+                );
+            }
+            if images.len() > policy.limits.max_images {
+                anyhow::bail!(
+                    "{} accepts at most {} images",
+                    selected.name,
+                    policy.limits.max_images
+                );
+            }
+        }
+        self.user_blocks(session_id, content, mentions, images)
+            .await
+    }
+
     /// The blocks of a user message: the file mentions and the pictures in
     /// front of the text that refers to them.
     pub async fn user_blocks(
@@ -354,7 +386,7 @@ impl Engine {
         let queue = self.session_queue(session_id).await;
         let owner_text = content.clone();
         let blocks = self
-            .user_blocks(session_id, content, mentions, images)
+            .submission_blocks(session_id, content, mentions, images)
             .await?;
         self.screen_prompt(session_id, &blocks).await?;
         match queue

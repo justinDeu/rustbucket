@@ -179,6 +179,15 @@ async fn list_sessions_carries_title_and_preview_and_hides_child_and_empty_sessi
         .unwrap();
     assert_eq!(here.len(), 1);
     assert_eq!(here[0].id, lead.id);
+    app.rename_session(&empty.id, "Important session")
+        .await
+        .unwrap();
+    let named = app.list_sessions(&SessionFilter::default()).await.unwrap();
+    assert!(
+        named
+            .iter()
+            .any(|s| s.id == empty.id && s.title == Some(SessionTitle::user("Important session")))
+    );
 }
 
 #[tokio::test]
@@ -322,6 +331,11 @@ async fn rename_session_replies_and_shows_in_the_list() {
     assert_eq!(list[0].title, Some(SessionTitle::user("Release prep")));
 
     assert!(app.rename_session(&s.id, "   ").await.is_err());
+    assert!(
+        app.rename_session(&s.id, &uuid::Uuid::new_v4().to_string())
+            .await
+            .is_err()
+    );
     assert!(app.rename_session("no-such-session", "x").await.is_err());
 }
 

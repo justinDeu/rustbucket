@@ -335,7 +335,7 @@ fn a_model_states_transport_limits_in_the_map_form() {
     let host = host();
     add(
         &host,
-        "{ ['gpt-5.4'] = { transport = { max_retries = 6, stream_idle_timeout_secs = 1800 } },
+        "{ ['gpt-5.4'] = { transport = { max_retries = 6, max_retry_delay_secs = 15, stream_idle_timeout_secs = 1800 } },
            ['gpt-5.4-mini'] = { transport = { max_retries = 0 } } }",
     )
     .unwrap();
@@ -344,6 +344,7 @@ fn a_model_states_transport_limits_in_the_map_form() {
         catalog.transport_limits(P, "gpt-5.4"),
         TransportLimits {
             max_retries: Some(6),
+            max_retry_delay_secs: Some(15),
             stream_idle_timeout_secs: Some(1800)
         }
     );
@@ -352,6 +353,7 @@ fn a_model_states_transport_limits_in_the_map_form() {
         catalog.transport_limits(P, "gpt-5.4-mini"),
         TransportLimits {
             max_retries: Some(0),
+            max_retry_delay_secs: None,
             stream_idle_timeout_secs: None
         }
     );
@@ -376,6 +378,7 @@ fn a_provider_states_transport_limits_and_a_model_goes_over_them() {
         catalog.transport_limits(P, "gpt-5.4"),
         TransportLimits {
             max_retries: Some(6),
+            max_retry_delay_secs: None,
             stream_idle_timeout_secs: Some(120)
         }
     );
@@ -384,6 +387,7 @@ fn a_provider_states_transport_limits_and_a_model_goes_over_them() {
         catalog.transport_limits(P, "gpt-5.4-mini"),
         TransportLimits {
             max_retries: Some(2),
+            max_retry_delay_secs: None,
             stream_idle_timeout_secs: Some(120)
         }
     );
@@ -404,6 +408,7 @@ fn register_takes_provider_transport_for_a_catalog_entry() {
         declared(&host, P).transport,
         TransportLimits {
             max_retries: None,
+            max_retry_delay_secs: None,
             stream_idle_timeout_secs: Some(0)
         }
     );

@@ -4,7 +4,8 @@ use rb_ipc::CompactionTrigger;
 impl TuiRuntime {
     pub(crate) async fn handle_server_event(&mut self, event: ServerEvent) -> Result<()> {
         // A reload is the moment the files are likely to have changed.
-        let reloaded = matches!(event, ServerEvent::PermissionsReloaded { .. });
+        let reloaded = matches!(&event, ServerEvent::PermissionsReloaded { session_id, .. }
+            if self.snapshot.session_id.as_ref() == Some(session_id));
         let viewed_was_running = self.snapshot.viewed_child_running();
         let result = self.handle_server_event_inner(event).await;
         // A refused or ended watch clears the view: the main session's draft
@@ -16,10 +17,47 @@ impl TuiRuntime {
         if result.is_ok() && !viewed_was_running && self.snapshot.viewed_child_running() {
             self.follow_resumed_child().await?;
         }
-        if reloaded {
-            self.check_config_stale();
+        if reloaded && result.is_ok() {
+            self.config_reloaded();
         }
         result
+    }
+
+    /// Record the decision even while waiting for another session to open.
+    /// The caller restores rejected input once it knows which composer stays.
+    /// Admissions and deliveries still go through the normal event reducer.
+    pub(super) fn record_submission_event(&mut self, event: &ServerEvent) -> bool {
+        match event {
+            ServerEvent::InputRejected {
+                session_id,
+                client_msg_id,
+                message,
+            } => {
+                self.submission_rejected(session_id, client_msg_id);
+                self.failure(format!("Message rejected in {session_id}: {message}. Draft and images kept for that session."));
+                return true;
+            }
+            ServerEvent::InputAdmissionUncertain {
+                session_id,
+                message,
+                ..
+            } => {
+                self.warning(format!("Admission unconfirmed in {session_id}: {message}. Message and images retained; retry uses the same id."));
+                return true;
+            }
+            ServerEvent::InputAdmitted {
+                session_id,
+                client_msg_id,
+                ..
+            }
+            | ServerEvent::InputDelivered {
+                session_id,
+                client_msg_id,
+                ..
+            } => self.submission_acknowledged(session_id, client_msg_id),
+            _ => {}
+        }
+        false
     }
 
     async fn handle_server_event_inner(&mut self, event: ServerEvent) -> Result<()> {
@@ -64,31 +102,11 @@ impl TuiRuntime {
                 .as_ref()
                 .is_some_and(|o| &o.observer_id == observer_id)
         {
-            self.notice(format!("The agent's view could not open: {reason}"));
+            self.failure(format!("The agent's view could not open: {reason}"));
         }
-        match &event {
-            ServerEvent::InputRejected {
-                session_id,
-                client_msg_id,
-                message,
-            } => {
-                self.submission_rejected(session_id, client_msg_id);
-                if self.snapshot.session_id.as_ref() == Some(session_id) {
-                    self.surface.waiting_since = None;
-                    self.snapshot.transcript.streaming.waiting = false;
-                }
-                self.notice(format!("Message rejected in {session_id}: {message}. Draft and images kept for that session."));
-                return Ok(());
-            }
-            ServerEvent::InputAdmissionUncertain {
-                session_id,
-                message,
-                ..
-            } => {
-                self.notice(format!("Admission unconfirmed in {session_id}: {message}. Message and images retained; retry uses the same id."));
-                return Ok(());
-            }
-            _ => {}
+        if self.record_submission_event(&event) {
+            self.restore_rejected_submissions();
+            return Ok(());
         }
         // Child control never attaches/resumes a session or overwrites the parent's
         // permission cache. Replies are bound to both the request and live roster.
@@ -123,7 +141,7 @@ impl TuiRuntime {
                     "restriction": format!("Child {child}; parent mode {parent_mode}. Ancestor veto remains enforced"),
                 });
                 if let Err(error) = self.lua.call_command("cmd.mode", ctx) {
-                    self.notice(format!("Child control failed: {error}"));
+                    self.failure(format!("Child control failed: {error}"));
                 }
                 self.sync_effects();
             }
@@ -260,8 +278,12 @@ impl TuiRuntime {
             // armed by the news. Esc must cancel this turn, not enter
             // transcript navigation.
             ServerEvent::InputDelivered {
-                starts_turn: true, ..
-            } if !self.is_agent_running() => {
+                session_id,
+                starts_turn: true,
+                ..
+            } if self.snapshot.session_id.as_ref() == Some(session_id)
+                && !self.is_agent_running() =>
+            {
                 self.surface.waiting_since = Some(Instant::now());
                 self.snapshot.transcript.streaming.waiting = true;
             }
@@ -285,22 +307,6 @@ impl TuiRuntime {
                 .pulling_back
                 .retain(|id| *id != item.client_msg_id);
             self.restore_to_input(&item.text.clone(), &item.images.clone());
-        }
-        // The daemon answered for a sent message, or took it into the
-        // transcript: it owns it now, and nothing waits to resend it after
-        // a disconnect (`PendingSubmission`).
-        if let ServerEvent::InputAdmitted {
-            session_id,
-            client_msg_id,
-            ..
-        }
-        | ServerEvent::InputDelivered {
-            session_id,
-            client_msg_id,
-            ..
-        } = &event
-        {
-            self.submission_acknowledged(session_id, client_msg_id);
         }
         // The daemon's list is the whole truth: no pull-back is still out.
         if matches!(
@@ -356,7 +362,26 @@ impl TuiRuntime {
             return Ok(());
         }
 
-        if matches!(event, ServerEvent::HistoryRefused { .. }) {
+        // A reply that crosses a session switch belongs to the old
+        // composer. Never open its fork or consume the current draft.
+        if let ServerEvent::SessionForked {
+            source_session_id: source,
+            ..
+        }
+        | ServerEvent::SessionRewound {
+            session_id: source, ..
+        }
+        | ServerEvent::HistoryRefused {
+            session_id: source, ..
+        } = &event
+            && self.snapshot.session_id.as_ref() != Some(source)
+        {
+            return Ok(());
+        }
+        if matches!(
+            event,
+            ServerEvent::HistoryRefused { .. } | ServerEvent::Error { .. }
+        ) {
             self.history_refused();
         }
         // The copy a fork made opens here, and replaces the view.
@@ -604,7 +629,7 @@ impl TuiRuntime {
             });
             self.before_lua();
             if let Err(e) = self.lua.call_command("cmd.mode", ctx) {
-                self.notice(format!("/mode failed: {e}"));
+                self.failure(format!("/mode failed: {e}"));
             }
             self.sync_effects();
         }

@@ -50,7 +50,7 @@ async fn drive(
     let mut int = signal(SignalKind::interrupt())?;
     let mut hup = signal(SignalKind::hangup())?;
     let mut keys = EventStream::new();
-    let mut tick = tokio::time::interval(Duration::from_millis(50));
+    let heartbeat = Duration::from_millis(50);
     host.ui.show(terminal)?;
     let mut capture = false;
     loop {
@@ -62,6 +62,7 @@ async fn drive(
                 crossterm::execute!(std::io::stdout(), crossterm::event::DisableMouseCapture)?;
             }
         }
+        let tick = host.ui.next_tick(heartbeat);
         tokio::select! {
             _ = term.recv() => return Ok(()),
             _ = int.recv() => return Ok(()),
@@ -90,7 +91,7 @@ async fn drive(
                 Some(event) => host.ui.deliver(event).await?,
                 None => return Err(anyhow!("the daemon's link closed")),
             },
-            _ = tick.tick() => host.ui.tick().await?,
+            () = tokio::time::sleep_until(tick.into()) => host.ui.tick().await?,
         }
         host.ui.show(terminal)?;
     }

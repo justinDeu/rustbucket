@@ -662,7 +662,7 @@ async fn a_plan_mode_parent_cannot_hand_its_child_a_wider_mode() {
         ("lead", 0) => tool_calls(&[(
             "call-spawn",
             "spawn",
-            json!({ "agent": "writer", "task": "write it", "mode": "regular" }),
+            json!({ "agent": "writer", "background": false, "task": "write it", "mode": "regular" }),
         )]),
         ("writer", 0) => tool_calls(&[(
             "child-write",
@@ -700,7 +700,7 @@ async fn a_child_cannot_start_an_agent_its_allowlist_leaves_out() {
         ("lead", 0) => tool_calls(&[(
             "call-planner",
             "spawn",
-            json!({ "agent": "planner", "task": "plan it" }),
+            json!({ "agent": "planner", "background": false, "task": "plan it" }),
         )]),
         ("planner", 0) => tool_calls(&[(
             "call-executor",
@@ -756,7 +756,7 @@ async fn spawning_stops_at_the_depth_limit() {
         "lead" if n == 0 => tool_calls(&[(
             "call-loop",
             "spawn",
-            json!({ "agent": "looper", "task": "again" }),
+            json!({ "agent": "looper", "background": false, "task": "again" }),
         )]),
         "looper" if request.messages.len() == 1 => tool_calls(&[(
             "call-loop",
@@ -805,7 +805,7 @@ async fn the_roster_lists_descendants_by_depth() {
         ("lead", 0) => tool_calls(&[(
             "call-outer",
             "spawn",
-            json!({ "agent": "outer", "task": "go deeper" }),
+            json!({ "agent": "outer", "background": false, "task": "go deeper" }),
         )]),
         ("outer", 0) => tool_calls(&[(
             "call-inner",
@@ -872,7 +872,7 @@ async fn the_live_list_nests_the_children_and_names_the_clients() {
         ("lead", 0) => tool_calls(&[(
             "call-outer",
             "spawn",
-            json!({ "agent": "outer", "task": "go deeper" }),
+            json!({ "agent": "outer", "background": false, "task": "go deeper" }),
         )]),
         ("outer", 0) => tool_calls(&[(
             "call-inner",
@@ -984,7 +984,7 @@ async fn a_grandchild_reaches_the_roster_of_the_top_level_session() {
         ("lead", 0) => tool_calls(&[(
             "call-outer",
             "spawn",
-            json!({ "agent": "outer", "task": "go deeper" }),
+            json!({ "agent": "outer", "background": false, "task": "go deeper" }),
         )]),
         ("outer", 0) => tool_calls(&[(
             "call-inner",
@@ -1032,7 +1032,7 @@ async fn a_child_is_offered_no_tool_its_parent_lacks() {
         ("lead", 0) => tool_calls(&[(
             "call-narrow",
             "spawn",
-            json!({ "agent": "narrow", "task": "delegate" }),
+            json!({ "agent": "narrow", "background": false, "task": "delegate" }),
         )]),
         ("narrow", 0) => tool_calls(&[(
             "call-wide",
@@ -1075,7 +1075,7 @@ async fn nested_spawns_at_the_concurrency_limit_complete() {
         ("lead", 0) => tool_calls(&[(
             "call-outer",
             "spawn",
-            json!({ "agent": "outer", "task": "go deeper" }),
+            json!({ "agent": "outer", "background": false, "task": "go deeper" }),
         )]),
         ("outer", 0) => tool_calls(&[(
             "call-inner",
@@ -1109,17 +1109,17 @@ async fn nested_spawns_at_the_concurrency_limit_complete() {
     );
 }
 
-/// R7.8 and D9: cancelling the parent's turn stops a foreground child and
-/// the command it runs. The child's token is a child of the turn's.
+/// Parent cancellation releases the wait. An explicit cancellation of
+/// that same run still reaches its command.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn cancelling_the_parent_stops_a_foreground_child_and_its_command() {
+async fn interrupting_the_parent_detaches_a_foreground_child_and_its_command() {
     let sleep = unique_sleep();
     let command = sleep.clone();
     let (provider, _) = per_agent(move |who, n, _| match (who, n) {
         ("lead", 0) => tool_calls(&[(
             "call-spawn",
             "spawn",
-            json!({ "agent": "runner", "task": "wait" }),
+            json!({ "agent": "runner", "background": false, "task": "wait" }),
         )]),
         ("runner", 0) => tool_calls(&[("call-sleep", "shell", json!({ "command": command }))]),
         _ => text("done"),
@@ -1139,18 +1139,28 @@ async fn cancelling_the_parent_stops_a_foreground_child_and_its_command() {
         .await
         .expect("the parent's turn ends")
         .expect("turn task");
-    until("the child's command to be gone", || !running(&sleep)).await;
-
-    // The child stopped by itself and said so: the spawn did not have to be
-    // abandoned after the cancel grace.
+    assert!(running(&sleep));
     let (output, is_error) = s.result_of("call-spawn").await;
-    assert!(
-        is_error && output.contains("The child agent was cancelled"),
-        "{output}"
-    );
-    // Nothing of the child is left running or registered.
-    assert!(s.app.spawns.runs_of(&s.id).is_empty());
-    assert_eq!(s.app.sessions.records().await.len(), 1);
+    assert!(!is_error, "{output}");
+    let payload: serde_json::Value = serde_json::from_str(&output).unwrap();
+    assert_eq!(payload["status"], "running");
+    let id = payload["spawn_id"].as_str().unwrap();
+    let run = s.app.spawns.view(id).unwrap();
+    assert!(run.background && run.outcome.is_none());
+    assert!(s.app.list_runs(&s.id).await[0].background);
+    s.app.cancel_agent(&s.id, id).await.unwrap();
+    until("the child's command to be gone", || !running(&sleep)).await;
+    until("the cancellation to be recorded", || {
+        s.app
+            .spawns
+            .view(id)
+            .unwrap()
+            .outcome
+            .is_some_and(|outcome| {
+                outcome.status == rb_schema::transcript::AgentNoticeStatus::Cancelled
+            })
+    })
+    .await;
 }
 
 /// D8: `spawn_cancel` marked the spawn cancelled and left it running, and its
@@ -1301,7 +1311,7 @@ async fn a_child_that_panics_leaves_nothing_behind() {
         0 => tool_calls(&[(
             "call-spawn",
             "spawn",
-            json!({ "agent": "boom", "task": "fall over" }),
+            json!({ "agent": "boom", "background": false, "task": "fall over" }),
         )]),
         _ => text("done"),
     });
@@ -1356,7 +1366,7 @@ async fn a_background_child_wakes_its_idle_parent() {
         ("lead", 0) => tool_calls(&[(
             "call-async",
             "spawn",
-            json!({ "agent": "scout", "task": "look", "background": true }),
+            json!({ "agent": "scout", "task": "look" }),
         )]),
         // Long enough for the parent's turn to end first.
         ("scout", 0) => tool_calls(&[("call-sleep", "shell", json!({ "command": "sleep 1" }))]),
@@ -1405,7 +1415,7 @@ async fn a_busy_parent_gets_the_notice_with_its_next_request() {
         ("lead", 0) => tool_calls(&[(
             "call-async",
             "spawn",
-            json!({ "agent": "scout", "task": "look", "background": true }),
+            json!({ "agent": "scout", "task": "look" }),
         )]),
         ("lead", 1) => tool_calls(&[("call-sleep", "shell", json!({ "command": "sleep 1" }))]),
         ("scout", _) => text("found it"),
@@ -2102,7 +2112,7 @@ async fn an_agents_own_max_requests_caps_its_run() {
         ("lead", 0) => tool_calls(&[(
             "call-spawn",
             "spawn",
-            json!({ "agent": "capped", "task": "count" }),
+            json!({ "agent": "capped", "background": false, "task": "count" }),
         )]),
         // Each answer asks for a file the run never has, so it keeps making
         // requests until its own cap stops it.
@@ -2139,7 +2149,7 @@ async fn a_foreground_spawn_answers_the_one_result_payload() {
         ("lead", 0) => tool_calls(&[(
             "call-spawn",
             "spawn",
-            json!({ "agent": "scout", "task": "map the parser" }),
+            json!({ "agent": "scout", "background": false, "task": "map the parser" }),
         )]),
         ("scout", _) => text("scouted"),
         _ => text("done"),
@@ -2187,6 +2197,51 @@ async fn a_foreground_spawn_answers_the_one_result_payload() {
     );
 }
 
+/// A viewer never changes the input owner's default. An explicit flag
+/// overrides either default.
+#[tokio::test]
+async fn spawn_uses_the_input_owners_default_unless_overridden() {
+    use rb_ipc::ClientKind::{Headless, Tui};
+    for (owner, viewer, flag, expected) in [
+        (Headless, Tui, None, "completed"),
+        (Tui, Headless, None, "running"),
+        (Headless, Tui, Some(true), "running"),
+        (Tui, Headless, Some(false), "completed"),
+    ] {
+        let mut input = json!({"agent":"worker", "task":"inspect"});
+        if let Some(background) = flag {
+            input["background"] = json!(background);
+        }
+        let (provider, _) = per_agent(move |who, n, _| match (who, n) {
+            ("lead", 0) => tool_calls(&[("launch", "spawn", input.clone())]),
+            _ => text("done"),
+        });
+        let s = test_session(fake_config(), provider, "regular", "").await;
+        define(&s, agent("worker", &[], SpawnAllowList::None, 0)).await;
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        assert!(
+            s.app
+                .attach_as(&s.id, tx.clone(), owner)
+                .await
+                .unwrap()
+                .is_input_owner
+        );
+        assert!(
+            !s.app
+                .attach_as(&s.id, tx, viewer)
+                .await
+                .unwrap()
+                .is_input_owner
+        );
+
+        daemon_turn(&s, "delegate").await;
+        let (output, error) = s.result_of("launch").await;
+        assert!(!error, "{output}");
+        let payload: serde_json::Value = serde_json::from_str(&output).unwrap();
+        assert_eq!(payload["status"], expected, "{owner:?} {flag:?}");
+    }
+}
+
 /// Only a top-level session may start a background child: a child passing
 /// `background: true` is refused, and nothing runs.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -2195,7 +2250,7 @@ async fn a_child_cannot_start_a_background_child() {
         ("lead", 0) => tool_calls(&[(
             "call-planner",
             "spawn",
-            json!({ "agent": "planner", "task": "plan" }),
+            json!({ "agent": "planner", "background": false, "task": "plan" }),
         )]),
         ("planner", 0) => tool_calls(&[(
             "call-bg",
@@ -2312,9 +2367,21 @@ async fn spawn_calls_in_one_reply_run_together() {
     let most = Arc::new(AtomicU32::new(0));
     let (provider, _) = FnProvider::new(|call, _| match call {
         0 => tool_calls(&[
-            ("call-0", "spawn", json!({ "agent": "a", "task": "0" })),
-            ("call-1", "spawn", json!({ "agent": "a", "task": "1" })),
-            ("call-2", "spawn", json!({ "agent": "a", "task": "2" })),
+            (
+                "call-0",
+                "spawn",
+                json!({ "agent": "a", "background": false, "task": "0" }),
+            ),
+            (
+                "call-1",
+                "spawn",
+                json!({ "agent": "a", "background": false, "task": "1" }),
+            ),
+            (
+                "call-2",
+                "spawn",
+                json!({ "agent": "a", "background": false, "task": "2" }),
+            ),
         ]),
         _ => text("done"),
     });
@@ -2404,7 +2471,21 @@ async fn spawn_tool_descriptions_list_registered_agents() {
         "{spawn}"
     );
     // Only the lead's spawn says it may run in the background.
-    assert!(spawn.contains("background"), "{spawn}");
+    assert!(spawn.contains("background by default"), "{spawn}");
+    assert!(spawn.contains("search list_models"), "{spawn}");
+    let tools = app.session_tools(&lead, &runtime.host, true, &app.tools());
+    let background =
+        &tools.get("spawn").unwrap().descriptor().input_schema["properties"]["background"];
+    assert!(
+        background.get("default").is_none(),
+        "the owner determines the default"
+    );
+    assert!(
+        background["description"]
+            .as_str()
+            .unwrap()
+            .contains("false in headless runs")
+    );
     for tool in ["spawn_cancel", "wait", "monitor_register"] {
         assert!(description(&lead, tool).is_some(), "{tool}");
     }
@@ -2504,58 +2585,66 @@ impl crate::SpawnBackend for RecordingBackend {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_host_backend_runs_the_planned_child() {
     let backend = Arc::new(RecordingBackend::default());
-    let config = fake_config();
-    let app = Arc::new(
-        Engine::builder(config.paths, config.settings)
-            .bundled_plugins(crate::testing::bundled_plugins())
-            .spawn_backend(backend.clone())
-            .build()
-            .expect("build"),
-    );
     let (provider, _) = FnProvider::new(|call, _| match call {
         0 => tool_calls(&[(
             "call-spawn",
             "spawn",
-            json!({ "agent": "explore", "task": "map it", "mode": "dangerous" }),
+            json!({ "agent": "explore", "background": false, "task": "map it", "mode": "dangerous", "model": "Luna" }),
         )]),
         _ => text("done"),
     });
-    app.set_provider_for_test(provider).await;
-    let session = SessionRecord::new("anthropic", "claude-sonnet-4-5", "/tmp");
-    let id = session.id.clone();
-    app.insert_session_for_test(session).await;
-    install_test_runtime(&app, &id).await;
-    app.insert_bus_for_test(&id, Arc::new(SessionBus::new(&id)))
-        .await;
-    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
-    app.clone()
-        .send_message(
-            &id,
-            vec![ContentBlock::Text { text: "go".into() }],
-            tx,
-            CancellationToken::new(),
-        )
+    let session = crate::testing::test_session_on(
+        fake_config(),
+        |config| {
+            Engine::builder(config.paths, config.settings)
+                .bundled_plugins(crate::testing::bundled_plugins())
+                .spawn_backend(backend.clone())
+                .build()
+        },
+        provider,
+        "dangerous",
+        "rb.providers.register('anthropic')",
+    )
+    .await;
+    session
+        .app
+        .get_runtime(&session.id)
         .await
-        .expect("send_message");
-
+        .unwrap()
+        .set_mode("regular".into())
+        .await;
+    session
+        .app
+        .providers
+        .record_model_listing(
+            "anthropic",
+            false,
+            rb_providers::ModelListing::Listed(rb_providers::ModelList {
+                slugs: vec!["claude-sonnet-4-5".into(), "lab/luna-2".into()],
+                ..Default::default()
+            }),
+        )
+        .await;
+    session
+        .send("start a Luna agent", CancellationToken::new())
+        .await;
+    assert_eq!(
+        answer(session.result_of("call-spawn").await),
+        ("remote: map it".to_string(), false)
+    );
     let plans = backend.plans.lock().unwrap().clone();
     assert_eq!(plans.len(), 1);
     let plan = &plans[0];
     assert_eq!(plan.parent_tool_use_id.as_deref(), Some("call-spawn"));
     assert_eq!(plan.agent.name, "explore");
+    assert_eq!(plan.provider, "anthropic");
+    assert_eq!(plan.model, "lab/luna-2");
     assert_eq!(
         plan.mode, "plan",
         "explore's own mode, stricter than regular"
     );
     assert_eq!(plan.lineage.depth, 1);
-    assert_eq!(plan.lineage.parent_session_id, id);
-    let record = app.get_session(&id).await.unwrap();
-    let record = record.lock().await;
-    let result: Vec<(String, bool)> = crate::testing::results_in(&record.messages, "call-spawn")
-        .into_iter()
-        .map(answer)
-        .collect();
-    assert_eq!(result, vec![("remote: map it".to_string(), false)]);
+    assert_eq!(plan.lineage.parent_session_id, session.id);
 }
 
 /// A child that needs an approval nobody can give used to end as if it had
@@ -2567,7 +2656,7 @@ async fn a_child_stopped_by_an_approval_says_so_and_names_the_tool() {
         ("lead", 0) => tool_calls(&[(
             "call-spawn",
             "spawn",
-            json!({ "agent": "worker", "task": "run it", "mode": "regular" }),
+            json!({ "agent": "worker", "background": false, "task": "run it", "mode": "regular" }),
         )]),
         ("worker", 0) => tool_calls(&[("child-shell", "shell", json!({ "command": "make" }))]),
         _ => text("done"),
@@ -2633,7 +2722,7 @@ async fn a_schema_child_records_its_result_and_the_turn_ends_with_the_batch() {
         ("lead", 0) => tool_calls(&[(
             "call-spawn",
             "spawn",
-            json!({ "agent": "scout", "task": "map it", "output_schema": findings_schema() }),
+            json!({ "agent": "scout", "background": false, "task": "map it", "output_schema": findings_schema() }),
         )]),
         ("scout", 0) => tool_calls(&[("child-submit", "submit_result", findings_result())]),
         _ => text("the turn should have ended"),
@@ -2672,7 +2761,7 @@ async fn an_invalid_submit_result_names_the_path_and_a_retry_records_it() {
         ("lead", 0) => tool_calls(&[(
             "call-spawn",
             "spawn",
-            json!({ "agent": "scout", "task": "map it", "output_schema": findings_schema() }),
+            json!({ "agent": "scout", "background": false, "task": "map it", "output_schema": findings_schema() }),
         )]),
         ("scout", 0) => tool_calls(&[(
             "submit-bad",
@@ -2720,7 +2809,7 @@ async fn a_schema_child_that_never_submits_is_nudged_once_then_fails() {
         ("lead", 0) => tool_calls(&[(
             "call-spawn",
             "spawn",
-            json!({ "agent": "scout", "task": "map it", "output_schema": findings_schema() }),
+            json!({ "agent": "scout", "background": false, "task": "map it", "output_schema": findings_schema() }),
         )]),
         ("scout", _) => text("nothing to report"),
         _ => text("done"),
@@ -2822,7 +2911,7 @@ async fn a_second_submit_result_in_one_batch_is_already_recorded() {
         ("lead", 0) => tool_calls(&[(
             "call-spawn",
             "spawn",
-            json!({ "agent": "scout", "task": "map it", "output_schema": findings_schema() }),
+            json!({ "agent": "scout", "background": false, "task": "map it", "output_schema": findings_schema() }),
         )]),
         ("scout", 0) => tool_calls(&[
             ("submit-a", "submit_result", findings_result()),
@@ -2907,7 +2996,7 @@ async fn a_forks_first_request_continues_the_parents_last_one() {
             (
                 "call-fork",
                 "spawn",
-                json!({ "agent": "fork", "task": "the side task" }),
+                json!({ "agent": "fork", "background": false, "task": "the side task" }),
             ),
             ("call-read", "read_file", json!({ "path": "notes.txt" })),
         ]),
@@ -2987,17 +3076,17 @@ async fn three_forks_of_one_message_each_answer_every_call() {
             (
                 "fork-a",
                 "spawn",
-                json!({ "agent": "fork", "task": "alpha side" }),
+                json!({ "agent": "fork", "background": false, "task": "alpha side" }),
             ),
             (
                 "fork-b",
                 "spawn",
-                json!({ "agent": "fork", "task": "beta side" }),
+                json!({ "agent": "fork", "background": false, "task": "beta side" }),
             ),
             (
                 "fork-c",
                 "spawn",
-                json!({ "agent": "fork", "task": "gamma side" }),
+                json!({ "agent": "fork", "background": false, "task": "gamma side" }),
             ),
         ]),
         1..=3 => text("fork answer"),
@@ -3060,7 +3149,7 @@ async fn a_fork_cannot_wait_or_spawn_in_the_background() {
         0 => tool_calls(&[(
             "call-fork",
             "spawn",
-            json!({ "agent": "fork", "task": "the side task" }),
+            json!({ "agent": "fork", "background": false, "task": "the side task" }),
         )]),
         // The fork tries both calls its parent's list offers that a fork
         // may not use. Both stay in the list (removing them would change
@@ -3099,7 +3188,7 @@ async fn a_fork_of_a_fork_is_refused_at_call_time() {
         0 => tool_calls(&[(
             "call-fork",
             "spawn",
-            json!({ "agent": "brancher", "task": "the side task" }),
+            json!({ "agent": "brancher", "background": false, "task": "the side task" }),
         )]),
         1 => tool_calls(&[(
             "call-nested",
@@ -3232,7 +3321,7 @@ async fn a_fork_with_an_output_schema_gets_submit_result_after_the_parents_tools
             "spawn",
             json!({
                 "agent": "fork",
-                "task": "the side task",
+                "background": false, "task": "the side task",
                 "output_schema": {
                     "type": "object",
                     "properties": { "summary": { "type": "string" } },
@@ -3369,10 +3458,10 @@ async fn spawn_effort_reaches_the_provider_and_persists_across_resumes() {
         ("lead", 0) => tool_calls(&[(
             "start",
             "spawn",
-            json!({ "agent": "scout", "task": "inspect", "effort": "off" }),
+            json!({ "agent": "scout", "background": false, "task": "inspect", "effort": "off" }),
         )]),
         ("lead", 2 | 4) => {
-            let mut input = json!({ "resume": spawn_ids_in(request)[0], "task": "continue" });
+            let mut input = json!({ "resume": spawn_ids_in(request)[0], "background": false, "task": "continue" });
             if n == 2 {
                 input["effort"] = json!("max");
             }
@@ -3416,7 +3505,7 @@ async fn spawn_effort_inherits_the_session_choice_and_rejects_invalid_levels() {
             (
                 "inherit",
                 "spawn",
-                json!({ "agent": "scout", "task": "inspect" }),
+                json!({ "agent": "scout", "background": false, "task": "inspect" }),
             ),
             (
                 "bad",
@@ -3457,7 +3546,7 @@ async fn a_resume_runs_another_turn_of_the_child_in_its_own_session() {
         ("lead", 0) => tool_calls(&[(
             "call-spawn",
             "spawn",
-            json!({ "agent": "scout", "task": "map the parser", "title": "Map parser" }),
+            json!({ "agent": "scout", "background": false, "task": "map the parser", "title": "Map parser" }),
         )]),
         // The round that carries the spawn's result ends the first turn.
         ("lead", 1) => text("noted"),
@@ -3467,7 +3556,7 @@ async fn a_resume_runs_another_turn_of_the_child_in_its_own_session() {
             tool_calls(&[(
                 "call-resume",
                 "spawn",
-                json!({ "resume": ids[0], "task": "also handle CRLF line endings" }),
+                json!({ "resume": ids[0], "background": false, "task": "also handle CRLF line endings" }),
             )])
         }
         ("scout", _) => text("scouted"),
@@ -3582,7 +3671,7 @@ async fn a_background_resume_answers_running_and_reports_its_end() {
         ("lead", 0) => tool_calls(&[(
             "call-spawn",
             "spawn",
-            json!({ "agent": "scout", "task": "map the parser", "title": "Map parser" }),
+            json!({ "agent": "scout", "background": false, "task": "map the parser", "title": "Map parser" }),
         )]),
         ("lead", 1) => text("noted"),
         ("lead", 2) => {
@@ -3592,8 +3681,7 @@ async fn a_background_resume_answers_running_and_reports_its_end() {
                 "spawn",
                 json!({
                     "resume": ids[0],
-                    "task": "also handle CRLF line endings",
-                    "background": true
+                    "task": "also handle CRLF line endings"
                 }),
             )])
         }
@@ -3665,12 +3753,12 @@ async fn a_resume_keeps_the_kind_of_child_the_first_run_ran() {
                 (
                     "call-task",
                     "spawn",
-                    json!({ "agent": "scout", "task": "map the parser", "title": "Map parser" }),
+                    json!({ "agent": "scout", "background": false, "task": "map the parser", "title": "Map parser" }),
                 ),
                 (
                     "call-fork",
                     "spawn",
-                    json!({ "agent": "fork", "task": "the side task" }),
+                    json!({ "agent": "fork", "background": false, "task": "the side task" }),
                 ),
             ]),
             ("scout", _) => text("scouted"),
@@ -3758,7 +3846,7 @@ async fn agent_send_reaches_a_resumed_child_through_its_reopened_mailbox() {
         ("lead", 0) => tool_calls(&[(
             "call-spawn",
             "spawn",
-            json!({ "agent": "worker", "task": "inspect", "title": "Inspect module" }),
+            json!({ "agent": "worker", "background": false, "task": "inspect", "title": "Inspect module" }),
         )]),
         ("lead", 1) => text("noted"),
         ("lead", 2) => {
@@ -4266,7 +4354,7 @@ async fn two_resumes_of_one_child_in_one_reply_do_not_both_run() {
             ("lead", 0) => tool_calls(&[(
                 "call-first",
                 "spawn",
-                json!({ "agent": "scout", "task": "look around", "title": "Map parser" }),
+                json!({ "agent": "scout", "background": false, "task": "look around", "title": "Map parser" }),
             )]),
             ("scout", 0) => text("one"),
             ("scout", 1) => text("two"),
@@ -4280,12 +4368,12 @@ async fn two_resumes_of_one_child_in_one_reply_do_not_both_run() {
                     (
                         "call-r1",
                         "spawn",
-                        json!({ "resume": ids[0], "task": "more" }),
+                        json!({ "resume": ids[0], "background": false, "task": "more" }),
                     ),
                     (
                         "call-r2",
                         "spawn",
-                        json!({ "resume": ids[0], "task": "more" }),
+                        json!({ "resume": ids[0], "background": false, "task": "more" }),
                     ),
                 ])
             }
@@ -4360,7 +4448,7 @@ async fn an_ipc_resume_racing_a_tool_resume_is_refused() {
             ("lead", 0) => tool_calls(&[(
                 "call-first",
                 "spawn",
-                json!({ "agent": "scout", "task": "look around", "title": "Map parser" }),
+                json!({ "agent": "scout", "background": false, "task": "look around", "title": "Map parser" }),
             )]),
             ("scout", 0) => text("one"),
             ("scout", 1) => text("two"),
@@ -4369,7 +4457,7 @@ async fn an_ipc_resume_racing_a_tool_resume_is_refused() {
                 tool_calls(&[(
                     "call-resume",
                     "spawn",
-                    json!({ "resume": ids[0], "task": "more" }),
+                    json!({ "resume": ids[0], "background": false, "task": "more" }),
                 )])
             }
             _ => text("done"),
@@ -4772,7 +4860,7 @@ async fn an_ipc_resume_of_a_child_s_children_is_refused() {
         ("lead", 0) => tool_calls(&[(
             "call-middle",
             "spawn",
-            json!({ "agent": "middle", "task": "run the middle", "title": "Middle" }),
+            json!({ "agent": "middle", "background": false, "task": "run the middle", "title": "Middle" }),
         )]),
         ("middle", 0) => tool_calls(&[(
             "call-leaf",
@@ -4930,7 +5018,7 @@ async fn a_cancelled_resume_does_not_strand_the_child() {
         ("lead", 0) => tool_calls(&[(
             "call-spawn",
             "spawn",
-            json!({ "agent": "scout", "task": "map the parser", "title": "Map parser" }),
+            json!({ "agent": "scout", "background": false, "task": "map the parser", "title": "Map parser" }),
         )]),
         ("lead", 1) => text("noted"),
         ("lead", 2) => {
@@ -4938,7 +5026,7 @@ async fn a_cancelled_resume_does_not_strand_the_child() {
             tool_calls(&[(
                 "call-resume",
                 "spawn",
-                json!({ "resume": ids[0], "task": "more work" }),
+                json!({ "resume": ids[0], "background": false, "task": "more work" }),
             )])
         }
         ("scout", _) => text("scouted"),
@@ -5015,14 +5103,14 @@ async fn a_cancelled_resume_does_not_strand_the_child() {
     .await;
 }
 
-/// A resume whose run is abandoned mid-flight — the turn's tool future
-/// dropped while the child's own turn is going — releases the child when
-/// the run's session is torn down, and the child runs again after it.
+/// A foreground resume survives a parent interruption, reports once and
+/// releases its session for another resume.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn an_abandoned_resume_run_releases_the_child() {
+async fn an_interrupted_foreground_resume_reports_its_result() {
     struct Held {
         inner: Arc<FnProvider>,
         entered: Arc<tokio::sync::Notify>,
+        release: Arc<tokio::sync::Notify>,
         scout_requests: std::sync::atomic::AtomicUsize,
     }
     #[async_trait::async_trait]
@@ -5037,19 +5125,18 @@ async fn an_abandoned_resume_run_releases_the_child() {
                     .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
                     == 1
             {
-                // The resumed run's first request parks here until the
-                // child is cancelled through the run being abandoned.
+                // Hold the resumed run until the parent has detached.
                 self.entered.notify_one();
-                std::future::pending::<()>().await;
+                self.release.notified().await;
             }
             self.inner.send(request).await
         }
     }
-    let (inner, _requests) = per_agent(|who, n, request| match (who, n) {
+    let (inner, requests) = per_agent(|who, n, request| match (who, n) {
         ("lead", 0) => tool_calls(&[(
             "call-spawn",
             "spawn",
-            json!({ "agent": "scout", "task": "map the parser", "title": "Map parser" }),
+            json!({ "agent": "scout", "background": false, "task": "map the parser", "title": "Map parser" }),
         )]),
         ("lead", 1) => text("noted"),
         ("lead", 2) => {
@@ -5057,14 +5144,16 @@ async fn an_abandoned_resume_run_releases_the_child() {
             tool_calls(&[(
                 "call-resume",
                 "spawn",
-                json!({ "resume": ids[0], "task": "more work" }),
+                json!({ "resume": ids[0], "background": false, "task": "more work" }),
             )])
         }
         ("scout", _) => text("scouted"),
         _ => text("done"),
     });
     let entered = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
     let provider = Arc::new(Held {
+        release: release.clone(),
         inner,
         entered: entered.clone(),
         scout_requests: std::sync::atomic::AtomicUsize::new(0),
@@ -5103,8 +5192,19 @@ async fn an_abandoned_resume_run_releases_the_child() {
     cancel.cancel();
     turn.await.expect("the cancelled turn ends");
 
-    // The abandoned run's session is taken down and its claim released with
-    // it, so the child takes another turn.
+    let run = s.app.spawns.view(&child).unwrap();
+    assert!(run.background && run.outcome.is_none());
+    assert_eq!(spawn_result_of(&s, "call-resume").await["spawn_id"], child);
+    release.notify_one();
+    until("the resumed child's completion notice", || {
+        requests_of(&requests, "lead")
+            .last()
+            .is_some_and(|request| {
+                let notices = notices_in(request);
+                notices.len() == 1 && notices[0].contains("scouted")
+            })
+    })
+    .await;
     until_forgotten(&s.app, &child).await;
     let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
     let bus = s.app.get_bus(&s.id).await.expect("bus");
@@ -5120,13 +5220,10 @@ async fn an_abandoned_resume_run_releases_the_child() {
         )
         .await
         .expect("the abandoned run released the child");
-    // The abandoned run's turn may see the cancel while its request waits,
-    // and leave its notice, or be dropped first and leave none.
-    until_child_texts_besides(
+    until_child_texts(
         &s.app,
         &child,
-        &["more work", "try again", "scouted"],
-        Some("Turn cancelled by user."),
+        &["more work", "scouted", "try again", "scouted"],
     )
     .await;
 }
@@ -5227,7 +5324,7 @@ async fn a_resume_refuses_when_the_child_parent_s_record_cannot_be_read() {
         ("lead", 0) => tool_calls(&[(
             "call-middle",
             "spawn",
-            json!({ "agent": "middle", "task": "run the middle", "title": "Middle" }),
+            json!({ "agent": "middle", "background": false, "task": "run the middle", "title": "Middle" }),
         )]),
         ("middle", 0) => tool_calls(&[(
             "call-leaf",
@@ -5295,7 +5392,7 @@ async fn a_failed_start_releases_the_child_once_its_session_is_forgotten() {
         ("lead", 0) => tool_calls(&[(
             "call-spawn",
             "spawn",
-            json!({ "agent": "scout", "task": "map the parser", "title": "Map parser" }),
+            json!({ "agent": "scout", "background": false, "task": "map the parser", "title": "Map parser" }),
         )]),
         ("lead", 1) => text("noted"),
         ("lead", 2) => {
@@ -5303,7 +5400,7 @@ async fn a_failed_start_releases_the_child_once_its_session_is_forgotten() {
             tool_calls(&[(
                 "call-resume",
                 "spawn",
-                json!({ "resume": ids[0], "task": "more work" }),
+                json!({ "resume": ids[0], "background": false, "task": "more work" }),
             )])
         }
         ("scout", _) => text("scouted"),
@@ -5383,7 +5480,7 @@ async fn a_resume_does_not_carry_the_child_s_old_directory_grants() {
         ("lead", 0) => tool_calls(&[(
             "call-spawn",
             "spawn",
-            json!({ "agent": "scout", "task": "look", "title": "Map parser" }),
+            json!({ "agent": "scout", "background": false, "task": "look", "title": "Map parser" }),
         )]),
         ("lead", n) if (1..=2).contains(&n) => {
             let ids = spawn_ids_in(request);
@@ -5394,7 +5491,7 @@ async fn a_resume_does_not_carry_the_child_s_old_directory_grants() {
                     "call-resume-2"
                 },
                 "spawn",
-                json!({ "resume": ids[0], "task": "read the secret" }),
+                json!({ "resume": ids[0], "background": false, "task": "read the secret" }),
             )])
         }
         ("scout", 1) | ("scout", 2) => tool_calls(&[(
@@ -5548,7 +5645,7 @@ async fn a_child_asking_for_auto_without_a_reviewer_runs_in_regular() {
         0 => tool_calls(&[(
             "call-spawn",
             "spawn",
-            json!({ "agent": "executor", "task": "do it", "mode": "auto" }),
+            json!({ "agent": "executor", "background": false, "task": "do it", "mode": "auto" }),
         )]),
         _ => text("done"),
     });

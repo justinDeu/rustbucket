@@ -55,7 +55,7 @@ rb.ui.keymap.set("insert", "<C-g>", "input.edit", {
 })
 
 rb.ui.keymap.set("insert", "<C-v>", "input.paste_image", {
-  desc = "Attach the image on the clipboard",
+  desc = "Attach a clipboard image. Backspace after its label removes it",
 })
 
 rb.ui.keymap.set("insert", "<A-v>", "input.paste_image", {

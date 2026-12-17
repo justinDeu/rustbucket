@@ -89,7 +89,7 @@ async fn inherited_auto_child_and_grandchild_review_authorized_shell() {
                     "child",
                     "spawn",
                     json!({"agent": if nested { "middle" } else { "executor" },
-                        "task":"delegated task is not consent"}),
+                        "background": false, "task":"delegated task is not consent"}),
                 )]),
                 ("middle", 0) => tool_calls(&[(
                     "grandchild",

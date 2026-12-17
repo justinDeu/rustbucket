@@ -561,10 +561,8 @@ fn default_enabled() -> bool {
     true
 }
 
-/// The routes every UI starts from: progress as one line, errors as toasts
-/// that hold, a command's answer in the transcript, an echo nowhere (the
-/// transcript already shows it), a steer notice nowhere, a long message in
-/// a window, and everything else as a toast.
+/// An echo already appears on screen. Put it before the error route so
+/// even an echoed failure reaches history without a second toast.
 fn default_routes() -> Vec<MessageRoute> {
     let route = |filter: MessageFilter, view: &str, opts: MessageRouteOpts| MessageRoute {
         filter,
@@ -583,6 +581,14 @@ fn default_routes() -> Vec<MessageRoute> {
         ),
         route(
             MessageFilter {
+                kind: name("echo"),
+                ..MessageFilter::default()
+            },
+            "none",
+            MessageRouteOpts::default(),
+        ),
+        route(
+            MessageFilter {
                 level: name("error"),
                 ..MessageFilter::default()
             },
@@ -595,14 +601,6 @@ fn default_routes() -> Vec<MessageRoute> {
                 ..MessageFilter::default()
             },
             "transcript",
-            MessageRouteOpts::default(),
-        ),
-        route(
-            MessageFilter {
-                kind: name("echo"),
-                ..MessageFilter::default()
-            },
-            "none",
             MessageRouteOpts::default(),
         ),
         route(
@@ -682,9 +680,9 @@ mod message_tests {
             views,
             [
                 "mini",
+                "none",
                 "toast",
                 "transcript",
-                "none",
                 "none",
                 "popup",
                 "toast"
@@ -692,7 +690,7 @@ mod message_tests {
         );
         // An error toast stays as long as its length and level ask: no
         // fixed time on the route.
-        assert_eq!(default.routes[1].opts.timeout_ms, None);
+        assert_eq!(default.routes[2].opts.timeout_ms, None);
         assert_eq!(
             default.routes[5].opts.timeout_ms,
             Some(MessageTimeout::UntilDismissed(false))

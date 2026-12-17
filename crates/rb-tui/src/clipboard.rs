@@ -11,6 +11,7 @@
 use anyhow::Result;
 use base64::Engine;
 use std::io::Write;
+use std::time::{Duration, Instant};
 
 /// Copy text to the terminal clipboard.
 ///
@@ -149,6 +150,10 @@ const MAX_CLIPBOARD_TEXT_BYTES: usize = 1024 * 1024;
 /// macOS. `None` when no tool answered or what it holds is not UTF-8. A tool
 /// that hangs is killed after [`CLIPBOARD_TOOL_TIMEOUT`].
 pub fn read_clipboard_text() -> Option<String> {
+    if host_effects_off() {
+        return None;
+    }
+    let deadline = Instant::now() + CLIPBOARD_TOOL_TIMEOUT;
     let candidates: &[(&str, &[&str])] = if cfg!(target_os = "macos") {
         &[("pbpaste", &[])]
     } else if std::env::var("WAYLAND_DISPLAY").is_ok() {
@@ -161,11 +166,11 @@ pub fn read_clipboard_text() -> Option<String> {
         &[("xclip", &["-selection", "clipboard", "-o"])]
     };
     for (program, args) in candidates {
-        if let ToolRun::Out(bytes) = run_tool(program, args) {
-            let bytes = &bytes[..bytes.len().min(MAX_CLIPBOARD_TEXT_BYTES)];
-            if let Ok(text) = std::str::from_utf8(bytes) {
-                return Some(text.to_string());
-            }
+        if let ToolRun::Out(bytes) =
+            run_tool(program, args, &[], MAX_CLIPBOARD_TEXT_BYTES, deadline)
+            && let Ok(text) = String::from_utf8(bytes)
+        {
+            return Some(text);
         }
     }
     None
@@ -183,7 +188,7 @@ pub struct ClipboardImage {
 /// pastes a fake one, without a display server.
 pub trait ClipboardImages: Send + Sync {
     /// The image on the clipboard, or `None` when it holds none. `Err` when
-    /// no tool could be asked at all.
+    /// a read failed or the clipboard offers only unsupported image formats.
     fn read_image(&self) -> Result<Option<ClipboardImage>>;
 }
 
@@ -193,125 +198,223 @@ pub struct SystemClipboard;
 
 /// Image types worth asking for, in the order a paste prefers them.
 const IMAGE_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/webp", "image/gif"];
-/// Most bytes read from a clipboard tool. A larger image is not a screenshot.
-const MAX_CLIPBOARD_IMAGE_BYTES: usize = 40 * 1024 * 1024;
-/// How long a clipboard tool may take. A clipboard owner that stopped
-/// answering would otherwise hold the UI.
-const CLIPBOARD_TOOL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
+/// One deadline for discovery, fallback and transfer together.
+const CLIPBOARD_TOOL_TIMEOUT: Duration = Duration::from_secs(3);
+pub(crate) const MAX_CLIPBOARD_IMAGE_BYTES: usize = 25 * 1024 * 1024;
 
 impl ClipboardImages for SystemClipboard {
     fn read_image(&self) -> Result<Option<ClipboardImage>> {
-        let mut found_tool = false;
-        if cfg!(target_os = "macos") {
-            match run_tool("pngpaste", &["-"]) {
-                ToolRun::Missing => {}
-                ToolRun::Failed => found_tool = true,
-                ToolRun::Out(data) => {
-                    return Ok(Some(ClipboardImage {
-                        media_type: "image/png".to_string(),
-                        data,
-                    }));
-                }
-            }
-        } else {
-            let wayland = std::env::var("WAYLAND_DISPLAY").is_ok();
-            let order: [bool; 2] = if wayland {
-                [true, false]
-            } else {
-                [false, true]
-            };
-            for use_wayland in order {
-                let list = if use_wayland {
-                    run_tool("wl-paste", &["--list-types"])
-                } else {
-                    run_tool("xclip", &["-selection", "clipboard", "-t", "TARGETS", "-o"])
-                };
-                let list = match list {
-                    ToolRun::Missing => continue,
-                    // The tool is there and has nothing to give: the
-                    // clipboard is empty or holds no data it can name.
-                    ToolRun::Failed => {
-                        found_tool = true;
-                        continue;
-                    }
-                    ToolRun::Out(list) => list,
-                };
-                let listed = String::from_utf8_lossy(&list).into_owned();
-                let Some(media_type) = IMAGE_TYPES
-                    .iter()
-                    .find(|kind| listed.lines().any(|line| line.trim() == **kind))
-                else {
-                    return Ok(None);
-                };
-                let data = if use_wayland {
-                    run_tool("wl-paste", &["--no-newline", "--type", media_type])
-                } else {
-                    run_tool(
-                        "xclip",
-                        &["-selection", "clipboard", "-t", media_type, "-o"],
-                    )
-                };
-                return Ok(match data {
-                    ToolRun::Out(data) => Some(ClipboardImage {
-                        media_type: (*media_type).to_string(),
-                        data,
-                    }),
-                    _ => None,
-                });
-            }
+        if host_effects_off() {
+            return Ok(None);
         }
-        if found_tool {
-            Ok(None)
+        let deadline = Instant::now() + CLIPBOARD_TOOL_TIMEOUT;
+        if cfg!(target_os = "macos") {
+            return match run_tool("pngpaste", &["-"], &[], MAX_CLIPBOARD_IMAGE_BYTES, deadline) {
+                ToolRun::Missing => {
+                    Err(anyhow::anyhow!("install pngpaste to paste images on macOS"))
+                }
+                ToolRun::Failed => Ok(None),
+                result => result.image("image/png", "pngpaste"),
+            };
+        }
+
+        // tmux panes can outlive the desktop they were opened on. Ask only
+        // for the display names, and use them only in clipboard subprocesses.
+        let env = tmux_displays(deadline)?;
+        let inherited_wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
+        read_desktop_image(&env, inherited_wayland, |program, args, limit| {
+            run_tool(program, args, &env, limit, deadline)
+        })
+    }
+}
+
+fn read_desktop_image(
+    displays: &[(String, String)],
+    inherited_wayland: bool,
+    mut read: impl FnMut(&str, &[&str], usize) -> ToolRun,
+) -> Result<Option<ClipboardImage>> {
+    let mut failed = false;
+    // A pane with a display of its own must never fall back to a stale
+    // desktop inherited by the long-running client, even if a tool fails.
+    let wayland_first = !displays.is_empty() || inherited_wayland;
+    for wl in [wayland_first, !wayland_first] {
+        let display = if wl { "WAYLAND_DISPLAY" } else { "DISPLAY" };
+        if !displays.is_empty() && !displays.iter().any(|(key, _)| key == display) {
+            continue;
+        }
+        let (program, args): (_, &[&str]) = if wl {
+            ("wl-paste", &["--list-types"])
         } else {
-            Err(anyhow::anyhow!(
-                "no clipboard tool found: install wl-clipboard (Wayland), xclip (X11) or pngpaste (macOS)"
-            ))
+            ("xclip", &["-selection", "clipboard", "-t", "TARGETS", "-o"])
+        };
+        let list = match read(program, args, 64 * 1024) {
+            ToolRun::Missing => continue,
+            ToolRun::Failed => {
+                failed = true;
+                continue;
+            }
+            ToolRun::Out(list) => list,
+            other => return other.image("clipboard formats", program),
+        };
+        let listed = String::from_utf8_lossy(&list);
+        let Some(media_type) = IMAGE_TYPES
+            .iter()
+            .find(|kind| listed.lines().any(|line| line.trim() == **kind))
+        else {
+            if listed.lines().any(|line| line.trim().starts_with("image/")) {
+                anyhow::bail!("unsupported clipboard image. Copy a PNG, JPEG, GIF or WebP.");
+            }
+            return Ok(None);
+        };
+        let args: &[&str] = if wl {
+            &["--no-newline", "--type", media_type]
+        } else {
+            &["-selection", "clipboard", "-t", media_type, "-o"]
+        };
+        return read(program, args, MAX_CLIPBOARD_IMAGE_BYTES).image(media_type, program);
+    }
+    if failed {
+        anyhow::bail!(
+            "clipboard empty or unreachable. Check DISPLAY or WAYLAND_DISPLAY in this session, or use @path.png."
+        );
+    }
+    anyhow::bail!(
+        "no clipboard tool found: install wl-clipboard (Wayland) or xclip (X11), or use @path.png."
+    )
+}
+
+fn tmux_displays(deadline: Instant) -> Result<Vec<(String, String)>> {
+    let Ok(pane) = std::env::var("TMUX_PANE") else {
+        return Ok(vec![]);
+    };
+    if std::env::var_os("TMUX").is_none()
+        || !pane
+            .strip_prefix('%')
+            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    {
+        return Ok(vec![]);
+    }
+    match run_tool(
+        "tmux",
+        &[
+            "display-message",
+            "-p",
+            "-t",
+            &pane,
+            "#{pane_id}|#{DISPLAY}|#{WAYLAND_DISPLAY}",
+        ],
+        &[],
+        4096,
+        deadline.min(Instant::now() + Duration::from_millis(400)),
+    ) {
+        ToolRun::Out(bytes) => parse_displays(&pane, &String::from_utf8_lossy(&bytes)),
+        _ => Ok(vec![]),
+    }
+}
+
+fn parse_displays(pane: &str, line: &str) -> Result<Vec<(String, String)>> {
+    let line = line.trim_end();
+    let mut fields = line.split('|');
+    if fields.next() != Some(pane)
+        || line.chars().any(char::is_control)
+        || fields.clone().count() != 2
+    {
+        return Ok(vec![]);
+    }
+    let displays: Vec<_> = ["DISPLAY", "WAYLAND_DISPLAY"]
+        .into_iter()
+        .zip(fields)
+        .filter(|(_, value)| !value.is_empty())
+        .map(|(key, value)| (key.to_string(), value.to_string()))
+        .collect();
+    // A reattached pane can have no graphical desktop at all. A
+    // successful lookup must not fall back to the previous desktop.
+    anyhow::ensure!(
+        !displays.is_empty(),
+        "tmux reports no DISPLAY or WAYLAND_DISPLAY for this pane. Use @path.png."
+    );
+    Ok(displays)
+}
+
+#[derive(Debug)]
+enum ToolRun {
+    Missing,
+    Failed,
+    TimedOut,
+    TooLarge(usize),
+    Out(Vec<u8>),
+}
+
+impl ToolRun {
+    fn image(self, media_type: &str, program: &str) -> Result<Option<ClipboardImage>> {
+        match self {
+            Self::Out(data) => Ok(Some(ClipboardImage {
+                media_type: media_type.into(),
+                data,
+            })),
+            Self::TimedOut => anyhow::bail!("{program} timed out reading the clipboard"),
+            Self::TooLarge(limit) => anyhow::bail!(
+                "clipboard {media_type} exceeds the {} KiB limit",
+                limit / 1024
+            ),
+            Self::Missing | Self::Failed => anyhow::bail!(
+                "{program} failed to read {media_type}. Copy the image again or use @path.png."
+            ),
         }
     }
 }
 
-/// What running a clipboard tool came to.
-enum ToolRun {
-    /// There is no such program.
-    Missing,
-    /// It ran and failed, timed out, or printed nothing.
-    Failed,
-    Out(Vec<u8>),
-}
-
-fn run_tool(program: &str, args: &[&str]) -> ToolRun {
+/// Stop on the first byte over the limit. EOF is not success until the
+/// helper has exited too, and even a helper with no output must be reaped.
+fn run_tool(
+    program: &str,
+    args: &[&str],
+    env: &[(String, String)],
+    limit: usize,
+    deadline: Instant,
+) -> ToolRun {
     use std::io::Read as _;
-    let Ok(mut child) = std::process::Command::new(program)
+    if Instant::now() >= deadline {
+        return ToolRun::TimedOut;
+    }
+    let mut child = match std::process::Command::new(program)
         .args(args)
+        .envs(env.iter().map(|(k, v)| (k, v)))
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())
         .spawn()
-    else {
-        return ToolRun::Missing;
+    {
+        Ok(child) => child,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return ToolRun::Missing,
+        Err(_) => return ToolRun::Failed,
     };
-    let Some(mut stdout) = child.stdout.take() else {
-        return ToolRun::Failed;
-    };
+    let stdout = child.stdout.take().expect("piped output");
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let mut out = Vec::new();
-        let _ = (&mut stdout)
-            .take(MAX_CLIPBOARD_IMAGE_BYTES as u64)
-            .read_to_end(&mut out);
-        let _ = tx.send(out);
+        let result = stdout.take(limit as u64 + 1).read_to_end(&mut out);
+        let _ = tx.send(result.map(|_| out));
     });
-    match rx.recv_timeout(CLIPBOARD_TOOL_TIMEOUT) {
-        Ok(out) if !out.is_empty() && child.wait().is_ok_and(|status| status.success()) => {
-            ToolRun::Out(out)
-        }
-        Ok(_) => ToolRun::Failed,
-        Err(_) => {
-            let _ = child.kill();
-            let _ = child.wait();
-            ToolRun::Failed
-        }
-    }
+    let result = match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+        Ok(Ok(out)) if out.len() > limit => ToolRun::TooLarge(limit),
+        Ok(Ok(out)) => loop {
+            match child.try_wait() {
+                Ok(Some(status)) if status.success() && !out.is_empty() => {
+                    return ToolRun::Out(out);
+                }
+                Ok(Some(_)) => return ToolRun::Failed,
+                Err(_) => break ToolRun::Failed,
+                Ok(None) if Instant::now() >= deadline => break ToolRun::TimedOut,
+                Ok(None) => std::thread::park_timeout(Duration::from_millis(2)),
+            }
+        },
+        Ok(Err(_)) => ToolRun::Failed,
+        Err(_) => ToolRun::TimedOut,
+    };
+    let _ = child.kill();
+    let _ = child.wait();
+    result
 }
 
 /// Extract code blocks from markdown text.
@@ -366,6 +469,100 @@ pub fn extract_message_text(msg: &rb_ipc::TranscriptMessage) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tmux_display_names_must_match_the_pane_and_only_set_the_clipboard_display() {
+        assert_eq!(
+            parse_displays("%7", "%7|:42|wayland-2\n").unwrap(),
+            [
+                ("DISPLAY".into(), ":42".into()),
+                ("WAYLAND_DISPLAY".into(), "wayland-2".into())
+            ]
+        );
+        assert_eq!(
+            parse_displays("%8", "%8|:3|").unwrap(),
+            [("DISPLAY".into(), ":3".into())]
+        );
+        assert!(parse_displays("%7", "%7||\n").is_err());
+        for invalid in ["%9|:42|wayland-2", "%7|:3|\nOTHER=value", "%7|:1||"] {
+            assert!(parse_displays("%7", invalid).unwrap().is_empty());
+        }
+    }
+
+    #[test]
+    fn tmux_displays_override_the_inherited_desktop_even_on_tool_failure() {
+        for (line, inherited_wayland, expected) in [
+            ("%7|:42|", true, "xclip"),
+            ("%7||wayland-2", false, "wl-paste"),
+        ] {
+            let mut tools = Vec::new();
+            let result = read_desktop_image(
+                &parse_displays("%7", line).unwrap(),
+                inherited_wayland,
+                |program, _, _| {
+                    tools.push(program.to_string());
+                    ToolRun::Failed
+                },
+            );
+            assert!(result.is_err());
+            assert_eq!(tools, [expected]);
+        }
+    }
+
+    #[test]
+    fn clipboard_tools_prefer_png_and_preserve_binary_bytes_on_both_desktops() {
+        let bytes = b"\x89PNG\r\n\x1a\n\0\xff";
+        for wayland in [false, true] {
+            let actual = read_desktop_image(&[], wayland, |tool, args, _limit| {
+                assert_eq!(tool, if wayland { "wl-paste" } else { "xclip" });
+                match args {
+                    ["--list-types"] | ["-selection", "clipboard", "-t", "TARGETS", "-o"] => {
+                        ToolRun::Out(b"image/jpeg\ntext/plain\nimage/png\n".to_vec())
+                    }
+                    ["--no-newline", "--type", "image/png"]
+                    | ["-selection", "clipboard", "-t", "image/png", "-o"] => {
+                        ToolRun::Out(bytes.to_vec())
+                    }
+                    other => panic!("unexpected arguments: {other:?}"),
+                }
+            })
+            .unwrap()
+            .unwrap();
+            assert_eq!(actual.data, bytes);
+            assert_eq!(actual.media_type, "image/png");
+        }
+    }
+
+    #[test]
+    fn a_failed_transfer_is_not_mistaken_for_a_text_clipboard() {
+        for (result, reason) in [
+            (ToolRun::Failed, "failed to read"),
+            (ToolRun::TimedOut, "timed out"),
+            (ToolRun::TooLarge(MAX_CLIPBOARD_IMAGE_BYTES), "limit"),
+        ] {
+            let mut outputs = [
+                ToolRun::Missing,
+                ToolRun::Out(b"image/jpeg".to_vec()),
+                result,
+            ]
+            .into_iter();
+            let error =
+                read_desktop_image(&[], true, |_, _, _| outputs.next().unwrap()).unwrap_err();
+            assert!(error.to_string().contains(reason), "{error}");
+        }
+        assert!(
+            read_desktop_image(&[], false, |_, _, _| ToolRun::Out(b"text/plain".to_vec()))
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            read_desktop_image(&[], false, |_, _, _| ToolRun::Out(
+                b"image/svg+xml".to_vec()
+            ))
+            .is_err()
+        );
+        assert!(read_desktop_image(&[], false, |_, _, _| ToolRun::Missing).is_err());
+    }
 
     #[test]
     fn extract_code_blocks_reads_fenced_blocks() {

@@ -403,9 +403,10 @@ pub(crate) async fn serve(
     let mut term = signal(SignalKind::terminate())?;
     let mut int = signal(SignalKind::interrupt())?;
     let mut hup = signal(SignalKind::hangup())?;
-    let mut tick = tokio::time::interval(Duration::from_millis(100));
+    let heartbeat = Duration::from_millis(100);
     let mut last_verb = tokio::time::Instant::now();
     loop {
+        let tick = host.ui.next_tick(heartbeat);
         tokio::select! {
             _ = term.recv() => return Ok(()),
             _ = int.recv() => return Ok(()),
@@ -422,7 +423,7 @@ pub(crate) async fn serve(
                 Some(event) => host.ui.deliver(event).await?,
                 None => return Err(anyhow!("the daemon's link closed")),
             },
-            _ = tick.tick() => host.ui.tick().await?,
+            () = tokio::time::sleep_until(tick.into()) => host.ui.tick().await?,
         }
     }
 }

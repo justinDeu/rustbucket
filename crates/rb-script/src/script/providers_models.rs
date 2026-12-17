@@ -353,7 +353,9 @@ pub(super) fn transport(
                 Ok(n) => out.max_retries = Some(n),
                 Err(_) => notes.push(format!("{at}: `max_retries` must be below 2^32, got {n}")),
             },
-            _ => out.stream_idle_timeout_secs = Some(n as u64),
+            "max_retry_delay_secs" => out.max_retry_delay_secs = Some(n as u64),
+            "stream_idle_timeout_secs" => out.stream_idle_timeout_secs = Some(n as u64),
+            _ => unreachable!("checked against TransportLimits::FIELDS"),
         }
     }
     Some(out)
@@ -364,6 +366,9 @@ pub(super) fn transport_table(lua: &Lua, limits: &TransportLimits) -> mlua::Resu
     let t = lua.create_table()?;
     if let Some(v) = limits.max_retries {
         t.set("max_retries", v)?;
+    }
+    if let Some(v) = limits.max_retry_delay_secs {
+        t.set("max_retry_delay_secs", v)?;
     }
     if let Some(v) = limits.stream_idle_timeout_secs {
         t.set("stream_idle_timeout_secs", v)?;

@@ -678,15 +678,14 @@ fn print_event(json: bool, event: &SwapEvent) {
             wait, elapsed_ms, ..
         } => {
             eprintln!(
-                "Waiting ({}s) for {} · Ctrl-C to cancel",
+                "Waiting ({}s) · Ctrl-C to cancel{}",
                 elapsed_ms / 1000,
                 if wait.is_empty() {
-                    "the last admitted work".to_string()
+                    " · finishing the last admitted work".to_string()
                 } else {
                     wait.iter()
-                        .map(describe_wait)
-                        .collect::<Vec<_>>()
-                        .join("; ")
+                        .map(|item| format!("\n  • {}", describe_wait(item)))
+                        .collect::<String>()
                 }
             );
         }
@@ -702,10 +701,23 @@ fn describe_wait(item: &WaitItem) -> String {
         .ok()
         .and_then(|value| value.as_str().map(str::to_string))
         .unwrap_or_default();
-    match item.pid {
-        Some(pid) => format!("{kind} {} (pid {pid})", item.title),
-        None => format!("{kind} {}", item.title),
+    // Commands and session titles can contain terminal controls or newlines.
+    let title: String = item
+        .title
+        .chars()
+        .map(|ch| if ch.is_control() { ' ' } else { ch })
+        .collect();
+    let mut line = format!("{kind} {title}");
+    if let Some(id) = &item.id {
+        line.push_str(&format!(" [{id}]"));
     }
+    if !item.session.is_empty() && item.session != title {
+        line.push_str(&format!(" (session {})", item.session));
+    }
+    if let Some(pid) = item.pid {
+        line.push_str(&format!(" (pid {pid})"));
+    }
+    line
 }
 
 /// The supervisor's outcome for `generation`, once it wrote it.

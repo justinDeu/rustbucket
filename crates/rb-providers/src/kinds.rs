@@ -28,6 +28,7 @@ pub struct HttpOptions {
     /// disables retrying, for model requests and for the small requests
     /// (model lists, usage) alike.
     pub max_retries: u32,
+    pub max_retry_delay_secs: Option<u64>,
     /// The provider's client certificate and extra CA. [`ProviderKinds::build`]
     /// sets it from the entry's `tls`.
     pub tls: Arc<ClientTls>,
@@ -42,11 +43,16 @@ impl HttpOptions {
 
     /// The client for small requests, with retries.
     pub fn retrying_client(&self) -> ClientWithMiddleware {
-        build_retrying_client(self.max_retries, &self.tls)
+        build_retrying_client(self.max_retries, self.max_retry_delay_secs, &self.tls)
     }
 
     pub fn retry_policy(&self) -> RetryPolicy {
-        RetryPolicy::new(self.max_retries)
+        RetryPolicy {
+            delay_cap: self
+                .max_retry_delay_secs
+                .map(std::time::Duration::from_secs),
+            ..RetryPolicy::new(self.max_retries)
+        }
     }
 }
 

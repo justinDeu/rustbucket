@@ -54,7 +54,7 @@ local function list_turns(u)
 end
 
 describe("/rewind", function()
-  it("asks the daemon for the turns and shows them newest first", function()
+  it("shows the newest prompt at the bottom, just above HEAD", function()
     local u = rb.test.ui({ size = { width = 100, height = 30 } })
     u:command("/rewind")
     assert.equal(1, count(u:sent(), "ListTurns"))
@@ -64,7 +64,7 @@ describe("/rewind", function()
     assert.matches(text, "Rewind to")
     local lexer = text:find("fix the lexer", 1, true)
     local parser = text:find("fix the parser", 1, true)
-    assert.truthy(lexer and parser and lexer < parser, "the newest turn is on top")
+    assert.truthy(lexer and parser and parser < lexer and lexer < text:find("HEAD", 1, true), text)
     assert.matches(text, "2m ago")
   end)
 
@@ -82,14 +82,13 @@ describe("/rewind", function()
     local u = rb.test.ui({ size = { width = 100, height = 30 } })
     u:command("/rewind")
     list_turns(u)
-    u:press("<Down>")
+    u:press("<Up>")
     u:press("<Enter>")
     local text = joined(u:text())
     assert.matches(text, "Rewind to before turn 2")
     assert.matches(text, "8 messages")
     -- The message wraps; both halves are pinned.
-    assert.matches(text, "No workspace")
-    assert.matches(text, "files changed since")
+    assert.matches(text, "Workspace")
     assert.matches(text, "shell effects stay")
     assert.matches(text, "Yes, rewind")
     assert.equal(0, count(u:sent(), "RewindSession"), "Enter alone sends nothing")
@@ -129,7 +128,7 @@ describe("/rewind", function()
     end
   end)
 
-  it("asks what happens to the files, and Enter alone restores both", function()
+  it("asks what happens to the files, and Enter alone is safe", function()
     local u = rb.test.ui({ size = { width = 110, height = 30 } })
     u:command("/rewind")
     u:receive({ TurnList = {
@@ -142,14 +141,18 @@ describe("/rewind", function()
     assert.matches(text, "Rewind to before turn 1")
     assert.matches(text, "2 files")
     assert.matches(text, "changed since")
-    -- All four choices show whole, each with its hotkey.
-    assert.matches(text, "Restore code and conversation")
-    assert.matches(text, "Conversation only")
-    assert.matches(text, "Code only")
-    assert.matches(text, "Don't rewind")
+    -- Even when they need several rows, all four choices keep their hotkey.
+    for _, width in ipairs({ 110, 72, 42 }) do
+      u:resize(width, 20)
+      local view = joined(u:text())
+      for _, label in ipairs({ "Restore code and conversation", "Conversation only", "Code only", "Don't rewind" }) do
+        assert.truthy(view:find(label, 1, true), view)
+      end
+    end
 
-    -- The default is the first choice: a habitual Enter restores both.
     u:press("<Enter>")
+    assert.equal(0, count(u:sent(), "RewindSession"))
+    u:press("r")
     local sent = requests(u:sent(), "RewindSession")
     assert.equal(1, #sent)
     assert.equal("both", sent[1].restore)
@@ -321,7 +324,7 @@ describe("/redo", function()
 end)
 
 describe("/fork", function()
-  it("offers the whole conversation on top and sends at once", function()
+  it("starts at HEAD and pins the whole conversation to the listed revision", function()
     local u = rb.test.ui({ size = { width = 100, height = 30 } })
     u:command("/fork")
     list_turns(u)
@@ -331,18 +334,69 @@ describe("/fork", function()
     assert.truthy(fork)
     assert.equal("s-1", fork.session_id)
     assert.falsy(fork.message_id)
-    assert.falsy(fork.expected_revision)
+    assert.equal(7, fork.expected_revision)
   end)
 
   it("copies what came before a turn", function()
     local u = rb.test.ui({ size = { width = 100, height = 30 } })
     u:command("/fork")
     list_turns(u)
-    u:press("<Down>")
+    u:press("<Up>")
     u:press("<Enter>")
     local fork = request(u:sent(), "ForkSession")
     assert.equal("m3", fork.message_id)
     assert.equal(7, fork.expected_revision)
+  end)
+end)
+
+describe("prompt tree", function()
+  it("links a branch after the inherited prompt and resumes its exact id in either command", function()
+    for _, command in ipairs({ "/rewind", "/fork" }) do
+      local u = rb.test.ui({ size = { width = 72, height = 26 } })
+      u:command(command)
+      u:receive({ TurnList = {
+        session_id = "s-1", revision = 53,
+        turns = { turn(1, "基礎"), turn(2, "second prompt"), turn(3, "last prompt") },
+        branches = {
+          { session_id = "s-other", title = "Old idea", relation = "sibling" },
+          { session_id = "s-copy", title = "New idea", relation = "fork", after_turn = 2 },
+        },
+      } })
+      local view = joined(u:text())
+      local old = view:find("◇", 1, true)
+      local first = view:find("基", 1, true)
+      local second = view:find("second prompt", 1, true)
+      local split = view:find("├────◆", 1, true)
+      local last = view:find("last prompt", 1, true)
+      local head = view:find("HEAD", 1, true)
+      assert.truthy(old and first and second and split and last and head, view)
+      assert.truthy(old < first and first < second and second < split and split < last and last < head, view)
+      if command == "/fork" then u:press("<Up>") end
+      u:press("<Up>")
+      u:resize(43, 18)
+      assert.truthy(joined(u:text()):find("Resume New idea", 1, true), joined(u:text()))
+      u:press("<Enter>")
+      assert.equal("s-copy", request(u:sent(), "OpenSession").resume)
+      assert.falsy(request(u:sent(), "RewindSession"))
+      assert.falsy(request(u:sent(), "ForkSession"))
+    end
+  end)
+
+  it("keeps the latest prompt visible on long histories and refuses the empty prefix", function()
+    local u = rb.test.ui({ size = { width = 42, height = 17 } })
+    local turns = {}
+    for i = 1, 90 do
+      turns[i] = turn(i, "Message " .. i)
+      turns[i].removed_messages = 91 - i
+    end
+    u:command("/branch")
+    u:receive({ TurnList = { session_id = "s-1", revision = 7, turns = turns } })
+    local view = joined(u:text())
+    assert.truthy(view:find("Message 90", 1, true) and view:find("HEAD", 1, true), view)
+    u:press("<Home>")
+    u:press("<Enter>")
+    assert.falsy(request(u:sent(), "ForkSession"))
+    assert.matches(joined(u:text()), "No earlier prompt")
   end)
 end)
 

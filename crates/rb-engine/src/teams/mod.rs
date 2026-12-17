@@ -422,7 +422,7 @@ impl Engine {
 
         // Only expose Running after every fallible lookup needed to attempt the
         // spawn has succeeded. From here on, all outcomes are finalized below.
-        let (plan, backend) = self.prepare_spawn(&parent, &request, None).await?;
+        let (plan, prepared) = self.prepare_spawn(&parent, &request, None).await?;
         let child_session_id = plan.child_session_id.clone();
         {
             let mut teams = self.team_runtime.teams.write().await;
@@ -435,10 +435,7 @@ impl Engine {
             member: member_name.to_owned(),
             armed: true,
         };
-        let outcome = self
-            .clone()
-            .run_child(plan, backend, None, cancel, false)
-            .await;
+        let outcome = self.clone().run_child(plan, prepared, cancel, false).await;
 
         let success = !outcome.is_error();
         let _ = self
