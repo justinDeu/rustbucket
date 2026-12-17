@@ -16,6 +16,8 @@ pub struct Diagrams {
     pub mermaid: bool,
     pub excalidraw: bool,
     pub review: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tmux_blocked: bool,
 }
 
 impl Diagrams {

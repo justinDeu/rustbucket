@@ -4,6 +4,8 @@ use anyhow::{Context, Result, bail, ensure};
 use std::io::{Cursor, Read, Write};
 use std::process::{Command, Stdio};
 
+mod review;
+
 pub const MAX_SOURCE: usize = 256 * 1024;
 pub const MAX_OUTPUT: usize = 24 * 1024 * 1024;
 
@@ -117,6 +119,9 @@ fn render(lang: &str, source: &str, format: &str) -> Result<Vec<u8>> {
         image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 95)
             .encode_image(&image::DynamicImage::ImageRgba8(flat).to_rgb8())?;
         return Ok(jpeg);
+    }
+    if lang == "excalidraw" && format == "preview" {
+        return review::render(source);
     }
     let dark = format == "dark";
     let svg = format == "svg";

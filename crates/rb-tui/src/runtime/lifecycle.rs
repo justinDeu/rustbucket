@@ -409,7 +409,7 @@ impl TuiRuntime {
             rt.lua.open_builtin_picker("session")?;
         }
 
-        rt.probe_graphics();
+        rt.probe_graphics().await;
         let terminal = terminal::enter(rt.mouse_wanted());
 
         let result = rt.run_loop(terminal).await;
@@ -594,7 +594,7 @@ impl TuiRuntime {
             .history
             .load_from_transcript(&rt.snapshot.transcript.messages);
 
-        rt.probe_graphics();
+        rt.probe_graphics().await;
         let terminal = terminal::enter(rt.mouse_wanted());
 
         let result = rt.run_loop(terminal).await;
@@ -733,6 +733,7 @@ impl TuiRuntime {
             if let Some(job) = self.pending_editor.take() {
                 drop(events);
                 self.run_editor_job(job, &mut terminal).await;
+                self.diagrams.refresh_tmux_images();
                 events = EventStream::new();
                 needs_redraw = true;
             }
@@ -1019,7 +1020,10 @@ impl TuiRuntime {
                             self.terminal_resized(width, height);
                             needs_redraw = true;
                         }
-                        Some(Ok(Event::FocusGained)) => self.terminal_focus(true).await,
+                        Some(Ok(Event::FocusGained)) => {
+                            needs_redraw |= self.diagrams.refresh_tmux_images();
+                            self.terminal_focus(true).await;
+                        }
                         Some(Ok(Event::FocusLost)) => self.terminal_focus(false).await,
                         Some(Err(e)) => {
                             tracing::warn!(error = %e, "crossterm event error");

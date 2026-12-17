@@ -527,3 +527,46 @@ async fn a_read_of_a_picture_shows_its_chip_and_not_its_bytes() {
     );
     assert!(!rows.contains("The picture is attached"), "{rows}");
 }
+
+#[tokio::test]
+async fn diagram_draft_status_is_visible_without_the_json_or_image_chip() {
+    for (failed, expected) in [
+        (false, "Diagram preview sent for visual review"),
+        (true, "Diagram preview failed"),
+    ] {
+        let rows = screen(vec![
+            message(
+                Role::Assistant,
+                "a1",
+                vec![ContentBlock::ToolUse {
+                    id: "p1".into(),
+                    name: "preview_excalidraw".into(),
+                    input: serde_json::json!({"scene":"private draft"}),
+                    preview: None,
+                }],
+            ),
+            message(
+                Role::Tool,
+                "t1",
+                vec![ContentBlock::ToolResult {
+                    tool_use_id: "p1".into(),
+                    output: "private feedback".into(),
+                    is_error: failed,
+                    tool_name: Some("preview_excalidraw".into()),
+                    input: None,
+                    display: None,
+                    modified_by: Vec::new(),
+                    cleared_at: None,
+                    images: if failed {
+                        vec![]
+                    } else {
+                        vec![image_ref("private preview")]
+                    },
+                }],
+            ),
+        ])
+        .await;
+        assert!(rows.contains(expected), "{rows}");
+        assert!(!rows.contains("private"), "{rows}");
+    }
+}

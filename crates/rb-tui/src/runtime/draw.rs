@@ -257,7 +257,7 @@ impl TuiRuntime {
 
     pub(super) fn draw_in_area(&mut self, frame: &mut ratatui::Frame, area: Rect) -> Result<()> {
         // A new frame names no cursor style until a layer places one.
-        self.diagram_begin();
+        self.diagram_begin(area.height);
         super::inspection::begin_frame();
         // The nodes-mode pickers' views, installed for the frame: their
         // render nodes read them wherever they land, and the frame records

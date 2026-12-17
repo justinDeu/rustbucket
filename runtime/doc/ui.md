@@ -87,14 +87,34 @@ rb.opt.ui.diagrams = {
 
 Set either format to `false` to disable it. The default uses terminal
 identifiers for Kitty, Ghostty, iTerm2, WezTerm, mintty and Sixel terminals.
-Other terminals, including tmux and screen, fall back to text. For an
+Other terminals, including GNU Screen, fall back to text. For an
 unrecognized graphics terminal, set `display` to `"kitty"`, `"iterm2"` or
 `"sixel"` when running directly in that terminal. Use `"unicode"`, `"ascii"`
 or `"source"` to restrict rendering.
 
+Inside tmux, Rustbucket checks the attached client and pane settings once
+at startup. Ghostty and Kitty can display graphics with passthrough on.
+The check reads the output of `tmux display-message` through a private pipe.
+It never reads keystrokes, queries the terminal for replies or changes tmux
+settings. If tmux cannot identify your compatible client, try `display = "kitty"`.
+When passthrough is off, a startup warning points to **UI** in `/health`.
+
+To opt in for one pane, run `tmux set -p allow-passthrough on` in that
+pane before launching Rustbucket. To enable it for visible panes by default,
+use `set -g allow-passthrough on` in tmux.conf and apply the option in the
+running server. This lets programs send escape sequences directly to the
+outer terminal. Restart the TUI after changing this setting or switching
+to a different terminal emulator.
+
+Inline graphics fit the available width and up to two thirds of the screen
+height, capped at 64 rows. The viewer still offers zoom and pan.
+
 With Excalidraw graphics and a vision model, `review` enables up to three
-local draft previews per turn. The active model can inspect the PNG and
-revise the drawing. These calls are hidden from the normal transcript.
+local draft previews per turn. The active model is instructed to inspect a
+PNG at typical inline size, correct defects and preview revisions. It also
+receives warnings for missing text bindings and labels outside their boxes.
+Each preview gets a short status line, so you can see when the tool ran.
+The model decides whether to call it and which version to publish.
 Drafts remain in tool history and images go to the model provider like
 other tool images. Set `review = false` to turn this off.
 

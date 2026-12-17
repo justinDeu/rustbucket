@@ -229,6 +229,9 @@ fn diagrams_render_between_paragraphs_in_the_transcript() {
         );
         assert!(!screen.contains("/diagrams"), "{screen}");
         assert!(svg.contains("data:image/png;base64,"), "{screen}");
+        if lang == "excalidraw" {
+            assert!(screen[before..after].lines().count() >= 24, "{screen}");
+        }
         assert!(viewer.contains(&source[..10]), "{viewer}");
     }
 }

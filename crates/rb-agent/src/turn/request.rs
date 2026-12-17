@@ -101,16 +101,19 @@ pub(super) fn diagram_instructions(caps: rb_schema::diagrams::Diagrams, review: 
     let mut lines = vec![
         "When a diagram helps, introduce it briefly and explain the takeaway below it. Use only the available inline formats unless explicitly asked for source or files.",
     ];
+    if caps.tmux_blocked && caps.display != Display::Graphics {
+        lines.push("Inline graphics are blocked by tmux passthrough being off. Use the available text formats. If asked about enabling graphics, explain how to run `tmux set -p allow-passthrough on` and restart Rustbucket. Do not change tmux settings on your own.");
+    }
     lines.push(match (caps.mermaid, caps.display) {
         (false, _) => "Mermaid unavailable.",
-        (true, Display::Graphics) => "Mermaid graphics available. Use fenced mermaid for processes, sequences, states or architecture.",
+        (true, Display::Graphics) => "Mermaid graphics available. Use fenced mermaid for processes, sequences, states or architecture. Prefer a compact landscape layout with short labels. Break dense flows into smaller diagrams.",
         (true, Display::Unicode) => "Mermaid Unicode available. Use compact fenced mermaid flowcharts, sequences, states or classes with short labels.",
         (true, Display::Ascii) => "Mermaid ASCII available. Use compact fenced mermaid flowcharts or sequences with short ASCII labels.",
     });
     if caps.scenes() {
-        lines.push("Excalidraw graphics available. For custom drawings use one fenced excalidraw block with a complete version 2 JSON scene, positioned elements, unique IDs and explicit labels.");
+        lines.push("Excalidraw graphics available. For custom drawings use one fenced excalidraw block with a complete version 2 JSON scene, positioned elements, unique IDs and explicit labels. Design for a roughly 2:1 inline view. Fill the canvas with a few large shapes and short labels, with font sizes around 3% of the drawing width. Give each label a separate text element. Its x,y are the top left. For centered text use textAlign=center, an inset box the width of the shape minus padding, and y = shape center minus half the text height. Leave containerId null unless the shape also lists the text in boundElements.");
         if review && caps.review {
-            lines.push("Preview the scene before publishing. Inspect the returned image for overlap, clipped labels, crossing arrows and legibility. Revise as needed, up to three previews. Show only the final scene.");
+            lines.push("Before publishing any Excalidraw scene, call preview_excalidraw. Look at the actual PNG. Trace each arrow and read each label against its intended shape. Check for missing, off-center, tiny or overlapping text, stray marks and clipping. Fix defects and preview the revised scene again, up to three previews per turn. Publish the best inspected JSON unchanged, showing only the final scene. If no usable preview is possible, explain the limitation.");
         }
     } else {
         lines.push("Excalidraw unavailable. Do not offer inline drawings in this format.");
@@ -130,11 +133,15 @@ mod diagram_tests {
             mermaid: true,
             excalidraw: true,
             review: true,
+            tmux_blocked: false,
         };
         assert_eq!(
             diagram_instructions(caps, true),
             "When a diagram helps, introduce it briefly and explain the takeaway below it. Use only the available inline formats unless explicitly asked for source or files.\nMermaid Unicode available. Use compact fenced mermaid flowcharts, sequences, states or classes with short labels.\nExcalidraw unavailable. Do not offer inline drawings in this format."
         );
+        caps.tmux_blocked = true;
+        assert!(diagram_instructions(caps, true).contains("allow-passthrough on"));
+        caps.tmux_blocked = false;
         caps.display = Display::Graphics;
         assert!(diagram_instructions(caps, true).contains("three previews"));
         assert!(!diagram_instructions(caps, false).contains("three previews"));

@@ -20,7 +20,7 @@ pub fn preview_tool() -> Arc<dyn Tool> {
             name: "preview_excalidraw".into(),
             description: concat!(
                 "Render a draft Excalidraw scene locally and return the PNG for visual review. ",
-                "Inspect spacing, label sizes and arrow endpoints before sending the final drawing. ",
+                "Check every label and arrow at inline size. Correct defects and preview the changed scene again. ",
                 "Three calls per turn. Drafts remain in tool history."
             ).into(),
             input_schema: serde_json::json!({
@@ -42,7 +42,8 @@ impl Tool for Preview {
         &self.descriptor
     }
     async fn run(&self, input: serde_json::Value, ctx: &ToolContext) -> ToolOutput {
-        if self.passes.fetch_add(1, Ordering::Relaxed) >= 3 {
+        let pass = self.passes.fetch_add(1, Ordering::Relaxed) + 1;
+        if pass > 3 {
             return ToolOutput::error("Preview limit reached. Finish the diagram.");
         }
         let Some(scene) = input["scene"].as_str() else {
@@ -56,7 +57,7 @@ impl Tool for Preview {
             return ToolOutput::error("Diagram renderer unavailable");
         };
         let spec = ProcessSpec::new(binary, &ctx.cwd, ExecPurpose::Helper)
-            .args(["render-diagram", "excalidraw", "png"])
+            .args(["render-diagram", "excalidraw", "preview"])
             .stdin(StdinSpec::Bytes(scene.as_bytes().to_vec()))
             .timeout(std::time::Duration::from_secs(15))
             .max_output_bytes(rb_diagrams::MAX_OUTPUT);
@@ -72,14 +73,26 @@ impl Tool for Preview {
         if let Some(error) = data.strip_prefix(b"error: ") {
             return ToolOutput::error(String::from_utf8_lossy(error).into_owned());
         }
-        if !data.starts_with(b"\x89PNG\r\n\x1a\n") {
+        let Some(end) = data.iter().position(|b| *b == b'\n') else {
+            return ToolOutput::error("Missing diagram preview report");
+        };
+        let report = String::from_utf8_lossy(&data[..end]);
+        let png = &data[end + 1..];
+        if !png.starts_with(b"\x89PNG\r\n\x1a\n") {
             return ToolOutput::error("The diagram renderer returned no PNG");
         }
-        let mut out = ToolOutput::ok("Draft rendered for visual review.");
+        let next = if pass < 3 {
+            "Correct any defects and preview the revision before publishing."
+        } else {
+            "No previews remain. Use the best inspected scene or explain unresolved defects."
+        };
+        let mut out = ToolOutput::ok(format!(
+            "Draft {pass} of 3 at inline size. {report}Inspect every label and arrow in the PNG. {next}"
+        ));
         out.images.push(ToolImage {
             name: Some("Diagram preview".into()),
             media_type: "image/png".into(),
-            data,
+            data: png.to_vec(),
         });
         out
     }

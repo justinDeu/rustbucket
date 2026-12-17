@@ -651,11 +651,13 @@ async fn an_image_flag_goes_with_the_first_message_of_a_streaming_run() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn diagram_preview_reaches_vision_and_a_text_turn_has_no_preview_tool() {
     use crate::harness::Holder;
-    let scene = r#"{"type":"excalidraw","version":2,"elements":[{"id":"box","type":"rectangle","x":0,"y":0,"width":120,"height":90}],"files":{}}"#;
+    let draft = r#"{"type":"excalidraw","version":2,"elements":[{"id":"box","type":"rectangle","x":0,"y":0,"width":120,"height":90,"boundElements":[{"id":"t","type":"text"}]},{"id":"t","type":"text","text":"UI","x":100,"y":30,"width":80,"height":30,"fontSize":24,"textAlign":"center","containerId":"box"}],"files":{}}"#;
+    let scene = draft.replace(r#""x":100"#, r#""x":20"#);
     let final_scene = format!("```excalidraw\n{scene}\n```");
     let env = Env::new(
         Script::new()
-            .tool("p1", "preview_excalidraw", json!({"scene":scene}))
+            .tool("p1", "preview_excalidraw", json!({"scene":draft}))
+            .tool("p2", "preview_excalidraw", json!({"scene":scene}))
             .text(&final_scene)
             .text("Text answer"),
     )
@@ -666,13 +668,13 @@ async fn diagram_preview_reaches_vision_and_a_text_turn_has_no_preview_tool() {
         owner
             .send(
                 json!({"SubmitInput":{"session_id":id,"content":"Show the architecture",
-            "diagrams":{"display":display,"mermaid":true,"excalidraw":true,"review":true}}}),
+            "diagrams":{"display":display,"mermaid":true,"excalidraw":true,"review":true,"tmux_blocked":display=="unicode"}}}),
             )
             .await;
         owner.until("TurnReady").await;
     }
     let requests = env.server.requests();
-    assert_eq!(requests.len(), 3);
+    assert_eq!(requests.len(), 4);
     assert!(
         requests[0]
             .to_string()
@@ -684,9 +686,28 @@ async fn diagram_preview_reaches_vision_and_a_text_turn_has_no_preview_tool() {
             .contains("preview_excalidraw")
     );
     assert_eq!(pictures(&requests[1]).len(), 1, "{}", requests[1]);
-    assert!(requests[2].to_string().contains("Excalidraw unavailable"));
+    assert!(requests[1].to_string().contains("Draft 1 of 3"));
     assert!(
-        !requests[2]["tools"]
+        requests[1]
+            .to_string()
+            .contains("extends outside its rectangle")
+    );
+    assert!(requests[2].to_string().contains("Draft 2 of 3"));
+    let previews = pictures(&requests[2]);
+    assert_eq!(previews.len(), 2);
+    assert_ne!(previews[0].1, previews[1].1);
+    for (_, png) in previews {
+        let image = image::load_from_memory(&png).unwrap();
+        assert!(image.width() <= 1000 && image.height() <= 500);
+    }
+    assert!(requests[3].to_string().contains("Excalidraw unavailable"));
+    assert!(
+        requests[3]
+            .to_string()
+            .contains("tmux set -p allow-passthrough on")
+    );
+    assert!(
+        !requests[3]["tools"]
             .to_string()
             .contains("preview_excalidraw")
     );

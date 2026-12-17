@@ -209,12 +209,7 @@ fn markdown_namespace(lua: &Lua) -> mlua::Result<Table> {
                 Preview::Failed(e) => out.set("message", e)?,
                 Preview::Text(text) => out.set("text", text)?,
                 Preview::Picture(pic) => {
-                    let (cw, ch) = shared.lock().unwrap().cells.unwrap_or((9, 19));
-                    let aspect = f64::from(cw) / f64::from(ch);
-                    let rows = (f64::from(width) * aspect * f64::from(pic.height())
-                        / f64::from(pic.width()))
-                    .ceil()
-                    .clamp(3., 16.) as u16;
+                    let rows = shared.lock().unwrap().rows(width, &pic);
                     out.set("rows", rows)?;
                     out.set("id", id)?;
                 }

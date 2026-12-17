@@ -1021,7 +1021,21 @@ local function append_block_rows(body, block, width, ctx, results, call_ids, fol
   -- tool_use: may be a foldable card (read_file/shell/edit_file). The call
   -- and its result render together as one navigable item.
   if block_type == "tool_use" then
-    if block.name == "preview_excalidraw" then return end
+    if block.name == "preview_excalidraw" then
+      local result = results and block.id and results[block.id]
+      local label = "Rendering diagram draft…"
+      if result then
+        if result.is_error then
+          label = "Diagram preview failed"
+        elseif result.images and #result.images > 0 then
+          label = "Diagram preview sent for visual review"
+        else
+          label = "Diagram preview unavailable"
+        end
+      end
+      append_wrapped_rows(body, label, "body.dim", width)
+      return
+    end
     block_gap(body)
     local fold_type = tool_fold_type(block.name)
     local fold = nil

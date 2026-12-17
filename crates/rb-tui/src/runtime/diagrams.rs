@@ -7,9 +7,9 @@ use ratatui::{
     widgets::{Clear, Paragraph},
 };
 use ratatui_image::{
-    Image, Resize,
-    picker::{Picker, ProtocolType},
-    protocol::Protocol,
+    Image,
+    picker::ProtocolType,
+    protocol::{Protocol, iterm2::Iterm2, kitty::Kitty, sixel::Sixel},
 };
 use rb_schema::diagrams::{Diagrams, Display};
 use sha2::{Digest, Sha256};
@@ -19,6 +19,10 @@ use std::{
     collections::HashMap,
     sync::{Arc, Mutex},
 };
+
+mod tmux;
+
+const MAX_INLINE_ROWS: u16 = 64;
 
 #[derive(Clone)]
 pub(crate) enum Preview {
@@ -66,13 +70,21 @@ pub(crate) struct Cache {
     pub caps: Diagrams,
     pub protocol: String,
     pub dark: bool,
-    pub cells: Option<(u16, u16)>,
+    cells: Option<(u16, u16)>,
+    tmux: Option<tmux::Client>,
+    row_limit: u16,
     results: Arc<Mutex<Results>>,
     limit: Option<Arc<tokio::sync::Semaphore>>,
     pub ready: Arc<tokio::sync::Notify>,
 }
 
 impl Cache {
+    pub fn rows(&self, width: u16, pic: &DynamicImage) -> u16 {
+        let (cw, ch) = self.cells.unwrap_or((9, 19));
+        let rows = f64::from(width) * f64::from(cw) * f64::from(pic.height())
+            / (f64::from(ch) * f64::from(pic.width()));
+        (rows.ceil() as u16).clamp(3, self.row_limit.max(3))
+    }
     pub fn configure(&mut self, value: serde_json::Value) {
         self.options = value;
     }
@@ -102,6 +114,7 @@ impl Cache {
             mermaid: mode != "source" && self.options["mermaid"] != false,
             excalidraw: mode != "source" && self.options["excalidraw"] != false,
             review: self.options["review"] != false,
+            tmux_blocked: self.tmux == Some(tmux::Client::Blocked) && self.graphics_allowed(),
         };
         self.protocol = match display {
             Display::Graphics => graphics.unwrap_or_default(),
@@ -118,8 +131,11 @@ impl Cache {
         } else {
             "source and export only"
         };
-        vec![
-            format!("Terminal · {}", self.protocol),
+        let mut lines = vec![format!("Terminal · {}", self.protocol)];
+        if let Some(client) = &self.tmux {
+            lines.push(client.health().to_owned());
+        }
+        lines.extend([
             format!(
                 "Mermaid · {}",
                 if caps.mermaid { "enabled" } else { "disabled" }
@@ -134,7 +150,8 @@ impl Cache {
                 }
             ),
             "Local export · SVG, PNG, JPEG and editable source".to_owned(),
-        ]
+        ]);
+        lines
     }
     pub fn get(&mut self, lang: &str, source: &str) -> Option<(String, Preview)> {
         self.preview(lang, source, false)
@@ -223,12 +240,28 @@ impl Cache {
 
 type ProtocolId = (String, Rect, u32, u32, u32);
 
+enum Encoded {
+    Direct(Protocol),
+    Tmux(tmux::Picture),
+}
+
+impl Encoded {
+    fn render(&self, frame: &mut ratatui::Frame, area: Rect) {
+        match self {
+            Self::Direct(protocol) => frame.render_widget(Image::new(protocol), area),
+            Self::Tmux(picture) => frame.render_widget(picture, area),
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Surface {
-    picker: Option<Picker>,
+    kind: Option<ProtocolType>,
+    cells: Option<(u16, u16)>,
+    via_tmux: bool,
     capture: bool,
     pictures: Vec<(Rect, Arc<DynamicImage>)>,
-    protocols: HashMap<ProtocolId, Protocol>,
+    protocols: HashMap<ProtocolId, Encoded>,
     deferred: Option<Vec<ProtocolId>>,
     viewer: Option<Viewer>,
     actions: Vec<(Rect, String, char)>,
@@ -283,7 +316,7 @@ pub(super) fn mark(spans: &[crate::render_tree::TextNode], area: Rect) {
                 parts.next(),
                 parts.next().and_then(|s| s.parse::<u16>().ok()),
                 parts.next().and_then(|s| s.parse::<u16>().ok()),
-            ) && (1..=16).contains(&total)
+            ) && (1..=MAX_INLINE_ROWS).contains(&total)
                 && row < total
                 && x < area.right()
             {
@@ -322,39 +355,67 @@ fn protocol(mode: &str, term: &str, program: &str) -> Option<ProtocolType> {
     }
 }
 
+fn valid_cell(&(w, h): &(u16, u16)) -> bool {
+    (1..=100).contains(&w) && (1..=200).contains(&h)
+}
+
+fn local_cell() -> Option<(u16, u16)> {
+    crossterm::terminal::window_size()
+        .ok()
+        .and_then(|s| {
+            Some((
+                s.width.checked_div(s.columns)?,
+                s.height.checked_div(s.rows)?,
+            ))
+        })
+        .filter(valid_cell)
+}
+
 impl TuiRuntime {
-    pub(super) fn probe_graphics(&mut self) {
-        let cache = self.lua.diagrams.lock().unwrap();
-        if cache.graphics_allowed()
+    pub(super) async fn probe_graphics(&mut self) {
+        let term = std::env::var("TERM").unwrap_or_default();
+        let program = std::env::var("TERM_PROGRAM").unwrap_or_default();
+        let mode = {
+            let cache = self.lua.diagrams.lock().unwrap();
+            cache.graphics_allowed().then(|| {
+                cache.options["display"]
+                    .as_str()
+                    .unwrap_or("auto")
+                    .to_owned()
+            })
+        };
+        if let Some(mode) = mode
             && std::io::stdout().is_terminal()
             && std::io::stdin().is_terminal()
-            && std::env::var_os("TMUX").is_none()
             && std::env::var_os("STY").is_none()
-            && let Some(kind) = protocol(
-                cache.options["display"].as_str().unwrap_or("auto"),
-                &std::env::var("TERM").unwrap_or_default(),
-                &std::env::var("TERM_PROGRAM").unwrap_or_default(),
-            )
+            && term != "dumb"
         {
-            let font = crossterm::terminal::window_size()
-                .ok()
-                .and_then(|s| {
-                    Some((
-                        s.width.checked_div(s.columns)?,
-                        s.height.checked_div(s.rows)?,
-                    ))
-                })
-                .filter(|&(w, h)| (1..=100).contains(&w) && (1..=200).contains(&h))
-                .unwrap_or((9, 19));
-            let mut picker = Picker::from_fontsize(font);
-            picker.set_protocol_type(kind);
-            self.diagrams.picker = Some(picker);
+            if std::env::var_os("TMUX").is_some() {
+                let client = tmux::detect(&mode).await;
+                if let tmux::Client::Ready(cells) = client {
+                    self.diagrams.kind = Some(ProtocolType::Kitty);
+                    self.diagrams.via_tmux = true;
+                    self.diagrams.cells = cells.or_else(local_cell);
+                } else if client == tmux::Client::Blocked {
+                    self.host_notice(super::lua_ui::HostNotice::notify(crate::lua::Toast {
+                        text: "tmux passthrough is off. Diagrams use text. See /health → UI."
+                            .into(),
+                        level: crate::lua::ToastLevel::Warn,
+                        timeout_ms: Some(8000),
+                        desktop: false,
+                        source: "ui".into(),
+                    }));
+                }
+                self.lua.diagrams.lock().unwrap().tmux = Some(client);
+            } else {
+                self.diagrams.kind = protocol(&mode, &term, &program);
+                self.diagrams.cells = local_cell();
+            }
         }
-        drop(cache);
-        self.diagram_begin();
+        self.diagram_begin(0);
     }
 
-    pub(super) fn diagram_begin(&mut self) {
+    pub(super) fn diagram_begin(&mut self, height: u16) {
         self.diagrams.pictures.clear();
         if let Some(ids) = &mut self.diagrams.deferred {
             ids.clear();
@@ -365,18 +426,21 @@ impl TuiRuntime {
         let graphics = if self.diagrams.capture {
             Some("Graphics (snapshot)".into())
         } else {
-            self.diagrams
-                .picker
-                .as_ref()
-                .map(|p| format!("{:?}", p.protocol_type()))
+            self.diagrams.kind.map(|p| format!("{p:?}"))
         };
         let dark = !matches!(self.lua.registries.themes.lock().unwrap().base_color("bg"),Some(Color::Rgb(r,g,b)) if u16::from(r)+u16::from(g)+u16::from(b)>450);
         let mut cache = self.lua.diagrams.lock().unwrap();
-        cache.cells = self.diagrams.picker.as_ref().map(Picker::font_size);
+        cache.cells = self.diagrams.cells;
+        // Leave space for surrounding text, the action row and the composer.
+        let limit = (height.saturating_mul(2) / 3).clamp(3, MAX_INLINE_ROWS);
+        let resized = height != 0 && cache.row_limit != limit;
+        if resized {
+            cache.row_limit = limit;
+        }
         let old = cache.caps;
         cache.update(graphics);
         let changed = cache.changed()
-            || (cache.dark != dark || old != cache.caps)
+            || (resized || cache.dark != dark || old != cache.caps)
                 && !cache.results.lock().unwrap().entries.is_empty();
         cache.dark = dark;
         drop(cache);
@@ -440,6 +504,16 @@ impl TuiRuntime {
 }
 
 impl Surface {
+    // Passthrough can be dropped while a pane is hidden. A new client
+    // after reattach also has none of the previous terminal's image IDs.
+    pub(super) fn refresh_tmux_images(&mut self) -> bool {
+        if !self.via_tmux || self.protocols.is_empty() {
+            return false;
+        }
+        self.protocols.clear();
+        true
+    }
+
     // The harness can draw many times into its TestBackend before it
     // presents a frame. Kitty transmits a picture only on the first draw.
     pub(super) fn defer_protocols(&mut self) {
@@ -450,7 +524,7 @@ impl Surface {
             if let Some(protocol) = self.protocols.get(id)
                 && frame.area().intersection(id.1) == id.1
             {
-                frame.render_widget(Image::new(protocol), id.1);
+                protocol.render(frame, id.1);
             }
         }
     }
@@ -480,11 +554,7 @@ impl Surface {
         zoom: u32,
         pan: (u32, u32),
     ) {
-        let (cw, ch) = self
-            .picker
-            .as_ref()
-            .map(Picker::font_size)
-            .unwrap_or((9, 19));
+        let (cw, ch) = self.cells.unwrap_or((9, 19));
         let (w, h) = (
             u32::from(area.width) * u32::from(cw),
             u32::from(area.height) * u32::from(ch),
@@ -533,13 +603,30 @@ impl Surface {
                 self.pictures.push((dest, Arc::new(crop)));
                 return;
             }
-            let Some(picker) = &self.picker else { return };
+            let Some(kind) = self.kind else { return };
             let pixels = crop.resize_exact(
                 u32::from(cols) * u32::from(cw),
                 u32::from(dest.height) * u32::from(ch),
                 FilterType::Triangle,
             );
-            if let Ok(proto) = picker.new_protocol(pixels, dest, Resize::Fit(None)) {
+            // Picker::from_fontsize silently runs tmux set-option. Construct
+            // the exact-size protocol directly, including for direct terminals.
+            let proto = if self.via_tmux {
+                tmux::Picture::new(pixels, dest).ok().map(Encoded::Tmux)
+            } else {
+                match kind {
+                    ProtocolType::Kitty => {
+                        let id = (uuid::Uuid::new_v4().as_u128() as u32).max(1);
+                        Kitty::new(pixels, dest, id, false).map(Protocol::Kitty)
+                    }
+                    ProtocolType::Sixel => Sixel::new(pixels, dest, false).map(Protocol::Sixel),
+                    ProtocolType::Iterm2 => Iterm2::new(pixels, dest, false).map(Protocol::ITerm2),
+                    ProtocolType::Halfblocks => return,
+                }
+                .ok()
+                .map(Encoded::Direct)
+            };
+            if let Some(proto) = proto {
                 if self.protocols.len() >= 8 {
                     self.protocols.clear();
                 }
@@ -549,7 +636,7 @@ impl Surface {
         if let Some(ids) = &mut self.deferred {
             ids.push(id);
         } else if let Some(protocol) = self.protocols.get(&id) {
-            frame.render_widget(Image::new(protocol), dest)
+            protocol.render(frame, dest);
         }
     }
 }
@@ -560,6 +647,44 @@ use viewer::Viewer;
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn tmux_uses_quiet_bounded_transfers_and_plain_placeholders() {
+        let area = Rect::new(0, 0, 12, 6);
+        let pixels = DynamicImage::new_rgb8(120, 114);
+        let proto = Encoded::Tmux(tmux::Picture::new(pixels, area).unwrap());
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(12, 6)).unwrap();
+        terminal.draw(|frame| proto.render(frame, area)).unwrap();
+        let first = terminal.backend().buffer()[(0, 0)].symbol();
+        assert!(first.starts_with("\x1bPtmux;\x1b\x1b_Gq=2,"));
+        terminal.draw(|frame| proto.render(frame, area)).unwrap();
+        for y in 0..6 {
+            let row = terminal.backend().buffer()[(0, y)].symbol();
+            assert!(!row.contains("_G"));
+            assert_eq!(row.matches('\u{10eeee}').count(), 12);
+        }
+    }
+
+    #[test]
+    fn blocked_passthrough_reaches_health_and_turn_but_text_modes_are_quiet() {
+        let mut cache = Cache {
+            tmux: Some(tmux::Client::Blocked),
+            ..Default::default()
+        };
+        cache.update(None);
+        assert!(cache.caps.tmux_blocked);
+        assert!(!cache.caps.scenes());
+        assert!(
+            cache
+                .health()
+                .iter()
+                .any(|s| s.contains("tmux set -p allow-passthrough on"))
+        );
+        cache.configure(serde_json::json!({"display":"source"}));
+        cache.update(None);
+        assert!(!cache.caps.tmux_blocked);
+    }
+
     #[test]
     fn old_previews_yield_space_to_new_ones() {
         let mut results = Results::default();
@@ -572,7 +697,7 @@ mod tests {
     }
 
     #[test]
-    fn unknown_terminals_and_multiplexers_stay_on_text() {
+    fn only_direct_terminals_use_the_inner_environment() {
         assert_eq!(protocol("auto", "xterm-256color", ""), None);
         assert_eq!(
             protocol("auto", "xterm-kitty", ""),

@@ -205,10 +205,10 @@ impl HarnessUi {
         if std::env::var_os("RB_HARNESS_GRAPHICS").is_some() {
             ui.rt.diagrams.capture();
         } else {
-            ui.rt.probe_graphics();
+            ui.rt.probe_graphics().await;
             ui.rt.diagrams.defer_protocols();
         }
-        ui.rt.diagram_begin();
+        ui.rt.diagram_begin(0);
         ui.rt.snapshot.connection = ui.rt.connected_view();
         ui.rt.announce_build_mismatch();
         ui.finish_effects().await?;
