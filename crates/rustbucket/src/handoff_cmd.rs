@@ -230,20 +230,6 @@ struct LaunchRecord {
     start: String,
 }
 
-fn process_start(pid: u32) -> Result<String> {
-    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat"))?;
-    // comm can contain spaces and parentheses; field 22 follows the last ')'.
-    let start = stat
-        .rsplit_once(')')
-        .context("invalid process stat")?
-        .1
-        .split_whitespace()
-        .nth(19)
-        .context("missing process start")?;
-    let boot = std::fs::read_to_string("/proc/sys/kernel/random/boot_id")?;
-    Ok(format!("{}:{start}", boot.trim()))
-}
-
 impl LaunchRecord {
     fn save(&self, root: &std::path::Path) -> Result<()> {
         let temporary = root.join("launch.tmp");
@@ -257,7 +243,6 @@ impl LaunchRecord {
 }
 
 fn stop_launch(root: &std::path::Path, generation: u64) -> Result<()> {
-    use std::os::fd::{AsRawFd, FromRawFd};
     let bytes = match std::fs::read(root.join("launch.json")) {
         Ok(bytes) => bytes,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
@@ -271,42 +256,24 @@ fn stop_launch(root: &std::path::Path, generation: u64) -> Result<()> {
     if record.generation < generation {
         return Ok(());
     }
-    // Acquire the kernel identity BEFORE checking starttime. A reused PID can
-    // never be signalled between the comparison and the kill.
-    let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, record.pid, 0) };
-    if fd < 0 {
-        let error = std::io::Error::last_os_error();
-        if error.raw_os_error() == Some(libc::ESRCH) {
-            return Ok(());
-        }
-        return Err(error.into());
-    }
-    let fd = unsafe { std::os::fd::OwnedFd::from_raw_fd(fd as i32) };
-    if process_start(record.pid).ok().as_ref() != Some(&record.start) {
+    // Pin the process BEFORE checking its start. A reused PID can never be
+    // signalled between the comparison and the kill.
+    let launched = match rb_sys::process::Process::open(record.pid) {
+        Ok(launched) => launched,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e.into()),
+    };
+    if rb_sys::process::start_id(record.pid).ok().as_ref() != Some(&record.start) {
         return Ok(());
     }
-    let result = unsafe {
-        libc::syscall(
-            libc::SYS_pidfd_send_signal,
-            fd.as_raw_fd(),
-            libc::SIGKILL,
-            std::ptr::null::<libc::siginfo_t>(),
-            0,
-        )
-    };
-    if result < 0 {
-        let error = std::io::Error::last_os_error();
-        if error.raw_os_error() != Some(libc::ESRCH) {
-            return Err(error.into());
-        }
+    match launched.signal(libc::SIGKILL) {
+        Ok(()) => {}
+        // Gone between the pin and the signal, which is what was wanted.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e.into()),
     }
-    let mut poll = libc::pollfd {
-        fd: fd.as_raw_fd(),
-        events: libc::POLLIN,
-        revents: 0,
-    };
     ensure!(
-        unsafe { libc::poll(&mut poll, 1, 10_000) } > 0,
+        launched.wait_exit(Duration::from_secs(10))?,
         "candidate did not exit"
     );
     Ok(())
@@ -570,7 +537,7 @@ impl ActivationHost for Host {
         let record = LaunchRecord {
             generation,
             pid: child.id(),
-            start: process_start(child.id())?,
+            start: rb_sys::process::start_id(child.id())?,
         };
         record.save(&self.paths.data_dir.join("handoff"))?;
         child

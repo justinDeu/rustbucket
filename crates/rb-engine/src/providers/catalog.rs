@@ -211,12 +211,7 @@ impl CatalogCell {
 /// no trim; 33 and 36 MB with this trim. A fresh daemon holding an
 /// 805-message session went from 62 to 57 MB with it.
 pub(crate) fn release_freed_heap() {
-    #[cfg(all(target_os = "linux", target_env = "gnu"))]
-    // SAFETY: malloc_trim has no preconditions. It only returns free pages
-    // and takes the arena locks it needs.
-    unsafe {
-        libc::malloc_trim(0);
-    }
+    rb_sys::mem::release_freed_heap();
 }
 
 #[cfg(test)]

@@ -651,12 +651,7 @@ fn running_image_of(current: PathBuf, exists: impl Fn(&Path) -> bool) -> PathBuf
     }
 }
 
-/// Bytes a Unix socket path may hold, counting the terminating NUL
-/// (`sizeof(sockaddr_un.sun_path)`).
-#[cfg(target_os = "linux")]
-const SUN_PATH_MAX: usize = 108;
-#[cfg(not(target_os = "linux"))]
-const SUN_PATH_MAX: usize = 104;
+use rb_sys::SUN_PATH_MAX;
 
 /// Fail before spawning when the socket path cannot be bound. The kernel
 /// rejects it with an error that says nothing about the length.

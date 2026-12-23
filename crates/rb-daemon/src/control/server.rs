@@ -19,7 +19,6 @@ use crate::handoff::{Journal, Phase, Supervisor, Unfinished};
 use anyhow::bail;
 use rb_engine::{SharedApp, config::AppConfig};
 use rb_ipc::swap::{SwapPhase, WaitItem};
-use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
 use std::sync::{Arc, Mutex as StdMutex};
 use tokio::net::{UnixListener, UnixStream};
@@ -395,17 +394,22 @@ fn refused(blocker: Blocker, message: impl Into<String>) -> Result<Response> {
 /// Whether process `pid` carries the tool marker of the daemon on `data`:
 /// the daemon started it, for a tool, a hook or a job. A marker of another
 /// data dir is an agent driving a daemon of its own, which is allowed.
+///
+/// A guard against an accident, not against intent: the marker is a variable
+/// of the process's own environment, which the process can start a child
+/// without, and a process whose environment cannot be read counts as not
+/// started by the daemon.
 pub(crate) fn started_by_daemon(pid: i32, data: &Path) -> bool {
-    let Ok(environ) = std::fs::read(format!("/proc/{pid}/environ")) else {
+    let Some(environ) = u32::try_from(pid)
+        .ok()
+        .and_then(|pid| rb_sys::process::environ(pid).ok())
+    else {
         return false;
     };
-    let prefix = format!("{TOOL_MARKER}=");
-    environ.split(|byte| *byte == 0).any(|entry| {
-        let Some(value) = entry.strip_prefix(prefix.as_bytes()) else {
-            return false;
-        };
-        let marked = Path::new(std::ffi::OsStr::from_bytes(value));
-        !value.is_empty()
+    environ.iter().any(|(name, value)| {
+        let marked = Path::new(value);
+        name == TOOL_MARKER
+            && !value.is_empty()
             && (marked == data
                 || std::fs::canonicalize(marked).ok() == std::fs::canonicalize(data).ok())
     })

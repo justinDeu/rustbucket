@@ -2683,6 +2683,7 @@ dependencies = [
  "rand 0.8.6",
  "rb-ipc",
  "rb-schema",
+ "rb-sys",
  "rb-testing",
  "serde",
  "serde_json",
@@ -2708,6 +2709,7 @@ dependencies = [
  "rb-ipc",
  "rb-providers",
  "rb-schema",
+ "rb-sys",
  "rb-testing",
  "serde",
  "serde_json",
@@ -2757,6 +2759,7 @@ dependencies = [
  "rb-schema",
  "rb-script",
  "rb-store",
+ "rb-sys",
  "rb-testing",
  "rb-tools",
  "reqwest 0.12.28",
@@ -2882,6 +2885,7 @@ dependencies = [
  "rand 0.8.6",
  "rb-schema",
  "rb-store",
+ "rb-sys",
  "rb-testing",
  "reqwest 0.12.28",
  "reqwest-middleware",
@@ -2958,6 +2962,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "rb-sys"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "tempfile",
+]
+
+[[package]]
 name = "rb-testing"
 version = "0.1.0"
 dependencies = [
@@ -2987,6 +2999,7 @@ dependencies = [
  "pulldown-cmark",
  "rb-diagrams",
  "rb-schema",
+ "rb-sys",
  "rb-testing",
  "reqwest 0.12.28",
  "serde",
@@ -3022,6 +3035,7 @@ dependencies = [
  "rb-ipc",
  "rb-lua",
  "rb-schema",
+ "rb-sys",
  "reqwest 0.12.28",
  "serde",
  "serde_json",
@@ -3371,6 +3385,7 @@ dependencies = [
  "rb-providers",
  "rb-schema",
  "rb-sweep",
+ "rb-sys",
  "rb-testing",
  "rb-tools",
  "rb-tui",

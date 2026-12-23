@@ -459,7 +459,7 @@ pub async fn auth_login_pid(paths: &AuthPaths) -> Result<Option<u32>> {
         return Ok(None);
     };
 
-    if pid_exists(lock.pid) {
+    if rb_sys::process::is_live(lock.pid) {
         return Ok(Some(lock.pid));
     }
 
@@ -481,7 +481,7 @@ pub async fn kill_auth_login(paths: &AuthPaths) -> Result<bool> {
         .await?;
 
     for _ in 0..50 {
-        if !pid_exists(pid) {
+        if !rb_sys::process::is_live(pid) {
             let _ = remove_auth_lock(paths).await;
             return Ok(true);
         }
@@ -557,7 +557,7 @@ async fn wait_for_in_progress_auth(
         return Ok(None);
     };
 
-    if !pid_exists(lock.pid) {
+    if !rb_sys::process::is_live(lock.pid) {
         remove_auth_lock(paths).await?;
         return Ok(None);
     }
@@ -581,7 +581,7 @@ async fn wait_for_in_progress_auth(
             return Err(anyhow!("timed out waiting for ChatGPT sign-in to complete"));
         }
 
-        if !pid_exists(lock.pid) {
+        if !rb_sys::process::is_live(lock.pid) {
             let _ = remove_auth_lock(paths).await;
             return Err(anyhow!(
                 "ChatGPT sign-in process exited before authentication completed"
@@ -963,33 +963,6 @@ fn now_unix() -> u64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or_default()
-}
-
-/// Whether a process with this id is running. A zombie is not: it has died
-/// and only waits for its parent to collect it, but `kill(pid, 0)` still
-/// succeeds on it. A daemon killed under the client that started it stays a
-/// zombie for as long as that client lives.
-///
-/// A private copy: the client half of `daemon` keeps the other, so neither
-/// module needs a shared helper module below both.
-fn pid_exists(pid: u32) -> bool {
-    if unsafe { libc::kill(pid as i32, 0) } != 0 {
-        return false;
-    }
-    !is_zombie(pid)
-}
-
-fn is_zombie(pid: u32) -> bool {
-    // `pid (comm) S ...`: the name may hold spaces and parentheses, so the
-    // state follows the last closing parenthesis. Without /proc the process
-    // counts as alive.
-    std::fs::read_to_string(format!("/proc/{pid}/stat"))
-        .ok()
-        .and_then(|stat| {
-            let after = &stat[stat.rfind(')')? + 1..];
-            after.trim_start().chars().next()
-        })
-        == Some('Z')
 }
 
 #[cfg(test)]

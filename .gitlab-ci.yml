@@ -56,6 +56,17 @@ clippy:
   script:
     - cargo clippy --all-targets --locked -- -D warnings
 
+# No runner is a Mac. This type-checks the macOS half of `rb-sys`, the one
+# crate that holds what the systems answer differently, so an edit to its
+# API cannot leave `macos.rs` behind. A check links nothing and needs no SDK.
+rb-sys-macos:
+  stage: check
+  before_script:
+    - rustup component add clippy
+    - rustup target add aarch64-apple-darwin
+  script:
+    - cargo clippy -p rb-sys --all-targets --locked --target aarch64-apple-darwin -- -D warnings
+
 # No standalone debug `build` job: `clippy --all-targets` analysis-compiles
 # every target and `test` does a full debug build of the library with its
 # tests. The one binary is a shim over the library with no test harness

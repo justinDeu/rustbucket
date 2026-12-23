@@ -678,7 +678,7 @@ fn known_pid(pid: Option<i32>) -> Option<i32> {
 }
 
 /// Let go of the holds a client that is coming back left on its sessions,
-/// once its process `pid` is gone (a pidfd says when), or after `fallback`
+/// once its process `pid` is gone (a pinned handle says when), or after `fallback`
 /// when the process cannot be watched. A hold the next client to attach took
 /// over is gone already, and its session stays with that client.
 ///
@@ -695,10 +695,7 @@ pub(crate) async fn release_when_gone(
         Some(Ok(watch)) => watch.exited().await,
         // The process is gone already, before the watch could open: nothing
         // is left to wait for.
-        Some(Err(error))
-            if error
-                .downcast_ref::<io::Error>()
-                .is_some_and(|e| e.raw_os_error() == Some(libc::ESRCH)) => {}
+        Some(Err(error)) if error.kind() == io::ErrorKind::NotFound => {}
         _ => tokio::time::sleep(fallback).await,
     }
     let Some(app) = app.upgrade() else {

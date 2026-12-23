@@ -34,30 +34,19 @@ fn cstr(bytes: &[u8]) -> io::Result<CString> {
 
 /// Set the thread's errno to 0, the mark that tells a NULL from
 /// [`libc::readdir`] apart: an error leaves one behind, the end of the
-/// directory leaves the 0. glibc names the location `__errno_location`,
-/// the BSDs and Apple's libc `__error`.
-#[cfg(target_os = "linux")]
-unsafe fn clear_errno() {
-    // SAFETY: the location is per-thread and writable.
-    unsafe { *libc::__errno_location() = 0 };
+/// directory leaves the 0.
+fn clear_errno() {
+    rb_sys::set_errno(0);
 }
 
-#[cfg(not(target_os = "linux"))]
-unsafe fn clear_errno() {
-    // SAFETY: the location is per-thread and writable.
-    unsafe { *libc::__error() = 0 };
-}
-
-/// `readdir`, or the failure a test asked for. Tests only, and only where
-/// the errno location is reachable (Linux): one request, on this thread,
-/// to fail the next read with `EIO`, to prove a NULL from `readdir` is an
-/// error and not the end of the directory.
+/// `readdir`, or the failure a test asked for. Tests only: one request, on
+/// this thread, to fail the next read with `EIO`, to prove a NULL from
+/// `readdir` is an error and not the end of the directory.
 unsafe fn readdir_or_fail(stream: *mut libc::DIR) -> *mut libc::dirent {
-    #[cfg(all(test, target_os = "linux"))]
+    #[cfg(test)]
     if FAIL_NEXT_READDIR.take() {
-        // SAFETY: the location is per-thread and writable, and the mark
-        // an error leaves for the caller to read.
-        unsafe { *libc::__errno_location() = libc::EIO };
+        // The mark an error leaves for the caller to read.
+        rb_sys::set_errno(libc::EIO);
         return std::ptr::null_mut();
     }
     // SAFETY: a stream fdopendir opened.
@@ -66,7 +55,7 @@ unsafe fn readdir_or_fail(stream: *mut libc::DIR) -> *mut libc::dirent {
 
 // Test-only: make the next `readdir` on this thread answer NULL with
 // `EIO`. See [`readdir_or_fail`].
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
 std::thread_local! {
     static FAIL_NEXT_READDIR: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
@@ -253,18 +242,8 @@ impl Dir {
     /// done. One `syncfs` is far cheaper than a flush per file: on btrfs
     /// here, 0.1 s against 3.4 s for 500 files.
     pub(super) fn sync_filesystem(&self) -> io::Result<()> {
-        #[cfg(target_os = "linux")]
-        {
-            // SAFETY: a valid descriptor.
-            retry(|| unsafe { libc::syncfs(self.raw()) }).map(|_| ())
-        }
-        #[cfg(not(target_os = "linux"))]
-        {
-            // No per-file-system flush off Linux: flush them all.
-            // SAFETY: no arguments.
-            unsafe { libc::sync() };
-            Ok(())
-        }
+        use std::os::fd::AsFd;
+        rb_sys::fs::sync_filesystem(self.fd.as_fd())
     }
 
     /// A new file here under a name no one else uses, made by `fill` — a
@@ -375,8 +354,7 @@ impl Dir {
         }
         let mut names = Vec::new();
         loop {
-            // SAFETY: the location is per-thread and writable.
-            unsafe { clear_errno() };
+            clear_errno();
             // SAFETY: a stream fdopendir opened.
             let entry = unsafe { readdir_or_fail(stream) };
             if entry.is_null() {
@@ -595,7 +573,6 @@ mod tests {
     /// the directory: a walk that stopped early would call a directory it
     /// could not read empty, and a removal would then take what it never
     /// saw for content no snapshot holds.
-    #[cfg(target_os = "linux")]
     #[test]
     fn a_readdir_error_is_an_error_not_the_end_of_the_directory() {
         let dir = rb_testing::TestDir::new();

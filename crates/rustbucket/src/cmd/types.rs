@@ -461,44 +461,12 @@ fn swap_in(work: &Scratch, out: &Path) -> Result<Option<PathBuf>> {
             Err(e) => return Err(failed(e)),
         }
     }
-    if exchange(&work.new, out).is_ok() {
+    if rb_sys::fs::exchange(&work.new, out).is_ok() {
         return Ok(Some(work.new.clone()));
     }
     std::fs::rename(out, &work.old).map_err(failed)?;
     std::fs::rename(&work.new, out).map_err(failed)?;
     Ok(Some(work.old.clone()))
-}
-
-/// Swap two directories atomically (`renameat2` with `RENAME_EXCHANGE`).
-#[cfg(target_os = "linux")]
-fn exchange(a: &Path, b: &Path) -> std::io::Result<()> {
-    use std::os::unix::ffi::OsStrExt;
-    let cstr = |p: &Path| {
-        std::ffi::CString::new(p.as_os_str().as_bytes())
-            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))
-    };
-    let (a, b) = (cstr(a)?, cstr(b)?);
-    // SAFETY: both pointers are NUL-terminated strings that live for the call.
-    let result = unsafe {
-        libc::syscall(
-            libc::SYS_renameat2,
-            libc::AT_FDCWD,
-            a.as_ptr(),
-            libc::AT_FDCWD,
-            b.as_ptr(),
-            libc::RENAME_EXCHANGE,
-        )
-    };
-    if result == 0 {
-        Ok(())
-    } else {
-        Err(std::io::Error::last_os_error())
-    }
-}
-
-#[cfg(not(target_os = "linux"))]
-fn exchange(_: &Path, _: &Path) -> std::io::Result<()> {
-    Err(std::io::Error::from(std::io::ErrorKind::Unsupported))
 }
 
 #[cfg(test)]

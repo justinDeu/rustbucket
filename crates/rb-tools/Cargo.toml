@@ -17,6 +17,7 @@ rb-diagrams.workspace = true
 anyhow.workspace = true
 async-trait.workspace = true
 rb-schema.workspace = true
+rb-sys.workspace = true
 encoding_rs.workspace = true
 futures-util.workspace = true
 grep-regex.workspace = true

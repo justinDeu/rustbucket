@@ -6,7 +6,6 @@ crates/rb-agent/src/executor.rs tokio-sleep 1
 crates/rb-agent/src/session/store.rs thread-sleep 1
 crates/rb-agent/src/session/store/lock.rs elapsed-lt 1
 crates/rb-agent/src/session/store/lock.rs thread-sleep 1
-crates/rb-client/src/daemon.rs thread-sleep 1
 crates/rb-client/src/daemon.rs tokio-sleep 1
 crates/rb-client/src/reconnect.rs tokio-sleep 2
 crates/rb-daemon/src/connection_tests.rs instant-now 11

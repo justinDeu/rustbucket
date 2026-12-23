@@ -250,7 +250,7 @@ async fn check_server_protocol(paths: &DaemonPaths, candidate: u32) -> Result<()
             ensure!(
                 !rb_client::daemon::read_pid(paths)
                     .await?
-                    .is_some_and(rb_client::daemon::pid_exists),
+                    .is_some_and(rb_sys::process::is_live),
                 "A server is running but its protocol could not be checked. \
                  Finish work and close clients before updating."
             );

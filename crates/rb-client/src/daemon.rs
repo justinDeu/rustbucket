@@ -219,7 +219,7 @@ async fn ensure_running_with(
     // client's stale executable into that transaction, even after its lock dies.
     active_program(&paths.data_dir)?;
     if let Some(pid) = read_pid(paths).await? {
-        if pid_exists(pid) {
+        if rb_sys::process::is_live(pid) {
             let deadline = Instant::now() + SOCKET_WAIT;
             while Instant::now() < deadline {
                 if probe_socket(&paths.socket_path).await {
@@ -462,32 +462,6 @@ pub async fn cleanup_state(paths: &DaemonPaths) -> Result<()> {
     Ok(())
 }
 
-/// Whether a process with this id is running. A zombie is not: it has died
-/// and only waits for its parent to collect it, but `kill(pid, 0)` still
-/// succeeds on it. A daemon killed under the client that started it stays a
-/// zombie for as long as that client lives.
-///
-/// `auth` keeps a private copy of its own.
-pub fn pid_exists(pid: u32) -> bool {
-    if unsafe { libc::kill(pid as i32, 0) } != 0 {
-        return false;
-    }
-    !is_zombie(pid)
-}
-
-fn is_zombie(pid: u32) -> bool {
-    // `pid (comm) S ...`: the name may hold spaces and parentheses, so the
-    // state follows the last closing parenthesis. Without /proc the process
-    // counts as alive.
-    std::fs::read_to_string(format!("/proc/{pid}/stat"))
-        .ok()
-        .and_then(|stat| {
-            let after = &stat[stat.rfind(')')? + 1..];
-            after.trim_start().chars().next()
-        })
-        == Some('Z')
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -666,33 +640,5 @@ mod start_tests {
             start_failure("failed", &dir.path().join("a"), &dir.path().join("log"), 0).to_string();
         assert!(message.contains("wrote nothing"), "{message}");
         assert!(message.contains("log"), "{message}");
-    }
-
-    #[test]
-    fn a_process_is_alive_until_it_exits() {
-        assert!(pid_exists(std::process::id()));
-    }
-
-    /// Regression: a daemon killed under the client that spawned it stayed
-    /// "running" while unreaped, so the client's reconnect waited on a socket
-    /// that would never answer and gave up.
-    #[test]
-    fn an_unreaped_dead_child_is_not_running() {
-        let mut child = std::process::Command::new("true").spawn().unwrap();
-        let pid = child.id();
-        // Not waited on yet: it exits and stays a zombie.
-        for _ in 0..200 {
-            if !pid_exists(pid) {
-                break;
-            }
-            #[expect(
-                clippy::disallowed_methods,
-                reason = "ratchet: a test sleeps instead of waiting on a signal"
-            )]
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-        assert!(!pid_exists(pid));
-        child.wait().unwrap();
-        assert!(!pid_exists(pid));
     }
 }

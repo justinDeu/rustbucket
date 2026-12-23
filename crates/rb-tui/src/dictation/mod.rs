@@ -404,24 +404,17 @@ fn parse_dictation_wav_pid(name: &str) -> Option<u32> {
     pid.parse::<u32>().ok()
 }
 
-/// True while `/proc/<pid>` exists. Linux-only, which is all rustbucket targets;
-/// used solely to decide whether an orphaned WAV's owning process is still
-/// alive before removing the file.
-#[cfg(target_os = "linux")]
+/// Whether a process may still hold `pid`. Used solely to decide whether an
+/// orphaned WAV's owning process is still there before removing the file: a
+/// pid the system cannot answer for counts as alive, so the sweep never
+/// deletes a file it can't reason about.
 fn pid_is_alive(pid: u32) -> bool {
-    Path::new("/proc").join(pid.to_string()).exists()
-}
-
-#[cfg(not(target_os = "linux"))]
-fn pid_is_alive(_pid: u32) -> bool {
-    // Non-Linux: assume alive so the sweep never deletes a file it can't
-    // reason about.
-    true
+    rb_sys::process::pid_taken(pid)
 }
 
 /// Remove orphaned dictation WAVs left in `dir` by processes that have since
 /// exited. Only files named exactly `rustbucket-dictation-<pid>-<seq>.wav` are
-/// considered, and only when `/proc/<pid>` no longer exists; anything else is
+/// considered, and only when no process can hold `<pid>` any more; anything else is
 /// left untouched. Returns the number of files removed. Fail-soft throughout.
 pub fn sweep_orphan_wavs(dir: &Path) -> usize {
     let entries = match std::fs::read_dir(dir) {
@@ -589,12 +582,10 @@ mod cleanup_tests {
         assert_eq!(parse_dictation_wav_pid("rustbucket-dictation--0.wav"), None);
     }
 
-    #[cfg(target_os = "linux")]
     #[test]
     fn sweep_removes_dead_pid_keeps_live_and_nonmatching() {
         let dir = tempfile::tempdir().unwrap();
-        // A pid that cannot exist: max pid on Linux is well below u32::MAX, so
-        // `/proc/<u32::MAX>` never exists.
+        // A pid that cannot exist: no system gives out a pid past `i32::MAX`.
         let dead_pid = u32::MAX;
         let live_pid = std::process::id();
 

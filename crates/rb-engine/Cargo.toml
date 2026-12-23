@@ -25,6 +25,7 @@ rb-providers.workspace = true
 rb-schema.workspace = true
 rb-script.workspace = true
 rb-store.workspace = true
+rb-sys.workspace = true
 rb-tools.workspace = true
 futures-util.workspace = true
 globset.workspace = true

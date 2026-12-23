@@ -1,11 +1,12 @@
 use anyhow::{Result, anyhow};
 use rb_client::client::DaemonClient;
-use rb_client::daemon::{DaemonPaths, cleanup_state, pid_exists, query_daemon_info, read_pid};
+use rb_client::daemon::{DaemonPaths, cleanup_state, query_daemon_info, read_pid};
 use rb_daemon::control::{self, Request, Response};
 use rb_daemon::handoff::{Journal, Phase};
 use rb_engine::SharedApp;
 use rb_engine::config::AppConfig;
 use rb_ipc::{ClientKind, ClientRequest, ServerEvent};
+use rb_sys::process::is_live;
 use std::process::Stdio;
 use tokio::process::Command;
 use tokio::time::{Duration, sleep};
@@ -21,7 +22,7 @@ pub async fn run_server(
 
 pub async fn print_daemon_list(paths: &DaemonPaths) -> Result<()> {
     match read_pid(paths).await? {
-        Some(pid) if pid_exists(pid) => {
+        Some(pid) if is_live(pid) => {
             println!("running pid={pid} socket={}", paths.socket_path.display());
         }
         Some(pid) => {
@@ -40,7 +41,7 @@ pub async fn print_daemon_list(paths: &DaemonPaths) -> Result<()> {
 /// cannot be built leaves the daemon on the scripts it has.
 pub async fn reload_daemon(paths: &DaemonPaths) -> Result<()> {
     match read_pid(paths).await? {
-        Some(pid) if pid_exists(pid) => {}
+        Some(pid) if is_live(pid) => {}
         _ => return Err(anyhow!("no daemon running: nothing to reload")),
     }
     let client =
@@ -83,7 +84,7 @@ pub const NOT_RUNNING: i32 = 3;
 /// Print the daemon's status. Returns whether a daemon is running.
 pub async fn print_daemon_status(paths: &DaemonPaths, build_id: &str) -> Result<bool> {
     let running = match read_pid(paths).await? {
-        Some(pid) if pid_exists(pid) => {
+        Some(pid) if is_live(pid) => {
             // A dormant daemon does not accept session IPC. Bound both probes so
             // status remains usable while an activation is awaiting recovery.
             let (info, handoff) = tokio::join!(
@@ -228,7 +229,7 @@ pub async fn kill_daemon(paths: &DaemonPaths, force: bool, auth_killed: bool) ->
         return Ok(());
     };
 
-    if !pid_exists(pid) {
+    if !is_live(pid) {
         cleanup_state(paths).await?;
         if auth_killed {
             println!("removed stale daemon state for pid={pid}; killed auth-login process");
@@ -265,7 +266,7 @@ pub async fn kill_daemon(paths: &DaemonPaths, force: bool, auth_killed: bool) ->
         .await?;
 
     for _ in 0..50 {
-        if !pid_exists(pid) {
+        if !is_live(pid) {
             cleanup_state(paths).await?;
             if auth_killed {
                 println!("killed daemon pid={pid}; killed auth-login process");

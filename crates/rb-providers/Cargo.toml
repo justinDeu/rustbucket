@@ -18,6 +18,7 @@ async-trait.workspace = true
 base64.workspace = true
 rb-schema.workspace = true
 rb-store.workspace = true
+rb-sys.workspace = true
 futures-util.workspace = true
 libc.workspace = true
 rand.workspace = true

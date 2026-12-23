@@ -23,6 +23,7 @@ rb-mcp = { path = "crates/rb-mcp" }
 rb-providers = { path = "crates/rb-providers" }
 rb-schema = { path = "crates/rb-schema" }
 rb-store = { path = "crates/rb-store" }
+rb-sys = { path = "crates/rb-sys" }
 rb-script = { path = "crates/rb-script" }
 rb-sweep = { path = "crates/rb-sweep" }
 rb-testing = { path = "crates/rb-testing" }

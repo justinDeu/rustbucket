@@ -3898,22 +3898,11 @@ fn counted_sweep_read_dir() {
 #[inline]
 fn counted_sweep_read_dir() {}
 
-/// Whether a process `pid` is alive, by `/proc`. Where `/proc` cannot be
-/// asked (off Linux) nothing can be told, so nothing is swept: leaving a
-/// dead process's temp file is safer than taking a live one's.
+/// Whether a process may still hold `pid`. Only a certain "no" lets a temp
+/// file be swept: leaving a dead process's temp file is safer than taking a
+/// live one's.
 fn pid_alive(pid: u32) -> bool {
-    #[cfg(target_os = "linux")]
-    {
-        std::path::Path::new("/proc").is_dir()
-            && std::path::Path::new(&format!("/proc/{pid}"))
-                .try_exists()
-                .unwrap_or(true)
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        let _ = pid;
-        true
-    }
+    rb_sys::process::pid_taken(pid)
 }
 
 /// The restore journal's directory under the store's root: one file per

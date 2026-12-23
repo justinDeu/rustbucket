@@ -897,20 +897,12 @@ impl ExecBackend for LocalBackend {
 /// The signal follows the thread that spawned the command, not the process.
 /// Callers spawn from async tasks, which run on runtime worker threads that
 /// live as long as the runtime.
+///
+/// A system that cannot do this (macOS) leaves the command as it is, and a
+/// daemon killed there leaves its commands running until the supervised
+/// backend is ported to it.
 fn die_with_daemon(command: &mut std::process::Command) {
-    #[cfg(target_os = "linux")]
-    // SAFETY: the closure runs between fork and exec and calls only `prctl`,
-    // which is async-signal-safe.
-    unsafe {
-        command.pre_exec(|| {
-            if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL as libc::c_ulong) != 0 {
-                return Err(std::io::Error::last_os_error());
-            }
-            Ok(())
-        });
-    }
-    #[cfg(not(target_os = "linux"))]
-    let _ = command;
+    let _armed = rb_sys::process::die_with_parent(command);
 }
 
 struct GroupControl {

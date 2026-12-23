@@ -4,7 +4,8 @@
 //! the snapshot tree an isolated child's copy is checked out from, so the
 //! child would build from scratch every time. On a filesystem whose copies
 //! share the blocks underneath (btrfs, xfs) the directories named by
-//! `rb.opt.spawn.isolation.copy` are cloned into the copy with reflinks:
+//! `rb.opt.spawn.isolation.copy` are cloned into the copy with reflinks
+//! ([`rb_sys::fs::clone_file`]; APFS on macOS shares blocks the same way):
 //! cheap to make, cheap to throw away, never shared writable. A filesystem
 //! without reflink support copies nothing — a full copy of a build tree
 //! would cost more than the build it saves.
@@ -19,11 +20,6 @@ use std::fs;
 use std::io;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-
-/// The FICLONE ioctl: `ioctl(dest_fd, FICLONE, src_fd)` makes `dest` a
-/// reflink of `src` on filesystems that can.
-#[cfg(target_os = "linux")]
-const FICLONE: libc::c_ulong = 0x4004_9409;
 
 /// How [`clone_tree`] ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -121,7 +117,7 @@ fn clone_entry(from: &Path, to: &Path) -> io::Result<()> {
         let target = fs::read_link(from)?;
         std::os::unix::fs::symlink(target, to)
     } else if kind.is_file() {
-        clone_file(from, to)?;
+        rb_sys::fs::clone_file(from, to)?;
         fs::set_permissions(to, fs::Permissions::from_mode(meta.permissions().mode()))
     } else {
         // A socket or fifo a build left behind: the child cannot use it.
@@ -129,34 +125,11 @@ fn clone_entry(from: &Path, to: &Path) -> io::Result<()> {
     }
 }
 
-#[cfg(target_os = "linux")]
-fn clone_file(from: &Path, to: &Path) -> io::Result<()> {
-    use std::os::unix::io::AsRawFd;
-    let src = fs::File::open(from)?;
-    let dest = fs::File::create(to)?;
-    // SAFETY: the ioctl takes the source descriptor by value and touches
-    // nothing of ours.
-    let rc = unsafe { libc::ioctl(dest.as_raw_fd(), FICLONE, src.as_raw_fd()) };
-    if rc != 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(())
-}
-
-#[cfg(not(target_os = "linux"))]
-fn clone_file(_from: &Path, _to: &Path) -> io::Result<()> {
-    Err(io::Error::from_raw_os_error(libc::EOPNOTSUPP))
-}
-
-/// Whether the errno says the filesystem has no reflink to give. `EINVAL`
-/// and `ENOTTY` are what a filesystem or kernel without the ioctl answers;
-/// `EXDEV` would be a different filesystem, which the caller's paths rule
-/// out but a boundary mount inside the tree could still raise.
+/// Whether the error says the filesystem has no reflink to give. A copy
+/// across filesystems counts: the caller's paths rule it out, but a boundary
+/// mount inside the tree could still raise it.
 fn unsupported(e: &io::Error) -> bool {
-    matches!(
-        e.raw_os_error(),
-        Some(libc::EOPNOTSUPP) | Some(libc::ENOTTY) | Some(libc::EINVAL) | Some(libc::EXDEV)
-    )
+    rb_sys::fs::clone_unsupported(e)
 }
 
 #[cfg(test)]

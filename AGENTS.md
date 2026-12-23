@@ -50,6 +50,12 @@ crates/
                 `secrets.json` and `state.json`, under a file lock
                 (serde and libc only). The project root rule is
                 `rb_tools::workspace::project_root`
+  rb-sys        what the operating systems answer differently, one module
+                per system (`linux.rs`, `macos.rs`) under one API: the state,
+                start and environment of a process, a pinned process to wait
+                on and signal (`process`), block-sharing copies and the
+                atomic swap of two paths (`fs`). Std and libc only. No other
+                crate names a system for these: see OS-specific code below
   rb-providers  the `Provider` trait, drivers (anthropic, openai, openai
                 compat), provider kinds, auth, model catalog
   rb-diagrams   local diagram worker, format conversion and fence extraction
@@ -99,7 +105,7 @@ crates/
 ```
 
 Dependencies point down this list: `rb-tui` links `rb-client`, `rb-ipc`,
-`rb-lua`, `rb-diagrams` and `rb-schema`, never providers, tools, agent or engine code.
+`rb-lua`, `rb-diagrams`, `rb-schema` and `rb-sys`, never providers, tools, agent or engine code.
 `rb-daemon` links the engine and never `rb-client`. Only `rb-engine`,
 `rb-daemon`, `rb-client`, `rb-tui` and `rustbucket` link `rb-ipc`, so a protocol edit
 leaves the providers, tools, agent, MCP, Lua and scripting crates built. A DTO
@@ -200,7 +206,7 @@ guide shows is `tests/fixtures/starter/`, and two tests load it.
   client the daemon cut off for not reading, or one that sent `Returning`
   before it execs itself, leaves a return hold (`hold_for_return`, keyed by
   the socket peer's pid). Only a recorded attach of the same process takes
-  it over (`claim_return`); a pidfd releases it when the process exits.
+  it over (`claim_return`); a pinned handle (`rb_sys::process::Process`) releases it when the process exits.
   Clients of the requester's own process do not count as another client for
   a resume (`clients_besides`). A second `close_session` of a session that
   is closing waits for the first. A last holder that leaves while a swap fences admission
@@ -263,7 +269,7 @@ guide shows is `tests/fixtures/starter/`, and two tests load it.
 
 ### TUI Code
 
-- `rb-tui` imports only `rb-client`, `rb-ipc`, `rb-lua`, `rb-diagrams` and `rb-schema`.
+- `rb-tui` imports only `rb-client`, `rb-ipc`, `rb-lua`, `rb-diagrams`, `rb-schema` and `rb-sys`.
 - Slash commands of the UI are registered in Lua
   (`runtime/ui/lua/rb/ui/commands.lua`) and parsed locally
   (`commands.rs`). The daemon's commands arrive in `CommandList` and are
@@ -1078,6 +1084,33 @@ the tool result.
   `xclip`, `pngpaste`), puts an `[Image #N]` chip in the input and keeps the
   bytes in `SurfaceState::attachments`. The pictures whose chip is still in
   the text go with the message, and the daemon does everything else.
+
+### OS-specific code
+
+Rustbucket runs on Linux. macOS is being ported to, and `rb-sys` is where
+the two differ.
+
+- A call that Linux and macOS spell differently goes in `rb-sys` as one
+  function named for the question (`process::state`, `fs::exchange`), with
+  the answer in `linux.rs` and in `macos.rs`. The caller names no system: no
+  `cfg(target_os)`, no `/proc` path, no Linux-only `libc::SYS_*` number.
+- A function that may be unable to tell returns `io::Result`. The caller
+  writes down what an unknown means for it (`process::is_live` counts it as
+  alive, the temp-file sweeps keep the file). A helper that folds "could not
+  tell" into a `bool` hides a security or data-loss decision.
+- Where one system gives a weaker guarantee, the function's doc says so
+  (`Process::signal`, `die_with_parent`).
+- `macos.rs` is type-checked in CI (`rb-sys-macos`) and has run on no Mac.
+  Check a change to it with `cargo clippy -p rb-sys --all-targets --target
+  aarch64-apple-darwin` after `rustup target add aarch64-apple-darwin`.
+- Still Linux-only, each behind its own `cfg` or a `/proc` path, and not yet
+  questions with two answers: the running image as a program to start
+  (`/proc/self/exe`, `/proc/<pid>/exe`, `/proc/self/fd/<n>` in `run.rs`,
+  `handoff_cmd.rs`, `control.rs`, `resume_view.rs`, `rb-client`'s
+  `peer_image`, `rb-diagrams`), the exec supervisor
+  (`rb-tools/src/exec_supervisor.rs`), `rb-harness`'s namespaces, and the
+  liveness check of `rb-sweep`, which stays std-only and is mirrored in
+  shell.
 
 ### General
 

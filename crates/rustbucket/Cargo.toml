@@ -44,6 +44,7 @@ rb-mcp = { workspace = true, features = ["server"] }
 rb-providers.workspace = true
 rb-schema.workspace = true
 rb-sweep.workspace = true
+rb-sys.workspace = true
 rb-tools.workspace = true
 rb-tui = { workspace = true, optional = true }
 clap.workspace = true

@@ -84,16 +84,7 @@ impl rb_daemon::SwapProcesses for NativeSwaps {
                 if libc::setsid() == -1 {
                     return Err(std::io::Error::last_os_error());
                 }
-                if libc::syscall(
-                    libc::SYS_close_range,
-                    3u32,
-                    u32::MAX,
-                    libc::CLOSE_RANGE_CLOEXEC,
-                ) == -1
-                {
-                    return Err(std::io::Error::last_os_error());
-                }
-                Ok(())
+                rb_sys::process::close_inherited_on_exec()
             });
         }
         let mut child = command.spawn()?;
@@ -116,8 +107,8 @@ pub(crate) fn write_diagnostics(
 }
 
 /// The environment for a daemon that replaces or restores the one with
-/// `pid`: that daemon's own environment, read from `/proc/<pid>/environ`
-/// while it runs, so a switch run from a shell with other variables (an
+/// `pid`: that daemon's own environment, read from the system while it
+/// runs, so a switch run from a shell with other variables (an
 /// unset API key, a test flag) never changes what the daemon sees. Without
 /// it (the daemon is gone), this process's environment. Either way the
 /// handoff's own variables and the tool marker are dropped, and so is a
@@ -126,26 +117,9 @@ pub(crate) fn write_diagnostics(
 /// then reached the live daemon. The values stay in memory.
 pub(crate) fn daemon_environment(pid: Option<u32>) -> Vec<(OsString, OsString)> {
     let inherited = pid
-        .and_then(|pid| std::fs::read(format!("/proc/{pid}/environ")).ok())
-        .map(|bytes| parse_environ(&bytes))
+        .and_then(|pid| rb_sys::process::environ(pid).ok())
         .unwrap_or_else(|| std::env::vars_os().collect());
     launch_environment(inherited)
-}
-
-fn parse_environ(bytes: &[u8]) -> Vec<(OsString, OsString)> {
-    use std::os::unix::ffi::OsStrExt;
-    bytes
-        .split(|byte| *byte == 0)
-        .filter_map(|entry| {
-            let at = entry.iter().position(|byte| *byte == b'=')?;
-            (at > 0).then(|| {
-                (
-                    std::ffi::OsStr::from_bytes(&entry[..at]).to_owned(),
-                    std::ffi::OsStr::from_bytes(&entry[at + 1..]).to_owned(),
-                )
-            })
-        })
-        .collect()
 }
 
 fn launch_environment(vars: Vec<(OsString, OsString)>) -> Vec<(OsString, OsString)> {
@@ -234,16 +208,7 @@ fn queue_restart(paths: DaemonPaths, force: bool) -> Result<()> {
                 return Err(std::io::Error::last_os_error());
             }
             // Do not inherit an old daemon's tool-supervisor lease.
-            if libc::syscall(
-                libc::SYS_close_range,
-                3u32,
-                u32::MAX,
-                libc::CLOSE_RANGE_CLOEXEC,
-            ) == -1
-            {
-                return Err(std::io::Error::last_os_error());
-            }
-            Ok(())
+            rb_sys::process::close_inherited_on_exec()
         });
     }
     // The worker runs in a session of its own, so a Ctrl-C here cannot stop
@@ -276,7 +241,6 @@ const SHUTDOWN_GRACE: std::time::Duration = std::time::Duration::from_secs(15);
 
 pub async fn restart(paths: DaemonPaths, force: bool) -> Result<()> {
     use rb_daemon::runtime_lease::RuntimeLease;
-    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
     use std::time::Duration;
     // Keep reconnecting clients from auto-starting a retained older executable
     // between stopping the old process and publishing the requested build.
@@ -299,35 +263,21 @@ pub async fn restart(paths: DaemonPaths, force: bool) -> Result<()> {
         Err(error) => return Err(error.into()),
     };
     let pid = rb_client::daemon::read_pid(&paths).await?;
-    if let Some(pid) = pid.filter(|pid| rb_client::daemon::pid_exists(*pid)) {
+    if let Some(pid) = pid.filter(|pid| rb_sys::process::is_live(*pid)) {
         // A daemon appeared between the status probe and the launch
         // lease, or is too old to support the control endpoint.
         ensure!(
             force,
             "A server is running but could not be handed over. Check `rustbucket server status`. Finish work and close clients before using --force."
         );
-        let descriptor = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
-        ensure!(
-            descriptor >= 0,
-            "pin daemon pid={pid}: {}",
-            std::io::Error::last_os_error()
-        );
-        let descriptor = unsafe { OwnedFd::from_raw_fd(descriptor as i32) };
+        // Pinned, so no signal below can reach a process that got the pid
+        // after the daemon left it.
+        let daemon =
+            rb_sys::process::Process::open(pid).with_context(|| format!("pin daemon pid={pid}"))?;
         let signal = |signal: libc::c_int| -> Result<()> {
-            ensure!(
-                unsafe {
-                    libc::syscall(
-                        libc::SYS_pidfd_send_signal,
-                        descriptor.as_raw_fd(),
-                        signal,
-                        std::ptr::null::<libc::siginfo_t>(),
-                        0,
-                    )
-                } == 0,
-                "signal daemon pid={pid}: {}",
-                std::io::Error::last_os_error()
-            );
-            Ok(())
+            daemon
+                .signal(signal)
+                .with_context(|| format!("signal daemon pid={pid}"))
         };
         eprintln!("restart: stopping pid={pid}");
         signal(libc::SIGTERM)?;
@@ -336,12 +286,10 @@ pub async fn restart(paths: DaemonPaths, force: bool) -> Result<()> {
         let mut deadline = tokio::time::Instant::now() + SHUTDOWN_GRACE;
         let mut escalated = false;
         loop {
-            let mut poll = libc::pollfd {
-                fd: descriptor.as_raw_fd(),
-                events: libc::POLLIN,
-                revents: 0,
-            };
-            if unsafe { libc::poll(&mut poll, 1, 0) } > 0 {
+            if daemon
+                .has_exited()
+                .with_context(|| format!("watch daemon pid={pid}"))?
+            {
                 break;
             }
             if tokio::time::Instant::now() >= deadline {
@@ -424,12 +372,6 @@ mod tests {
             .iter()
             .map(|(name, value)| (OsString::from(name), OsString::from(value)))
             .collect()
-    }
-
-    #[test]
-    fn environ_bytes_parse_into_pairs() {
-        let parsed = parse_environ(b"A=1\0B=x=y\0\0=bad\0C=\0");
-        assert_eq!(parsed, vars(&[("A", "1"), ("B", "x=y"), ("C", "")]));
     }
 
     // Regression: a switch run with ZAI_API_KEY unset started a daemon with

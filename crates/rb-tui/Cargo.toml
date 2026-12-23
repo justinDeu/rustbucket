@@ -21,6 +21,7 @@ rb-client.workspace = true
 rb-ipc.workspace = true
 rb-lua.workspace = true
 rb-schema.workspace = true
+rb-sys.workspace = true
 crossterm.workspace = true
 futures-util.workspace = true
 libc.workspace = true

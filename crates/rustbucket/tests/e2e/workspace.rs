@@ -138,8 +138,8 @@ const NORMAL_EDGES: &[(&str, &[&str])] = &[
     // The runtime and the in-tree plugins as embedded text, std only, so
     // `rustbucket` and `rb-harness` embed the same files.
     ("rb-bundle", &[]),
-    ("rb-client", &["rb-ipc", "rb-schema"]),
-    ("rb-daemon", &["rb-engine", "rb-ipc", "rb-schema"]),
+    ("rb-client", &["rb-ipc", "rb-schema", "rb-sys"]),
+    ("rb-daemon", &["rb-engine", "rb-ipc", "rb-schema", "rb-sys"]),
     ("rb-diagrams", &[]),
     (
         "rb-engine",
@@ -153,6 +153,7 @@ const NORMAL_EDGES: &[(&str, &[&str])] = &[
             "rb-schema",
             "rb-script",
             "rb-store",
+            "rb-sys",
             "rb-tools",
         ],
     ),
@@ -191,7 +192,7 @@ const NORMAL_EDGES: &[(&str, &[&str])] = &[
     // The declarative config collector shares typed patches and provenance.
     ("rb-lua", &["rb-schema"]),
     ("rb-mcp", &["rb-schema", "rb-store", "rb-tools"]),
-    ("rb-providers", &["rb-schema", "rb-store"]),
+    ("rb-providers", &["rb-schema", "rb-store", "rb-sys"]),
     ("rb-schema", &[]),
     // The scripting layer: the Lua host, plugins, config and commands. It
     // sits below the engine and reaches it only through the host interface
@@ -221,11 +222,22 @@ const NORMAL_EDGES: &[(&str, &[&str])] = &[
     // share it without an edge the layers forbid, and `rustbucket plugin test`'s
     // scratch and `scripts/cargo` (in shell) make the parents it sweeps.
     ("rb-sweep", &[]),
+    // What the operating systems answer differently (is that process
+    // running, share this file's blocks), one module per system. Std and
+    // libc only, so any crate may link it and none names a system itself.
+    ("rb-sys", &[]),
     ("rb-testing", &["rb-sweep"]),
-    ("rb-tools", &["rb-diagrams", "rb-schema"]),
+    ("rb-tools", &["rb-diagrams", "rb-schema", "rb-sys"]),
     (
         "rb-tui",
-        &["rb-client", "rb-diagrams", "rb-ipc", "rb-lua", "rb-schema"],
+        &[
+            "rb-client",
+            "rb-diagrams",
+            "rb-ipc",
+            "rb-lua",
+            "rb-schema",
+            "rb-sys",
+        ],
     ),
     (
         "rustbucket",
@@ -241,6 +253,7 @@ const NORMAL_EDGES: &[(&str, &[&str])] = &[
             "rb-providers",
             "rb-schema",
             "rb-sweep",
+            "rb-sys",
             "rb-tools",
             "rb-tui",
         ],
