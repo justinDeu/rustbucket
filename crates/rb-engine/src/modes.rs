@@ -552,7 +552,6 @@ impl Engine {
         let plugin_errors = fresh.plugin_errors.clone();
         let config_errors = fresh.config_errors.clone();
         let fresh = Arc::new(fresh);
-        let limit = self.spawns.options(&fresh.host).max_concurrent;
         #[cfg(test)]
         {
             let gate = self
@@ -565,13 +564,10 @@ impl Engine {
                 resume.notified().await;
             }
         }
-        let replaced = {
-            self.sessions
-                .publish_runtime_if(session_id, &before, fresh.clone(), || {
-                    self.spawns.permits(session_id, limit);
-                })
-                .await
-        };
+        let replaced = self
+            .sessions
+            .publish_runtime_if(session_id, &before, fresh.clone())
+            .await;
         if replaced.is_none() {
             return Err(anyhow!(
                 "the session closed or changed while its config reloaded"

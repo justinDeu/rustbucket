@@ -766,7 +766,7 @@ async fn spawning_stops_at_the_depth_limit() {
         _ => text("done"),
     });
     let s = test_session(fake_config(), provider, "regular", "").await;
-    super::session_options::install(&s, "rb.opt.spawn = { max_depth = 2 }").await;
+    super::session_options::install(&s, "rb.opt.spawn = { max_depth = 2, max_turns = 2 }").await;
     define(&s, agent("looper", &[], SpawnAllowList::All, 10)).await;
 
     tokio::time::timeout(
@@ -1057,7 +1057,10 @@ async fn a_child_is_offered_no_tool_its_parent_lacks() {
     s.send("go", CancellationToken::new()).await;
 
     let narrow = requests_of(&requests, "narrow");
-    assert_eq!(tools_in(&narrow[0]), vec!["read_file", "spawn"]);
+    assert_eq!(
+        tools_in(&narrow[0]),
+        vec!["agent_transcript", "read_file", "spawn"]
+    );
     let wide = requests_of(&requests, "wide");
     assert_eq!(
         tools_in(&wide[0]),
@@ -1066,11 +1069,10 @@ async fn a_child_is_offered_no_tool_its_parent_lacks() {
     );
 }
 
-/// D6: a child held its concurrency permit for its whole turn, so a nested
-/// spawn at the limit waited forever. A child holds one only while its
-/// request streams.
+/// A single provider slot must serve the lead, child and grandchild.
+/// Waiting for a nested spawn must release the slot.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn nested_spawns_at_the_concurrency_limit_complete() {
+async fn nested_spawns_complete_with_one_provider_slot() {
     let (provider, requests) = per_agent(|who, n, _| match (who, n) {
         ("lead", 0) => tool_calls(&[(
             "call-outer",
@@ -1086,8 +1088,8 @@ async fn nested_spawns_at_the_concurrency_limit_complete() {
         ("outer", _) => text("outer done"),
         _ => text("done"),
     });
+    let provider = crate::providers::permits::limited_for_test(provider, 1);
     let s = test_session(fake_config(), provider, "regular", "").await;
-    super::session_options::install(&s, "rb.opt.spawn = { max_concurrent = 1 }").await;
     define(&s, spawner("outer", &[], &["inner"])).await;
     define(&s, agent("inner", &[], SpawnAllowList::None, 0)).await;
 
@@ -2103,11 +2105,150 @@ async fn spawning_past_max_live_is_refused_with_the_count() {
     assert!(cancelled.contains("cancelled"), "{cancelled}");
 }
 
-/// An agent's `limits.max_requests` caps the provider requests of one run of
-/// it, beside the root tree's budget: past the cap the run fails with its
-/// own message, and no third request reaches the provider.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn an_agents_own_max_requests_caps_its_run() {
+async fn exhausting_one_child_leaves_a_fresh_budget_for_the_next() {
+    let (provider, requests) = per_agent(|who, n, _| match (who, n) {
+        ("lead", 0) => tool_calls(&[(
+            "first",
+            "spawn",
+            json!({"agent":"scout", "background":false, "task":"loop"}),
+        )]),
+        ("lead", 1) => tool_calls(&[(
+            "second",
+            "spawn",
+            json!({"agent":"scout", "background":false, "task":"finish"}),
+        )]),
+        ("scout", 0) => tool_calls(&[("read", "read_file", json!({"path":"missing"}))]),
+        ("scout", _) => text("fresh budget"),
+        _ => text("done"),
+    });
+    let s = test_session(fake_config(), provider, "regular", "").await;
+    super::session_options::install(&s, "rb.opt.spawn = { max_turns = 1 }").await;
+    define(&s, agent("scout", &["read_file"], SpawnAllowList::None, 0)).await;
+    daemon_turn(&s, "go").await;
+    let (first, failed) = s.result_of("first").await;
+    assert!(failed && first.contains("max_turns reached (1)"), "{first}");
+    assert_eq!(
+        answer(s.result_of("second").await),
+        ("fresh budget".into(), false)
+    );
+    assert_eq!(requests_of(&requests, "scout").len(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_background_limit_notice_tells_the_parent_how_to_recover() {
+    let (provider, requests) = per_agent(|who, n, _| match (who, n) {
+        ("lead", 0) => tool_calls(&[(
+            "background",
+            "spawn",
+            json!({"agent":"scout", "background":true, "task":"inspect"}),
+        )]),
+        ("scout", _) => tool_calls(&[("read", "read_file", json!({"path":"missing"}))]),
+        _ => text("done"),
+    });
+    let s = test_session(fake_config(), provider, "regular", "").await;
+    super::session_options::install(&s, "rb.opt.spawn = { max_turns = 1 }").await;
+    define(&s, agent("scout", &["read_file"], SpawnAllowList::None, 0)).await;
+    daemon_turn(&s, "go").await;
+    // The notice may join a busy parent or wake it after its turn ends.
+    let notices = || {
+        requests_of(&requests, "lead")
+            .iter()
+            .flat_map(notices_in)
+            .collect::<Vec<_>>()
+    };
+    // Let the wake finish its hooks before the test drops its workspace.
+    until("the parent to finish handling the limit notice", || {
+        !notices().is_empty() && !s.app.turn_running(&s.id)
+    })
+    .await;
+    let notice = &notices()[0];
+    for expected in [
+        r#"status="failed""#,
+        "max_turns reached (1)",
+        "agent_transcript",
+        "spawn_id",
+        "new child",
+    ] {
+        assert!(notice.contains(expected), "{notice}");
+    }
+    assert_eq!(requests_of(&requests, "scout").len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_parent_reads_the_completed_tool_batch_after_a_turn_limit_and_resumes() {
+    let (provider, requests) = per_agent(|who, n, request| match (who, n) {
+        ("lead", 0) => tool_calls(&[(
+            "first",
+            "spawn",
+            json!({"agent":"scout","background":false,"task":"check both files"}),
+        )]),
+        ("scout", 0) => tool_calls(&[
+            ("left", "read_file", json!({"path":"left.txt"})),
+            ("right", "read_file", json!({"path":"missing.txt"})),
+        ]),
+        ("lead", 1) => {
+            let (output, failed) = result_in(request, "first").unwrap();
+            assert!(
+                failed
+                    && output.contains("max_turns reached (1)")
+                    && output.contains("agent_transcript"),
+                "{output}"
+            );
+            let first: serde_json::Value = serde_json::from_str(&output).unwrap();
+            tool_calls(&[(
+                "page",
+                "agent_transcript",
+                json!({"spawn_id":first["alias"],"limit":2}),
+            )])
+        }
+        ("lead", 2) => {
+            let (output, failed) = result_in(request, "page").unwrap();
+            assert!(
+                !failed && output.contains("actual file contents") && output.contains("right"),
+                "{output}"
+            );
+            let page: serde_json::Value = serde_json::from_str(&output).unwrap();
+            assert!(page["next_before"].is_string());
+            tool_calls(&[
+                (
+                    "older",
+                    "agent_transcript",
+                    json!({"spawn_id":page["spawn_id"],"before":page["next_before"]}),
+                ),
+                (
+                    "self",
+                    "agent_transcript",
+                    json!({"spawn_id":request.session_id}),
+                ),
+            ])
+        }
+        ("lead", 3) => tool_calls(&[(
+            "again",
+            "spawn",
+            json!({"resume":spawn_ids_in(request)[0],"background":false,"task":"report your findings"}),
+        )]),
+        ("scout", 1) => text("resumed with context"),
+        _ => text("done"),
+    });
+    let s = test_session(fake_config(), provider, "regular", "").await;
+    super::session_options::install(&s, "rb.opt.spawn = { max_turns = 1 }").await;
+    std::fs::write(s.work.join("left.txt"), "actual file contents").unwrap();
+    define(&s, agent("scout", &["read_file"], SpawnAllowList::None, 0)).await;
+    daemon_turn(&s, "go").await;
+    let (older, failed) = s.result_of("older").await;
+    assert!(!failed && older.contains("check both files"), "{older}");
+    assert!(s.result_of("self").await.1);
+    assert_eq!(
+        answer(s.result_of("again").await),
+        ("resumed with context".into(), false)
+    );
+    assert_eq!(requests_of(&requests, "scout").len(), 2);
+}
+
+/// An agent can set a tighter cap than the default for each run.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_agents_own_max_turns_caps_its_run() {
     let (provider, requests) = per_agent(|who, n, _| match (who, n) {
         ("lead", 0) => tool_calls(&[(
             "call-spawn",
@@ -2123,17 +2264,14 @@ async fn an_agents_own_max_requests_caps_its_run() {
     });
     let s = test_session(fake_config(), provider, "regular", "").await;
     let mut capped = agent("capped", &["read_file"], SpawnAllowList::None, 0);
-    capped.limits.max_requests = Some(2);
+    capped.limits.max_turns = Some(2);
     define(&s, capped).await;
 
     daemon_turn(&s, "go").await;
 
     let (output, is_error) = s.result_of("call-spawn").await;
     assert!(is_error, "{output}");
-    assert!(
-        output.contains("the capped agent reached its own limits.max_requests of 2"),
-        "{output}"
-    );
+    assert!(output.contains("max_turns reached (2)"), "{output}");
     assert_eq!(
         requests_of(&requests, "capped").len(),
         2,
@@ -2457,12 +2595,9 @@ async fn spawn_tool_descriptions_list_registered_agents() {
         rb_agent::agents::SpawnContext::top_level("s", ("p", "m"), "regular", modes.clone(), 3);
     let spawn = description(&lead, "spawn").expect("the lead may spawn");
     assert!(spawn.contains("Available agents:"), "{spawn}");
+    assert!(spawn.contains("\n- explore: Locate code"), "{spawn}");
     assert!(
-        spawn.contains("\n- explore: Read-only codebase exploration"),
-        "{spawn}"
-    );
-    assert!(
-        spawn.contains("\n- executor: Implements a change"),
+        spawn.contains("\n- executor: General implementation"),
         "{spawn}"
     );
     // A user-defined agent appears, its description on one line.
@@ -2486,7 +2621,12 @@ async fn spawn_tool_descriptions_list_registered_agents() {
             .unwrap()
             .contains("false in headless runs")
     );
-    for tool in ["spawn_cancel", "wait", "monitor_register"] {
+    for tool in [
+        "spawn_cancel",
+        "wait",
+        "monitor_register",
+        "agent_transcript",
+    ] {
         assert!(description(&lead, tool).is_some(), "{tool}");
     }
     assert!(
@@ -2640,8 +2780,8 @@ async fn a_host_backend_runs_the_planned_child() {
     assert_eq!(plan.provider, "anthropic");
     assert_eq!(plan.model, "lab/luna-2");
     assert_eq!(
-        plan.mode, "plan",
-        "explore's own mode, stricter than regular"
+        plan.mode, "regular",
+        "explore inherits regular despite a request for dangerous"
     );
     assert_eq!(plan.lineage.depth, 1);
     assert_eq!(plan.lineage.parent_session_id, session.id);

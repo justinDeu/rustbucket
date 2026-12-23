@@ -41,8 +41,10 @@ local function of_kind(notes, kind)
 end
 
 local PLAN = "The permission mode is now plan. File writes other than the plan file, and shell "
-  .. "commands outside the read-only catalog, will be denied. Investigate, then present the plan "
-  .. "with exit_plan."
+  .. "commands outside the read-only catalog, will be denied. Investigate, use ask for "
+  .. "necessary clarification, then submit a complete plan with exit_plan. Include the "
+  .. "changes, their order and verification steps. When approval is unavailable, return "
+  .. "the plan in your final reply."
 local REGULAR = "The permission mode is now regular. Shell commands and file writes ask the user first."
 local ALLOW = "The permission mode is now dangerous. Tool calls run without asking, within the remaining rules."
 
@@ -106,6 +108,14 @@ describe("date", function()
 end)
 
 describe("mode", function()
+  it("asks a lead that starts in plan mode for a plan once", function()
+    local s = session({ mode = "plan" })
+    local first = s:turn("go", { say() })
+    assert.equal(#first.notes, 1)
+    assert.equal(first.notes[1].text, PLAN)
+    assert.equal(#s:turn("continue", { say() }).notes, 0)
+  end)
+
   it("tells the model the plan mode text", function()
     local s = session()
     s:set_mode("plan")

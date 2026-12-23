@@ -217,6 +217,7 @@ impl EffectQueue {
 /// The input buffer as Lua last saw it. `cursor` is a byte offset.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct InputMirror {
+    pub browsing_history: bool,
     pub text: String,
     pub cursor: usize,
     /// The selection, ordered byte offsets, set only by
@@ -467,14 +468,15 @@ fn register_input(lua: &Lua, ui: &Table, registries: &UiRegistries) -> mlua::Res
         &input,
         ui_doc(
             "rb.ui.input.get",
-            "fun(): { text: string, cursor: integer, selection: { start: integer, stop: integer }? }",
-            "The text in the input box, the cursor (a byte offset on a character boundary) and the selection, when one is set (`start` and `stop` are byte offsets, `stop` exclusive).",
+            "fun(): { text: string, cursor: integer, browsing_history: boolean, selection: { start: integer, stop: integer }? }",
+            "The text in the input box, the cursor (a byte offset on a character boundary), whether Down can recall a newer entry or restore the draft (`browsing_history`), and the selection, when one is set (`start` and `stop` are byte offsets, `stop` exclusive).",
         ),
         move |lua, ()| {
             let mirror = mirror.lock().map_err(lock_err)?.clone();
             let out = lua.create_table()?;
             out.set("text", mirror.text)?;
             out.set("cursor", mirror.cursor)?;
+            out.set("browsing_history", mirror.browsing_history)?;
             if let Some((start, stop)) = mirror.selection {
                 let sel = lua.create_table()?;
                 sel.set("start", start)?;
@@ -526,6 +528,7 @@ fn register_input(lua: &Lua, ui: &Table, registries: &UiRegistries) -> mlua::Res
                 }
             };
             *mirror.lock().map_err(lock_err)? = InputMirror {
+                browsing_history: false,
                 text: text.clone(),
                 cursor,
                 selection: None,

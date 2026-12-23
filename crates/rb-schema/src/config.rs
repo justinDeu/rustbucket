@@ -94,9 +94,8 @@ object!(TransportOptions {
     stream_idle_timeout_secs: u64
 });
 object!(SpawnOptions {
-    max_concurrent: usize,
     max_depth: usize,
-    max_requests: usize,
+    max_turns: u32,
     max_live: usize,
     max_worktrees: usize,
     fork_max_context: f64,
@@ -106,10 +105,9 @@ object!(SpawnOptions {
 impl Default for SpawnOptions {
     fn default() -> Self {
         Self {
-            max_concurrent: 5,
             max_depth: 3,
-            max_requests: 100,
-            max_live: 8,
+            max_turns: 100,
+            max_live: 0,
             max_worktrees: 4,
             fork_max_context: 0.6,
             isolation: SpawnIsolationOptions::default(),

@@ -27,14 +27,13 @@ pub(crate) fn build_tool_registry(skill_roots: rb_tools::skills::SkillRoots) -> 
     ToolSet::snapshot(&registry)
 }
 
-const ENGINE_TOOL_COUNT: usize = 18;
-
 /// The tools the engine serves itself on top of the built-in ones, which
 /// `Engine::session_tools` adds to a session. A script's tool may not take
 /// their names without replacing them.
-pub(crate) const ENGINE_TOOL_NAMES: [&str; ENGINE_TOOL_COUNT] = [
+pub(crate) const ENGINE_TOOL_NAMES: &[&str] = &[
     "agent_message_status",
     "agent_send",
+    "agent_transcript",
     "ask",
     "development_cancel",
     "development_status",

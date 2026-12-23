@@ -158,6 +158,7 @@ impl TuiRuntime {
             self.client.send(request).await?;
         }
         self.surface
+            .input
             .history
             .load_from_transcript(&self.snapshot.transcript.messages);
         Ok(())

@@ -39,6 +39,10 @@ impl Provider for Held {
 /// its first turn. Returns the engine, the parent's id, the child's id and
 /// the release.
 async fn held_child() -> (Arc<Engine>, String, String, Arc<Notify>) {
+    held_child_with_limit(None).await
+}
+
+async fn held_child_with_limit(limit: Option<u32>) -> (Arc<Engine>, String, String, Arc<Notify>) {
     let app = Arc::new(build_engine(fake_config()).expect("build_engine"));
     let entered = Arc::new(Notify::new());
     let release = Arc::new(Notify::new());
@@ -51,6 +55,14 @@ async fn held_child() -> (Arc<Engine>, String, String, Arc<Notify>) {
         }))
         .await;
     let parent_id = parent_ready_to_spawn(&app, "explore-test").await;
+    if let Some(max_turns) = limit {
+        let runtime = app.get_runtime(&parent_id).await.unwrap();
+        let registry = runtime.host.agents_registry();
+        let mut agents = registry.lock().unwrap();
+        let mut child = agents.get_agent("explore-test").unwrap().clone();
+        child.limits.max_turns = Some(max_turns);
+        agents.register_agent(child).unwrap();
+    }
     let context = app.top_level_spawn_context(&parent_id).await.unwrap();
     let (child, _) = app
         .clone()
@@ -101,6 +113,32 @@ async fn run_ended(app: &Arc<Engine>, child: &str) {
     .await;
 }
 
+/// The child's session is busy inside the first provider call. Inspection
+/// must not take its turn lock or depend on permission to start more children.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_parent_can_read_a_running_child_even_after_disabling_spawns() {
+    let (app, parent, child, release) = held_child().await;
+    let runtime = app.get_runtime(&parent).await.unwrap();
+    let mut context = app.top_level_spawn_context(&parent).await.unwrap();
+    context.remaining_depth = 0;
+    let tools = app.session_tools(&context, &runtime.host, true, &app.tools());
+    assert!(tools.get("spawn").is_none());
+    let tool = tools.get("agent_transcript").unwrap();
+    let mut ctx = rb_tools::ToolContext::new(scratch_dir());
+    ctx.session_id = parent;
+    ctx.state.insert(context);
+    let read = tool.run(serde_json::json!({"spawn_id":child}), &ctx);
+    let page = tokio::time::timeout(Duration::from_secs(5), read)
+        .await
+        .expect("inspect without waiting for completion");
+    assert!(!page.is_error, "{}", page.text);
+    let result: serde_json::Value = serde_json::from_str(&page.text).unwrap();
+    assert_eq!(result["running"], true);
+    assert_eq!(result["messages"][0]["content"][0]["text"], "look");
+    release.notify_one();
+    run_ended(&app, &child).await;
+}
+
 /// A queued message waits for the running turn to end and starts the next
 /// turn of the same run: the parent hears one end, after both turns.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -143,14 +181,78 @@ async fn a_queued_message_runs_as_the_childs_next_turn_in_the_same_run() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_steer_joins_the_running_turn_of_the_child() {
     let (app, _parent, child, release) = held_child().await;
+    let bus = app.get_bus(&child).await.unwrap();
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    bus.observe(tx);
+    let _initial = rx.try_recv().unwrap();
     app.submit_input(&child, "tui", message("steer this", Delivery::Steer, "s-1"))
         .await
-        .expect("admitted");
+        .unwrap();
+    let waiting = |event: &ServerEvent| {
+        matches!(event, ServerEvent::InputQueue { session_id, items }
+        if session_id == &child && items.len() == 1 && items[0].text == "steer this"
+            && items[0].delivery == Delivery::Steer)
+    };
+    assert!(
+        rx.try_recv()
+            .unwrap()
+            .to_server_events()
+            .iter()
+            .any(waiting)
+    );
+    // A user who leaves and reopens the child while the request is in
+    // flight sees the same pending message in the new watch.
+    let (tx, mut reopened) = tokio::sync::mpsc::unbounded_channel();
+    bus.observe(tx);
+    assert!(
+        reopened
+            .try_recv()
+            .unwrap()
+            .to_server_events()
+            .iter()
+            .any(waiting)
+    );
     release.notify_one();
     run_ended(&app, &child).await;
+    let mut events = Vec::new();
+    while let Ok(frame) = reopened.try_recv() {
+        events.extend(frame.to_server_events());
+    }
+    assert!(events.iter().any(|e| matches!(e,
+        ServerEvent::InputDelivered { client_msg_id, .. } if client_msg_id == "s-1")));
+    assert!(events.iter().any(|e| matches!(e,
+        ServerEvent::InputQueue { items, .. } if items.is_empty())));
+    assert_eq!(events.iter().filter(|e| matches!(e, ServerEvent::MessageAdded { message }
+        if matches!(message.content.first(), Some(ContentBlock::Text {text}) if text == "steer this"))).count(), 1);
     let record = app.store().load(&child).await.unwrap();
     let texts = transcript_texts(&record);
     assert!(texts.iter().any(|t| t == "steer this"), "{texts:?}");
+    assert!(app.queued_inputs(&child).is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_steer_at_the_limit_survives_for_the_next_run_without_granting_more_turns() {
+    let (app, _, child, release) = held_child_with_limit(Some(1)).await;
+    app.submit_input(
+        &child,
+        "tui",
+        message("check the parser", Delivery::Steer, "s-2"),
+    )
+    .await
+    .unwrap();
+    release.notify_one();
+    run_ended(&app, &child).await;
+    let outcome = app.spawns.view(&child).unwrap().outcome.unwrap();
+    assert!(
+        outcome.is_error() && outcome.output.contains("max_turns reached (1)"),
+        "{outcome:?}"
+    );
+    assert!(outcome.output.contains("pending message"));
+    let record = app.store().load(&child).await.unwrap();
+    assert_eq!(
+        transcript_texts(&record).last().unwrap(),
+        "check the parser"
+    );
     assert!(app.queued_inputs(&child).is_empty());
 }
 

@@ -49,11 +49,6 @@ impl LuaHost {
             rb_schema::config::patch_typed(&fallback, &self.session_patch("spawn"))
                 .expect("validated spawn patch");
         // The environment wins over the files.
-        if let Ok(value) = std::env::var("RUSTBUCKET_MAX_CONCURRENT_SPAWNS")
-            && let Ok(value) = value.parse::<usize>()
-        {
-            options.max_concurrent = value.max(1);
-        }
         if let Ok(value) = std::env::var("RUSTBUCKET_MAX_SPAWN_DEPTH")
             && let Ok(value) = value.parse::<u8>()
         {

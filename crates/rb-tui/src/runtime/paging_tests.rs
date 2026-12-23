@@ -49,6 +49,7 @@ async fn opened() -> (TuiRuntime, MemoryDaemon) {
         .unwrap();
     runtime
         .surface
+        .input
         .history
         .load_from_transcript(&runtime.snapshot.transcript.messages);
     (runtime, daemon)
@@ -112,7 +113,7 @@ async fn a_search_pages_in_the_earlier_messages_once_with_their_prompts() {
     ask(&mut runtime).await;
     assert!(next_request(&mut daemon).await.is_none());
 
-    let history = &mut runtime.surface.history;
+    let history = &mut runtime.surface.input.history;
     assert_eq!(history.navigate_older(""), Some("third prompt"));
     assert_eq!(history.navigate_older(""), Some("first prompt"));
     assert_eq!(history.navigate_older(""), None);
@@ -229,7 +230,7 @@ async fn the_current_match_stays_when_a_page_adds_matches_before_it() {
 #[test]
 fn prompts_paged_in_go_before_the_history_and_keep_its_place() {
     let user = |text: &str| rb_ipc::TranscriptMessage::user_text(text);
-    let mut history = InputHistory::default();
+    let mut history = crate::state::InputHistory::default();
     history.load_from_transcript(&[user("three"), user("four")]);
     assert_eq!(history.navigate_older("draft"), Some("four"));
     history.prepend_from_transcript(&[user("one"), user("two"), user("three")]);

@@ -107,6 +107,9 @@ pub fn register_rb_providers(
                 {
                     providers_models::apply(lua, &mut cfg, models);
                 }
+                if let Some(limit) = concurrency_field(&opts).map_err(rt_err)? {
+                    cfg.max_concurrent_requests = Some(limit);
+                }
                 if let Some(limits) = transport_field(&opts, &mut notes) {
                     cfg.transport = limits;
                 }
@@ -496,6 +499,7 @@ fn table_to_provider(
         billing,
         headers,
         auth_base_url,
+        max_concurrent_requests: concurrency_field(spec)?,
         model_overrides: Default::default(),
         transport,
         tls,
@@ -506,6 +510,24 @@ fn table_to_provider(
     }
     providers_models::report(keys.lua, notes);
     Ok(cfg)
+}
+
+fn concurrency_field(spec: &Table) -> Result<Option<usize>> {
+    if spec.contains_key("max_concurrent").map_err(mlua_err)? {
+        return Err(anyhow!(
+            "unknown provider option max_concurrent, use max_concurrent_requests"
+        ));
+    }
+    match spec
+        .get::<Value>("max_concurrent_requests")
+        .map_err(mlua_err)?
+    {
+        Value::Nil => Ok(None),
+        Value::Integer(n) if (0..=65535).contains(&n) => Ok(Some(n as usize)),
+        _ => Err(anyhow!(
+            "max_concurrent_requests must be an integer in 0..65535"
+        )),
+    }
 }
 
 /// Read the optional `transport` table of a provider spec. A bad one is
@@ -670,6 +692,7 @@ fn provider_to_table(lua: &Lua, cfg: &ProviderConfig) -> Result<Table> {
     tbl.set("auth", auth_tbl)?;
     tbl.set("registered", cfg.registered)?;
     tbl.set("billing", cfg.billing.as_str())?;
+    tbl.set("max_concurrent_requests", cfg.max_concurrent_requests)?;
     if !cfg.transport.is_empty() {
         tbl.set(
             "transport",

@@ -192,8 +192,8 @@ impl ModelParams {
 /// Limits on one turn. `Default` sets none.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TurnLimits {
-    /// Stop a turn once the model has answered this many times since the
-    /// user's message. A tool round trip costs one answer.
+    /// Maximum assistant responses. A single response can issue several
+    /// tool calls. Retries and context compaction are outside the count.
     pub max_turns: Option<u32>,
 }
 
@@ -318,6 +318,10 @@ pub trait RequestGuard: Send + Sync {
 /// regular top-level user session.
 #[derive(Clone, Default)]
 pub struct RunTurnOptions {
+    /// A child shares one completed-answer count across its approval
+    /// continuations, compactions, steering messages and queued follow-ups.
+    /// Top-level sessions count answers since the last user message.
+    pub run_turns: Option<std::sync::Arc<std::sync::atomic::AtomicU32>>,
     pub request_guard: Option<std::sync::Arc<dyn RequestGuard>>,
     /// Stop only between provider requests, after all dispatched tools
     /// returned: a daemon that shuts down ends its turns there.

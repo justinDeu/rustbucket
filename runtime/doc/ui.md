@@ -54,6 +54,11 @@ formats are visible on the submitting terminal.
 | Unicode or ASCII | Text diagram for supported types, including flows and sequences | Source and export in the viewer |
 | Source or disabled format | Ordinary code fence | Ordinary code fence |
 
+Kitty graphics stay visible as you scroll, including through tmux with
+passthrough enabled. With iTerm2 or Sixel graphics, a dim label holds the
+diagram's place during scrolling. The image returns once the view has been
+still for 115 ms and the visible portion is ready.
+
 Click a diagram to open it, or use `/diagrams` to open the newest diagram
 in the loaded conversation. With several diagrams the viewer shows a list
 on the left. Click a row or use the mouse wheel to browse. At fit size,
@@ -64,8 +69,11 @@ and `0` to fit. If a preview fails, open the viewer for the source.
 
 With mouse capture on, dragging across visible transcript text highlights
 it and copies it on release. Esc clears the highlight. Use `/mouse off`
-to leave selection to your terminal. The **Copy** button below a diagram
-copies its complete editable source.
+to leave selection to your terminal. The **Copy image** button below a diagram
+copies the full diagram as a PNG, even if only part of it is visible.
+To copy editable source, open the diagram and press `c` or click **Copy source**.
+Image copying uses `wl-copy` on Wayland, `xclip` on X11 or the macOS
+pasteboard. If the clipboard is unavailable, use **Export** to save a file.
 
 Click **Export** below the diagram or press `e` in the viewer. Type or
 paste a filename and click **Save** or press Enter. The extension selects
@@ -395,6 +403,20 @@ changes no mode and takes no focus, so you can read the reasoning while you
 type a reply. The flip holds for thinking that streams in afterwards, and
 drops the folds set block by block (`za`, `o`, `c` in normal mode, which
 override one block until the next flip). Esc plays no part.
+
+## Streaming replies
+
+The cursor advances through the reply in small steps about 16 ms apart.
+The terminal measures how quickly characters arrive and speeds up when
+more text is waiting. It aims to show the last characters within 320 ms
+of receiving them. Commands and plugins can read the complete reply as
+soon as it arrives. Opening an existing conversation shows it immediately.
+
+To show incoming text as soon as each frame draws, set this in `init.lua`.
+
+```lua
+rb.opt.ui.timing.smooth_streaming = false
+```
 
 ## Live blocks
 
@@ -908,6 +930,20 @@ the children of each agent on the way, indented. It marks the agent on
 screen (`●` on main, `▸` on a child, in `agents.current`), and the box's
 title names it. Enter on a row of the list enters that agent, so the same
 steps lead down the tree.
+
+Down moves through wrapped input rows, then through newer messages in
+input history until it restores the draft. Another Down selects `main`
+when the agent list is visible. Up from `main` goes back to the input.
+Enter on `main` returns directly to the main session from any depth.
+While visiting a child, its input history is separate. Returning to the
+main session restores its draft and history position.
+
+Press Enter in a running child's view to steer that child. The message
+appears below its transcript while waiting and joins the transcript at
+the next step. Reopening the child shows any messages still waiting.
+Sending to a finished child resumes it.
+Scripts can check `rb.ui.input.get().browsing_history` and call
+`rb.ui.agent.main()` to return to the main session.
 
 A message to a child goes as `SubmitInput` to the child's session: Enter
 steers its running turn, `input.queue` waits for the turn to end, and

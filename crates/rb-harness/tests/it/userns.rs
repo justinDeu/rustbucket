@@ -224,7 +224,7 @@ fn diagrams_render_between_paragraphs_in_the_transcript() {
         let before = screen.find(&format!("Before {lang}")).unwrap();
         let after = screen.find(&format!("After {lang}")).unwrap();
         assert!(
-            screen[before..after].contains("[ Copy ]  [ Export ]"),
+            screen[before..after].contains("[ Copy image ]  [ Export ]"),
             "{screen}"
         );
         assert!(!screen.contains("/diagrams"), "{screen}");

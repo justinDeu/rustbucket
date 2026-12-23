@@ -376,7 +376,7 @@ mod tests {
         let queued: StoredMessage = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(queued.receipt.status, AgentMessageStatus::Queued);
         s.app.injects.forget(&s.id);
-        let restored = super::super::SpawnService::new(2, 3, None, Default::default());
+        let restored = super::super::SpawnService::new(3, None, Default::default());
         assert!(restored.restore_messages(&s.app, &s.id, true, None));
         assert!(s.app.inject_queue(&s.id).wants_wake());
         assert_eq!(s.app.inject_queue(&s.id).take(), vec![queued.note.clone()]);
@@ -386,7 +386,7 @@ mod tests {
         // Simulate the crash window: transcript committed, receipt still queued.
         save(&path, &queued).unwrap();
         s.app.injects.forget(&s.id);
-        let restarted = super::super::SpawnService::new(2, 3, None, Default::default());
+        let restarted = super::super::SpawnService::new(3, None, Default::default());
         let saved_reminders = std::collections::HashSet::from([queued.note.key.clone()]);
         assert!(!restarted.restore_messages(&s.app, &s.id, true, Some(&saved_reminders),));
         assert!(s.app.inject_queue(&s.id).is_empty());

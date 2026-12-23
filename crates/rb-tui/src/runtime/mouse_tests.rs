@@ -163,6 +163,25 @@ async fn mouse_click_survives_cached_real_frames_and_resize() {
 }
 
 #[tokio::test]
+async fn only_transcript_wheels_consume_queued_ticks_and_keep_the_distance() {
+    let (_dir, mut rt, _rx) = make_runtime().await;
+    let mut wheel = click(12, 7);
+    wheel.kind = MouseEventKind::ScrollUp;
+    assert!(
+        !rt.handle_mouse_burst(wheel, async { panic!("unclaimed wheel") })
+            .await
+            .unwrap()
+    );
+    painted_items(&mut rt, 0);
+    assert!(rt.handle_mouse_burst(wheel, async { 3 }).await.unwrap());
+    assert_eq!(rt.surface.scroll_offsets["transcript"], 12);
+    painted_items(&mut rt, 0);
+    wheel.kind = MouseEventKind::ScrollDown;
+    assert!(rt.handle_mouse_burst(wheel, async { 1 }).await.unwrap());
+    assert_eq!(rt.surface.scroll_offsets["transcript"], 6);
+}
+
+#[tokio::test]
 async fn mouse_wheel_requires_visible_unobscured_transcript_and_enabled_capture() {
     let (_dir, mut rt, _rx) = make_runtime().await;
     let mut wheel = click(12, 7);
@@ -501,12 +520,6 @@ async fn inline_actions_pick_the_clicked_scene_and_export_only_after_save() {
         "align actions to the transcript margin"
     );
     assert!(
-        rt.handle_mouse(hit_text(&terminal, "Copy ]"))
-            .await
-            .unwrap()
-    );
-    assert_eq!(*copied.lock().unwrap(), [r#"{"first":true}"#]);
-    assert!(
         rt.handle_mouse(hit_text(&terminal, "Export ]"))
             .await
             .unwrap()
@@ -534,6 +547,10 @@ async fn inline_actions_pick_the_clicked_scene_and_export_only_after_save() {
         .unwrap();
     terminal.draw(|f| rt.draw(f).unwrap()).unwrap();
     hit_text(&terminal, "1 / 2");
+    rt.handle_mouse(hit_text(&terminal, "[ Copy source ]"))
+        .await
+        .unwrap();
+    assert_eq!(*copied.lock().unwrap(), [r#"{"first":true}"#]);
     let mut wheel = click(6, 3);
     wheel.kind = MouseEventKind::ScrollDown;
     rt.handle_mouse(wheel).await.unwrap();

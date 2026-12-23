@@ -82,7 +82,7 @@ pub struct Engine {
     pub(crate) team_runtime: Arc<TeamRuntime>,
     tools: ToolSet,
     pub(crate) host_tools: Vec<Arc<dyn rb_tools::Tool>>,
-    /// Child agents: their runs, cancel tree and request permits. See
+    /// Child agents: their runs and cancel tree. See
     /// [`SpawnService`].
     pub(crate) spawns: Arc<crate::spawn::SpawnService>,
     pub(crate) child_mailboxes: Mutex<HashMap<String, Arc<crate::child_steering::Mailbox>>>,
@@ -550,7 +550,6 @@ impl Engine {
 
         let inbox = Arc::new(crate::turns::Inbox::default());
         let spawns = Arc::new(crate::spawn::SpawnService::new(
-            settings.max_concurrent_spawns,
             settings.max_spawn_depth,
             spawn_backend,
             inbox.clone(),

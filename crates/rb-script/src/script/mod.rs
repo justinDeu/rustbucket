@@ -1119,7 +1119,7 @@ mod tests {
                 agent.name
             );
         }
-        // Agents that only look: no way to change a file, whatever the mode.
+        // Investigation roles omit the file editing tools.
         for name in ["explore", "planner", "reviewer", "verifier"] {
             assert!(
                 !has(name, "edit_file") && !has(name, "write_file"),
@@ -1194,7 +1194,10 @@ mod tests {
         let explore = locked.get_agent("explore").unwrap();
         assert_eq!(explore.model.max_tokens, Some(16384));
         // unrelated fields preserved
-        assert_eq!(explore.permission.mode.as_deref(), Some("plan"));
+        assert_eq!(
+            explore.permission,
+            rb_agent::agents::AgentPermissionDefaults::default()
+        );
     }
 
     #[test]

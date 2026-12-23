@@ -45,6 +45,13 @@ pub fn check_edit(tool: &str, original: &Value, edited: &Value) -> Result<Edited
     if !after.get(field).is_some_and(Value::is_string) {
         return Err(format!("the edited input has no text `{field}`"));
     }
+    if tool == "exit_plan"
+        && after[field]
+            .as_str()
+            .is_none_or(|plan| plan.trim().is_empty())
+    {
+        return Err("exit_plan requires a nonempty plan".into());
+    }
     let same_rest = before.iter().filter(|(key, _)| *key != field).count()
         == after.iter().filter(|(key, _)| *key != field).count()
         && before

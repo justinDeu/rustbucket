@@ -1560,12 +1560,10 @@ end
 -- committed message's decoration arrives). The tail's chrome is resolved
 -- once per frame: the turn is still writing the message that will commit,
 -- so the vm has no message id and the assistant's role.
-local function append_streaming_rows(rows, streaming, width, ctx)
+local function append_streaming_rows(rows, streaming, width, ctx, message_count)
   local before = #rows
   local streamed = {}
-  local messages = ctx and ctx.state and ctx.state.transcript
-    and ctx.state.transcript.messages or {}
-  local vm = message_vm({ role = "assistant" }, #messages + 1, ctx, true,
+  local vm = message_vm({ role = "assistant" }, message_count + 1, ctx, true,
     vm_turn(ctx and ctx.state, true))
   ctx = ctx_with(ctx, { chrome = message_chrome(vm), vm = vm })
 
@@ -1659,7 +1657,13 @@ local function append_streaming_rows(rows, streaming, width, ctx)
     elseif block.type == "text" then
       block_gap(streamed)
       stream_cache[key] = stream_cache[key] or rb.ui.markdown.new_stream()
-      if not append_assistant_text_rows(streamed, block.text, width, ctx, stream_cache[key]) then
+      -- Only the unfinished tail is paced. The host chooses a grapheme
+      -- boundary and leaves state intact for commands and other panels.
+      local text = block.text
+      if index == #blocks and type(ctx.stream_visible_bytes) == "number" then
+        text = text:sub(1, ctx.stream_visible_bytes)
+      end
+      if not append_assistant_text_rows(streamed, text, width, ctx, stream_cache[key]) then
         stream_cache[key] = nil
       end
     elseif block.type == "tool_use" then
@@ -1700,21 +1704,20 @@ local function append_streaming_rows(rows, streaming, width, ctx)
     rows[#rows + 1] = row
   end
 
-  -- Append a block-cursor cell at the tail of the last streaming row,
-  -- toggled by `ctx.cursor_on`. The runtime wakes at every 500ms
-  -- wall-clock boundary while streaming is on screen and flips the
-  -- bool, producing a steady 1Hz blink that does not depend on
-  -- terminal SGR-blink support. Copy the row first — the last row may be a
-  -- cached stable node, which must never be mutated (nor keep the cell across
-  -- frames).
-  if #rows > before and ctx and ctx.cursor_on then
+  -- Keep the caret steady as the text advances, then let it blink
+  -- while waiting for more. A styled trailing space can disappear in
+  -- the renderer. Copy the row so the caret stays out of cached Markdown.
+  if #rows > before and ctx and (ctx.cursor_on or type(ctx.stream_visible_bytes) == "number") then
     local last = rows[#rows]
     if type(last) == "table" and last.kind == "line" and last.spans then
       local spans = {}
       for i = 1, #last.spans do
         spans[i] = last.spans[i]
       end
-      spans[#spans + 1] = { text = " ", style = "ui.transcript.gutter.cursor" }
+      local tail = blocks[#blocks]
+      spans[#spans + 1] = tail and tail.type == "text"
+        and { text = "▏", style = "body" }
+        or { text = " ", style = "ui.transcript.gutter.cursor" }
       rows[#rows] = { kind = "line", style = last.style, spans = spans }
     end
   end
@@ -2179,6 +2182,19 @@ local function prepare(ctx)
     local transcript = state.transcript or {}
     local messages = transcript.messages or {}
     local streaming = transcript.streaming or {}
+    -- Keep a just-committed reply in the live rows until the cursor reaches
+    -- its end. Only this panel's history view excludes it. Never truncate
+    -- the shared message or insert a partial reply into the history cache.
+    local last = messages[#messages]
+    if last and last.id == ctx.stream_finished_id and type(ctx.stream_visible_bytes) == "number" then
+      local all, count = messages, #messages - 1
+      messages = setmetatable({}, {
+        __len = function() return count end,
+        __index = function(_, i) if i <= count then return all[i] end end,
+      })
+      local blocks = last.content
+      streaming = { blocks = blocks, text = blocks[#blocks].text }
+    end
     -- The transcript renders borderless: content gets the full panel area
     -- minus a 2-column slack (1 for the baked-in nav gutter, 1 breathing
     -- room at the right edge).
@@ -2737,7 +2753,7 @@ local function prepare(ctx)
     -- frame and are kept out of the cached prefix. `prefix_rows` is treated as
     -- read-only here so the cache stays intact between frames.
     local tail_rows = {}
-    append_streaming_rows(tail_rows, streaming, content_width, ctx)
+    append_streaming_rows(tail_rows, streaming, content_width, ctx, #messages)
     append_live_rows(tail_rows, content_width, ctx, "tail")
     -- The lead blocks go under the last message and above the reply that
     -- streams; in a session with nothing yet, above the welcome screen.

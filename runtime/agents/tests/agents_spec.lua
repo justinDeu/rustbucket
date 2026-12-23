@@ -68,17 +68,9 @@ describe("the catalog", function()
     assert.same(agent.model, {})
   end)
 
-  it("keeps the read-only agents in plan mode", function()
+  it("inherits the parent mode and veto for all task roles", function()
     local s = rb.test.session()
-    for _, name in ipairs({ "explore", "planner", "reviewer" }) do
-      local agent = s:eval("return rb.agents.get('" .. name .. "')")
-      assert.equal(agent.permission.mode, "plan", name)
-    end
-  end)
-
-  it("lets development agents inherit the parent mode while retaining its veto", function()
-    local s = rb.test.session()
-    for _, name in ipairs({ "executor", "verifier", "writer", "quick_task" }) do
+    for _, name in ipairs({ "explore", "planner", "reviewer", "executor", "verifier", "writer", "quick_task" }) do
       local agent = s:eval("return rb.agents.get('" .. name .. "')")
       assert.equal(agent.permission.mode, nil, name)
       assert.equal(agent.permission.combine_with_parent, "veto", name)

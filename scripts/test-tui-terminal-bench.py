@@ -37,6 +37,19 @@ class BenchTests(unittest.TestCase):
         self.assertEqual(result[0]["seq"], 1)
         self.assertNotIn(b"unreported text", parser.buffer)
 
+    def test_ack_precedes_the_next_frame_even_when_a_read_splits_its_marker(self):
+        output = bytearray()
+        terminal = types.SimpleNamespace(write=lambda data, deadline: output.extend(data))
+        first, second = self.marker(), self.marker(seq=2)
+        parser = bench.Markers()
+        frames = bench.forward_frames(parser, first + second[:-3], terminal, 1)
+        self.assertEqual(next(frames)["seq"], 1)
+        self.assertEqual(output, first)
+        self.assertEqual(list(frames), [])
+        rest = list(bench.forward_frames(parser, second[-3:], terminal, 1))
+        self.assertEqual(rest[0]["seq"], 2)
+        self.assertEqual(output, first + second)
+
     def test_errors_fail_closed(self):
         for key in ("errors", "protected_errors", "diagnostics"):
             with self.assertRaises(ValueError):
@@ -130,7 +143,7 @@ class BenchTests(unittest.TestCase):
                     while b"\x1b[6n" in data:
                         head, data = data.split(b"\x1b[6n", 1)
                         queries.append(head)
-                        os.write(master, b"\x1b[12;")
+                        os.write(master, b"\x1b[I\x1b[<35;85;24M\x1b[12;")
                         time.sleep(0.002)
                         os.write(master, b"34R")
         thread = threading.Thread(target=emulator)
@@ -149,6 +162,18 @@ class BenchTests(unittest.TestCase):
             thread.join(timeout=1)
             os.close(master)
             os.close(slave)
+
+    def test_ack_rejects_input_beside_automatic_reports(self):
+        for unexpected in (b"x", b"\x1b[<64;3;4M", b"\x1b[<0;3;4M"):
+            master, slave = pty.openpty()
+            try:
+                with bench.TerminalAck(slave, slave) as terminal:
+                    os.write(master, b"\x1b[I" + unexpected)
+                    with self.assertRaises(ValueError):
+                        terminal.barrier(time.monotonic() + 1)
+            finally:
+                os.close(master)
+                os.close(slave)
 
     def test_ack_timeout_interrupt_restore(self):
         master, slave = pty.openpty()

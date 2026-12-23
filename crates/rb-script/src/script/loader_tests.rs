@@ -166,12 +166,11 @@ fn acceptance_engine_hosts(copy_to: fn(&Path)) {
         assert_eq!(host.configured_continuations(0), 3);
         assert!(host.configured_dirs(vec!["not retained".into()]).is_empty());
         let spawn = host.configured_spawn(rb_schema::config::SpawnOptions {
-            max_concurrent: 1,
             max_depth: 1,
-            max_requests: 100,
+            max_turns: 100,
             ..Default::default()
         });
-        assert_eq!((spawn.max_concurrent, spawn.max_depth), (3, 2));
+        assert_eq!(spawn.max_depth, 2);
         let compaction = host.configured_compaction(Default::default());
         assert!(compaction.enabled);
         assert_eq!(compaction.threshold, 0.85);
@@ -2241,6 +2240,7 @@ const MODE_RULES: [(&str, &[&str]); 4] = [
             "rule.allow-wait",
             "rule.allow-agent-send",
             "rule.allow-agent-message-status",
+            "rule.allow-agent-transcript",
             "rule.allow-monitor-cancel",
             "rule.allow-monitor-list",
             "rule.allow-monitor-register",
@@ -2275,6 +2275,7 @@ const MODE_RULES: [(&str, &[&str]); 4] = [
             "rule.allow-wait",
             "rule.allow-agent-send",
             "rule.allow-agent-message-status",
+            "rule.allow-agent-transcript",
             "rule.allow-monitor-cancel",
             "rule.allow-monitor-list",
             "rule.allow-monitor-register",
@@ -2303,6 +2304,7 @@ const MODE_RULES: [(&str, &[&str]); 4] = [
             "rule.allow-wait",
             "rule.allow-agent-send",
             "rule.allow-agent-message-status",
+            "rule.allow-agent-transcript",
             "rule.allow-monitor-cancel",
             "rule.allow-monitor-list",
             "rule.allow-monitor-register",

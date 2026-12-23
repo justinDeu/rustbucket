@@ -251,6 +251,24 @@ async fn bundled_executor_inherits_regular_and_asks_before_writes_and_shell() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn explore_can_request_approval_for_project_inspection_commands() {
+    let (provider, requests) = FnProvider::new(|n, _| match n {
+        0 => tool_calls(&[("inspect", "shell", json!({"command":"sh inspect-project"}))]),
+        _ => text("finished"),
+    });
+    let s = test_session(fake_config(), provider, "regular", "").await;
+    std::fs::write(s.work.join("inspect-project"), "echo project-summary").unwrap();
+    let mut rx = watch(&s).await;
+    let child = begin(&s, "explore", CancellationToken::new()).await;
+    let item = next_approval(&mut rx).await;
+    assert_eq!(item.mode, "regular");
+    respond(&s, &item, ApprovalDecision::approve_once()).await;
+    assert!(!finish(child).await.is_error);
+    let (output, failed) = result_in(&requests.lock().unwrap()[1], "inspect").unwrap();
+    assert!(!failed && output.contains("project-summary"), "{output}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn bundled_executor_cannot_write_under_parent_plan() {
     let (provider, requests) = FnProvider::new(|n, _| match n {
         0 => tool_calls(&[(

@@ -1,43 +1,14 @@
-//! The spawn service: the table of child agent runs, the permits their
-//! provider requests share, and the backend that runs them.
+//! Child agent runs and the backend that runs them.
 
 use rb_ipc::ServerEvent;
 use rb_schema::transcript::AgentNoticeStatus;
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
 use rb_script::spawn::SpawnBackend;
-
-/// A finite provider-request budget shared by one root's descendants.
-pub(crate) struct RequestBudget {
-    limit: AtomicUsize,
-    used: AtomicUsize,
-}
-
-impl RequestBudget {
-    pub(crate) fn new(limit: usize) -> Self {
-        Self {
-            limit: AtomicUsize::new(limit.max(1)),
-            used: AtomicUsize::new(0),
-        }
-    }
-
-    fn set_limit(&self, limit: usize) {
-        self.limit.store(limit.max(1), Ordering::Release);
-    }
-
-    pub(crate) fn admit(&self) -> bool {
-        self.used
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |used| {
-                (used < self.limit.load(Ordering::Acquire)).then_some(used + 1)
-            })
-            .is_ok()
-    }
-}
 
 /// Owns every child agent run of the engine, foreground and background:
 /// their cancel tokens, how each ended, and who has heard of the end.
@@ -46,12 +17,6 @@ impl RequestBudget {
 /// calls and scripts still use the caller's cancel tree. Closing a session
 /// cancels every run it started.
 pub struct SpawnService {
-    /// Provider requests child agents may have in flight at once. A child
-    /// holds one only while a request streams, never while it waits for its
-    /// own children, so nested spawns cannot starve each other.
-    permits: std::sync::Mutex<HashMap<String, std::sync::Weak<super::permits::Permits>>>,
-    budgets: std::sync::Mutex<HashMap<String, Arc<RequestBudget>>>,
-    max_concurrent: usize,
     /// How many levels below itself a top-level session may start agents.
     max_depth: u8,
     /// The backend set by the host. `None` runs children in the engine.
@@ -110,8 +75,6 @@ pub struct SpawnService {
     run_generations: std::sync::Mutex<HashMap<String, u64>>,
     /// Children the owner stopped through a client, by session id.
     owner_stops: std::sync::Mutex<std::collections::HashSet<String>>,
-    #[cfg(test)]
-    pub(crate) refresh_pause: std::sync::Mutex<Option<Arc<(Notify, Notify)>>>,
 }
 
 /// Held through registration, including across any async preparation.
@@ -408,15 +371,11 @@ fn fit_output(payload: &mut serde_json::Value, output: &str, cap: usize) {
 
 impl SpawnService {
     pub(crate) fn new(
-        max_concurrent: usize,
         max_depth: u8,
         backend: Option<Arc<dyn SpawnBackend>>,
         inbox: Arc<crate::turns::Inbox>,
     ) -> Self {
         Self {
-            permits: std::sync::Mutex::new(HashMap::new()),
-            budgets: std::sync::Mutex::new(HashMap::new()),
-            max_concurrent: max_concurrent.max(1),
             max_depth,
             backend,
             runs: std::sync::Mutex::new(HashMap::new()),
@@ -435,8 +394,6 @@ impl SpawnService {
             session_gates: std::sync::Mutex::new(HashMap::new()),
             next_gate: std::sync::atomic::AtomicU64::new(1),
             run_generations: std::sync::Mutex::new(HashMap::new()),
-            #[cfg(test)]
-            refresh_pause: Default::default(),
         }
     }
 
@@ -453,7 +410,10 @@ impl SpawnService {
         id: &str,
         root: &str,
         limit: usize,
-    ) -> anyhow::Result<LiveSlot> {
+    ) -> anyhow::Result<Option<LiveSlot>> {
+        if limit == 0 {
+            return Ok(None);
+        }
         let runs = self.runs();
         let mut preparing = self.preparing.lock().unwrap_or_else(|e| e.into_inner());
         // A registered run may still hold its reservation for an instant.
@@ -470,10 +430,10 @@ impl SpawnService {
                 .count();
         anyhow::ensure!(live < limit, super::live_cap_refusal(live, limit));
         preparing.insert(id.to_owned(), root.to_owned());
-        Ok(LiveSlot {
+        Ok(Some(LiveSlot {
             spawns: self.clone(),
             id: id.to_owned(),
-        })
+        }))
     }
 
     pub(super) fn runs(&self) -> std::sync::MutexGuard<'_, HashMap<String, Run>> {
@@ -502,38 +462,8 @@ impl SpawnService {
             .remove(id);
     }
 
-    #[cfg(test)]
-    pub(crate) async fn pause_refresh(&self) {
-        let pause = self.refresh_pause.lock().unwrap().take();
-        if let Some(pause) = pause {
-            pause.0.notify_one();
-            pause.1.notified().await;
-        }
-    }
-
-    pub(crate) fn permits(&self, root: &str, limit: usize) -> Arc<super::permits::Permits> {
-        let mut roots = self.permits.lock().unwrap();
-        roots.retain(|_, permits| permits.strong_count() > 0);
-        let slot = roots.entry(root.to_owned()).or_default();
-        let permits = slot.upgrade().unwrap_or_default();
-        *slot = Arc::downgrade(&permits);
-        permits.set_limit(limit);
-        permits
-    }
-
-    pub(crate) fn request_budget(&self, root: &str, limit: usize) -> Arc<RequestBudget> {
-        let mut roots = self.budgets.lock().unwrap_or_else(|e| e.into_inner());
-        let budget = roots
-            .entry(root.to_owned())
-            .or_insert_with(|| Arc::new(RequestBudget::new(limit)))
-            .clone();
-        budget.set_limit(limit);
-        budget
-    }
-
     pub(crate) fn options(&self, host: &crate::script::LuaHost) -> rb_schema::config::SpawnOptions {
         host.configured_spawn(rb_schema::config::SpawnOptions {
-            max_concurrent: self.max_concurrent,
             max_depth: self.max_depth as usize,
             ..Default::default()
         })
@@ -1150,10 +1080,6 @@ impl SpawnService {
     /// sessions go as each run winds down.
     pub(crate) fn close_session(&self, session_id: &str) {
         self.cancel_messages(session_id);
-        self.budgets
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(session_id);
         self.roster
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -1725,7 +1651,7 @@ mod tests {
     use super::*;
 
     fn service() -> SpawnService {
-        SpawnService::new(2, 3, None, Default::default())
+        SpawnService::new(3, None, Default::default())
     }
 
     #[test]
@@ -2155,6 +2081,19 @@ mod tests {
     }
 
     #[test]
+    fn default_fanout_does_not_limit_live_children() {
+        let spawns = Arc::new(service());
+        let limit = rb_schema::config::SpawnOptions::default().max_live;
+        let _slots: Vec<_> = (0..32)
+            .map(|i| {
+                spawns
+                    .reserve_live(&format!("child{i}"), "root", limit)
+                    .unwrap()
+            })
+            .collect();
+    }
+
+    #[test]
     fn live_children_count_per_root_tree() {
         let spawns = Arc::new(service());
         // Two live runs of root `p`, one of them nested below an ended
@@ -2436,50 +2375,6 @@ mod tests {
         assert!(!token.is_cancelled());
         assert!(spawns.cancel("p", "c1").is_some());
         assert!(token.is_cancelled());
-    }
-
-    #[test]
-    fn request_budget_is_shared_updates_its_limit_and_resets_only_when_root_closes() {
-        let spawns = service();
-        let first = spawns.request_budget("root", 2);
-        let nested = spawns.request_budget("root", 2);
-        assert!(Arc::ptr_eq(&first, &nested));
-        assert!(first.admit());
-        assert!(nested.admit());
-        assert!(!first.admit());
-
-        let reloaded = spawns.request_budget("root", 3);
-        assert!(Arc::ptr_eq(&first, &reloaded));
-        assert!(
-            reloaded.admit(),
-            "raising the live limit must unbrick admission"
-        );
-        assert!(!first.admit());
-
-        spawns.close_session("child");
-        assert!(!spawns.request_budget("root", 3).admit());
-        spawns.close_session("root");
-        assert!(spawns.request_budget("root", 2).admit());
-    }
-
-    #[test]
-    fn request_budget_exhaustion_is_atomic_and_independent_per_root() {
-        let spawns = Arc::new(service());
-        let budget = spawns.request_budget("root-a", 16);
-        let admitted = std::thread::scope(|scope| {
-            let handles: Vec<_> = (0..64)
-                .map(|_| {
-                    let budget = budget.clone();
-                    scope.spawn(move || budget.admit() as usize)
-                })
-                .collect();
-            handles
-                .into_iter()
-                .map(|handle| handle.join().unwrap())
-                .sum::<usize>()
-        });
-        assert_eq!(admitted, 16);
-        assert!(spawns.request_budget("root-b", 1).admit());
     }
 
     #[tokio::test]

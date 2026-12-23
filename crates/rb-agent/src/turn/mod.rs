@@ -53,6 +53,7 @@ use record::{
 };
 use request::{build_request, prepare_images};
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use tokio_util::sync::CancellationToken;
 
 /// How many replies in a row may say they are not over before the turn ends
@@ -195,7 +196,7 @@ pub async fn run_turn_with_options(
             &result,
             Ok(TurnOutcome::Completed { stop_reason })
                 if !matches!(stop_reason, StopReason::Other(label)
-                    if label == "max_turns" || label == HANDOFF_STOP || label == TOOL_STOP || label == PARK_STOP || label == "auto_denial_limit")
+                    if label == FailureKind::MaxTurns.as_str() || label == HANDOFF_STOP || label == TOOL_STOP || label == PARK_STOP || label == "auto_denial_limit")
         );
         if !finished || continuations >= meta.max_continuations || text.trim().is_empty() {
             return result;
@@ -423,6 +424,18 @@ async fn run_loop(
     let mut note_render_retried = false;
     // Replies since the last tool call that asked to go on.
     let mut paused_in_a_row = 0;
+    // The lead presents the plan. A child can be constrained by its
+    // planning parent without having to present a plan of its own.
+    let interactive_plan = matches!(
+        setup.state.get::<rb_schema::session::SessionOrigin>(),
+        Some(rb_schema::session::SessionOrigin::Tui)
+    ) && setup.active_agent.is_none()
+        && tools.get("exit_plan").is_some()
+        && options
+            .visible_tools
+            .as_ref()
+            .is_none_or(|names| names.iter().any(|name| name == "exit_plan"));
+    let mut reminded_to_submit_plan = false;
 
     loop {
         // A parked turn makes no request: the host writes the parked call's
@@ -458,19 +471,22 @@ async fn run_loop(
             return Ok(TurnOutcome::Cancelled);
         }
 
-        // The cap counts answers in the transcript, not in this call, so an
-        // approval continuation that starts a fresh call keeps counting.
+        // Child runs retain their count even if compaction removed old
+        // answers or a steer added a user message.
         // Every tool call of the last answer has its result by now, so
         // stopping here leaves the transcript valid, as a cancel does.
         if let Some(limit) = setup.limits.max_turns
-            && answers_this_turn(&session.messages) >= limit
+            && options.run_turns.as_ref().map_or_else(
+                || answers_this_turn(&session.messages),
+                |turns| turns.load(Ordering::Relaxed),
+            ) >= limit
         {
             sink.send(TurnEvent::TurnLimitReached {
                 session_id: session.id.clone(),
                 max_turns: limit,
             });
             return Ok(TurnOutcome::Completed {
-                stop_reason: StopReason::Other("max_turns".to_string()),
+                stop_reason: StopReason::Other(FailureKind::MaxTurns.as_str().to_string()),
             });
         }
 
@@ -719,6 +735,9 @@ async fn run_loop(
             Some(breakdown),
         )
         .await?;
+        if let Some(turns) = &options.run_turns {
+            turns.fetch_add(1, Ordering::Relaxed);
+        }
         // The provider took the request, so the next one may compact again.
         compacted_for_request = false;
 
@@ -822,6 +841,26 @@ async fn run_loop(
                             && message_epoch.is_some_and(|epoch| queue.message_epoch() != epoch)
                     }))
             {
+                continue;
+            }
+            // Give the model one correction if it stopped before submitting
+            // the plan. Never loop on a model that ignores the requirement.
+            if interactive_plan
+                && matches!(final_stop_reason, StopReason::EndTurn)
+                && setup.current_mode() == "plan"
+            {
+                anyhow::ensure!(
+                    !reminded_to_submit_plan,
+                    "Plan mode ended without a plan. The model did not call exit_plan."
+                );
+                reminded_to_submit_plan = true;
+                let mut note = NoteSpec::new(
+                    "plan_required",
+                    "Submit the complete plan now with exit_plan. Use ask if a user decision is needed.",
+                );
+                note.lifetime = rb_schema::hook::NoteLifetime::Cleared;
+                opening.push(Note::core(note));
+                reason = InjectReason::Continue;
                 continue;
             }
             return Ok(TurnOutcome::Completed {

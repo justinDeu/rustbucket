@@ -60,6 +60,29 @@ fn error_of(models: &str) -> String {
 }
 
 #[test]
+fn provider_concurrency_is_optional_and_checked() {
+    let host = host();
+    add(&host, "{}").unwrap();
+    assert_eq!(declared(&host, P).max_concurrent_requests, None);
+    let old = format!("rb.providers.register('{P}', {{max_concurrent=2}})");
+    let error = run(&host, &old).unwrap_err();
+    assert!(error.to_string().contains("use max_concurrent_requests"));
+    for value in ["-1", "1.5", "'2'", "65536"] {
+        let source = format!("rb.providers.register('{P}', {{max_concurrent_requests={value}}})");
+        assert!(run(&host, &source).is_err(), "{source}");
+    }
+    run(
+        &host,
+        &format!(
+            "rb.providers.register('{P}', {{max_concurrent_requests=2}})
+        assert(rb.providers.get('{P}').max_concurrent_requests == 2)"
+        ),
+    )
+    .unwrap();
+    assert_eq!(declared(&host, P).max_concurrent_requests, Some(2));
+}
+
+#[test]
 fn a_list_of_names_is_the_menu_hint_it_always_was() {
     let host = host();
     add(&host, "{ 'gpt-5.4', 'gpt-5.4-mini' }").unwrap();

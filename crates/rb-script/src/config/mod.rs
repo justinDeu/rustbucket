@@ -154,12 +154,6 @@ pub struct Settings {
     /// Reasoning effort for sessions and agents that set none of their own.
     /// Defaults to [`ReasoningEffort::Medium`].
     pub reasoning_effort: ReasoningEffort,
-    /// Maximum number of provider requests child agents may have in flight
-    /// at once. A child holds a slot only while its request streams, so
-    /// nested spawns never wait on each other. Prevents blasting the
-    /// upstream API with too many simultaneous requests (e.g. z.ai limits
-    /// to ~5). Defaults to 5.
-    pub max_concurrent_spawns: usize,
     /// How many levels of child agents a top-level session may start below
     /// itself: 1 lets its children start none. An agent definition's own
     /// `spawn.max_depth` may lower it further down the tree. Defaults to 3.
@@ -207,7 +201,6 @@ impl Default for Settings {
             stream_idle_timeout_secs: DEFAULT_STREAM_IDLE_TIMEOUT_SECS,
             max_output_tokens: None,
             reasoning_effort: ReasoningEffort::default(),
-            max_concurrent_spawns: 5,
             max_spawn_depth: DEFAULT_MAX_SPAWN_DEPTH,
             max_tool_result_chars: 30_000,
             compaction: CompactionConfig::default(),
@@ -426,10 +419,6 @@ impl AppConfig {
         let reasoning_effort =
             resolve_reasoning_effort(env::var("RUSTBUCKET_REASONING_EFFORT").ok().as_deref());
 
-        let max_concurrent_spawns = number("RUSTBUCKET_MAX_CONCURRENT_SPAWNS")
-            .and_then(|v| usize::try_from(v).ok())
-            .unwrap_or(defaults.max_concurrent_spawns);
-
         let max_spawn_depth = number("RUSTBUCKET_MAX_SPAWN_DEPTH")
             .and_then(|v| u8::try_from(v).ok())
             .unwrap_or(defaults.max_spawn_depth);
@@ -466,7 +455,6 @@ impl AppConfig {
                 stream_idle_timeout_secs,
                 max_output_tokens,
                 reasoning_effort,
-                max_concurrent_spawns,
                 max_spawn_depth,
                 max_tool_result_chars,
                 compaction: defaults.compaction,

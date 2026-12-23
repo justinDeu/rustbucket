@@ -23,6 +23,7 @@ pub use rb_schema::session::SpawnSurface;
 /// The name of the tool that starts a child agent and waits for it. A child
 /// that may spawn sees it whatever its tool list says.
 pub const SPAWN_TOOL_NAME: &str = "spawn";
+const TRANSCRIPT_TOOL_NAME: &str = "agent_transcript";
 
 /// The name of the tool a child spawned with an `output_schema` records its
 /// result through. The engine registers it for that child alone.
@@ -597,9 +598,14 @@ pub fn authorize_spawn(
         })
     } else {
         intersect_tool_visibility(parent.visible_tools.as_deref(), &agent).map(|mut names| {
-            names.retain(|name| name != SPAWN_TOOL_NAME && name != SUBMIT_RESULT_TOOL_NAME);
+            names.retain(|name| {
+                name != SPAWN_TOOL_NAME
+                    && name != TRANSCRIPT_TOOL_NAME
+                    && name != SUBMIT_RESULT_TOOL_NAME
+            });
             if can_spawn {
                 names.push(SPAWN_TOOL_NAME.to_string());
+                names.push(TRANSCRIPT_TOOL_NAME.to_string());
             }
             // The tool the child hands its result in with is not one its
             // agent's tool list could have named.
@@ -1178,7 +1184,8 @@ mod tests {
             Some(vec![
                 "read_file".into(),
                 "shell".into(),
-                SPAWN_TOOL_NAME.into()
+                SPAWN_TOOL_NAME.into(),
+                TRANSCRIPT_TOOL_NAME.into()
             ])
         );
         let narrow_context = narrow_plan.context(modes());

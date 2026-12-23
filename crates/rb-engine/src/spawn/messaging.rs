@@ -551,12 +551,7 @@ mod tests {
     /// that the resume may yet turn into nothing.
     #[test]
     fn a_duplicate_send_while_a_resume_starts_is_told_to_retry() {
-        let spawns = Arc::new(super::super::SpawnService::new(
-            2,
-            3,
-            None,
-            Default::default(),
-        ));
+        let spawns = Arc::new(super::super::SpawnService::new(3, None, Default::default()));
         let request = send("act");
         let mut reservation = spawns
             .reserve_resume("p", &request, "child")
@@ -583,12 +578,7 @@ mod tests {
     /// A refused resume gives the action id back.
     #[test]
     fn a_resume_that_did_not_start_frees_its_action_id() {
-        let spawns = Arc::new(super::super::SpawnService::new(
-            2,
-            3,
-            None,
-            Default::default(),
-        ));
+        let spawns = Arc::new(super::super::SpawnService::new(3, None, Default::default()));
         let request = send("act");
         let reservation = spawns
             .reserve_resume("p", &request, "child")

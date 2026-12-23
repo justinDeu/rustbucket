@@ -576,6 +576,8 @@ fn label_of(labels: &BTreeMap<String, String>, name: &str) -> String {
 /// approval quiet gap.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct UiTiming {
+    /// Smooth bursts of assistant prose at the display boundary.
+    pub smooth_streaming: bool,
     /// How long a frame waits when the one before queued another.
     pub redraw_pace: Duration,
     /// Cursor blink half-period. `None` keeps the cursor steady.
@@ -593,6 +595,7 @@ impl UiTiming {
             Duration::from_millis(knob.clamp_u32(value).into())
         };
         Self {
+            smooth_streaming: options.smooth_streaming,
             redraw_pace: ms(k::REDRAW_PACE_MS, options.redraw_pace_ms),
             cursor_blink: (options.cursor_blink_ms != 0)
                 .then(|| ms(k::CURSOR_BLINK_MS, options.cursor_blink_ms)),

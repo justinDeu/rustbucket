@@ -371,6 +371,12 @@ impl TuiRuntime {
         self.leave_child_observation().await?;
         self.leave_session(previous).await?;
         if switched {
+            self.surface.child_histories.clear();
+            self.surface.input.history = Default::default();
+            self.surface
+                .input
+                .history
+                .load_from_transcript(&self.snapshot.transcript.messages);
             // A late reply cannot carry the old conversation's draft here.
             self.history_refused();
             // The launch's unlock covered the session left, not this one.

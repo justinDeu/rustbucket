@@ -15,11 +15,11 @@ mod fork;
 mod list_models;
 mod message_journal;
 mod messaging;
-mod permits;
 mod result;
 pub(crate) mod routing;
 mod service;
 mod tools;
+mod transcript;
 pub(crate) mod worktrees;
 
 pub use apply::AppliedChanges;
@@ -44,7 +44,7 @@ use tokio_util::sync::CancellationToken;
 pub(crate) struct PreparedRun {
     backend: Arc<dyn SpawnBackend>,
     resume: Option<ResumeStart>,
-    slot: service::LiveSlot,
+    slot: Option<service::LiveSlot>,
 }
 
 /// What the lead gets back from a child with its own lifetime. Input
@@ -62,29 +62,6 @@ enum Launch {
 }
 
 impl Engine {
-    pub(crate) async fn refresh_spawn_permits(&self, root: &str) -> Arc<permits::Permits> {
-        loop {
-            let runtime = self.get_runtime(root).await;
-            let limit = match &runtime {
-                Some(runtime) => self.spawns.options(&runtime.host).max_concurrent,
-                None => self.settings.read(|s| s.max_concurrent_spawns).await,
-            };
-            #[cfg(test)]
-            self.spawns.pause_refresh().await;
-            // Read Lua options outside the registry lock, then reject a snapshot
-            // replaced meanwhile. Publication and limiter updates share this lock.
-            let runtimes = self.sessions.runtimes().await;
-            let current = runtimes.get(root);
-            let unchanged = match (runtime.as_ref(), current) {
-                (Some(before), Some(now)) => Arc::ptr_eq(before, now),
-                (None, None) => true,
-                _ => false,
-            };
-            if unchanged {
-                return self.spawns.permits(root, limit);
-            }
-        }
-    }
     /// Spawn a child agent of `request.parent_session_id`, outside any turn,
     /// and wait for it. Teams start their members this way. The parent is a
     /// top-level session in its current mode.

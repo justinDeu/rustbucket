@@ -184,12 +184,16 @@ pub struct ClipboardImage {
     pub data: Vec<u8>,
 }
 
-/// Where the TUI looks for an image the user copied. A trait so a test
-/// pastes a fake one, without a display server.
+/// Image transfers are separate from text and OSC 52. A test or headless
+/// UI can supply its own clipboard without touching the desktop.
 pub trait ClipboardImages: Send + Sync {
     /// The image on the clipboard, or `None` when it holds none. `Err` when
     /// a read failed or the clipboard offers only unsupported image formats.
     fn read_image(&self) -> Result<Option<ClipboardImage>>;
+
+    fn write_png(&self, _png: &[u8]) -> Result<()> {
+        anyhow::bail!("Image clipboard unavailable. Use Export to save the PNG.")
+    }
 }
 
 /// The platform's clipboard: `wl-paste` on Wayland, `xclip` on X11,
@@ -203,6 +207,32 @@ const CLIPBOARD_TOOL_TIMEOUT: Duration = Duration::from_secs(3);
 pub(crate) const MAX_CLIPBOARD_IMAGE_BYTES: usize = 25 * 1024 * 1024;
 
 impl ClipboardImages for SystemClipboard {
+    fn write_png(&self, png: &[u8]) -> Result<()> {
+        anyhow::ensure!(!host_effects_off(), "Image clipboard disabled");
+        let deadline = Instant::now() + CLIPBOARD_TOOL_TIMEOUT;
+        if cfg!(target_os = "macos") {
+            // pbcopy handles text. Send raw bytes to AppKit through stdin.
+            let script = r#"ObjC.import("AppKit")
+                const png = $.NSFileHandle.fileHandleWithStandardInput.readDataToEndOfFile
+                const board = $.NSPasteboard.generalPasteboard
+                board.clearContents
+                if (!board.setDataForType(png, $.NSPasteboardTypePNG)) throw Error("PNG copy failed")"#;
+            return write_image_tool(
+                "osascript",
+                &["-l", "JavaScript", "-e", script],
+                &[],
+                png,
+                deadline,
+            );
+        }
+        let env = tmux_displays(deadline)?;
+        write_desktop_png(
+            &env,
+            std::env::var_os("WAYLAND_DISPLAY").is_some(),
+            |program, args| write_image_tool(program, args, &env, png, deadline),
+        )
+    }
+
     fn read_image(&self) -> Result<Option<ClipboardImage>> {
         if host_effects_off() {
             return Ok(None);
@@ -228,20 +258,92 @@ impl ClipboardImages for SystemClipboard {
     }
 }
 
+// A tmux pane may be attached to a different desktop from the launching
+// shell. Reads and writes must use the same display and fallback order.
+fn desktop_order(
+    displays: &[(String, String)],
+    inherited_wayland: bool,
+) -> impl Iterator<Item = bool> {
+    let wayland_first = !displays.is_empty() || inherited_wayland;
+    [wayland_first, !wayland_first].into_iter().filter(|&wl| {
+        let display = if wl { "WAYLAND_DISPLAY" } else { "DISPLAY" };
+        displays.is_empty() || displays.iter().any(|(key, _)| key == display)
+    })
+}
+
+fn write_desktop_png(
+    displays: &[(String, String)],
+    inherited_wayland: bool,
+    mut write: impl FnMut(&str, &[&str]) -> Result<()>,
+) -> Result<()> {
+    for wl in desktop_order(displays, inherited_wayland) {
+        let result = if wl {
+            write("wl-copy", &["--type", "image/png"])
+        } else {
+            write(
+                "xclip",
+                &["-selection", "clipboard", "-t", "image/png", "-i"],
+            )
+        };
+        if result.is_ok() {
+            return Ok(());
+        }
+    }
+    anyhow::bail!("Could not copy PNG. Check wl-copy (Wayland) or xclip (X11), or use Export.")
+}
+
+fn write_image_tool(
+    program: &str,
+    args: &[&str],
+    env: &[(String, String)],
+    png: &[u8],
+    deadline: Instant,
+) -> Result<()> {
+    use std::process::Stdio;
+    anyhow::ensure!(Instant::now() < deadline, "Image clipboard timed out");
+    let mut child = std::process::Command::new(program)
+        .args(args)
+        .envs(env.iter().map(|(key, value)| (key, value)))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let mut stdin = child.stdin.take().expect("piped input");
+    let data = png.to_vec();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let result = stdin.write_all(&data);
+        drop(stdin);
+        let _ = tx.send(result);
+    });
+    let written = rx.recv_timeout(deadline.saturating_duration_since(Instant::now()));
+    if !matches!(written, Ok(Ok(()))) || !tool_succeeded(&mut child, deadline) {
+        let _ = child.kill();
+        let _ = child.wait();
+        anyhow::bail!("{program} failed to copy PNG");
+    }
+    Ok(())
+}
+
+fn tool_succeeded(child: &mut std::process::Child, deadline: Instant) -> bool {
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return status.success(),
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::park_timeout(Duration::from_millis(2))
+            }
+            _ => return false,
+        }
+    }
+}
+
 fn read_desktop_image(
     displays: &[(String, String)],
     inherited_wayland: bool,
     mut read: impl FnMut(&str, &[&str], usize) -> ToolRun,
 ) -> Result<Option<ClipboardImage>> {
     let mut failed = false;
-    // A pane with a display of its own must never fall back to a stale
-    // desktop inherited by the long-running client, even if a tool fails.
-    let wayland_first = !displays.is_empty() || inherited_wayland;
-    for wl in [wayland_first, !wayland_first] {
-        let display = if wl { "WAYLAND_DISPLAY" } else { "DISPLAY" };
-        if !displays.is_empty() && !displays.iter().any(|(key, _)| key == display) {
-            continue;
-        }
+    for wl in desktop_order(displays, inherited_wayland) {
         let (program, args): (_, &[&str]) = if wl {
             ("wl-paste", &["--list-types"])
         } else {
@@ -398,17 +500,11 @@ fn run_tool(
     });
     let result = match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
         Ok(Ok(out)) if out.len() > limit => ToolRun::TooLarge(limit),
-        Ok(Ok(out)) => loop {
-            match child.try_wait() {
-                Ok(Some(status)) if status.success() && !out.is_empty() => {
-                    return ToolRun::Out(out);
-                }
-                Ok(Some(_)) => return ToolRun::Failed,
-                Err(_) => break ToolRun::Failed,
-                Ok(None) if Instant::now() >= deadline => break ToolRun::TimedOut,
-                Ok(None) => std::thread::park_timeout(Duration::from_millis(2)),
-            }
-        },
+        Ok(Ok(out)) if tool_succeeded(&mut child, deadline) && !out.is_empty() => {
+            return ToolRun::Out(out);
+        }
+        Ok(Ok(_)) if Instant::now() >= deadline => ToolRun::TimedOut,
+        Ok(Ok(_)) => ToolRun::Failed,
         Ok(Err(_)) => ToolRun::Failed,
         Err(_) => ToolRun::TimedOut,
     };
@@ -507,6 +603,33 @@ mod tests {
             assert!(result.is_err());
             assert_eq!(tools, [expected]);
         }
+    }
+
+    #[test]
+    fn image_copy_uses_png_and_respects_the_attached_desktop() {
+        for (pane, expected) in [("%7|:42|", "xclip"), ("%7||wayland-2", "wl-copy")] {
+            let displays = parse_displays("%7", pane).unwrap();
+            let mut calls = 0;
+            let result = write_desktop_png(&displays, expected == "xclip", |tool, args| {
+                calls += 1;
+                assert_eq!(tool, expected);
+                assert!(args.contains(&"image/png"));
+                anyhow::bail!("unavailable")
+            });
+            assert!(result.is_err());
+            assert_eq!(calls, 1);
+        }
+        let mut tools = vec![];
+        write_desktop_png(&[], true, |tool, args| {
+            tools.push(tool.to_owned());
+            if tool == "wl-copy" {
+                anyhow::bail!("unavailable")
+            }
+            assert_eq!(args, ["-selection", "clipboard", "-t", "image/png", "-i"]);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(tools, ["wl-copy", "xclip"]);
     }
 
     #[test]

@@ -556,8 +556,10 @@ pub struct SurfaceState {
     /// The main session's draft while a child's view is open: the input
     /// belongs to the child then, and the draft comes back on return.
     pub parent_draft: Option<InputState>,
+    /// Only lines the user submitted here. A spawned task or a fork's
+    /// inherited transcript must not become editable command history.
+    pub(crate) child_histories: HashMap<String, InputHistory>,
     pub input: InputState,
-    pub history: InputHistory,
     pub focus: Option<String>,
     pub mode: String,
     pub mode_before_approval: Option<String>,
@@ -766,6 +768,9 @@ pub struct CodeBlockSelection {
 
 #[derive(Clone, Debug, Default)]
 pub struct InputState {
+    /// Navigation and the recalled draft belong to this editor. Opening a
+    /// child sets them aside with the main session's text and cursor.
+    pub history: InputHistory,
     pub text: String,
     pub cursor: usize,
     /// A selection in the input, as ordered byte offsets `start..stop`
@@ -843,6 +848,16 @@ impl InputHistory {
     /// Whether we are currently navigating history (not at the draft position).
     pub fn is_navigating(&self) -> bool {
         self.position < self.entries.len()
+    }
+
+    /// Leave the editor empty on the next visit, with its submitted lines
+    /// still available to Up.
+    pub(crate) fn take_submitted(&mut self) -> Option<Self> {
+        if self.entries.is_empty() {
+            return None;
+        }
+        self.reset_nav();
+        Some(std::mem::take(self))
     }
 
     /// Reset navigation to the draft position without clearing entries.

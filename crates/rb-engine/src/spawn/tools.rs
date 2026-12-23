@@ -58,7 +58,7 @@ fn spawn_schema(background: bool, project_worktrees: bool) -> serde_json::Value 
     let mut schema = serde_json::json!({
         "type": "object",
         "properties": {
-            "agent": { "type": "string", "description": "Registered role for the task. Required unless resuming. Put model names in model." },
+            "agent": { "type": "string", "description": "Choose a registered role by its deliverable. Use an implementation role for mixed work and an exploration role only for lookups. Required unless resuming. Put model names in model." },
             "task": {
                 "type": "string",
                 "description": "All the child sees: include the context it needs"
@@ -66,7 +66,7 @@ fn spawn_schema(background: bool, project_worktrees: bool) -> serde_json::Value 
             "title": { "type": "string", "description": "Optional short user-facing focus for this run (no secrets)" },
             "mode": {
                 "type": "string",
-                "description": "A stricter permission mode for the child, such as 'plan'"
+                "description": "Omit to inherit permissions. Set only when a stricter mode is required."
             },
             "provider": { "type": "string", "description": "Exact provider for a user-requested model" },
             "model": { "type": "string", "description": "Exact model slug, @alias or configured automatic tier. Omit for defaults." },
@@ -876,6 +876,12 @@ impl Engine {
         if host.web_search_enabled() {
             extra.push(Arc::new(rb_tools::web_search::WebSearchTool::default()));
         }
+        // Existing children remain readable when spawning has been disabled.
+        if !context.fork && (lead || context.can_spawn()) {
+            extra.push(Arc::new(super::transcript::TranscriptTool::new(
+                self.clone(),
+            )));
+        }
         if context.can_spawn() {
             let agents = {
                 let registry = host.agents_registry();
@@ -890,6 +896,9 @@ impl Engine {
             descriptor
                 .description
                 .push_str(&super::routing::guidance(&host.model_options(), lead));
+            descriptor.description.push_str(
+                "\nUse agent_transcript(spawn_id) at any time to inspect a child's work, even while it runs.",
+            );
             extra.push(Arc::new(SpawnTool {
                 engine: self.clone(),
                 descriptor,

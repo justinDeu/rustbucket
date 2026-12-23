@@ -4,6 +4,12 @@ The default permission policy, a runtime component. It registers `plan`,
 `regular`, `auto` and the launch-only `dangerous`, their rules, and the catalogs of read-only and
 development shell commands.
 
+In `plan`, the interactive lead must submit a nonempty plan with `exit_plan`
+for approval. A reply that stops short gets one reminder. The turn reports
+an error if the model still finishes without submitting the plan. Headless
+runs can return the plan as text. A child of a planning session inherits
+its tool restrictions and returns its assigned result to the lead.
+
 If no mode is registered (the component is off or broken), the session still
 opens, in a built-in mode named `ask` that asks before every action and honors
 no standing allow. An error diagnostic names the cause.

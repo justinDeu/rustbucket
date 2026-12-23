@@ -384,7 +384,7 @@ impl TuiRuntime {
             .and_then(|rest| rest.split_whitespace().next())
             .unwrap_or("");
         if owner || !(is_command && super::is_owner_command(typed_word)) {
-            self.surface.history.push(input.clone());
+            self.surface.input.history.push(input.clone());
         }
         if is_command {
             self.jump_transcript_bottom();
@@ -760,7 +760,7 @@ impl TuiRuntime {
                     // it.
                     self.pull_back_last_pending().await?;
                 } else if (child_view || self.surface.attachments.is_empty())
-                    && let Some(text) = self.surface.history.navigate_older(&input.text)
+                    && let Some(text) = input.history.navigate_older(&input.text)
                 {
                     input.text = text.to_string();
                     input.cursor = input.text.len();
@@ -773,13 +773,13 @@ impl TuiRuntime {
                 if let Some(new_cursor) = new_cursor {
                     input.cursor = new_cursor;
                 } else if child_view || self.surface.attachments.is_empty() {
-                    let was_navigating = self.surface.history.is_navigating();
-                    if let Some(text) = self.surface.history.navigate_newer() {
+                    let was_navigating = input.history.is_navigating();
+                    if let Some(text) = input.history.navigate_newer() {
                         input.text = text.to_string();
                         input.cursor = input.text.len();
                     } else if was_navigating {
                         // Returned to draft.
-                        let draft = self.surface.history.draft().to_string();
+                        let draft = input.history.draft().to_string();
                         input.text = draft;
                         input.cursor = input.text.len();
                     }
@@ -1049,10 +1049,11 @@ impl TuiRuntime {
     /// blink wake-up so the cursor toggles even when no model deltas
     /// are arriving to redraw the screen on their own.
     pub(crate) fn is_cursor_visible(&self) -> bool {
-        !self.snapshot.transcript.streaming.text.is_empty()
-            || !self.snapshot.transcript.streaming.thinking.is_empty()
-            || !self.snapshot.transcript.streaming.tool_uses.is_empty()
-            || self.snapshot.transcript.streaming.waiting
+        let streaming = &self.snapshot.displayed_transcript().streaming;
+        !streaming.text.is_empty()
+            || !streaming.thinking.is_empty()
+            || !streaming.tool_uses.is_empty()
+            || streaming.waiting
             || self.surface.waiting_since.is_some()
     }
 

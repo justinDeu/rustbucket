@@ -374,7 +374,7 @@ end
 
 function M.render(ctx)
   local _, draw = M.prepare(ctx)
-  return draw(ctx)
+  return draw()
 end
 
 -- Keys ---------------------------------------------------------------------
@@ -396,13 +396,13 @@ end
 
 local function down_from_input(ctx)
   local children = M.children(ctx and ctx.state)
-  if #children == 0 then
+  if #children == 0 or rb.ui.input.get().browsing_history then
     rb.ui.action.run("input.move_down")
     return
   end
   local row, rows = rb.ui.input.cursor_row()
   if row >= rows - 1 then
-    M.sel = children[1].id
+    M.sel = "main"
     rb.ui.focus.panel(M.PANEL)
   else
     rb.ui.action.run("input.move_down")
@@ -414,7 +414,7 @@ local function open_selected(ctx)
   local id = order[selection(order)]
   rb.ui.focus.input()
   if id == "main" then
-    if ctx and ctx.state and ctx.state.observation then rb.ui.agent.back() end
+    rb.ui.agent.main()
   else
     rb.ui.agent.open(id)
   end
@@ -443,7 +443,7 @@ rb.ui.action.register("agents.prev", function(ctx) move(ctx, -1) end,
 rb.ui.action.register("agents.open", open_selected,
   { description = "Open the selected agent, or return to the main view" })
 rb.ui.action.register("agents.leave", leave,
-  { description = "Return to the main view and the input" })
+  { description = "Return to the input and go up one level" })
 
 rb.ui.keymap.set("insert", "<Down>", "agents.down", { desc = "Move down, or into the agent list" })
 local function bind(key, action, desc)
@@ -454,6 +454,6 @@ end
 bind("<Down>", "agents.next", "Next agent")
 bind("<Up>", "agents.prev", "Previous agent")
 bind("<Enter>", "agents.open", "Open the agent")
-bind("<Esc>", "agents.leave", "Back to the main view")
+bind("<Esc>", "agents.leave", "Back one level")
 
 return M

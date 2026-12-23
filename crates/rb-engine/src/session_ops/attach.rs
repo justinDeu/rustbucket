@@ -24,7 +24,7 @@ pub enum Release {
 }
 
 /// How many saved parents a finished child's lineage is followed through.
-const MAX_LINEAGE: usize = 32;
+const MAX_LINEAGE: usize = u8::MAX as usize;
 
 impl Engine {
     /// Put a client on `bus`, the session's, with `attach`, and mark its
@@ -226,6 +226,17 @@ impl Engine {
         if !bus.is_input_owner(owner) {
             anyhow::bail!("parent input ownership required");
         }
+        self.saved_descendant(parent, child).await
+    }
+
+    /// Check persisted lineage for both the watch and the model's transcript
+    /// tool. A session ID alone never grants access to another tree.
+    pub(crate) async fn saved_descendant(
+        &self,
+        parent: &str,
+        child: &str,
+    ) -> Result<rb_agent::session::SessionRecord> {
+        anyhow::ensure!(parent != child, "not a descendant of parent");
         let record = self.store.peek(child).await?;
         let mut up = record.parent_id.clone();
         let mut hops = 0;

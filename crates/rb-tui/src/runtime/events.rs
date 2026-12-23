@@ -7,6 +7,9 @@ impl TuiRuntime {
         let reloaded = matches!(&event, ServerEvent::PermissionsReloaded { session_id, .. }
             if self.snapshot.session_id.as_ref() == Some(session_id));
         let viewed_was_running = self.snapshot.viewed_child_running();
+        if let Some(playback) = &mut self.playback {
+            playback.observe(&self.snapshot, &event);
+        }
         let result = self.handle_server_event_inner(event).await;
         // A refused or ended watch clears the view: the main session's draft
         // is the input again before any key, paste or script reaches it.
@@ -551,6 +554,9 @@ impl TuiRuntime {
         if is_page && self.snapshot.transcript.earlier < earlier_before {
             let added = earlier_before - self.snapshot.transcript.earlier;
             self.surface
+                .parent_draft
+                .as_mut()
+                .unwrap_or(&mut self.surface.input)
                 .history
                 .prepend_from_transcript(&self.snapshot.transcript.messages[..added]);
         }

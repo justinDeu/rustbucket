@@ -1460,7 +1460,7 @@ mod tests {
             local helper = require('user.helper')
             rb.opt.models = { provider = 'mock', default = 'mock/main', small = 'mock/small', registry = { fetch = false } }
             rb.opt.transport = { max_retries = 0, stream_idle_timeout_secs = 17 }
-            rb.opt.spawn = { max_concurrent = 2, max_depth = 1 }
+            rb.opt.spawn = { max_depth = 1 }
             rb.opt.compaction = { enabled = false, model = rb.json.null }
             rb.opt.dirs = { add = { '/not-created-by-ui' } }
             rb.opt.inject = { max_wakes_per_hour = 0, wake_clients = {} }
@@ -1579,10 +1579,11 @@ mod tests {
         write(
             &dir,
             "init.lua",
-            "rb.opt.ui.timing = { redraw_pace_ms = 16, cursor_blink_ms = 0, approval_quiet_ms = 600, cancel_double_press_ms = 1500 }",
+            "rb.opt.ui.timing = { smooth_streaming = false, redraw_pace_ms = 16, cursor_blink_ms = 0, approval_quiet_ms = 600, cancel_double_press_ms = 1500 }",
         );
         let loaded = load_plan(&plugins, &dir);
         let timing = loaded.host.registries.options.lock().unwrap().timing;
+        assert!(!timing.smooth_streaming);
         assert_eq!(timing.redraw_pace, std::time::Duration::from_millis(16));
         assert_eq!(timing.cursor_blink, None);
         assert_eq!(timing.approval_quiet, std::time::Duration::from_millis(600));
@@ -1646,6 +1647,7 @@ mod tests {
     #[test]
     fn ui_timing_from_options_clamps_what_skipped_validation() {
         let timing = crate::lua::UiTiming::from_options(&rb_schema::config_ui::UiTimingOptions {
+            smooth_streaming: true,
             redraw_pace_ms: 0,
             cursor_blink_ms: 3,
             approval_quiet_ms: 0,

@@ -377,6 +377,49 @@ async fn queued_notes_go_with_the_next_request_and_a_wake_opens_with_them() {
 }
 
 #[tokio::test]
+async fn a_retried_request_costs_a_child_only_one_completed_turn() {
+    let mut rig = Rig::new();
+    let hook = NoteHook::new(|_| vec![NoteSpec::new("branch", "On branch main.")]);
+    let provider = ScriptedProvider::new(vec![
+        Script::SendFails(ProviderError::new(
+            ProviderErrorKind::Fatal,
+            "Anthropic returned HTTP 400: role 'system' is not supported on this model",
+        )),
+        Script::Stream(vec![text("ok"), stop(None)]),
+    ]);
+    let mut setup = rig.setup(provider.clone(), hook);
+    setup.limits.max_turns = Some(1);
+    let turns = Arc::new(std::sync::atomic::AtomicU32::new(0));
+    let opts = RunTurnOptions {
+        run_turns: Some(turns.clone()),
+        ..Default::default()
+    };
+    let (tx, _) = tokio::sync::mpsc::unbounded_channel::<TurnEvent>();
+    for task in ["first", "follow up"] {
+        rig.session
+            .messages
+            .push(TranscriptMessage::user_text(task));
+        let outcome = super::run_turn_with_options(
+            &setup,
+            &mut rig.session,
+            &rig.store,
+            tx.clone().into(),
+            TurnInput::Continue,
+            opts.clone(),
+        )
+        .await
+        .unwrap();
+        if task == "follow up" {
+            assert!(matches!(outcome, TurnOutcome::Completed {
+                stop_reason: rb_providers::StopReason::Other(label)
+            } if label == "max_turns"));
+        }
+    }
+    assert_eq!(provider.requests().len(), 2);
+    assert_eq!(turns.load(std::sync::atomic::Ordering::Relaxed), 1);
+}
+
+#[tokio::test]
 async fn a_model_that_refuses_system_messages_gets_its_notes_as_text_from_then_on() {
     let mut rig = Rig::new();
     rig.session.model_name = "claude-in-a-proxy".to_string();

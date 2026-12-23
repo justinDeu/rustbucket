@@ -12,8 +12,10 @@ M.KEY = "mode"
 
 local TEXT = {
   plan = "The permission mode is now plan. File writes other than the plan file, and shell "
-    .. "commands outside the read-only catalog, will be denied. Investigate, then present "
-    .. "the plan with exit_plan.",
+    .. "commands outside the read-only catalog, will be denied. Investigate, use ask for "
+    .. "necessary clarification, then submit a complete plan with exit_plan. Include the "
+    .. "changes, their order and verification steps. When approval is unavailable, return "
+    .. "the plan in your final reply.",
   regular = "The permission mode is now regular. Shell commands and file writes ask the user first.",
   dangerous = "The permission mode is now dangerous. Tool calls run without asking, within the remaining rules.",
 }
@@ -47,9 +49,9 @@ local function note(name)
 end
 
 function M.install()
-  -- The mode a session starts in needs no note: nothing changed. It is what
-  -- a compaction compares with. The first change says where it came from,
-  -- and a request before any change says where the session is.
+  -- Record the starting mode before the first switch or request. A lead
+  -- that starts in plan mode needs the same instructions as one that
+  -- switches to it. A mode switch already queued its own note.
   local function remember(mode)
     if type(mode) == "string" and mode ~= "" and rb.session.state.get("start_mode") == nil then
       rb.session.state.set("start_mode", mode)
@@ -64,7 +66,11 @@ function M.install()
   end)
 
   rb.on("context.inject", function(ctx)
+    local first = rb.session.state.get("start_mode") == nil
     remember(ctx.mode)
+    if ctx.mode == "plan" and ctx.agent == nil and (first or ctx.reason == "compact") then
+      return { note(ctx.mode) }
+    end
     if ctx.reason ~= "compact" or type(ctx.mode) ~= "string" then
       return nil
     end

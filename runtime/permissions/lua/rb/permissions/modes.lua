@@ -8,8 +8,8 @@ end
 
 mode("plan", {
   label = "Plan",
-  description = "Read-only tools and shell commands run, and the plan file is written; "
-    .. "everything else is denied until exit_plan is approved",
+  description = "Investigate and submit a plan with exit_plan. Only read-only commands "
+    .. "and writes to the plan file are allowed before approval.",
   default = "deny",
   -- An allow given in another mode must not open what this one closes.
   standing_allows = false,
@@ -31,6 +31,7 @@ mode("plan", {
     "rule.allow-wait",
     "rule.allow-agent-send",
     "rule.allow-agent-message-status",
+    "rule.allow-agent-transcript",
     "rule.allow-monitor-cancel",
     "rule.allow-monitor-list",
     "rule.allow-monitor-register",
@@ -66,6 +67,7 @@ mode("regular", {
     "rule.allow-wait",
     "rule.allow-agent-send",
     "rule.allow-agent-message-status",
+    "rule.allow-agent-transcript",
     "rule.allow-monitor-cancel",
     "rule.allow-monitor-list",
     "rule.allow-monitor-register",
@@ -108,6 +110,7 @@ mode("auto", {
     "rule.allow-wait",
     "rule.allow-agent-send",
     "rule.allow-agent-message-status",
+    "rule.allow-agent-transcript",
     "rule.allow-monitor-cancel",
     "rule.allow-monitor-list",
     "rule.allow-monitor-register",

@@ -1,16 +1,12 @@
 //! Diagram layout is cached by Markdown like other blocks. The helper
 //! renders off the UI thread. Only this final paint pass speaks graphics.
 use super::*;
-use image::{DynamicImage, imageops::FilterType};
+use image::DynamicImage;
 use ratatui::{
     style::{Color, Modifier, Style},
     widgets::{Clear, Paragraph},
 };
-use ratatui_image::{
-    Image,
-    picker::ProtocolType,
-    protocol::{Protocol, iterm2::Iterm2, kitty::Kitty, sixel::Sixel},
-};
+use ratatui_image::picker::ProtocolType;
 use rb_schema::diagrams::{Diagrams, Display};
 use sha2::{Digest, Sha256};
 use std::io::IsTerminal;
@@ -20,7 +16,10 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+mod kitty;
+mod raster;
 mod tmux;
+use raster::{Placement, Raster};
 
 const MAX_INLINE_ROWS: u16 = 64;
 
@@ -238,22 +237,6 @@ impl Cache {
     }
 }
 
-type ProtocolId = (String, Rect, u32, u32, u32);
-
-enum Encoded {
-    Direct(Protocol),
-    Tmux(tmux::Picture),
-}
-
-impl Encoded {
-    fn render(&self, frame: &mut ratatui::Frame, area: Rect) {
-        match self {
-            Self::Direct(protocol) => frame.render_widget(Image::new(protocol), area),
-            Self::Tmux(picture) => frame.render_widget(picture, area),
-        }
-    }
-}
-
 #[derive(Default)]
 pub(super) struct Surface {
     kind: Option<ProtocolType>,
@@ -261,8 +244,12 @@ pub(super) struct Surface {
     via_tmux: bool,
     capture: bool,
     pictures: Vec<(Rect, Arc<DynamicImage>)>,
-    protocols: HashMap<ProtocolId, Encoded>,
-    deferred: Option<Vec<ProtocolId>>,
+    rasters: raster::Cache,
+    copying: Option<tokio::sync::oneshot::Receiver<Result<()>>>,
+    visible: Vec<Placement>,
+    presented: Vec<Placement>,
+    viewport_top: Option<u64>,
+    pub(super) settle_at: Option<Instant>,
     viewer: Option<Viewer>,
     actions: Vec<(Rect, String, char)>,
 }
@@ -416,10 +403,24 @@ impl TuiRuntime {
     }
 
     pub(super) fn diagram_begin(&mut self, height: u16) {
-        self.diagrams.pictures.clear();
-        if let Some(ids) = &mut self.diagrams.deferred {
-            ids.clear();
+        if let Some(copy) = &mut self.diagrams.copying {
+            use tokio::sync::oneshot::error::TryRecvError;
+            match copy.try_recv() {
+                Err(TryRecvError::Empty) => {}
+                result => {
+                    self.diagrams.copying = None;
+                    match result {
+                        Ok(Ok(())) => self.confirmation("Diagram image copied"),
+                        Ok(Err(err)) => self.failure(format!("Diagram copy failed · {err}")),
+                        Err(_) => self.failure("Diagram copy interrupted"),
+                    }
+                }
+            }
         }
+        self.diagrams.pictures.clear();
+        self.diagrams.rasters.begin_frame();
+        self.diagrams.visible.clear();
+        self.diagrams.settle_at = self.diagrams.settle_at.filter(|t| *t > Instant::now());
         MARKS.with_borrow_mut(Vec::clear);
         BUTTONS.with_borrow_mut(Vec::clear);
         self.diagrams.actions.clear();
@@ -460,12 +461,25 @@ impl TuiRuntime {
             return;
         }
         if let Some(mut viewer) = self.diagrams.viewer.take() {
+            self.diagrams.settle_at = None;
             viewer.draw(self, frame, area);
             self.diagrams.viewer = Some(viewer);
             return;
         }
+        let top = self
+            .surface
+            .transcript_scroll
+            .map_or(0, |(offset, total, rows)| {
+                total.saturating_sub(rows).saturating_sub(offset)
+            });
         self.diagrams.actions = BUTTONS.with_borrow_mut(std::mem::take);
-        let marks = MARKS.with_borrow_mut(std::mem::take);
+        let mut marks = MARKS.with_borrow_mut(std::mem::take);
+        // A late pixel pass must leave notifications and other windows intact.
+        marks.retain(|m| !self.windows_cover(m.area));
+        self.diagrams.viewport(top, Instant::now());
+        if marks.is_empty() {
+            self.diagrams.settle_at = None;
+        }
         let mut marks = marks.into_iter().peekable();
         while let Some(m) = marks.next() {
             let mut visible = m.area;
@@ -506,28 +520,70 @@ impl TuiRuntime {
 impl Surface {
     // Passthrough can be dropped while a pane is hidden. A new client
     // after reattach also has none of the previous terminal's image IDs.
-    pub(super) fn refresh_tmux_images(&mut self) -> bool {
-        if !self.via_tmux || self.protocols.is_empty() {
-            return false;
+    pub(super) fn refresh_images(&mut self, screen_replaced: bool) {
+        self.presented.clear();
+        if self.via_tmux || screen_replaced {
+            self.rasters.clear();
         }
-        self.protocols.clear();
-        true
     }
 
-    // The harness can draw many times into its TestBackend before it
-    // presents a frame. Kitty transmits a picture only on the first draw.
-    pub(super) fn defer_protocols(&mut self) {
-        self.deferred = Some(Vec::new());
+    pub(super) fn ready(&self) -> Arc<tokio::sync::Notify> {
+        self.rasters.ready.clone()
     }
-    pub(super) fn present(&self, frame: &mut ratatui::Frame) {
-        for id in self.deferred.iter().flatten() {
-            if let Some(protocol) = self.protocols.get(id)
-                && frame.area().intersection(id.1) == id.1
-            {
-                protocol.render(frame, id.1);
+
+    // These protocols require a fresh transfer for each crop. Keep the
+    // layout fixed throughout a scroll burst and paint only its final crop.
+    fn viewport(&mut self, top: u64, now: Instant) {
+        self.settle_at = self.settle_at.filter(|t| *t > now);
+        if self.viewport_top.replace(top).is_some_and(|old| old != top)
+            && matches!(self.kind, Some(ProtocolType::Iterm2 | ProtocolType::Sixel))
+        {
+            self.settle_at = Some(now + Duration::from_millis(115));
+        }
+    }
+
+    // Skip only the image cells in the ordinary text diff. The next frame
+    // automatically clears cells no longer covered, because skip changed.
+    pub(super) fn reserve(&self, frame: &mut ratatui::Frame) {
+        let buf = frame.buffer_mut();
+        for p in &self.visible {
+            if buf.area.intersection(p.area) != p.area {
+                continue;
+            }
+            for pos in p.area.positions() {
+                buf[pos].set_skip(true);
             }
         }
     }
+
+    // Never put an encoded bitmap in a cell. Ratatui measures both the old
+    // and new symbol widths, even when a cell has not changed.
+    pub(super) fn present(
+        &mut self,
+        out: &mut impl std::io::Write,
+        bounds: Rect,
+    ) -> std::io::Result<()> {
+        self.visible
+            .retain(|p| bounds.intersection(p.area) == p.area);
+        let mut changed = false;
+        for p in &self.visible {
+            if self.presented.iter().any(|prev| p.same(prev)) {
+                continue;
+            }
+            if !changed {
+                out.write_all(b"\x1b7")?;
+                changed = true;
+            }
+            p.draw(out)?;
+        }
+        if changed {
+            out.write_all(b"\x1b8")?;
+            out.flush()?;
+        }
+        self.presented.clone_from(&self.visible);
+        Ok(())
+    }
+
     pub(super) fn capture(&mut self) {
         self.capture = true;
     }
@@ -596,47 +652,40 @@ impl Surface {
         ));
         let y = sy + ph * u32::from(first) / u32::from(total);
         let height = (ph * u32::from(end) / u32::from(total) + sy - y).max(1);
-        let id = (key.to_owned(), dest, sx, y, zoom);
-        if self.capture || !self.protocols.contains_key(&id) {
-            let crop = img.crop_imm(sx, y, pw, height);
-            if self.capture {
-                self.pictures.push((dest, Arc::new(crop)));
-                return;
-            }
-            let Some(kind) = self.kind else { return };
-            let pixels = crop.resize_exact(
-                u32::from(cols) * u32::from(cw),
-                u32::from(dest.height) * u32::from(ch),
-                FilterType::Triangle,
-            );
-            // Picker::from_fontsize silently runs tmux set-option. Construct
-            // the exact-size protocol directly, including for direct terminals.
-            let proto = if self.via_tmux {
-                tmux::Picture::new(pixels, dest).ok().map(Encoded::Tmux)
-            } else {
-                match kind {
-                    ProtocolType::Kitty => {
-                        let id = (uuid::Uuid::new_v4().as_u128() as u32).max(1);
-                        Kitty::new(pixels, dest, id, false).map(Protocol::Kitty)
-                    }
-                    ProtocolType::Sixel => Sixel::new(pixels, dest, false).map(Protocol::Sixel),
-                    ProtocolType::Iterm2 => Iterm2::new(pixels, dest, false).map(Protocol::ITerm2),
-                    ProtocolType::Halfblocks => return,
-                }
-                .ok()
-                .map(Encoded::Direct)
-            };
-            if let Some(proto) = proto {
-                if self.protocols.len() >= 8 {
-                    self.protocols.clear();
-                }
-                self.protocols.insert(id.clone(), proto);
-            }
+        if self.capture {
+            self.pictures
+                .push((dest, Arc::new(img.crop_imm(sx, y, pw, height))));
+            return;
         }
-        if let Some(ids) = &mut self.deferred {
-            ids.push(id);
-        } else if let Some(protocol) = self.protocols.get(&id) {
-            protocol.render(frame, dest);
+        let Some(kind) = self.kind else { return };
+        let kitty = kind == ProtocolType::Kitty;
+        // Kitty can reuse all rows of the same virtual placement, even
+        // when only one row of it is visible.
+        let raster = Raster {
+            key: key.into(),
+            source: if kitty {
+                (sx, sy, pw, ph)
+            } else {
+                (sx, y, pw, height)
+            },
+            cells: (cw, ch),
+            size: (cols, if kitty { total } else { dest.height }),
+        };
+        let moving = !kitty && self.settle_at.is_some();
+        if !moving && let Some(image) = self.rasters.get(raster, img, kind, self.via_tmux) {
+            self.visible.push(Placement {
+                image,
+                area: dest,
+                first,
+            });
+        } else if dest.width >= 12 {
+            let middle = Rect::new(dest.x, dest.y + dest.height / 2, dest.width, 1);
+            frame.render_widget(
+                Paragraph::new("· diagram ·")
+                    .centered()
+                    .style(Style::default().add_modifier(Modifier::DIM)),
+                middle,
+            );
         }
     }
 }
@@ -647,21 +696,175 @@ use viewer::Viewer;
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn tmux_uses_quiet_bounded_transfers_and_plain_placeholders() {
-        let area = Rect::new(0, 0, 12, 6);
-        let pixels = DynamicImage::new_rgb8(120, 114);
-        let proto = Encoded::Tmux(tmux::Picture::new(pixels, area).unwrap());
+    #[tokio::test]
+    async fn transcript_copy_uses_the_original_image_of_the_clicked_diagram() {
+        use crate::runtime::tests::{FakeClipboard, make_runtime};
+        use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+
+        let (_dir, mut rt, _rx) = make_runtime().await;
+        let clipboard = Arc::new(FakeClipboard::default());
+        rt.clipboard_images = clipboard.clone();
+        rt.diagrams.capture();
+        rt.diagram_begin(40);
+        let source = "flowchart LR\n A --> B";
+        let other = "flowchart LR\n B --> C";
+        rt.snapshot.transcript.messages = vec![rb_ipc::TranscriptMessage::assistant_text(format!(
+            "```mermaid\n{source}\n```\n\n```mermaid\n{other}\n```"
+        ))];
+        let first = handle("mermaid", source);
+        {
+            let cache = rt.lua.diagrams.lock().unwrap();
+            let format = if cache.dark { "dark" } else { "png" };
+            for (id, width) in [(first.clone(), 501), (handle("mermaid", other), 612)] {
+                cache.results.lock().unwrap().finish(
+                    format!("{id}-{format}"),
+                    Preview::Picture(Arc::new(DynamicImage::new_rgba8(width, 73))),
+                );
+            }
+        }
         let mut terminal =
-            ratatui::Terminal::new(ratatui::backend::TestBackend::new(12, 6)).unwrap();
-        terminal.draw(|frame| proto.render(frame, area)).unwrap();
-        let first = terminal.backend().buffer()[(0, 0)].symbol();
-        assert!(first.starts_with("\x1bPtmux;\x1b\x1b_Gq=2,"));
-        terminal.draw(|frame| proto.render(frame, area)).unwrap();
-        for y in 0..6 {
-            let row = terminal.backend().buffer()[(0, y)].symbol();
-            assert!(!row.contains("_G"));
-            assert_eq!(row.matches('\u{10eeee}').count(), 12);
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 40)).unwrap();
+        terminal.draw(|f| rt.draw(f).unwrap()).unwrap();
+        let (button, _, _) = rt
+            .diagrams
+            .actions
+            .iter()
+            .find(|(_, id, verb)| id == &first && *verb == 'c')
+            .unwrap();
+        let click = MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: button.x,
+            row: button.y,
+            modifiers: KeyModifiers::NONE,
+        };
+        assert!(rt.handle_mouse(click).await.unwrap());
+        let ready = rt.lua.diagrams.lock().unwrap().ready.clone();
+        ready.notified().await;
+        terminal.draw(|f| rt.draw(f).unwrap()).unwrap();
+        assert!(rt.diagrams.copying.is_none());
+        assert!(!rt.diagrams_open());
+        let copied = clipboard.image.lock().unwrap().take().unwrap();
+        assert_eq!(copied.media_type, "image/png");
+        let png =
+            image::load_from_memory_with_format(&copied.data, image::ImageFormat::Png).unwrap();
+        assert_eq!((png.width(), png.height()), (501, 73));
+    }
+
+    #[test]
+    fn uncovering_an_image_clears_every_reserved_cell() {
+        let area = Rect::new(0, 0, 8, 2);
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(8, 2)).unwrap();
+        let mut surface = Surface::default();
+        surface.visible.push(Placement {
+            area,
+            first: 0,
+            image: Arc::new(raster::Encoded::Inline("image".into())),
+        });
+        terminal
+            .draw(|frame| frame.render_widget(Paragraph::new("old text\nold text"), area))
+            .unwrap();
+        terminal.draw(|frame| surface.reserve(frame)).unwrap();
+        let mut output = vec![];
+        surface.present(&mut output, area).unwrap();
+        assert!(!output.is_empty());
+        assert_eq!(terminal.backend().buffer()[(0, 0)].symbol(), "o");
+        surface.visible.clear();
+        terminal.draw(|frame| surface.reserve(frame)).unwrap();
+        surface.present(&mut output, area).unwrap();
+        assert!(surface.presented.is_empty());
+        assert_eq!(
+            terminal.backend().buffer(),
+            &ratatui::buffer::Buffer::empty(area)
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn scroll_a_graphic_through_the_viewport() {
+        let img = Arc::new(DynamicImage::ImageRgb8(image::RgbImage::from_fn(
+            1200,
+            700,
+            |x, y| image::Rgb([(x / 31) as u8, (y / 17) as u8, ((x + y) / 21) as u8]),
+        )));
+        for (kind, via_tmux) in [
+            (ProtocolType::Kitty, false),
+            (ProtocolType::Kitty, true),
+            (ProtocolType::Iterm2, false),
+            (ProtocolType::Sixel, false),
+        ] {
+            let mut surface = Surface {
+                kind: Some(kind),
+                via_tmux,
+                ..Default::default()
+            };
+            let mut terminal =
+                ratatui::Terminal::new(ratatui::backend::TestBackend::new(110, 46)).unwrap();
+            let mut output = Vec::new();
+            let mut draw = |surface: &mut Surface, step: u16, output: &mut Vec<u8>| {
+                let skip = step.saturating_sub(10);
+                let area = Rect::new(1, 10u16.saturating_sub(step), 104, 30);
+                surface.visible.clear();
+                let bounds = terminal
+                    .draw(|frame| {
+                        surface.paint(
+                            frame,
+                            "graphic",
+                            img.clone(),
+                            area,
+                            skip,
+                            30 - skip,
+                            100,
+                            (0, 0),
+                        );
+                        surface.reserve(frame);
+                    })
+                    .unwrap()
+                    .area;
+                output.clear();
+                surface.present(output, bounds).unwrap();
+            };
+            let now = tokio::time::Instant::now().into_std();
+            surface.viewport(0, now);
+            draw(&mut surface, 0, &mut output);
+            assert!(output.is_empty());
+            surface.ready().notified().await;
+            draw(&mut surface, 0, &mut output);
+            assert!(!output.is_empty());
+            if kind == ProtocolType::Kitty {
+                let first = std::str::from_utf8(&output).unwrap();
+                assert!(first.contains("a=T,U=1,f=100,c=104,r=29"));
+                assert_eq!(first.contains("Ptmux;"), via_tmux);
+            }
+            for step in 0..24u16 {
+                surface.viewport(
+                    step.into(),
+                    now + Duration::from_millis(u64::from(step) * 10),
+                );
+                draw(&mut surface, step, &mut output);
+                if step == 0 || kind != ProtocolType::Kitty {
+                    assert!(output.is_empty());
+                } else {
+                    let moves = std::str::from_utf8(&output).unwrap();
+                    assert!(!moves.contains("_G"));
+                    assert_eq!(
+                        moves.matches('\u{10eeee}').count(),
+                        104 * usize::from(29 - step.saturating_sub(10))
+                    );
+                    if step == 11 {
+                        assert!(moves.contains("\u{10eeee}\u{30d}\u{305}"));
+                    }
+                }
+            }
+            if kind != ProtocolType::Kitty {
+                let due = surface.settle_at.unwrap();
+                surface.viewport(23, due);
+                draw(&mut surface, 23, &mut output);
+                surface.ready().notified().await;
+                draw(&mut surface, 23, &mut output);
+                assert!(!output.is_empty(), "the final crop is painted");
+                draw(&mut surface, 23, &mut output);
+                assert!(output.is_empty(), "idle frames do not upload the image");
+            }
         }
     }
 

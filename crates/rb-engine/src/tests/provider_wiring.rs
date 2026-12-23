@@ -27,7 +27,6 @@ fn test_config() -> AppConfig {
             stream_idle_timeout_secs: 30,
             max_output_tokens: None,
             reasoning_effort: rb_providers::ReasoningEffort::default(),
-            max_concurrent_spawns: 5,
             max_spawn_depth: 3,
             max_tool_result_chars: 100_000,
             compaction: Default::default(),
@@ -61,6 +60,7 @@ fn mock_registry(base_url: String) -> Vec<ProviderConfig> {
         auth_base_url: None,
         tls: Default::default(),
         options: Default::default(),
+        max_concurrent_requests: None,
         model_overrides: Default::default(),
         transport: Default::default(),
     }]

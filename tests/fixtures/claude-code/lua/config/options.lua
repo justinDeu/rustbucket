@@ -5,7 +5,7 @@ rb.opt.permissions = { default_mode = 'regular' }
 rb.opt.transport = { max_retries = 2, stream_idle_timeout_secs = 300 }
 rb.opt.tools = { max_result_chars = 30000 }
 rb.opt.turn = { max_continuations = 3 }
-rb.opt.spawn = { max_concurrent = 3, max_depth = 2 }
+rb.opt.spawn = { max_depth = 2 }
 rb.opt.compaction = { enabled = true, threshold = 0.85, keep_recent_tokens = 20000 }
 rb.opt.dirs = { add = {} }
 rb.opt.inject = { max_note_chars = 4000, max_call_chars = 16000,

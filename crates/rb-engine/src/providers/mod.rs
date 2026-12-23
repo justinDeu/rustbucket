@@ -10,6 +10,7 @@
 
 mod catalog;
 mod hub;
+pub(crate) mod permits;
 mod usage;
 
 use catalog::{CatalogCell, CatalogPolicies};
@@ -108,6 +109,7 @@ pub(crate) struct Drivers {
     paths: Paths,
     /// Where the drivers it builds read the user's reasoning rules.
     policies: Arc<CatalogPolicies>,
+    limits: Arc<permits::ProviderLimits>,
 }
 
 impl Drivers {
@@ -129,7 +131,7 @@ impl Drivers {
             settings,
         )?;
         Ok(rb_providers::models::overrides::PolicyProvider::wrap(
-            driver,
+            self.limits.wrap(name, driver),
             name,
             self.policies.clone(),
         ))
@@ -241,7 +243,9 @@ impl Providers {
             sources: Arc::new(CredentialCache::new()),
             paths: paths.clone(),
             policies: Arc::default(),
+            limits: Arc::default(),
         };
+        drivers.limits.configure(&load.providers);
         let base = Arc::new(load.providers.clone());
         // Program-managed registrations + stored keys (in-app registration,
         // issue #82/#83). Load errors are non-fatal — a corrupt store degrades
@@ -519,6 +523,7 @@ impl Providers {
         catalog.adopt_served_windows(&self.catalog());
         let cell = CatalogCell::ready(catalog);
         self.drivers.policies.set(cell.clone());
+        self.drivers.limits.configure(&providers);
         *self.base.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(providers);
         *self.catalog.write().unwrap_or_else(|e| e.into_inner()) = cell;
     }

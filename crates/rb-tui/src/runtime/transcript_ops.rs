@@ -40,7 +40,11 @@ impl TuiRuntime {
 
     /// A mouse event no window took, over the transcript's own area: the
     /// wheel scrolls it, a plain left click folds. True when consumed.
-    pub(super) fn transcript_mouse(&mut self, mouse: crossterm::event::MouseEvent) -> bool {
+    pub(super) async fn transcript_mouse(
+        &mut self,
+        mouse: crossterm::event::MouseEvent,
+        repeats: impl Future<Output = u16>,
+    ) -> bool {
         use crossterm::event::{MouseButton, MouseEventKind};
 
         let Some(area) = self.surface.transcript_mouse_area else {
@@ -56,15 +60,16 @@ impl TuiRuntime {
         }
         match mouse.kind {
             MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
+                let rows = (1 + repeats.await) * 3;
                 let offset = self
                     .surface
                     .scroll_offsets
                     .entry("transcript".into())
                     .or_insert(0);
                 *offset = if mouse.kind == MouseEventKind::ScrollUp {
-                    offset.saturating_add(3)
+                    offset.saturating_add(rows)
                 } else {
-                    offset.saturating_sub(3)
+                    offset.saturating_sub(rows)
                 };
                 self.surface.transcript_mouse_area = None;
                 true

@@ -223,6 +223,55 @@ async fn a_reload_that_loses_the_mode_falls_back_to_the_default_mode() {
 // exit_plan and its card
 // ---------------------------------------------------------------------------
 
+#[tokio::test]
+async fn an_interactive_plan_requires_a_nonempty_submission() {
+    let (provider, requests) = FnProvider::new(|call, _| match call {
+        0 => text("I looked at the project."),
+        1 => tool_calls(&[("blank", "exit_plan", json!({"plan":"  "}))]),
+        _ => tool_calls(&[("complete", "exit_plan", json!({"plan":PLAN}))]),
+    });
+    let s = test_session(fake_config(), provider, "plan", "").await;
+    s.app
+        .sessions
+        .note_origin(&s.id, rb_schema::session::SessionOrigin::Tui);
+    let events = s.send("plan it", CancellationToken::new()).await;
+    assert_eq!(plan_item(&events).args["plan"], PLAN);
+    assert!(s.result_of("blank").await.1);
+    let requests = requests.lock().unwrap();
+    assert_eq!(requests.len(), 3);
+    assert!(format!("{:?}", requests[0].messages).contains("submit a complete plan"));
+    assert!(format!("{:?}", requests[1].messages).contains("Submit the complete plan now"));
+}
+
+#[tokio::test]
+async fn an_interactive_plan_that_ignores_the_reminder_stops() {
+    let (provider, requests) = FnProvider::new(|_, _| text("I looked at the project."));
+    let s = test_session(fake_config(), provider, "plan", "").await;
+    s.app
+        .sessions
+        .note_origin(&s.id, rb_schema::session::SessionOrigin::Tui);
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let error = s
+        .app
+        .clone()
+        .send_message(
+            &s.id,
+            vec![ContentBlock::Text {
+                text: "plan it".into(),
+            }],
+            tx,
+            CancellationToken::new(),
+        )
+        .await
+        .expect_err("the model never submitted a plan");
+    assert!(
+        error.to_string().contains("did not call exit_plan"),
+        "{error}"
+    );
+    assert_eq!(requests.lock().unwrap().len(), 2);
+    assert!(!s.app.plan_path(&s.id).exists());
+}
+
 /// The card of `exit_plan` lists the four answers and the editable plan, and
 /// the plan is already on disk while it waits.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

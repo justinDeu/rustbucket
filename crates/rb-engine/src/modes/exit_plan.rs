@@ -90,7 +90,7 @@ impl ExitPlanTool {
                 description:
                     "In plan mode, once you know what to do, present the plan for approval. \
                     It must stand alone: what to change, where, in what order, how to check \
-                    it. Ask questions in your reply, not here. Feedback comes back as the \
+                    it. Use ask for clarification when available. Feedback comes back as the \
                     result: revise and call again."
                         .to_string(),
                 input_schema: serde_json::json!({
@@ -120,9 +120,16 @@ impl Tool for ExitPlanTool {
         &self.descriptor
     }
 
+    fn validate_input(&self, input: &serde_json::Value) -> Result<(), String> {
+        if plan_text(input).trim().is_empty() {
+            return Err("exit_plan requires a nonempty plan in `plan`.".into());
+        }
+        Ok(())
+    }
+
     async fn run(&self, input: serde_json::Value, ctx: &ToolContext) -> ToolOutput {
-        if input.get("plan").and_then(|p| p.as_str()).is_none() {
-            return ToolOutput::error("exit_plan needs the plan as text in `plan`.");
+        if let Err(reason) = self.validate_input(&input) {
+            return ToolOutput::error(reason);
         }
         let Some(outcome) = ctx
             .state

@@ -230,8 +230,8 @@ impl HeadlessUi {
             })),
             surface: SurfaceState {
                 parent_draft: None,
+                child_histories: Default::default(),
                 input: InputState::default(),
-                history: InputHistory::default(),
                 focus: None,
                 mode: "insert".to_string(),
                 mode_before_approval: None,
@@ -296,6 +296,7 @@ impl HeadlessUi {
             render_cache: PanelRenderCache::new(),
             search_cache: Default::default(),
             last_frame_timing: FrameDrawTiming::default(),
+            playback: None,
             key_buf: KeyBuffer::new(),
             cancel_deadline: None,
             interrupt_transition: None,

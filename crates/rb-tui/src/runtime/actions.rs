@@ -36,6 +36,11 @@ impl TuiRuntime {
             self.reset_chord();
             // A panel that held the keys (the agent list) hands them back.
             self.surface.focus = None;
+            if let Some(history) = self.surface.input.history.take_submitted() {
+                self.surface
+                    .child_histories
+                    .insert(observation.child_session_id, history);
+            }
             self.restore_parent_draft();
             self.snapshot.observation_live_output.clear();
             self.surface.scroll_offsets.clear();
@@ -70,6 +75,11 @@ impl TuiRuntime {
             return Ok(());
         }
         self.surface.parent_draft = Some(std::mem::take(&mut self.surface.input));
+        self.surface.input.history = self
+            .surface
+            .child_histories
+            .remove(&child_session_id)
+            .unwrap_or_default();
         self.surface.autocomplete_selected = 0;
         self.surface.autocomplete_dismissed = None;
         self.watch_child(child_session_id.clone()).await?;
@@ -1735,6 +1745,10 @@ impl TuiRuntime {
                     if self.snapshot.session_id.is_some() {
                         self.begin_child_observation(id.to_string()).await?;
                     }
+                    return Ok((LoopControl::Continue, None));
+                }
+                if name == "agent.main" {
+                    self.leave_child_observation().await?;
                     return Ok((LoopControl::Continue, None));
                 }
                 if name == "agent.back" {

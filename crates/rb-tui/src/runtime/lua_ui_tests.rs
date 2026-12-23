@@ -84,6 +84,88 @@ fn screen(runtime: &mut TuiRuntime, width: u16, height: u16) -> String {
         .join("\n")
 }
 
+#[tokio::test]
+async fn paced_prose_finishes_on_screen_without_delaying_the_real_commit() {
+    let text = "abcdEFGHijklMNOP";
+    for coalesced in [false, true] {
+        let (_dir, mut runtime) = rig().await;
+        runtime.lua_ui.freeze_clock();
+        runtime.playback = Some(playback::Playback::default());
+        runtime
+            .handle_server_event(ServerEvent::AssistantMessageStart)
+            .await
+            .unwrap();
+        runtime
+            .handle_server_event(ServerEvent::AssistantTextDelta { text: text.into() })
+            .await
+            .unwrap();
+        if !coalesced {
+            let frame = screen(&mut runtime, 110, 30);
+            assert!(frame.contains("a▏"), "{frame}");
+            assert_eq!(runtime.snapshot.transcript.streaming.text, text);
+            runtime.advance_clocks(48);
+            let frame = screen(&mut runtime, 110, 30);
+            assert!(frame.contains("abcd▏"), "{frame}");
+        }
+        runtime
+            .handle_server_event(ServerEvent::AssistantMessageFinished {
+                message: rb_ipc::TranscriptMessage::assistant_text(text),
+            })
+            .await
+            .unwrap();
+        runtime
+            .handle_server_event(ServerEvent::TurnReady {
+                session_id: "s-1".into(),
+            })
+            .await
+            .unwrap();
+        assert!(runtime.snapshot.transcript.streaming.text.is_empty());
+        assert_eq!(runtime.snapshot.transcript.messages.len(), 1);
+        let frame = screen(&mut runtime, 110, 30);
+        assert!(!frame.contains("EFGH"), "{frame}");
+        runtime.advance_clocks(112);
+        let frame = screen(&mut runtime, 110, 30);
+        assert!(
+            frame.contains("abcdEFGH") && !frame.contains("MNOP"),
+            "{frame}"
+        );
+        runtime.advance_clocks(320);
+        let frame = screen(&mut runtime, 110, 30);
+        assert_eq!(frame.matches(text).count(), 1, "{frame}");
+        assert!(!frame.contains("MNOP▏"), "{frame}");
+        assert!(runtime.playback.as_ref().unwrap().next().is_none());
+    }
+}
+
+#[tokio::test]
+async fn pacing_can_be_disabled_and_never_animates_loaded_history() {
+    let (_dir, mut runtime) = rig().await;
+    runtime.playback = Some(Default::default());
+    runtime
+        .snapshot
+        .transcript
+        .messages
+        .push(rb_ipc::TranscriptMessage::assistant_text("Already saved"));
+    assert!(screen(&mut runtime, 110, 30).contains("Already saved"));
+    runtime
+        .lua
+        .registries
+        .options
+        .lock()
+        .unwrap()
+        .timing
+        .smooth_streaming = false;
+    runtime
+        .handle_server_event(ServerEvent::AssistantTextDelta {
+            text: "All at once".into(),
+        })
+        .await
+        .unwrap();
+    let frame = screen(&mut runtime, 110, 30);
+    assert!(frame.contains("All at once"), "{frame}");
+    assert!(runtime.playback.as_ref().unwrap().next().is_none());
+}
+
 /// What the loop does between a key and the next frame.
 async fn settle(runtime: &mut TuiRuntime) {
     runtime.pump_ui_effects().await.expect("pump");

@@ -191,6 +191,7 @@ impl HooksOptions {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct UiTimingOptions {
+    pub smooth_streaming: bool,
     pub redraw_pace_ms: u32,
     pub cursor_blink_ms: u32,
     pub approval_quiet_ms: u32,
@@ -200,6 +201,7 @@ pub struct UiTimingOptions {
 impl Default for UiTimingOptions {
     fn default() -> Self {
         Self {
+            smooth_streaming: true,
             redraw_pace_ms: REDRAW_PACE_MS.default_u32(),
             cursor_blink_ms: CURSOR_BLINK_MS.default_u32(),
             approval_quiet_ms: APPROVAL_QUIET_MS.default_u32(),

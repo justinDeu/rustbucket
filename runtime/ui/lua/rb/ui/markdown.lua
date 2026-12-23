@@ -311,10 +311,11 @@ local function layout_code(block, width, st, out)
         out[#out + 1] = line({ { text = "  " .. preview.message, style = S.body } })
       end
       if preview.handle and width >= 20 then
+        local copy = width >= 26 and "[ Copy image ]" or "[ Copy ]"
         out[#out + 1] = line({ { text = " " } })
         out[#out + 1] = line({
-          { text = spaces(width - 20) },
-          { text = "[ Copy ]", style = S.link, id = action("c") },
+          { text = spaces(width - #copy - 12) },
+          { text = copy, style = S.link, id = action("c") },
           { text = "  " },
           { text = "[ Export ]", style = S.link, id = action("e") },
         })

@@ -496,7 +496,7 @@ impl Engine {
         Ok(self.schedule_now(session_id).await != super::Started::Nothing)
     }
 
-    /// The transcript holds the message that starts a turn: it leaves the
+    /// The transcript holds the message, so it leaves the
     /// queue, and the session's clients hear it was delivered, in the order
     /// of the turn's events.
     pub(crate) async fn deliver_queued(
@@ -504,6 +504,7 @@ impl Engine {
         session_id: &str,
         item: &QueueItem,
         sink: &UnboundedSender<ServerEvent>,
+        starts_turn: bool,
     ) {
         let queue = self.session_queue(session_id).await;
         queue.settle(std::slice::from_ref(&item.message_id));
@@ -514,7 +515,7 @@ impl Engine {
             client_msg_id: item.client_msg_id.clone(),
             seq: item.seq,
             delivery: item.delivery,
-            starts_turn: true,
+            starts_turn,
         });
         let _ = sink.send(ServerEvent::InputQueue {
             session_id: session_id.to_string(),

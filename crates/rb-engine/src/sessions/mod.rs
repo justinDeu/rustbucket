@@ -338,16 +338,13 @@ impl Sessions {
         self.runtimes.write().await
     }
 
-    /// Put `runtime` in the session's place, with `with_it` run under the same
-    /// lock, only if the session still holds `expected`, the runtime being
-    /// replaced. `None` when it does not: the
-    /// session closed, or another rebuild got there first.
+    /// Publish the replacement only if the session still holds `expected`.
+    /// Return None if the session closed or another rebuild got there first.
     pub(crate) async fn publish_runtime_if(
         &self,
         id: &str,
         expected: &Arc<SessionRuntime>,
         runtime: Arc<SessionRuntime>,
-        with_it: impl FnOnce(),
     ) -> Option<Arc<SessionRuntime>> {
         let mut runtimes = self.runtimes.write().await;
         if !runtimes
@@ -362,7 +359,6 @@ impl Sessions {
         {
             old.retire();
         }
-        with_it();
         replaced
     }
 

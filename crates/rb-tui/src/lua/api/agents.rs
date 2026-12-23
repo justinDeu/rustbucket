@@ -294,6 +294,20 @@ pub(in crate::lua) fn register(
             Ok(())
         },
     )?;
+    let effects = registries.effects.clone();
+    bind(
+        lua,
+        &agent,
+        ui_doc(
+            "rb.ui.agent.main",
+            "fun()",
+            "Return directly to the main session and its draft from any depth.",
+        ),
+        move |_, ()| {
+            effects.push(UiEffect::AgentNav("agent.main".to_string()));
+            Ok(())
+        },
+    )?;
     ui.set("agent", agent)?;
 
     let mention = lua.create_table()?;

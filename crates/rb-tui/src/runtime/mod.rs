@@ -27,9 +27,7 @@ use crate::{
     mention::{MentionRead, extract_mentions, mention_max_bytes, read_mention},
     recovery::{component_error_node, restore_terminal_safely},
     render_tree::{RenderNode, visual_width},
-    state::{
-        CachedSnapshot, InputHistory, InputState, PendingSubmission, SurfaceState, TuiSnapshot,
-    },
+    state::{CachedSnapshot, InputState, PendingSubmission, SurfaceState, TuiSnapshot},
     terminal,
     theme::ThemeRegistry,
 };
@@ -234,6 +232,7 @@ pub struct TuiRuntime {
     /// Timing splits for the most recent frame. Overwritten every `draw`; read
     /// by the draw-overhead attribution test.
     last_frame_timing: FrameDrawTiming,
+    playback: Option<playback::Playback>,
     key_buf: KeyBuffer,
     cancel_deadline: Option<Instant>,
     /// Repeated Escapes before the selected next turn is observed share an id.
@@ -299,7 +298,7 @@ pub struct TuiRuntime {
     /// An editor run a key asked for. The loop runs it at its top, where it
     /// can hand over the terminal and stop reading input events.
     pending_editor: Option<editor::EditorJob>,
-    /// Where a paste looks for a copied image. The system clipboard, or a
+    /// Where the UI copies and pastes images. The system clipboard, or a
     /// fake in a test.
     clipboard_images: std::sync::Arc<dyn clipboard::ClipboardImages>,
     /// A switch away from the session on show that waits for the user's yes.
@@ -340,6 +339,7 @@ mod overlay;
 pub(crate) mod paste;
 mod picker_nodes;
 mod pickers;
+mod playback;
 mod plugin_channel;
 pub(crate) mod preview;
 mod questions;

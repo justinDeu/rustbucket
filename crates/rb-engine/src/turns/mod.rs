@@ -284,6 +284,7 @@ impl Engine {
         // model, so only a top-level session whose model is the caller may
         // start one.
         if lead {
+            setup.state.insert(self.sessions.origin(session_id));
             let log_dir = context.tool_output_dir.join("jobs");
             setup.state.insert(self.jobs_handle(log_dir));
         }
@@ -502,6 +503,7 @@ impl Engine {
             turn,
             blob_dir: Some(context.blob_dir.clone()),
             image_converter: self.image_converter.clone(),
+            run_turns: None,
             auto_budget: Default::default(),
             boundary_stop: Some(self.lifecycle.boundary_stop.clone()),
             request_guard: crate::development::request_guard(&self.lifecycle),

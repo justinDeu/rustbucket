@@ -7,17 +7,14 @@ use crate::providers::ProviderSlot;
 use crate::sessions::Sessions;
 use crate::{Engine, SessionRuntime};
 use anyhow::{Result, anyhow};
-use futures_util::Stream;
 use rb_agent::agents::{ChildPlan, ModeLeniency};
-use rb_agent::host::{ProviderHandle, SessionHandle};
+use rb_agent::host::SessionHandle;
 use rb_agent::session::SessionRecord;
 use rb_agent::turn::{
     EventSink, ModelParams, RunTurnOptions, TurnInput, TurnLimits, TurnMeta, TurnOutcome,
     TurnSetup, run_turn_with_options,
 };
 use rb_ipc::ServerEvent;
-use rb_providers::Provider;
-use rb_providers::{ModelListing, ProviderEventStream, ProviderRequest, SubscriptionUsage};
 use rb_schema::hook::{
     SessionEndCtx, SessionEndReason, SessionSource, SessionStartCtx, TurnOrigin,
 };
@@ -29,9 +26,7 @@ use rb_script::spawn::{ChildOutcome, ChildRun, SpawnBackend};
 use rb_tools::Tool;
 use rb_tools::permissions::PermissionEngine;
 use std::collections::BTreeMap;
-use std::pin::Pin;
 use std::sync::Arc;
-use std::task::{Context, Poll};
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 
@@ -272,101 +267,6 @@ impl ChildRun for InProcessRun {
             guard.disarm();
         }
         outcome
-    }
-}
-
-/// A child's provider: each request holds one of the spawn permits while it
-/// streams, and only then. A child waiting on its own children holds none,
-/// so nested spawns at the concurrency limit still finish.
-pub(crate) struct PermitProvider {
-    pub(crate) inner: ProviderHandle,
-    pub(crate) engine: Arc<Engine>,
-    pub(crate) root: String,
-    /// The child's cancel token: a request still waiting for a permit stops
-    /// waiting when the child is cancelled.
-    pub(crate) cancel: CancellationToken,
-    /// Finite request admission shared by every descendant of the root.
-    pub(crate) budget: Arc<super::service::RequestBudget>,
-    /// This one run's own request cap, from its agent's
-    /// `limits.max_requests`, checked beside the root budget. `None`: the
-    /// agent set no cap of its own.
-    pub(crate) run_limit: Option<RunRequestCap>,
-}
-
-/// The per-run half of [`PermitProvider`]'s admission: what the refusal
-/// needs to say beside the counter itself.
-pub(crate) struct RunRequestCap {
-    pub(crate) agent: String,
-    pub(crate) max: usize,
-    pub(crate) budget: Arc<super::service::RequestBudget>,
-}
-
-#[async_trait::async_trait]
-impl Provider for PermitProvider {
-    async fn send(&self, request: ProviderRequest) -> Result<ProviderEventStream> {
-        if !self.budget.admit() {
-            self.cancel.cancel();
-            return Err(anyhow!(
-                "child execution request budget exhausted; increase rb.opt.spawn.max_requests"
-            ));
-        }
-        if let Some(cap) = &self.run_limit
-            && !cap.budget.admit()
-        {
-            // No cancel here, unlike the root budget: this cap ends one run,
-            // and the error text is the report the parent's model reads. A
-            // cancel would relabel the run as merely cancelled.
-            return Err(anyhow!(
-                "the {} agent reached its own limits.max_requests of {}; the \
-                 run was stopped. Raise the agent's limits.max_requests or \
-                 give it less to do.",
-                cap.agent,
-                cap.max
-            ));
-        }
-        let permits = self.engine.refresh_spawn_permits(&self.root).await;
-        let permit = tokio::select! {
-            permit = permits.acquire() => permit,
-            () = self.cancel.cancelled() => {
-                return Err(anyhow!("the child agent was cancelled"));
-            }
-        };
-        let stream = tokio::select! {
-            stream = self.inner.send(request) => stream?,
-            () = self.cancel.cancelled() => {
-                return Err(anyhow!("the child agent was cancelled"));
-            }
-        };
-        Ok(Box::pin(PermitStream {
-            inner: stream,
-            permit: Some(permit),
-        }))
-    }
-
-    async fn subscription_usage(&self) -> Result<Option<SubscriptionUsage>> {
-        self.inner.subscription_usage().await
-    }
-
-    async fn list_models(&self) -> ModelListing {
-        self.inner.list_models().await
-    }
-}
-
-/// A response stream that gives its permit back when it ends or is dropped.
-struct PermitStream {
-    inner: ProviderEventStream,
-    permit: Option<super::permits::Permit>,
-}
-
-impl Stream for PermitStream {
-    type Item = <ProviderEventStream as Stream>::Item;
-
-    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        let next = self.inner.as_mut().poll_next(cx);
-        if let Poll::Ready(None) = next {
-            self.permit = None;
-        }
-        next
     }
 }
 
@@ -873,25 +773,15 @@ impl Engine {
             let slot = self.providers.selection(id).await;
             same_review_defaults &= slot.name == plan.provider && slot.model == plan.model;
         }
+        let default_limit = self.spawns.options(&parent_runtime.host).max_turns;
+        let max_turns = plan
+            .agent
+            .limits
+            .max_turns
+            .unwrap_or(default_limit)
+            .min(default_limit);
         let setup = TurnSetup {
-            provider: Arc::new(PermitProvider {
-                inner: provider,
-                engine: self.clone(),
-                root: plan.lineage.root_session_id.clone(),
-                cancel: cancel.clone(),
-                budget: self.spawns.request_budget(
-                    &plan.lineage.root_session_id,
-                    self.spawns.options(&parent_runtime.host).max_requests,
-                ),
-                // The agent's own cap, beside the tree's: a run of an agent
-                // that set one is bounded even when the tree's budget is
-                // not close.
-                run_limit: plan.agent.limits.max_requests.map(|max| RunRequestCap {
-                    agent: plan.agent.name.clone(),
-                    max: max as usize,
-                    budget: Arc::new(super::service::RequestBudget::new(max as usize)),
-                }),
-            }),
+            provider,
             tools,
             state,
             gate: Arc::new(ChildVetoGate {
@@ -947,8 +837,9 @@ impl Engine {
             live_auth_revision: None,
             cwd: plan.cwd.clone(),
             session_id: child_id.clone(),
-            // No turn cap: the cap counts the parent's turns.
-            limits: TurnLimits::default(),
+            limits: TurnLimits {
+                max_turns: Some(max_turns),
+            },
             context: Arc::new(crate::compaction::TurnCompaction {
                 settings: compaction,
                 catalog: self.model_catalog(),
@@ -986,6 +877,7 @@ impl Engine {
             tool_output_dir: self.store.tool_output_dir(&child_id),
             blob_dir: Some(self.store.blob_dir(&child_id)),
             image_converter: self.image_converter.clone(),
+            run_turns: Some(Default::default()),
             auto_budget: Default::default(),
             boundary_stop: Some(self.lifecycle.boundary_stop.clone()),
             request_guard: crate::development::request_guard(&self.lifecycle),
@@ -1037,6 +929,45 @@ impl Engine {
                 )
                 .await;
                 let Ok(TurnOutcome::AwaitingApproval { asks, held }) = outcome else {
+                    // A limit is terminal even when a schema nudge or a
+                    // queued message would otherwise start another turn.
+                    if matches!(&outcome, Ok(TurnOutcome::Completed {
+                        stop_reason: rb_providers::StopReason::Other(reason),
+                    }) if reason == rb_schema::event::FailureKind::MaxTurns.as_str())
+                    {
+                        // Close admission before draining. Preserve any steer
+                        // accepted during the last response for a later resume.
+                        drop(slot.take());
+                        let mut reason = format!(
+                            "max_turns reached ({max_turns}). The {} agent stopped before finishing.",
+                            plan.agent.name
+                        );
+                        let mut waiting = 0;
+                        while let Some(item) = queue.claim_next(false) {
+                            if let Err(error) =
+                                Self::record_child_input(&handle, log.as_ref(), &hooks, &item, &tx)
+                                    .await
+                            {
+                                reason
+                                    .push_str(&format!(" Could not save pending input: {error}."));
+                                break;
+                            }
+                            engine.deliver_queued(&child_id, &item, &tx, false).await;
+                            waiting += 1;
+                        }
+                        if waiting > 0 {
+                            reason.push_str(&format!(
+                                " The transcript includes pending messages ({waiting}) that the child could not act on."
+                            ));
+                        }
+                        let _ = tx.send(ServerEvent::MessageAdded {
+                            message: TranscriptMessage::system_text(reason.clone()),
+                        });
+                        break Err(anyhow!(
+                            "{reason} Read agent_transcript for spawn_id {child_id} to inspect progress and errors. \
+                             Resume it with a focused task or pass the relevant context to a new child."
+                        ));
+                    }
                     if !nudged
                         && result_slot.as_ref().is_some_and(|slot| !slot.recorded())
                         && !cancel.is_cancelled()
@@ -1063,9 +994,13 @@ impl Engine {
                     if let Some((next, item)) = engine.next_child_turn(held, &queue, &cancel) {
                         setup.cancel = next.token().clone();
                         slot = Some(next);
-                        engine
-                            .start_child_turn(&child_id, &handle, log.as_ref(), &hooks, &item, &tx)
-                            .await;
+                        if let Err(error) =
+                            Self::record_child_input(&handle, log.as_ref(), &hooks, &item, &tx)
+                                .await
+                        {
+                            break Err(error);
+                        }
+                        engine.deliver_queued(&child_id, &item, &tx, true).await;
                         input = TurnInput::Continue;
                         continue;
                     }
@@ -1200,41 +1135,34 @@ impl Engine {
         }
     }
 
-    /// Put the queued message `item` in the child's transcript as the user
-    /// message its next turn answers, and tell the child's clients it was
-    /// delivered.
-    async fn start_child_turn(
-        &self,
-        child_id: &str,
+    /// Save an accepted message before acknowledging it, including a
+    /// steer that arrived just as the model exhausted its turns.
+    async fn record_child_input(
         handle: &SessionHandle,
         log: &dyn rb_agent::session::SessionLog,
         hooks: &Arc<dyn rb_agent::hooks::Hooks>,
         item: &crate::turns::queue::QueueItem,
         tx: &tokio::sync::mpsc::UnboundedSender<ServerEvent>,
-    ) {
-        {
-            let mut record = handle.lock().await;
-            if !record.messages.iter().any(|m| m.id == item.message_id) {
-                if let Some(text) = &item.owner_text {
-                    record.owner_inputs.push(rb_schema::session::OwnerInput {
-                        message_id: item.message_id.clone(),
-                        text: text.clone(),
-                    });
-                }
-                let mut message = TranscriptMessage::new(Role::User, item.content.clone());
-                message.id = item.message_id.clone();
-                record.messages.push(message.clone());
-                record.touch();
-                if let Err(error) = log.save(&record).await {
-                    tracing::warn!(%error, child_id, "could not save the queued message");
-                }
-                let _ = tx.send(ServerEvent::MessageAdded {
-                    message: message.clone(),
+    ) -> Result<()> {
+        let mut record = handle.lock().await;
+        if !record.messages.iter().any(|m| m.id == item.message_id) {
+            if let Some(text) = &item.owner_text {
+                record.owner_inputs.push(rb_schema::session::OwnerInput {
+                    message_id: item.message_id.clone(),
+                    text: text.clone(),
                 });
-                rb_agent::hooks::notify_added(hooks.as_ref(), &record, &message).await;
             }
+            let mut message = TranscriptMessage::new(Role::User, item.content.clone());
+            message.id = item.message_id.clone();
+            record.messages.push(message.clone());
+            record.touch();
+            log.save(&record).await?;
+            let _ = tx.send(ServerEvent::MessageAdded {
+                message: message.clone(),
+            });
+            rb_agent::hooks::notify_added(hooks.as_ref(), &record, &message).await;
         }
-        self.deliver_queued(child_id, item, tx).await;
+        Ok(())
     }
 }
 
@@ -1265,7 +1193,7 @@ fn cancelled_output(reply: &str) -> String {
 }
 
 #[cfg(test)]
-mod permit_reload_tests {
+mod child_session_tests {
     use super::*;
     use crate::testing::{FnProvider, fake_config, test_session, text};
     use std::time::Duration;
@@ -1351,73 +1279,6 @@ mod permit_reload_tests {
                 }
             ));
             assert!(s.app.store.load(&id).await.unwrap().owner_inputs.is_empty());
-        }
-    }
-
-    #[tokio::test]
-    async fn permit_provider_rejects_stale_limits_after_reload() {
-        for (old, new) in [(2, 1), (1, 2)] {
-            let (inner, requests) = FnProvider::new(|_, _| text("ok"));
-            let s = test_session(fake_config(), inner.clone(), "regular", "").await;
-            s.send("request template", CancellationToken::new()).await;
-            let request = requests.lock().unwrap()[0].clone();
-            let reload = |limit| {
-                std::fs::write(
-                    s.app.paths.init_lua_path(),
-                    format!("rb.opt.spawn = {{ max_concurrent = {limit} }}"),
-                )
-                .unwrap();
-            };
-            reload(old);
-            s.app
-                .rebuild_runtime(&s.id, Some(s.work.to_str().unwrap()), true)
-                .await
-                .unwrap();
-            let provider = PermitProvider {
-                inner,
-                engine: s.app.clone(),
-                root: s.id.clone(),
-                cancel: CancellationToken::new(),
-                budget: s.app.spawns.request_budget(&s.id, 100),
-                run_limit: None,
-            };
-            let mut streams = Vec::new();
-            for _ in 0..old {
-                streams.push(provider.send(request.clone()).await.unwrap());
-            }
-            // Stop the actual request after it reads the old runtime's options,
-            // before it applies them. Reload must win even when it finishes first.
-            let pause = Arc::new((Notify::new(), Notify::new()));
-            *s.app.spawns.refresh_pause.lock().unwrap() = Some(pause.clone());
-            let waiting = provider.send(request.clone());
-            tokio::pin!(waiting);
-            assert!(futures_util::poll!(&mut waiting).is_pending());
-            assert!(futures_util::poll!(Box::pin(pause.0.notified())).is_ready());
-            reload(new);
-            s.app
-                .rebuild_runtime(&s.id, Some(s.work.to_str().unwrap()), true)
-                .await
-                .unwrap();
-            if new < old {
-                streams.pop();
-            }
-            pause.1.notify_one();
-            if new < old {
-                assert!(
-                    futures_util::poll!(&mut waiting).is_pending(),
-                    "shrink must count the surviving old stream"
-                );
-                assert_eq!(requests.lock().unwrap().len(), 1 + old);
-                streams.clear();
-            }
-            // An increase admits without dropping the old stream; a shrink
-            // admits only after all excess holders have drained.
-            let stream = tokio::time::timeout(Duration::from_secs(2), &mut waiting)
-                .await
-                .unwrap()
-                .unwrap();
-            assert_eq!(requests.lock().unwrap().len(), 2 + old);
-            drop(stream);
         }
     }
 }
@@ -1722,7 +1583,7 @@ mod live_policy_tests {
         );
         successor.set_mode("dangerous".into()).await;
         registry
-            .publish_runtime_if("parent", &parent, successor, || {})
+            .publish_runtime_if("parent", &parent, successor)
             .await
             .expect("replaced");
         assert_ne!(before, "unavailable");

@@ -12,34 +12,48 @@ pub fn reduce_server_event(
     _diagnostics: &mut UiDiagnostics,
     event: ServerEvent,
 ) -> anyhow::Result<()> {
-    if let ServerEvent::ChildObservation {
+    if let Some((initial, events)) = child_events(snapshot, &event) {
+        if initial {
+            snapshot.observation_live_output.clear();
+        }
+        for event in events {
+            reduce_live_output(&mut snapshot.observation_live_output, event);
+        }
+    } else if !matches!(event, ServerEvent::ChildObservation { .. }) {
+        reduce_live_output(&mut snapshot.live_output, &event);
+    }
+    rb_client::view::reduce(&mut snapshot.view, event)
+}
+
+/// The initial snapshot and live updates must pass the same watch checks
+/// for playback and live tool output as they do for the transcript.
+pub(crate) fn child_events<'a>(
+    snapshot: &TuiSnapshot,
+    event: &'a ServerEvent,
+) -> Option<(bool, &'a [ServerEvent])> {
+    let ServerEvent::ChildObservation {
         observer_id,
         parent_session_id,
         child_session_id,
         snapshot: initial,
         events,
         ..
-    } = &event
-    {
-        if snapshot.observation.as_ref().is_some_and(|o| {
+    } = event
+    else {
+        return None;
+    };
+    snapshot
+        .observation
+        .as_ref()
+        .is_some_and(|o| {
             !o.ended
                 && o.observer_id == *observer_id
                 && o.parent_session_id == *parent_session_id
                 && o.child_session_id == *child_session_id
                 && snapshot.session_id.as_ref() == Some(parent_session_id)
                 && (*initial != o.initialized)
-        }) {
-            if *initial {
-                snapshot.observation_live_output.clear();
-            }
-            for event in events {
-                reduce_live_output(&mut snapshot.observation_live_output, event);
-            }
-        }
-    } else {
-        reduce_live_output(&mut snapshot.live_output, &event);
-    }
-    rb_client::view::reduce(&mut snapshot.view, event)
+        })
+        .then_some((*initial, events.as_slice()))
 }
 
 fn reduce_live_output(live_output: &mut Vec<crate::live_output::LiveOutput>, event: &ServerEvent) {

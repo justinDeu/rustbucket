@@ -60,7 +60,7 @@ impl TuiRuntime {
     fn open_diagram_at(&mut self, handle_id: Option<&str>, action: char) {
         let caps = self.diagram_caps();
         let mut items = Vec::new();
-        for msg in &self.snapshot.transcript.messages {
+        for msg in &self.snapshot.displayed_transcript().messages {
             let text = clipboard::extract_message_text(msg);
             let mut remaining = text.as_str();
             for (index, (lang, source)) in rb_diagrams::fences(&text).into_iter().enumerate() {
@@ -120,15 +120,6 @@ impl TuiRuntime {
         } else {
             items.len() - 1
         };
-        if action == 'c' {
-            let copy = self.lua.registries.clipboard.lock().unwrap().clone();
-            if (copy.0)(&items[at].source) {
-                self.confirmation("Diagram source copied");
-            } else {
-                self.failure("Clipboard unavailable");
-            }
-            return;
-        }
         self.diagrams.viewer = Some(Viewer {
             at,
             hits: Vec::new(),
@@ -142,6 +133,62 @@ impl TuiRuntime {
             status: String::new(),
         });
     }
+
+    // The full preview is independent of the visible crop and terminal cell
+    // size. Text terminals and evicted previews can render the same PNG on demand.
+    fn copy_diagram_image(&mut self, id: &str) {
+        if self.diagrams.copying.is_some() {
+            self.notice("A diagram is still being copied.");
+            return;
+        }
+        let cache = self.lua.diagrams.lock().unwrap();
+        let format = if cache.dark { "dark" } else { "png" };
+        let key = format!("{id}-{format}");
+        let preview = cache.results.lock().unwrap().entries.get(&key).cloned();
+        let ready = cache.ready.clone();
+        drop(cache);
+        // A finished fence can already be visible while its message streams.
+        // Only look for source when a full-size bitmap isn't already available.
+        let source = if matches!(preview, Some(Preview::Picture(_))) {
+            None
+        } else {
+            let transcript = self.snapshot.displayed_transcript();
+            let find = |text: &str| {
+                rb_diagrams::fences(text)
+                    .into_iter()
+                    .find(|(lang, src)| handle(lang, src) == id)
+            };
+            find(&transcript.streaming.text).or_else(|| {
+                transcript
+                    .messages
+                    .iter()
+                    .rev()
+                    .find_map(|msg| find(&clipboard::extract_message_text(msg)))
+            })
+        };
+        let clipboard = self.clipboard_images.clone();
+        let (send, receive) = tokio::sync::oneshot::channel();
+        self.diagrams.copying = Some(receive);
+        tokio::spawn(async move {
+            let result = tokio::task::spawn_blocking(move || -> Result<()> {
+                let png = if let Some(Preview::Picture(image)) = preview {
+                    let mut bytes = std::io::Cursor::new(Vec::new());
+                    image.write_to(&mut bytes, image::ImageFormat::Png)?;
+                    bytes.into_inner()
+                } else if let Some((lang, source)) = source {
+                    rb_diagrams::convert(&lang, &source, format)?
+                } else {
+                    anyhow::bail!("Diagram unavailable. Wait for the message to finish.")
+                };
+                clipboard.write_png(&png)
+            })
+            .await
+            .unwrap_or_else(|_| Err(anyhow!("Image copy interrupted")));
+            let _ = send.send(result);
+            ready.notify_one();
+        });
+    }
+
     pub(in crate::runtime) async fn diagram_mouse(&mut self, mouse: MouseEvent) -> Result<bool> {
         if !mouse.modifiers.is_empty() {
             return Ok(false);
@@ -186,7 +233,11 @@ impl TuiRuntime {
                 .find(|(rect, _, _)| rect.contains(pos))
                 .cloned()
         {
-            self.open_diagram_at(Some(&id), action);
+            if action == 'c' {
+                self.copy_diagram_image(&id);
+            } else {
+                self.open_diagram_at(Some(&id), action);
+            }
             return Ok(true);
         }
         Ok(false)
@@ -208,7 +259,7 @@ impl TuiRuntime {
                     path.pop();
                 }
                 Enter if !path.trim().is_empty() => {
-                    if let Some(session_id) = self.snapshot.session_id.clone() {
+                    if let Some(session_id) = self.snapshot.input_session_id().map(str::to_owned) {
                         self.client
                             .send(ClientRequest::ExportDiagram {
                                 session_id,
@@ -451,10 +502,10 @@ impl Viewer {
             Paragraph::new(format!("{title}   ·   {mode}")).style(base.fg(muted)),
             row(title_x, area.y + 1, space),
         );
-        if space >= 53 {
+        if space >= 60 {
             for (dist, label, key) in [
                 (
-                    32,
+                    39,
                     if self.source {
                         "[ View ]"
                     } else {
@@ -462,7 +513,7 @@ impl Viewer {
                     },
                     's',
                 ),
-                (20, "[ Copy ]", 'c'),
+                (27, "[ Copy source ]", 'c'),
                 (10, "[ Export ]", 'e'),
             ] {
                 let rect = row(inner.right() - dist, area.y + 1, label.len() as u16);
@@ -475,7 +526,7 @@ impl Viewer {
         } else {
             String::new()
         };
-        foot.push_str("s Source   c Copy   e Export   + − Zoom   Arrows Pan   0 Fit");
+        foot.push_str("s Source   c Copy source   e Export   + − Zoom   Arrows Pan   0 Fit");
         if !self.status.is_empty() {
             foot = self.status.clone();
         }

@@ -689,6 +689,13 @@ impl crate::clipboard::ClipboardImages for FakeClipboard {
     fn read_image(&self) -> Result<Option<crate::clipboard::ClipboardImage>> {
         Ok(self.image.lock().unwrap().clone())
     }
+    fn write_png(&self, png: &[u8]) -> Result<()> {
+        *self.image.lock().unwrap() = Some(crate::clipboard::ClipboardImage {
+            media_type: "image/png".into(),
+            data: png.to_vec(),
+        });
+        Ok(())
+    }
 }
 
 pub(super) fn make_runtime_with_client(client: impl DaemonLink + 'static) -> TuiRuntime {
@@ -721,8 +728,8 @@ pub(super) fn make_runtime_with_client(client: impl DaemonLink + 'static) -> Tui
         })),
         surface: SurfaceState {
             parent_draft: None,
+            child_histories: Default::default(),
             input: InputState::default(),
-            history: InputHistory::default(),
             focus: None,
             mode: "normal".into(),
             mode_before_approval: None,
@@ -794,6 +801,7 @@ pub(super) fn make_runtime_with_client(client: impl DaemonLink + 'static) -> Tui
         },
         search_cache: Default::default(),
         last_frame_timing: FrameDrawTiming::default(),
+        playback: None,
         key_buf: KeyBuffer::new(),
         cancel_deadline: None,
         interrupt_transition: None,
@@ -5685,7 +5693,7 @@ async fn up_arrow_takes_the_newest_waiting_message_back() {
 async fn up_arrow_on_empty_with_nothing_waiting_goes_to_history() {
     let (_dir, mut runtime, log) = make_runtime_logging().await;
     runtime.surface.mode = "insert".into();
-    runtime.surface.history.push("old message".into());
+    runtime.surface.input.history.push("old message".into());
 
     runtime
         .dispatch_action(UiAction::Input(InputAction::MoveUp))
@@ -10289,7 +10297,7 @@ async fn a_running_childs_view_is_a_live_editor_that_steers_it() {
     assert!(state["observation"].get("view").is_none());
 
     // The normal editing keys.
-    runtime.surface.history.push("older message".into());
+    runtime.surface.input.history.push("older message".into());
     type_on_card(&mut runtime, "ab").await;
     runtime
         .handle_key(make_key(KeyCode::Left, KeyModifiers::NONE))
@@ -10353,7 +10361,33 @@ async fn a_running_childs_view_is_a_live_editor_that_steers_it() {
         .apply_command_result(CommandResult::UiAction("agent.open.child".into()))
         .await
         .unwrap();
+    runtime.pump_ui_effects().await.unwrap();
     assert!(runtime.surface.input.text.is_empty());
+    runtime
+        .handle_key(make_key(KeyCode::Up, KeyModifiers::NONE))
+        .await
+        .unwrap();
+    runtime.pump_ui_effects().await.unwrap();
+    assert_eq!(runtime.surface.input.text, "aX\n!b");
+    runtime
+        .handle_key(make_key(KeyCode::Down, KeyModifiers::NONE))
+        .await
+        .unwrap();
+    runtime.pump_ui_effects().await.unwrap();
+    assert!(runtime.surface.input.text.is_empty());
+    assert!(runtime.surface.focus.is_none());
+    runtime
+        .handle_key(make_key(KeyCode::Down, KeyModifiers::NONE))
+        .await
+        .unwrap();
+    runtime.pump_ui_effects().await.unwrap();
+    runtime
+        .handle_key(make_key(KeyCode::Enter, KeyModifiers::NONE))
+        .await
+        .unwrap();
+    runtime.pump_ui_effects().await.unwrap();
+    assert!(runtime.snapshot.observation.is_none());
+    assert_eq!(runtime.surface.input.text, "parent draft");
 }
 
 /// A panel that takes the keys nothing binds, for the tests around one.

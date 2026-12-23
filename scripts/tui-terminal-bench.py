@@ -143,6 +143,25 @@ def stop(child):
             child.wait(timeout=5)
 
 
+def forward_frames(parser, data, terminal, deadline):
+    """Pause at each complete marker so its DSR precedes the next frame.
+
+    A PTY read can end midway through a later OSC. Sending the DSR after
+    that whole read would put it inside the OSC, where it can be ignored.
+    """
+    if not terminal:
+        yield from parser.feed(data)
+        return
+    start = 0
+    while start < len(data):
+        end = data.find(b"\x07", start)
+        stop = len(data) if end == -1 else end + 1
+        part = data[start:stop]
+        terminal.write(part, deadline)
+        yield from parser.feed(part)
+        start = stop
+
+
 def run_case(binary, a, history, mode, repetition, terminal=None):
     injections, dequeues, samples = {}, {}, {}
     parser = Markers()
@@ -195,9 +214,7 @@ def run_case(binary, a, history, mode, repetition, terminal=None):
                     observed = time.monotonic_ns()
                     if not data:
                         break
-                    if terminal:
-                        terminal.write(data, deadline)
-                    for m in parser.feed(data):
+                    for m in forward_frames(parser, data, terminal, deadline):
                         seq = m["seq"]
                         if latest and any(m[k] < latest[k] for k in ("server_deltas", "frames")):
                             raise ValueError("probe counters regressed")
@@ -294,7 +311,10 @@ class TerminalAck:
                 raise KeyboardInterrupt
             if not data:
                 raise ValueError("terminal input closed")
-            self.buffer += data
+            # Ghostty reports current focus and pointer position when the
+            # driver enables tracking. Neither is a DSR or an injected key.
+            # Preserve clicks, wheels, keystrokes and malformed input.
+            self.buffer = re.sub(rb"\x1b\[(?:[IO]|<35;[0-9]+;[0-9]+M)", b"", self.buffer + data)
             if len(self.buffer) > 128:
                 raise ValueError("unexpected terminal input")
 
@@ -321,8 +341,11 @@ class TerminalAck:
             if match:
                 self.buffer = b""
                 return time.monotonic_ns()
-            if self.buffer and not re.fullmatch(rb"\x1b(?:\[(?:[0-9]*(?:;[0-9]*)?)?)?", self.buffer):
-                raise ValueError("invalid terminal reply/input")
+            if self.buffer:
+                partial_dsr = re.fullmatch(rb"\x1b(?:\[(?:[0-9]*(?:;[0-9]*)?)?)?", self.buffer)
+                partial_motion = re.fullmatch(rb"\x1b\[<(?:3|35|35;[0-9]*(?:;[0-9]*)?)?", self.buffer)
+                if not (partial_dsr or partial_motion):
+                    raise ValueError("invalid terminal reply/input")
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise TimeoutError("terminal ack deadline exceeded")

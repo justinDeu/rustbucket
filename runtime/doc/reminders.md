@@ -16,7 +16,7 @@ needs `permissions` and goes off, quietly, when that is off.
 | Module | Says | When |
 |---|---|---|
 | `date` | `The local date is now 2026-10-06.` | The first request of a session fixes the start date. A request on another date carries the note, once per transcript |
-| `mode` | the text of the new mode | You switch the permission mode, once per switch |
+| `mode` | the text of the new mode | A lead starts in plan mode or you switch modes |
 | `model` | `The user switched the model from X to Y ...` | You switch the model or the reasoning effort, once per switch |
 | `files` | `src/lib.rs changed on disk after it was last read. Read it again before editing it.` | A file the file tools read or wrote differs on disk, in content and not only in modification time |
 | `nested` | the `AGENTS.md` or `CLAUDE.md` of a subdirectory | The first read, edit or write of a file in that directory or below |
@@ -36,14 +36,14 @@ equals the first. The text for the shipped modes:
 
 | Mode | Text |
 |---|---|
-| `plan` | `The permission mode is now plan. File writes other than the plan file, and shell commands outside the read-only catalog, will be denied. Investigate, then present the plan with exit_plan.` |
+| `plan` | `The permission mode is now plan. File writes other than the plan file, and shell commands outside the read-only catalog, will be denied. Investigate, use ask for necessary clarification, then submit a complete plan with exit_plan. Include the changes, their order and verification steps. When approval is unavailable, return the plan in your final reply.` |
 | `regular` | `The permission mode is now regular. Shell commands and file writes ask the user first.` |
 | `dangerous` | `The permission mode is now dangerous. Tool calls run without asking, within the remaining rules.` |
 | a mode of yours | `The permission mode is now <label>: <description>.`, or the label alone when it has no description |
 
-A session says nothing for the mode it starts in. After a compaction, the
-first request says the current mode again when it is not the one the session
-started in. A switch back to the starting mode needs no note then.
+A lead starting in plan mode gets the plan instructions on the first request.
+After compaction, the first request repeats the mode when it differs from
+the starting mode or the lead is still planning.
 
 The `exit_plan` tool also tells the model the mode it switched to. The note
 repeats it with what the mode allows. A rewind that puts the session back in an

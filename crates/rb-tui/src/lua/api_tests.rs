@@ -844,6 +844,7 @@ fn focus_panel_checks_the_panel_and_cursor_row_follows_the_wrap() {
     // 12 characters wrap at width 5 into "aaaaa", "bbbbb", "cc".
     *host.registries.input.lock().unwrap() = InputMirror {
         text: "aaaaabbbbbcc".into(),
+        browsing_history: false,
         cursor: 7,
         selection: None,
     };

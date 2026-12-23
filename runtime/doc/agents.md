@@ -50,11 +50,14 @@ Change an agent from `init.lua`:
 rb.agents.patch("explore", { model = { max_tokens = 16384 } })
 ```
 
-`executor`, `verifier`, `writer` and `quick_task` inherit the parent's
-permission mode. Under `dangerous`, their ordinary tool calls need no approval;
-under `regular`, writes and shell commands still ask. `explore`, `planner`
-and `reviewer` keep `plan` mode. All retain the parent's permission veto.
-An explicit agent mode or spawn mode can tighten, not loosen, the parent.
+All bundled roles inherit the parent's mode and respect its veto. Choose
+`executor` for implementation or mixed tasks, `explore` for lookups,
+`reviewer` for review, `planner` for a plan and `verifier` for checks.
+The investigation roles omit file editing tools and instruct the child to
+leave files alone. A project inspection command runs through the same shell
+rules as the parent's. In `regular` it asks for approval. In `dangerous`
+shell commands can change files without asking, so these roles do not
+guarantee read-only access. A parent in `plan` still restricts its children.
 
 To require approvals from an executor even when its parent uses `dangerous`:
 
@@ -67,9 +70,43 @@ side task instead of starting fresh. It sets no prompt, tools or model of its
 own, and `rb.opt.spawn.fork_max_context` (default 0.6) bounds when a session
 may start one.
 
-`rb.opt.spawn.max_live` limits the number of children starting or running
-across the session's entire tree. Concurrent launches share this limit,
-including multiple calls in one reply. A refused launch frees its slot.
+### Depth and turn limits
+
+```lua
+rb.opt.spawn = { max_depth = 3, max_turns = 100 }
+```
+
+These are the defaults. The main session is at depth zero. Set `max_depth`
+to zero to disable spawning. A role's own allow list and depth can further
+restrict delegation. An executor can delegate implementation work down to
+the configured depth.
+
+Each in-process child run, including a resume, starts with 100 turns by
+default. A turn is one assistant response and all the tool calls it makes.
+Parallel tool calls share that turn. Retries and context compaction cost no
+turns. Approval, steering and queued messages keep the current count.
+A role's `limits.max_turns` can lower the allowance.
+
+A final answer on the last allowed turn succeeds. If more work is needed,
+the last tool batch finishes and the parent receives a failed result that
+names `max_turns`, the limit and the child's ID. A message that arrived
+too late for another turn stays in the transcript for a resume.
+
+The model can call `agent_transcript` with a descendant's `spawn_id` or
+a direct child's alias to inspect saved messages, tool calls, results and
+errors during or after a run. The result includes a `running` flag and the
+latest 20 saved messages by default. Disabling new spawns keeps existing
+transcripts accessible to the main session.
+Set `limit` from 1 to 50 and pass `next_before` back as `before` for older
+pages. Private reasoning and system prompts are omitted. The parent can
+resume the child with its history or give a new agent the relevant context
+in its task.
+
+Shared children have no count limit by default. A positive `max_live`
+limits children starting or running in one tree. Isolated workspaces
+have a separate `max_worktrees` limit. Configure simultaneous model
+requests [on the provider](providers.md) to share a limit across all
+sessions using that provider.
 
 ## Delegating on a Git branch
 

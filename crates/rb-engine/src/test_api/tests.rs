@@ -503,12 +503,13 @@ async fn options_extra_plugin_directories_and_what_the_engine_cannot_do_yet() {
 
         it("starts a session as an agent", function()
           rb.test.process.fake("ls", function() return { stdout = "a.txt\n" } end)
-          local s = rb.test.session({ agent = "explore" })
+          local s = rb.test.session({ agent = "explore", mode = "regular" })
           local result = s:turn("look", {
             { { tool = "shell", input = { command = "ls" } } },
             { { text = "done" } },
-          }, { approve = "none" })
-          assert.equal(result.stop_reason, "end_turn", "explore runs in plan mode: ls needs no approval")
+          }, { approve = "all" })
+          assert.equal(result.stop_reason, "end_turn")
+          assert.equal(result.tool_results[1].is_error, false)
           local system = {}
           for _, block in ipairs(s:requests()[1].system) do system[#system + 1] = block.text end
           assert.matches(table.concat(system, "\n"), "You map the codebase")

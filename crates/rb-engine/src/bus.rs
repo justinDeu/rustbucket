@@ -523,6 +523,8 @@ struct Stream {
     status: StatusTracker,
     /// Child-only presentation history. Independent of the turn-held record.
     projection: Vec<ServerEvent>,
+    // Independent of the assistant stream, whose deltas collapse on finish.
+    observed_queue: Vec<rb_ipc::QueuedInput>,
     observers: Vec<(u64, Writer)>,
     observation_closed: bool,
     /// What holds the session open: every client attached and not yet
@@ -1276,7 +1278,15 @@ impl SessionBus {
     fn send_in(&self, event: ServerEvent, turn_id: Option<&str>) {
         let mut stream = self.stream();
         if self.child && Self::observable(&event) {
-            Self::project(&mut stream.projection, event.clone());
+            match &event {
+                ServerEvent::InputQueue { items, .. } => stream.observed_queue.clone_from(items),
+                ServerEvent::InputDelivered { client_msg_id, .. } => {
+                    stream
+                        .observed_queue
+                        .retain(|item| &item.client_msg_id != client_msg_id);
+                }
+                _ => Self::project(&mut stream.projection, event.clone()),
+            }
             let frame = Frame::new(ServerMessage::Push {
                 event: event.clone(),
             });
@@ -1395,6 +1405,8 @@ impl SessionBus {
         matches!(
             event,
             ServerEvent::MessageAdded { .. }
+                | ServerEvent::InputQueue { .. }
+                | ServerEvent::InputDelivered { .. }
                 | ServerEvent::AssistantMessageStart
                 | ServerEvent::AssistantTextDelta { .. }
                 | ServerEvent::AssistantThinkingDelta { .. }
@@ -1482,10 +1494,14 @@ impl SessionBus {
         let writer = writer.into();
         let id = NEXT_CLIENT_ID.fetch_add(1, Ordering::Relaxed);
         let mut stream = self.stream();
-        if writer.send(Arc::new(ServerMessage::Reply {
-            id: 0,
-            events: stream.projection.clone(),
-        })) {
+        let mut events = stream.projection.clone();
+        if !stream.observed_queue.is_empty() {
+            events.push(ServerEvent::InputQueue {
+                session_id: self.session_id.clone(),
+                items: stream.observed_queue.clone(),
+            });
+        }
+        if writer.send(Arc::new(ServerMessage::Reply { id: 0, events })) {
             stream.observers.push((id, writer));
         }
         id

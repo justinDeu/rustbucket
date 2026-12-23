@@ -206,7 +206,9 @@ impl HarnessUi {
             ui.rt.diagrams.capture();
         } else {
             ui.rt.probe_graphics().await;
-            ui.rt.diagrams.defer_protocols();
+            if std::io::IsTerminal::is_terminal(&std::io::stdout()) {
+                ui.rt.playback = Some(Default::default());
+            }
         }
         ui.rt.diagram_begin(0);
         ui.rt.snapshot.connection = ui.rt.connected_view();
@@ -253,7 +255,14 @@ impl HarnessUi {
             .map(|due| due.saturating_duration_since(rt.ui_now()))
             .unwrap_or(heartbeat)
             .clamp(std::time::Duration::from_millis(1), heartbeat);
-        self.caught_up + delay
+        let tick = self.caught_up + delay;
+        rt.playback
+            .as_ref()
+            .and_then(|p| p.next())
+            .map(|due| self.caught_up + due.saturating_duration_since(rt.ui_now()))
+            .into_iter()
+            .chain(rt.diagrams.settle_at)
+            .fold(tick, Instant::min)
     }
 
     /// Let the UI's clock catch up with the wall: spinners turn, toasts run
@@ -326,24 +335,30 @@ impl HarnessUi {
     }
 
     /// Put the UI's last frame on `terminal`, cursor and all.
-    pub fn show<B: ratatui::backend::Backend>(
-        &self,
+    pub fn show<B: ratatui::backend::Backend + std::io::Write>(
+        &mut self,
         terminal: &mut ratatui::Terminal<B>,
     ) -> Result<()> {
         let (frame, cursor) = self.ui.last_frame();
-        terminal.draw(|f| {
-            let area = f.area().intersection(frame.area);
-            let buffer = f.buffer_mut();
-            for y in area.top()..area.bottom() {
-                for x in area.left()..area.right() {
-                    buffer[(x, y)] = frame[(x, y)].clone();
+        let bounds = terminal
+            .draw(|f| {
+                let area = f.area().intersection(frame.area);
+                let buffer = f.buffer_mut();
+                for y in area.top()..area.bottom() {
+                    for x in area.left()..area.right() {
+                        buffer[(x, y)] = frame[(x, y)].clone();
+                    }
                 }
-            }
-            self.ui.rt.diagrams.present(f);
-            if let Some(cursor) = &cursor {
-                f.set_cursor_position((cursor.x, cursor.y));
-            }
-        })?;
+                self.ui.rt.diagrams.reserve(f);
+                if let Some(cursor) = &cursor {
+                    f.set_cursor_position((cursor.x, cursor.y));
+                }
+            })?
+            .area;
+        self.ui
+            .rt
+            .diagrams
+            .present(terminal.backend_mut(), bounds)?;
         Ok(())
     }
 
@@ -434,6 +449,12 @@ impl HarnessUi {
                     "regions": frame.regions,
                     "cursor": frame.cursor,
                     "session": self.ui.rt.snapshot.session_id,
+                    "observation": self.ui.rt.snapshot.observation.as_ref().map(|child| serde_json::json!({
+                        "initialized": child.initialized,
+                        "ended": child.ended,
+                        "messages": child.view.transcript.messages.len(),
+                        "queued": child.view.queue.len(),
+                    })),
                     "permission_mode": self.ui.rt.snapshot.permission.current_mode,
                     "questions": self.ui.rt.snapshot.questions.len(),
                     "approvals": self.ui.rt.snapshot.approval.batch.len(),

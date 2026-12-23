@@ -390,24 +390,30 @@ fn parse_spawn_capability(tbl: &Table) -> Result<SpawnCapability> {
     }
 }
 
-/// The per-run limits of an agent (`limits = { max_requests = 40 }`). A
-/// `max_requests` of zero or less, or a non-integer, is an error: a cap of
+/// The per-run limits of an agent (`limits = { max_turns = 40 }`). A
+/// `max_turns` of zero or less, or a non-integer, is an error: a cap of
 /// zero could only ever refuse.
 fn parse_agent_limits(tbl: &Table) -> Result<AgentLimits> {
     match tbl.get::<Value>("limits").map_err(map_lua)? {
         Value::Nil => Ok(AgentLimits::default()),
         Value::Table(l) => {
-            let max_requests = match l.get::<Value>("max_requests").map_err(map_lua)? {
+            for pair in l.pairs::<String, Value>() {
+                let (name, _) = pair.map_err(map_lua)?;
+                if name != "max_turns" {
+                    return Err(anyhow!("unknown agent limit {name:?}, expected max_turns"));
+                }
+            }
+            let max_turns = match l.get::<Value>("max_turns").map_err(map_lua)? {
                 Value::Nil => None,
                 Value::Integer(n) if n >= 1 && n <= u32::MAX as i64 => Some(n as u32),
                 other => {
                     return Err(anyhow!(
-                        "limits.max_requests must be a whole number in 1..4294967295, got {:?}",
+                        "limits.max_turns must be a whole number in 1..4294967295, got {:?}",
                         other
                     ));
                 }
             };
-            Ok(AgentLimits { max_requests })
+            Ok(AgentLimits { max_turns })
         }
         other => Err(anyhow!(
             "agent.limits must be a table, got {:?}",
@@ -889,8 +895,8 @@ where
     )?;
 
     let limits = lua.create_table()?;
-    if let Some(max_requests) = agent.limits.max_requests {
-        limits.set("max_requests", max_requests)?;
+    if let Some(max_turns) = agent.limits.max_turns {
+        limits.set("max_turns", max_turns)?;
     }
     t.set("limits", limits)?;
 

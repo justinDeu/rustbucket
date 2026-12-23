@@ -16,5 +16,6 @@
 ---@field transport? { max_retries?: integer, max_retry_delay_secs?: integer, stream_idle_timeout_secs?: integer }
 
 ---@class rb.providers.Options
+---@field max_concurrent_requests? integer Concurrent model requests across the daemon for this provider. Zero or omitted means unlimited.
 ---@field models? string[]|table<string, rb.providers.Model>|(fun(list: rb.providers.Model[]): rb.providers.Model[]?)
 ---@field [string] any

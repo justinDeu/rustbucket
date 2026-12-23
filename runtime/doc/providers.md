@@ -80,6 +80,20 @@ signed.
 The files are read when the provider's driver is built, and a bad one fails
 that provider with the field and the path in the message.
 
+Model requests can run in parallel without a limit by default. To cap one
+provider, set `max_concurrent_requests` on its registration in your user
+`init.lua`.
+
+```lua
+rb.providers.register("anthropic", { max_concurrent_requests = 4 })
+```
+
+All sessions, children and models using that provider in the daemon share
+the limit. A slot is held until the response stream ends or is dropped.
+Waiting on tools or a child holds no slot. Set zero or omit the field to
+disable the limit. Reloading the daemon updates waiting requests and lets
+active streams finish.
+
 Set `rb.opt.transport.max_retry_delay_secs = 15` in `init.lua` to wait at
 most 15 seconds between attempts, even when the provider asks for a minute.
 Retry counts still apply. Zero disables retries. With no override, model

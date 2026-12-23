@@ -202,7 +202,7 @@ impl Engine {
             rb_agent::hooks::notify_added(hooks.as_ref(), &sess, &user_message).await;
             // The transcript holds it now: it is no longer waiting.
             if let Some(item) = queued {
-                self.deliver_queued(session_id, &item, &sink).await;
+                self.deliver_queued(session_id, &item, &sink, true).await;
             }
         }
 

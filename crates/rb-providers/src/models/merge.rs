@@ -237,6 +237,7 @@ impl ModelCatalog {
                 auth_base_url: None,
                 tls: Default::default(),
                 options: Default::default(),
+                max_concurrent_requests: None,
                 model_overrides: Default::default(),
                 transport: Default::default(),
             };
@@ -1459,6 +1460,7 @@ mod tests {
             auth_base_url: None,
             tls: Default::default(),
             options: Default::default(),
+            max_concurrent_requests: None,
             model_overrides: Default::default(),
             transport: Default::default(),
         }];
@@ -1485,6 +1487,7 @@ mod tests {
             auth_base_url: None,
             tls: Default::default(),
             options: Default::default(),
+            max_concurrent_requests: None,
             model_overrides: Default::default(),
             transport: Default::default(),
         }];
@@ -1577,6 +1580,7 @@ mod tests {
             auth_base_url: None,
             tls: Default::default(),
             options: Default::default(),
+            max_concurrent_requests: None,
             model_overrides: Default::default(),
             transport: Default::default(),
         }];
@@ -1634,6 +1638,7 @@ mod tests {
             auth_base_url: None,
             tls: Default::default(),
             options: Default::default(),
+            max_concurrent_requests: None,
             model_overrides: Default::default(),
             transport: Default::default(),
         }];
@@ -1687,6 +1692,7 @@ mod tests {
             auth_base_url: None,
             tls: Default::default(),
             options: Default::default(),
+            max_concurrent_requests: None,
             model_overrides: Default::default(),
             transport: Default::default(),
         }];
@@ -1782,6 +1788,7 @@ mod tests {
             auth_base_url: None,
             tls: Default::default(),
             options: Default::default(),
+            max_concurrent_requests: None,
             model_overrides: Default::default(),
             transport: Default::default(),
         }];

@@ -3,6 +3,32 @@ use super::*;
 #[cfg(test)]
 mod latency_probe;
 
+/// Combine a burst without waiting for another tick. Peek with the event
+/// loop's waker so an empty crossterm queue still wakes us on the next key.
+async fn queued_wheel_ticks<S>(
+    events: &mut futures_util::stream::Peekable<S>,
+    mouse: crossterm::event::MouseEvent,
+) -> u16
+where
+    S: futures_util::Stream<Item = std::io::Result<Event>> + Unpin,
+{
+    use std::{pin::Pin, task::Poll};
+    std::future::poll_fn(|cx| {
+        let mut extra = 0;
+        while extra < 15
+            && matches!(
+                Pin::new(&mut *events).poll_peek(cx),
+                Poll::Ready(Some(Ok(Event::Mouse(next)))) if *next == mouse
+            )
+        {
+            let _ = events.poll_next_unpin(cx);
+            extra += 1;
+        }
+        Poll::Ready(extra)
+    })
+    .await
+}
+
 /// Lets an effect queued while a frame drew earn one more frame at once, and
 /// no second one in a row. A render that queues a changing effect at every
 /// frame would otherwise keep the loop from ever reaching `select!`, so no key
@@ -326,8 +352,8 @@ impl TuiRuntime {
             snapshot: CachedSnapshot::default(),
             surface: SurfaceState {
                 parent_draft: None,
+                child_histories: Default::default(),
                 input: InputState::default(),
-                history: InputHistory::default(),
                 focus: None,
                 mode: "insert".to_string(),
                 mode_before_approval: None,
@@ -396,6 +422,7 @@ impl TuiRuntime {
             render_cache: PanelRenderCache::new(),
             search_cache: Default::default(),
             last_frame_timing: FrameDrawTiming::default(),
+            playback: None,
             key_buf: KeyBuffer::new(),
             cancel_deadline: None,
             interrupt_transition: None,
@@ -537,8 +564,8 @@ impl TuiRuntime {
             snapshot: CachedSnapshot::new(snapshot),
             surface: SurfaceState {
                 parent_draft: None,
+                child_histories: Default::default(),
                 input: InputState::default(),
-                history: InputHistory::default(),
                 focus: None,
                 mode: "insert".to_string(),
                 mode_before_approval: None,
@@ -604,6 +631,7 @@ impl TuiRuntime {
             render_cache: PanelRenderCache::new(),
             search_cache: Default::default(),
             last_frame_timing: FrameDrawTiming::default(),
+            playback: None,
             key_buf: KeyBuffer::new(),
             cancel_deadline: None,
             interrupt_transition: None,
@@ -634,6 +662,7 @@ impl TuiRuntime {
 
         // Seed input history from the attached session's transcript.
         rt.surface
+            .input
             .history
             .load_from_transcript(&rt.snapshot.transcript.messages);
 
@@ -731,6 +760,7 @@ impl TuiRuntime {
 
         // Seed input history from the transcript so --resume restores it.
         self.surface
+            .input
             .history
             .load_from_transcript(&self.snapshot.transcript.messages);
 
@@ -750,7 +780,7 @@ impl TuiRuntime {
     async fn run_loop(&mut self, mut terminal: DefaultTerminal) -> Result<()> {
         #[cfg(test)]
         let mut latency_probe = latency_probe::Probe::active();
-        let mut events = EventStream::new();
+        let mut events = EventStream::new().peekable();
         let mut exit_signals = ExitSignals::listen();
 
         // Dirty-redraw gate. Each `select!` wake repaints only when it changed
@@ -759,6 +789,9 @@ impl TuiRuntime {
         // so the first iteration always paints. Under-drawing is the only real
         // regression risk, so branches set this whenever there's any doubt.
         let mut needs_redraw = true;
+        self.playback = Some(playback::Playback::default());
+        let mut next_stream_frame = Instant::now();
+        let mut pending_delta = false;
         let mut stale_tick = tokio::time::interval(STALE_CHECK_EVERY);
         stale_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         stale_tick.reset();
@@ -776,8 +809,8 @@ impl TuiRuntime {
             if let Some(job) = self.pending_editor.take() {
                 drop(events);
                 self.run_editor_job(job, &mut terminal).await;
-                self.diagrams.refresh_tmux_images();
-                events = EventStream::new();
+                self.diagrams.refresh_images(true);
+                events = EventStream::new().peekable();
                 needs_redraw = true;
             }
 
@@ -801,20 +834,27 @@ impl TuiRuntime {
             self.pump_plugin_requests().await;
 
             let after_chain = draw_chain.begin_frame();
-            if needs_redraw {
+            let now = Instant::now();
+            if needs_redraw || (pending_delta && now >= next_stream_frame) {
+                next_stream_frame = now + playback::FRAME;
+                pending_delta = false;
                 // `init.lua` and `/mouse` only set the option;
                 // this is where the terminal follows it.
                 terminal::set_mouse_capture(self.mouse_wanted());
-                terminal.draw(|frame| {
-                    // Errors from draw are logged but do not abort the loop.
-                    if let Err(e) = self.draw(frame) {
-                        #[cfg(test)]
-                        if let Some(probe) = latency_probe.as_mut() {
-                            probe.errors += 1;
+                let bounds = terminal
+                    .draw(|frame| {
+                        // Errors from draw are logged but do not abort the loop.
+                        if let Err(e) = self.draw(frame) {
+                            #[cfg(test)]
+                            if let Some(probe) = latency_probe.as_mut() {
+                                probe.errors += 1;
+                            }
+                            tracing::warn!(error = %e, "draw error");
                         }
-                        tracing::warn!(error = %e, "draw error");
-                    }
-                })?;
+                        self.diagrams.reserve(frame);
+                    })?
+                    .area;
+                self.diagrams.present(terminal.backend_mut(), bounds)?;
                 // The cursor style the frame named (`rb.opt.ui.input.cursor`),
                 // sent only when it changed. The draw itself never writes.
                 terminal::set_cursor_style(super::inspection::frame_cursor_style());
@@ -875,7 +915,22 @@ impl TuiRuntime {
             let link_up = self.link_connected();
             let reconnecting = self.reconnecting();
             let recap_due = self.surface.recap.deadline();
-            let ui_wake = self.lua_ui.next_wake().into_iter().chain(recap_due).min();
+            let stream_due = self
+                .playback
+                .as_ref()
+                .and_then(|p| p.next())
+                .into_iter()
+                .chain(pending_delta.then_some(next_stream_frame))
+                .min();
+            let settle = self.diagrams.settle_at;
+            let ui_wake = self
+                .lua_ui
+                .next_wake()
+                .into_iter()
+                .chain(recap_due)
+                .chain(settle)
+                .chain(stream_due)
+                .min();
             let request_deadline = self.lua.plugin_request_deadline();
             let blink_sleep = if let Some(period) = blink_period.filter(|_| blink_tick) {
                 let period = (period.as_millis() as u64).max(1);
@@ -885,9 +940,11 @@ impl TuiRuntime {
                 Duration::from_millis(0)
             };
 
+            let pixels_ready = self.diagrams.ready();
             let ready = self.lua.diagrams.lock().unwrap().ready.clone();
             tokio::select! {
                 _ = ready.notified() => { needs_redraw=true; }
+                _ = pixels_ready.notified() => { needs_redraw=true; }
                 // Slow check that the files the UI was built from are still
                 // the files on disk: stat calls, nothing more.
                 _ = stale_tick.tick() => {
@@ -921,6 +978,8 @@ impl TuiRuntime {
                 }, if ui_wake.is_some() => {
                     needs_redraw |= self.tick_lua_ui();
                     needs_redraw |= recap_due.is_some_and(|t| Instant::now() >= t);
+                    needs_redraw |= settle.is_some_and(|t| Instant::now() >= t);
+                    needs_redraw |= stream_due.is_some_and(|t| Instant::now() >= t);
                     continue;
                 }
                 // A scan of the working directory finished: the popup may
@@ -1047,7 +1106,8 @@ impl TuiRuntime {
                             if m.kind != crossterm::event::MouseEventKind::Moved {
                                 needs_redraw |= self.surface.recap.activity(Instant::now());
                             }
-                            match self.handle_mouse(m).await {
+                            let repeats = queued_wheel_ticks(&mut events, m);
+                            match self.handle_mouse_burst(m, repeats).await {
                                 Ok(consumed) => needs_redraw |= consumed,
                                 Err(e) => {
                                     tracing::warn!(error = %e, "mouse handler error");
@@ -1060,13 +1120,14 @@ impl TuiRuntime {
                         }
                         Some(Ok(Event::Resize(width, height))) => {
                             // Geometry changed: repaint against the new size.
+                            self.diagrams.refresh_images(false);
                             self.terminal_resized(width, height);
                             needs_redraw = true;
                         }
                         Some(Ok(Event::FocusGained)) => {
                             // tmux can attach a differently sized client while
                             // this pane is unfocused. Remeasure even without images.
-                            self.diagrams.refresh_tmux_images();
+                            self.diagrams.refresh_images(false);
                             self.terminal_focus(true).await;
                             needs_redraw = true;
                         }
@@ -1088,6 +1149,8 @@ impl TuiRuntime {
                 }
                 maybe_server = self.client.next_event(), if link_up => {
                     if let Some(event) = maybe_server {
+                        let mut deltas_only = playback::is_delta(&event);
+                        let batch_started = Instant::now();
                         tracing::debug!(event = event.kind_name(), "server event");
                         #[cfg(test)]
                         if let Some(probe) = latency_probe.as_mut() {
@@ -1100,14 +1163,14 @@ impl TuiRuntime {
                             }
                             tracing::warn!(error = %e, "server event handler error");
                         }
-                        // Coalesce the rest of the burst: during fast streaming
-                        // each delta is one server event, and one frame per
-                        // delta is wasteful. Drain everything already queued
-                        // (non-blocking) and apply it before the single redraw
-                        // below, so N deltas collapse into one frame. Empty or
-                        // closed queue ends the drain; a disconnect is observed
-                        // on the next blocking `next_event()`.
-                        while let Some(next) = self.client.try_next_event().await {
+                        // Keep order and yield to input and timers even when the
+                        // server can fill the queue faster than we drain it.
+                        for _ in 1..64 {
+                            if batch_started.elapsed() >= Duration::from_millis(3) {
+                                break;
+                            }
+                            let Some(next) = self.client.try_next_event().await else { break };
+                            deltas_only &= playback::is_delta(&next);
                             tracing::trace!(event = next.kind_name(), "coalesced server event");
                             #[cfg(test)]
                             if let Some(probe) = latency_probe.as_mut() {
@@ -1121,7 +1184,10 @@ impl TuiRuntime {
                                 tracing::warn!(error = %e, "server event handler error");
                             }
                         }
-                        needs_redraw = true;
+                        // Only continuous output is paced. User input, requests
+                        // for approval and the final message draw immediately.
+                        pending_delta |= deltas_only;
+                        needs_redraw |= !deltas_only;
                     } else {
                         tracing::warn!("daemon disconnected, reconnecting");
                         if let Err(e) = self.begin_reconnect() {
@@ -1279,6 +1345,38 @@ pub(crate) fn report_load_problems(
             source: problem.file.clone(),
             registry_id: problem.plugin.clone(),
         });
+    }
+}
+
+#[cfg(test)]
+mod wheel_tests {
+    use super::*;
+    use crossterm::event::{MouseEvent, MouseEventKind};
+
+    #[tokio::test]
+    async fn wheel_bursts_stop_at_direction_changes_and_keys() {
+        let up = MouseEvent {
+            kind: MouseEventKind::ScrollUp,
+            column: 10,
+            row: 4,
+            modifiers: KeyModifiers::NONE,
+        };
+        let down = MouseEvent {
+            kind: MouseEventKind::ScrollDown,
+            ..up
+        };
+        let key = Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        let mut events = futures_util::stream::iter([
+            Ok(Event::Mouse(up)),
+            Ok(Event::Mouse(up)),
+            Ok(Event::Mouse(down)),
+            Ok(key.clone()),
+        ])
+        .peekable();
+        assert_eq!(queued_wheel_ticks(&mut events, up).await, 2);
+        assert_eq!(events.next().await.unwrap().unwrap(), Event::Mouse(down));
+        assert_eq!(queued_wheel_ticks(&mut events, down).await, 0);
+        assert_eq!(events.next().await.unwrap().unwrap(), key);
     }
 }
 

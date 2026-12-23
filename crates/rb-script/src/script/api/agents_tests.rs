@@ -304,14 +304,14 @@ fn spawn_star_means_all_and_max_depth_is_checked_not_wrapped() {
 }
 
 #[test]
-fn limits_max_requests_round_trips_and_is_checked() {
+fn limits_max_turns_round_trips_and_is_checked() {
     let host = host();
     run(
         &host,
-        r#"rb.agents.register("scout", { prompt = "look", limits = { max_requests = 40 } })"#,
+        r#"rb.agents.register("scout", { prompt = "look", limits = { max_turns = 40 } })"#,
     )
     .expect("register ok");
-    assert_eq!(agent(&host, "scout").limits.max_requests, Some(40));
+    assert_eq!(agent(&host, "scout").limits.max_turns, Some(40));
     // The view answers the same table, so a patch can read and change it.
     let view: Table = host
         .lua()
@@ -319,20 +319,20 @@ fn limits_max_requests_round_trips_and_is_checked() {
         .eval()
         .expect("get ok");
     let limits = view.get::<Table>("limits").unwrap();
-    assert_eq!(limits.get::<u32>("max_requests").unwrap(), 40);
+    assert_eq!(limits.get::<u32>("max_turns").unwrap(), 40);
     run(
         &host,
-        r#"rb.agents.patch("scout", { limits = { max_requests = 60 } })"#,
+        r#"rb.agents.patch("scout", { limits = { max_turns = 60 } })"#,
     )
     .expect("patch ok");
-    assert_eq!(agent(&host, "scout").limits.max_requests, Some(60));
+    assert_eq!(agent(&host, "scout").limits.max_turns, Some(60));
     // An agent that sets no limits has no cap of its own.
     run(&host, r#"rb.agents.register("plain", { prompt = "p" })"#).unwrap();
-    assert_eq!(agent(&host, "plain").limits.max_requests, None);
+    assert_eq!(agent(&host, "plain").limits.max_turns, None);
 }
 
 #[test]
-fn limits_max_requests_refuses_what_it_cannot_read() {
+fn limits_max_turns_refuses_what_it_cannot_read() {
     let host = host();
     for (source, what) in [
         (
@@ -340,15 +340,19 @@ fn limits_max_requests_refuses_what_it_cannot_read() {
             "must be a table",
         ),
         (
-            r#"rb.agents.register("a", { limits = { max_requests = 0 } })"#,
+            r#"rb.agents.register("a", { limits = { max_requests = 5 } })"#,
+            "expected max_turns",
+        ),
+        (
+            r#"rb.agents.register("a", { limits = { max_turns = 0 } })"#,
             "whole number in 1",
         ),
         (
-            r#"rb.agents.register("a", { limits = { max_requests = 1.5 } })"#,
+            r#"rb.agents.register("a", { limits = { max_turns = 1.5 } })"#,
             "whole number in 1",
         ),
         (
-            r#"rb.agents.register("a", { limits = { max_requests = "many" } })"#,
+            r#"rb.agents.register("a", { limits = { max_turns = "many" } })"#,
             "whole number in 1",
         ),
     ] {

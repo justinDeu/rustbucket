@@ -19,9 +19,7 @@ pub struct AgentDefinition {
     /// schema answers through `submit_result` instead of prose.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output_schema: Option<serde_json::Value>,
-    /// What one run of this agent may use. No default cap: only the root
-    /// tree's `rb.opt.spawn.max_requests` bounds a run whose agent set
-    /// none.
+    /// What one run of this agent may use, within rb.opt.spawn.max_turns.
     #[serde(default)]
     pub limits: AgentLimits,
     /// The workspace every spawn of this agent runs in, unless the call
@@ -32,13 +30,12 @@ pub struct AgentDefinition {
     pub isolation: SpawnIsolation,
 }
 
-/// Per-run limits of one agent, beside the limits the whole root tree
-/// shares. Checked as the run makes provider requests.
+/// Per-run limits of one agent. Checked after completed model turns.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AgentLimits {
-    /// The provider requests one run of this agent may make.
-    pub max_requests: Option<u32>,
+    /// One assistant response and its tool batch count as one turn.
+    pub max_turns: Option<u32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

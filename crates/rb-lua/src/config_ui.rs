@@ -311,6 +311,7 @@ mod tests {
     fn timing_takes_values_in_range_and_keeps_the_rest() {
         let c = collect("rb.opt.ui.timing = { redraw_pace_ms = 16, cursor_blink_ms = 0 }").unwrap();
         let timing = &c.effective["ui.timing"];
+        assert_eq!(timing["smooth_streaming"], true);
         assert_eq!(timing["redraw_pace_ms"], 16);
         assert_eq!(timing["cursor_blink_ms"], 0);
         assert_eq!(timing["approval_quiet_ms"], 400);

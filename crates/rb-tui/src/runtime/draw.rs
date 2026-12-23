@@ -258,6 +258,15 @@ impl TuiRuntime {
     pub(super) fn draw_in_area(&mut self, frame: &mut ratatui::Frame, area: Rect) -> Result<()> {
         // A new frame names no cursor style until a layer places one.
         self.diagram_begin(area.height);
+        let smooth = self.timing().smooth_streaming;
+        let now = self.ui_now();
+        if let Some(playback) = &mut self.playback {
+            if smooth {
+                playback.advance(&self.snapshot, now);
+            } else {
+                *playback = Default::default();
+            }
+        }
         super::inspection::begin_frame();
         // The nodes-mode pickers' views, installed for the frame: their
         // render nodes read them wherever they land, and the frame records
@@ -1013,6 +1022,8 @@ impl TuiRuntime {
             },
             "waiting_ms": frame_ctx.waiting_ms,
             "cursor_on": frame_ctx.cursor_on,
+            "stream_finished_id": self.playback.as_ref().and_then(playback::Playback::finished_id),
+            "stream_visible_bytes": self.playback.as_ref().and_then(playback::Playback::visible_bytes),
             // An approval or a question holds the keys: the input draws
             // no cursor of its own.
             "card_has_keys": self.card_holds_keys(),

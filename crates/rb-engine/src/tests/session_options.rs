@@ -194,10 +194,10 @@ async fn modular_session_inject_caps_reach_delivery_and_wake_authorization() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn modular_session_spawn_limits_are_root_scoped_and_reload_preserves_holders() {
+async fn spawn_depth_is_session_scoped_and_reloads() {
     let (provider, _) = FnProvider::new(|_, _| text("ok"));
     let s = test_session(fake_config(), provider, "regular", "").await;
-    install(&s, "rb.opt.spawn = { max_concurrent = 2, max_depth = 0 }").await;
+    install(&s, "rb.opt.spawn = { max_depth = 0 }").await;
     assert!(
         !s.app
             .top_level_spawn_context(&s.id)
@@ -217,31 +217,15 @@ async fn modular_session_spawn_limits_are_root_scoped_and_reload_preserves_holde
             .remaining_depth,
         3
     );
-    let permits = s.app.refresh_spawn_permits(&s.id).await;
-    let first = permits.acquire().await;
-    let second = permits.acquire().await;
-    let other_permits = s.app.refresh_spawn_permits(&other_id).await;
-    let other_active = other_permits.acquire().await;
     std::fs::write(
         s.app.paths.init_lua_path(),
-        "rb.opt.spawn = { max_concurrent = 1, max_depth = 1 }",
+        "rb.opt.spawn = { max_depth = 1 }",
     )
     .unwrap();
     s.app
         .rebuild_runtime(&s.id, Some(s.work.to_str().unwrap()), true)
         .await
         .unwrap();
-    assert!(Arc::ptr_eq(
-        &permits,
-        &s.app.refresh_spawn_permits(&s.id).await
-    ));
-    let waiting = permits.acquire();
-    tokio::pin!(waiting);
-    assert!(futures_util::poll!(&mut waiting).is_pending());
-    drop(first);
-    assert!(futures_util::poll!(&mut waiting).is_pending());
-    drop(second);
-    let final_permit = waiting.await;
     assert_eq!(
         s.app
             .top_level_spawn_context(&s.id)
@@ -258,7 +242,6 @@ async fn modular_session_spawn_limits_are_root_scoped_and_reload_preserves_holde
             .remaining_depth,
         3
     );
-    drop((final_permit, other_active));
 }
 
 // An invalid option raises where it is assigned, as any error in the file
@@ -270,7 +253,7 @@ async fn an_invalid_option_is_reported_and_the_reload_applies() {
     let s = test_session(fake_config(), provider, "regular", "").await;
     let bad_marker = s.work.join("after-the-invalid-line");
     for invalid in [
-        "rb.opt.spawn = { max_concurrent = 0 }",
+        "rb.opt.spawn = { max_concurrent_requests = 2 }",
         "rb.opt.compaction = { threshold = 'bad' }",
         "rb.opt.dirs = { add = false }",
         "rb.opt.inject = { max_note_chars = -1 }",

@@ -1166,6 +1166,8 @@ impl TuiRuntime {
             self.surface.input.selection = None;
             mirror.text.clone_from(&self.surface.input.text);
         }
+        mirror.browsing_history = self.surface.input.history.is_navigating()
+            && (self.snapshot.observation.is_some() || self.surface.attachments.is_empty());
         mirror.cursor = self.surface.input.cursor;
         mirror.selection = self.surface.input.selection;
         drop(mirror);

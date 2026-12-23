@@ -17,6 +17,16 @@ impl TuiRuntime {
         &mut self,
         mouse: crossterm::event::MouseEvent,
     ) -> Result<bool> {
+        self.handle_mouse_burst(mouse, std::future::ready(0)).await
+    }
+
+    /// Poll for repeats only once we know the transcript owns the wheel.
+    /// Windows, custom handlers and the diagram viewer get individual ticks.
+    pub(super) async fn handle_mouse_burst(
+        &mut self,
+        mouse: crossterm::event::MouseEvent,
+        repeats: impl Future<Output = u16>,
+    ) -> Result<bool> {
         use crossterm::event::{MouseButton, MouseEventKind};
         if !self.mouse_wanted() || self.transcript_mouse_blocked() {
             self.surface.transcript_selection = None;
@@ -62,7 +72,7 @@ impl TuiRuntime {
         if self.diagram_mouse(mouse).await? {
             return Ok(true);
         }
-        if self.transcript_mouse(mouse) {
+        if self.transcript_mouse(mouse, repeats).await {
             return Ok(true);
         }
         let pos = Position::new(mouse.column, mouse.row);

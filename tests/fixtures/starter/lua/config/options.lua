@@ -9,7 +9,7 @@ rb.opt.models = {
 rb.opt.transport = { max_retries = 3, stream_idle_timeout_secs = 600 }
 rb.opt.tools = { max_result_chars = 30000 }
 rb.opt.turn = { max_continuations = 3 }
-rb.opt.spawn = { max_concurrent = 5, max_depth = 3, max_live = 8, max_worktrees = 4, fork_max_context = 0.6, isolation = { copy = { "target/", "node_modules/" } } }
+rb.opt.spawn = { max_turns = 100, max_depth = 3, max_worktrees = 4, fork_max_context = 0.6, isolation = { copy = { "target/", "node_modules/" } } }
 rb.opt.compaction = {
   enabled = true, threshold = 0.85, keep_recent_tokens = 20000,
   model = rb.json.null,

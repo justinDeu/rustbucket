@@ -8,21 +8,10 @@ use rb_schema::config::{
 pub fn register_session_options(collector: &mut ConfigCollector) -> Result<(), String> {
     collector.register(
         "spawn",
-        SpawnOptions {
-            max_concurrent: 5,
-            max_depth: 3,
-            max_requests: 100,
-            max_live: 8,
-            max_worktrees: 4,
-            fork_max_context: 0.6,
-            isolation: Default::default(),
-        },
+        SpawnOptions::default(),
         |v| {
-            if v.max_concurrent == 0
-                || v.max_concurrent > 65535
-                || v.max_depth > 255
-                || v.max_requests == 0
-                || v.max_live == 0
+            if v.max_depth > 255
+                || v.max_turns == 0
                 || v.max_live > 65535
                 || v.max_worktrees == 0
                 || v.max_worktrees > 65535
@@ -30,7 +19,7 @@ pub fn register_session_options(collector: &mut ConfigCollector) -> Result<(), S
                 || v.fork_max_context <= 0.0
                 || v.fork_max_context > 1.0
             {
-                return Err("spawn requires max_concurrent in 1..65535, max_depth in 0..255, max_requests >= 1, max_live in 1..65535, max_worktrees in 1..65535, and fork_max_context in (0, 1]".into());
+                return Err("spawn requires max_depth in 0..255, max_turns >= 1, max_live in 0..65535, max_worktrees in 1..65535, and fork_max_context in (0, 1]".into());
             }
             check_isolation_copy(&v.isolation.copy)
         },
@@ -168,10 +157,12 @@ mod tests {
     #[test]
     fn session_schemas_reject_unknown_bounds_and_wrong_array_elements() {
         for body in [
-            "rb.opt.spawn = { max_concurrent = 0 }",
+            "rb.opt.spawn = { max_concurrent_requests = 2 }",
             "rb.opt.spawn = { max_depth = 256 }",
             "rb.opt.spawn = { max_depth = 1.5 }",
-            "rb.opt.spawn = { max_live = 0 }",
+            "rb.opt.spawn = { max_turns = 0 }",
+            "rb.opt.spawn = { max_requests = 7 }",
+            "rb.opt.spawn = { max_concurrent = 3 }",
             "rb.opt.spawn = { max_live = 65536 }",
             "rb.opt.spawn = { max_worktrees = 0 }",
             "rb.opt.spawn = { max_worktrees = 65536 }",
@@ -228,15 +219,15 @@ mod tests {
     #[test]
     fn spawn_options_default_and_patch_their_limits() {
         let defaults = &collect("return").unwrap().effective["spawn"];
-        assert_eq!(defaults["max_live"], 8);
+        assert_eq!(defaults["max_live"], 0);
+        assert_eq!(defaults["max_depth"], 3);
         assert_eq!(defaults["max_worktrees"], 4);
         let c = collect("rb.opt.spawn = { max_live = 2, max_worktrees = 9 }").unwrap();
         let spawn = &c.effective["spawn"];
         assert_eq!(spawn["max_live"], 2);
         assert_eq!(spawn["max_worktrees"], 9);
         // The keys no patch names keep their defaults.
-        assert_eq!(spawn["max_concurrent"], 5);
-        assert_eq!(spawn["max_requests"], 100);
+        assert_eq!(spawn["max_turns"], 100);
     }
     #[test]
     fn spawn_isolation_copy_defaults_and_patching() {

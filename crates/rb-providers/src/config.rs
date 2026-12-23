@@ -398,6 +398,10 @@ pub struct ProviderConfig {
     /// it.
     #[serde(skip)]
     pub model_overrides: crate::models::overrides::ModelOverrides,
+    /// Maximum simultaneous model requests across this provider's drivers.
+    /// Absent or zero leaves requests unrestricted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_concurrent_requests: Option<usize>,
     /// Transport limits for every model of this provider, under the limits
     /// a model states and over the global ones.
     #[serde(default, skip_serializing_if = "crate::TransportLimits::is_empty")]

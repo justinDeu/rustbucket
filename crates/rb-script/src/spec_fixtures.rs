@@ -43,7 +43,6 @@ pub fn fake_config_in(dir: &Path, providers: &[&str]) -> AppConfig {
             stream_idle_timeout_secs: 300,
             max_output_tokens: None,
             reasoning_effort: rb_providers::ReasoningEffort::default(),
-            max_concurrent_spawns: 5,
             max_spawn_depth: 3,
             max_tool_result_chars: 100_000,
             compaction: Default::default(),

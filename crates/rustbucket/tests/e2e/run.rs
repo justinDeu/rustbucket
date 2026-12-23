@@ -571,7 +571,10 @@ async fn agent_runs_the_session_as_the_definition() {
     let inits: Vec<&Value> = lines.iter().filter(|l| l["type"] == "init").collect();
     assert_eq!(inits.len(), 1, "one init, the one that is true");
     assert_eq!(lines[0]["type"], "init");
-    assert_eq!(inits[0]["permission_mode"], "plan", "the agent's mode");
+    assert_eq!(
+        inits[0]["permission_mode"], "regular",
+        "Explore inherits the session mode"
+    );
     let request = &env.server.requests()[0];
     let system = request["messages"][0]["content"].as_str().unwrap();
     assert!(system.contains("You map the codebase"), "{system}");
