@@ -442,9 +442,15 @@ impl Host {
                 self.settle(Duration::from_secs(30), false).await?;
             }
             "say" => {
+                let partial = words.flag("--partial");
                 let pause = pause(words)?;
                 let text = words.text("say needs text")?;
-                self.script.push([Piece::Text { text, pause }, Piece::End]);
+                // Leave the same request waiting between packets so the
+                // terminal keeps drawing while a driver controls the timing.
+                self.script.push(
+                    std::iter::once(Piece::Text { text, pause })
+                        .chain((!partial).then_some(Piece::End)),
+                );
                 self.go(prompt).await?;
             }
             "think" => {

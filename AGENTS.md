@@ -313,7 +313,8 @@ guide shows is `tests/fixtures/starter/`, and two tests load it.
   `--name N` to `start` and to each verb for more than one harness in a
   checkout. Verbs that script the model, each queued and taking
   a turn if none runs (`--prompt` names the message that starts it):
-  `prompt <text>` (a real user message), `say <text> [--stream]`,
+  `prompt <text>` (a real user message), `say <text> [--stream] [--partial]`
+  (a partial reply keeps the request open for the next packet),
   `think <text> [--stream]`, `tool <name> <json|@file> [--then <text>]`,
   `ask <json|@file>`, `approve <tool> <json|@file>` (the model calls the
   tool; the gate makes the card, so pick a mode that asks), `retry
@@ -335,6 +336,8 @@ guide shows is `tests/fixtures/starter/`, and two tests load it.
   `@file`, so `type @src/ma` types a mention. A headless harness ends on `stop` or
   after 30 idle minutes. Not covered: the terminal's key encoding (except
   in terminal mode) and the daemon's socket.
+- For motion and graphics, `just record-tui` records a scripted reply in
+  Ghostty and Kitty. See the README for the scroll scene and custom scripts.
 - Attach screenshots of a UI change to its merge request:
   1. `start --headless`, `wait --toasts`, then the verbs that reach the
      state, and `screen` to check it.

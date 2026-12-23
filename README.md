@@ -169,3 +169,43 @@ just gate
 It runs the deterministic Python script tests, `cargo fmt --check`, clippy
 with warnings denied, and every Rust test under the leak checker. Live-model
 coding evaluations are separate and opt-in.
+
+### Record a terminal session
+
+Use `just record-tui` to review motion, cursor behavior and inline graphics.
+It builds the local `rb-harness`, runs a scripted model in a real terminal
+on a private Xvfb display, and writes 60 fps MP4s to `target/recordings/`.
+It uses a temporary home and a private session bus. It needs no provider
+credentials and leaves your desktop out of the recording.
+
+```sh
+just record-tui                                 # typing in Ghostty and Kitty
+just record-tui kitty --scene scroll            # scroll past a Mermaid diagram
+just record-tui ghostty --theme github-light --out-dir target/light
+just record-tui both --script demo.json
+```
+
+On Linux, install the selected terminal(s), Python 3, Xvfb with `xvfb-run`,
+`xauth`, `dbus-run-session`, `xdotool`, and FFmpeg with x11grab and libx264.
+The harness needs unprivileged user namespaces. The automated script tests
+run without graphics dependencies. The recordings are for visual review.
+Use `scripts/tui-terminal-bench.py` for latency measurements.
+
+A custom script is a JSON array. Each step starts with a delay in milliseconds
+from the start of the previous step, followed by the harness verb and its
+arguments as separate strings. Save this example as `demo.json`.
+
+```json
+[
+  [0, "prompt", "What changed?"],
+  [200, "say", "--partial", "The first packet "],
+  [450, "say", "and the second form one reply."],
+  [800, "type", "Show me the tests"]
+]
+```
+
+Use `prompt`, `say`, `think`, `type`, `key`, `mouse`, `theme` or `cmd` from
+the [harness commands](AGENTS.md). A plain `say` finishes a partial reply.
+A script with mouse events starts with mouse capture on. Run only trusted
+scripts. A successful run replaces the file for that scene and terminal,
+such as `demo-kitty.mp4`. Use separate output directories for comparisons.

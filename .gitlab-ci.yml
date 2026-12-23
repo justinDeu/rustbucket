@@ -190,6 +190,7 @@ python-checks:
   script:
     - python3 scripts/test-tui-bench-compare.py
     - python3 scripts/test-tui-terminal-bench.py
+    - python3 scripts/test-tui-record.py
     - python3 scripts/test-coding-eval.py
 
 # Opt-in schedules should target an otherwise idle runner; wall-clock data from

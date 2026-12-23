@@ -59,6 +59,23 @@ async fn a_session_opens_on_the_engine_over_the_socket_pair() {
 }
 
 #[tokio::test]
+async fn partial_replies_share_one_request_until_the_last_packet() {
+    let dir = TestDir::new();
+    let mut h = host(&dir, None).await;
+    ok(&mut h, &["prompt", "Count to three."]).await;
+    let taken = h.script.taken();
+    for text in ["one, ", "two, "] {
+        ok(&mut h, &["say", "--partial", text]).await;
+        assert!(h.script.waiting());
+        assert!(screen(&mut h).await.contains(text.trim()));
+    }
+    ok(&mut h, &["say", "three."]).await;
+    assert!(!h.turn_running());
+    assert_eq!(h.script.taken(), taken);
+    assert!(screen(&mut h).await.contains("one, two, three."));
+}
+
+#[tokio::test]
 async fn ask_makes_the_engines_card_and_the_answer_reaches_the_tool() {
     let dir = TestDir::new();
     let mut h = host(&dir, None).await;

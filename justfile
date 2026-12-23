@@ -88,10 +88,16 @@ check *args="":
 leak-check *args="":
     RB_CARGO="{{cargo}}" scripts/leak-check.sh {{args}}
 
+# record a scripted UI session under Xvfb (ghostty, kitty, or both)
+record-tui *args:
+    {{cargo}} build -p rb-harness
+    python3 scripts/tui-record.py "$@"
+
 # deterministic script tests; no provider credentials or live daemon
 script-tests:
     python3 scripts/test-tui-bench-compare.py
     python3 scripts/test-tui-terminal-bench.py
+    python3 scripts/test-tui-record.py
     python3 scripts/test-coding-eval.py
     scripts/test-test-lint.sh
 
