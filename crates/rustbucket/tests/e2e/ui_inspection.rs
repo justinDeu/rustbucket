@@ -8,11 +8,14 @@ use tokio::{
     time::timeout,
 };
 
+/// `rustbucket` with an empty stdin. `ui-inspect` reads its stdin to the end,
+/// so one inherited from a shell that keeps it open hangs the test.
 fn command(data: &Path, ambient: &Path) -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_rustbucket"));
     cmd.env("RUSTBUCKET_DATA_DIR", data)
         .env("RUSTBUCKET_CONFIG_DIR", ambient)
         .current_dir(ambient)
+        .stdin(Stdio::null())
         .kill_on_drop(true);
     cmd
 }
