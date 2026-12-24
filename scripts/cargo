@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # scripts/cargo: cargo with a machine-wide cap on concurrent builds, for
 # parallel agent worktrees on a box with no swap. The justfile runs every
-# build recipe through it. Plain cargo is also fine: the target dir, flags
-# and linker are the same, only the queue is missing.
+# build recipe through it. Plain cargo builds the same (target dir, flags and
+# linker), but has no queue and leaves a killed test run's temp files in
+# $TMPDIR or /tmp.
 #
 # At most $RB_BUILD_SLOTS (default 4) invocations run at once; others wait.
 # The lock is held by a parent process (flock -o), so a daemon spawned by a

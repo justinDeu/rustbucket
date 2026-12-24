@@ -1,3 +1,6 @@
+//! The agent loop: turns, `ToolExecutor`, prompt assembly, compaction, and the
+//! session log and store.
+
 pub mod agent;
 pub mod agents;
 pub mod auto;

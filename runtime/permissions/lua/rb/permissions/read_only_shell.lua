@@ -11,8 +11,7 @@
 --   * runs no program of the caller's choosing;
 --   * changes no system or repository state.
 -- It does not mean the command cannot read a sensitive file. Scoping reads to
--- the workspace is not this layer's job: plan mode runs `cat /etc/passwd`
--- (see AGENTS.md).
+-- the workspace is not this layer's job: plan mode runs `cat /etc/passwd`.
 --
 -- How entries stay honest:
 --   * Every entry is a `plain` matcher. Rust lexes the command line and only

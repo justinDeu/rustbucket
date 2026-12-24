@@ -5,7 +5,7 @@
 #
 # Build recipes run cargo through scripts/cargo, which queues for one of a
 # few machine-wide build slots and puts the run's temp files under a
-# per-run directory (see AGENTS.md, Test Temp Directories). RB_CARGO
+# per-run directory (see scripts/cargo). RB_CARGO
 # replaces it (RB_CARGO=cargo skips the queue and the per-run temp
 # directory). Recipes that run rustbucket use plain cargo, so a running TUI or
 # daemon never holds a slot. RUSTBUCKET_INSTALL_DIR replaces

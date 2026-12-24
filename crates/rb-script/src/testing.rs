@@ -95,7 +95,10 @@ extern "C" fn remove_scratch_root() {
     }
 }
 
-/// A new empty directory under the scratch root.
+/// A new empty directory under the scratch root, which lives as long as the
+/// process. A test that runs an engine uses this and not a `TempDir`: the
+/// engine's tasks outlive the test body, and a save after the removal
+/// recreates the directory and fails the leak check.
 pub fn scratch_dir() -> PathBuf {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let dir = scratch_root().join(

@@ -1,3 +1,6 @@
+//! The terminal client: input, layout, rendering and the UI's Lua host. It
+//! talks to the daemon and holds no behavior of its own.
+
 pub use rb_diagrams::worker as diagram_worker;
 pub mod actions;
 pub mod claims;

@@ -9,11 +9,47 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
+/// The verbs, for `--help`: clap lists no external subcommand.
+const VERB_HELP: &str = "\
+Verbs that script the model (each queues, and starts a turn if none runs;
+--prompt <text> sets the message that starts it):
+  prompt <text>                      a real user message
+  say <text> [--stream] [--partial]  a reply; --partial keeps the request open
+  think <text> [--stream]
+  tool <name> <json|@file> [--then <text>]
+  ask <json|@file>                   the ask tool's input, or its questions
+  approve <tool> <json|@file>        call a tool in a mode that asks
+  retry <status|reset> [--times <n>] [--retry-after <s>]
+  job <command>                      a real background shell job
+  review <allow|deny|defer> <reason> the auto reviewer's next verdict
+  review fail <status|reset> [--times <n>] [--retry-after <s>]
+
+Verbs for the UI:
+  type <text>                        no Enter
+  key <name>...                      enter, C-c, S-Tab, down
+  paste <text|@file>
+  cmd <line>                         type, then Enter
+  mouse <click|down|drag|up|wheel-up|wheel-down> <column> <row>
+  resize <72x26>
+  theme <name>
+  screen [--styles] [--region <id>]  print the screen
+  state                              print the UI's state as JSON
+  snapshot <file.svg|file.png>
+
+Others:
+  file <path> <text|@file>           write into the workspace
+  wait [ms] [--toasts] [--max <ms>]  bare: until the engine rests; --toasts:
+                                     then until no toast is up
+  stop
+
+An action returns once the engine rests, or after 10 s (30 s for a model
+verb). Snapshots are written, and @file is read, where you run the verb.";
+
 /// A test harness for the TUI: the daemon's engine, the TUI and a scripted
 /// model in one process, on a private, capped /tmp. Verbs come from any
 /// shell over the harness's socket.
 #[derive(Debug, Parser)]
-#[command(name = "rb-harness")]
+#[command(name = "rb-harness", after_help = VERB_HELP)]
 pub struct Cli {
     /// The harness a verb or `start` is for. By default, the one of the
     /// checkout this runs in: its directory name and a hash of its path.
@@ -64,9 +100,7 @@ pub enum Command {
         #[arg(required = true, trailing_var_arg = true, allow_hyphen_values = true)]
         argv: Vec<String>,
     },
-    /// A verb: prompt, say, think, tool, ask, approve, retry, job, review,
-    /// file, type, key, paste, cmd, resize, theme, wait, screen, state,
-    /// snapshot, stop.
+    /// A verb: see `VERB_HELP`.
     #[command(external_subcommand)]
     Verb(Vec<String>),
 }

@@ -63,6 +63,10 @@ serde_json = "1.0.145"
 semver = "1"
 sha2 = "0.10.9"
 similar = "2"
+# `test-util`, and rmcp's `elicitation` below, are on for every build because
+# dev-dependencies need them. A feature only tests turn on builds the crate,
+# and all above it, twice. Check: `just build` straight after
+# `just test --no-run` compiles nothing.
 tokio = { version = "1.48.0", features = ["full", "test-util"] }
 tokio-util = "0.7.18"
 tracing = "0.1"
@@ -99,6 +103,8 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 # Debuginfo is the main disk and RAM driver in dev builds. Rustbucket's own
 # code keeps line tables, so backtraces show file and line. Dependencies get
 # none. [profile.test] inherits all of this from dev.
+# `split-debuginfo = "unpacked"` stays off: it saved little, left thousands of
+# .dwo files, and an installed copy loses file and line once target/ is swept.
 [profile.dev]
 debug = "line-tables-only"
 

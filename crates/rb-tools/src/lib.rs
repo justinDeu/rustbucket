@@ -1,3 +1,6 @@
+//! The `Tool` trait and the built-in tools, `Exec` for the processes they
+//! start, path scope and the permission engine.
+
 pub mod builtin;
 pub mod diagrams;
 pub mod edit_file;

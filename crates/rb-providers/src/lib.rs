@@ -1,3 +1,6 @@
+//! Model providers: the `Provider` trait, its drivers, auth and the model
+//! catalog.
+
 pub mod anthropic;
 pub mod auth;
 pub mod build;

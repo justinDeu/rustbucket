@@ -205,7 +205,7 @@ arguments as separate strings. Save this example as `demo.json`.
 ```
 
 Use `prompt`, `say`, `think`, `type`, `key`, `mouse`, `theme` or `cmd` from
-the [harness commands](AGENTS.md). A plain `say` finishes a partial reply.
+the harness commands (`rb-harness --help`). A plain `say` finishes a partial reply.
 A script with mouse events starts with mouse capture on. Run only trusted
 scripts. A successful run replaces the file for that scene and terminal,
 such as `demo-kitty.mp4`. Use separate output directories for comparisons.
