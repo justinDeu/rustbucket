@@ -161,6 +161,7 @@ shipped_ui_specs! {
     (shipped_ui_spec_transcript_search, "transcript_search_ui_spec.lua"),
     (shipped_ui_spec_ui_default, "ui_default_ui_spec.lua"),
     (shipped_ui_spec_views, "views_ui_spec.lua"),
+    (shipped_ui_spec_welcome, "welcome_ui_spec.lua"),
     (shipped_ui_spec_win_input, "win_input_ui_spec.lua"),
     (shipped_ui_spec_win, "win_ui_spec.lua"),
 }

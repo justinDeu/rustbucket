@@ -67,12 +67,14 @@ fn text_namespace(lua: &Lua) -> mlua::Result<Table> {
 
     // rb.ui.text.ellipsize(s, max [, from_start]): `s` cut to `max` cells with
     // a `…` where text was left out. `from_start` cuts the front instead, so
-    // the end of a path stays.
+    // the end of a path stays. A negative `max` is no room, as 0 is: what is
+    // left after margins on a terminal narrower than they are.
     ns.set(
         "ellipsize",
         lua.create_function(
-            |_, (s, max, from_start): (mlua::LuaString, usize, Option<bool>)| {
+            |_, (s, max, from_start): (mlua::LuaString, i64, Option<bool>)| {
                 let s = s.to_str()?;
+                let max = usize::try_from(max).unwrap_or(0);
                 Ok(if from_start.unwrap_or(false) {
                     text::ellipsize_start(&s, max)
                 } else {
@@ -317,6 +319,17 @@ fn highlight_namespace(lua: &Lua) -> mlua::Result<Table> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ellipsize_takes_a_negative_width_as_no_room() -> mlua::Result<()> {
+        let lua = Lua::new();
+        let cut = text_namespace(&lua)?.get::<mlua::Function>("ellipsize")?;
+        for from_start in [false, true] {
+            let none = cut.call::<String>(("some text", 0, from_start))?;
+            assert_eq!(cut.call::<String>(("some text", -4, from_start))?, none);
+        }
+        Ok(())
+    }
 
     #[test]
     fn search_ranges_use_lua_byte_offsets_in_the_original_text() -> mlua::Result<()> {
