@@ -39,6 +39,10 @@ pub const COMPONENTS: &[Component] = &[
         path: "format",
     },
     Component {
+        name: "goal",
+        path: "goal",
+    },
+    Component {
         name: "health",
         path: "health",
     },
@@ -133,7 +137,7 @@ pub fn named_in_spec(component: &Component) -> String {
 pub fn ui_only(component: &Component, key: &str) -> bool {
     match component.name {
         "ui" | "themes" | "usage-status" | "teams-ui" | "update-ui" => true,
-        "todo" => key == "segment" || key == "panel",
+        "goal" | "todo" => key == "segment" || key == "panel",
         _ => false,
     }
 }
@@ -160,6 +164,37 @@ pub struct Toggle {
 impl Default for Toggle {
     fn default() -> Self {
         Self { enabled: true }
+    }
+}
+
+/// When an active goal should prompt the model again.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GoalMode {
+    Periodic,
+    Idle,
+}
+
+/// `rb.opt.goal`.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct GoalOptions {
+    pub enabled: bool,
+    pub mode: GoalMode,
+    pub remind_every: u32,
+    pub panel: bool,
+    pub segment: bool,
+}
+
+impl Default for GoalOptions {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            mode: GoalMode::Idle,
+            remind_every: 8,
+            panel: true,
+            segment: false,
+        }
     }
 }
 
@@ -491,6 +526,9 @@ pub fn register_runtime_options(collector: &mut ConfigCollector) -> Result<(), S
             value.validate()
         },
     )?;
+    collector.register("goal", GoalOptions::default(), |opts| {
+        range("goal.remind_every", opts.remind_every.into(), 0, 1000)
+    })?;
     collector.register("todo", TodoOptions::default(), TodoOptions::validate)?;
     collector.register(
         "reminders",
@@ -603,6 +641,12 @@ mod tests {
 
     #[test]
     fn every_component_is_on_by_default_with_the_old_manifest_defaults() {
+        let (on, goal) = of("goal", "");
+        assert!(on);
+        assert_eq!(
+            Json::Object(goal),
+            serde_json::json!({ "mode": "idle", "remind_every": 8, "panel": true, "segment": false })
+        );
         let (on, todo) = of("todo", "");
         assert!(on);
         assert_eq!(
@@ -648,6 +692,15 @@ mod tests {
 
     #[test]
     fn enabled_turns_a_component_off_and_the_options_take_writes() {
+        assert!(!of("goal", "rb.opt.goal.enabled = false").0);
+        assert_eq!(
+            of("goal", "rb.opt.goal.mode = 'periodic'").1["mode"],
+            "periodic"
+        );
+        assert_eq!(
+            of("goal", "rb.opt.goal.remind_every = 0").1["remind_every"],
+            0
+        );
         assert!(!of("todo", "rb.opt.todo.enabled = false").0);
         assert!(!of("teams-ui", "rb.opt.teams_ui = { enabled = false }").0);
         assert!(!of("permissions", "rb.opt.permissions.enabled = false").0);
@@ -664,6 +717,9 @@ mod tests {
     #[test]
     fn a_value_the_component_refuses_raises_at_the_assignment() {
         for source in [
+            "rb.opt.goal.mode = 'busy'",
+            "rb.opt.goal.remind_every = 1001",
+            "rb.opt.goal.remind_every = -1",
             "rb.opt.todo.nudge_after_turns = 1001",
             "rb.opt.todo.typo = true",
             "rb.opt.reminders.files_max = 0",

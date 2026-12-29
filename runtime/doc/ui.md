@@ -890,12 +890,13 @@ A hook that fails or returns nil leaves the built-in cards for that call.
 The `default` layout stacks, top to bottom:
 
 1. the transcript, which takes the free rows,
-2. the todo checklist, only while the model keeps a list, up to seven rows,
-3. the config hint, one row while an update is pending,
-4. the input box, one text row when empty, growing with what you type up to
+2. the [session goal](goal.md) while set, up to two rows,
+3. the todo checklist, only while the model keeps a list, up to seven rows,
+4. the config hint, one row while an update is pending,
+5. the input box, one text row when empty, growing with what you type up to
    ten text rows,
-5. the status line, one row under the box,
-6. the agent list while child runs are present.
+6. the status line, one row under the box,
+7. the agent list while child runs are present.
 
 The `focus` layout keeps the transcript, the optional config hint and the input.
 

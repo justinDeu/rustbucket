@@ -2235,7 +2235,7 @@ fn the_runtime_resolves_clean_with_no_spec_and_carries_its_halves() {
     ] {
         assert!(halves(name).ui && !halves(name).session, "{name}");
     }
-    for name in ["todo", "git"] {
+    for name in ["goal", "todo", "git"] {
         assert!(
             halves(name).session && halves(name).ui,
             "{name} has both halves"
@@ -2286,8 +2286,10 @@ const MODE_RULES: [(&str, &[&str]); 4] = [
             "rule.allow-spawn-cancel",
             "rule.allow-wait",
             "rule.allow-agent-send",
+            "rule.allow-agent-sessions",
             "rule.allow-agent-message-status",
             "rule.allow-agent-transcript",
+            "rule.allow-loop-cancel",
             "rule.allow-monitor-cancel",
             "rule.allow-monitor-list",
             "rule.allow-monitor-register",
@@ -2321,8 +2323,10 @@ const MODE_RULES: [(&str, &[&str]); 4] = [
             "rule.allow-spawn-cancel",
             "rule.allow-wait",
             "rule.allow-agent-send",
+            "rule.allow-agent-sessions",
             "rule.allow-agent-message-status",
             "rule.allow-agent-transcript",
+            "rule.allow-loop-cancel",
             "rule.allow-monitor-cancel",
             "rule.allow-monitor-list",
             "rule.allow-monitor-register",
@@ -2350,8 +2354,10 @@ const MODE_RULES: [(&str, &[&str]); 4] = [
             "rule.allow-spawn-cancel",
             "rule.allow-wait",
             "rule.allow-agent-send",
+            "rule.allow-agent-sessions",
             "rule.allow-agent-message-status",
             "rule.allow-agent-transcript",
+            "rule.allow-loop-cancel",
             "rule.allow-monitor-cancel",
             "rule.allow-monitor-list",
             "rule.allow-monitor-register",

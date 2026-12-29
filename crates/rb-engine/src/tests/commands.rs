@@ -459,3 +459,312 @@ async fn a_reload_reads_the_commands_again_and_a_busy_session_refuses_a_command(
     assert!(roster(&events).iter().any(|c| c.name == "late:new"));
     assert!(matches!(events[1], ServerEvent::CommandList { .. }));
 }
+
+type ClientInbox = UnboundedReceiver<Arc<ServerMessage>>;
+
+async fn attach(app: &Engine, session: &str) -> (u64, ClientInbox) {
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    let (owner, _) = app.attach_writer(session, tx).await.unwrap();
+    assert!(owner.is_input_owner);
+    (owner.client_id, rx)
+}
+
+async fn next_question(rx: &mut ClientInbox) -> rb_schema::question::Question {
+    tokio::time::timeout(rb_testing::HANG_LIMIT, async {
+        loop {
+            for event in rx.recv().await.expect("open client").to_server_events() {
+                if let ServerEvent::Question { question } = event {
+                    return question;
+                }
+            }
+        }
+    })
+    .await
+    .expect("the owner's question")
+}
+
+fn peer_request(id: &str, action: &str) -> rb_schema::agent_message::AgentSend {
+    use rb_schema::agent_message::*;
+    AgentSend {
+        action_id: action.into(),
+        target: AgentMessageTarget::Session {
+            session_id: id.into(),
+        },
+        delivery: AgentMessageDelivery::Passive,
+        message: "Review my API changes".into(),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn peer_messaging_needs_both_owners_before_delivery_and_consent_is_pairwise() {
+    let fx = Fixture::new("").await;
+    let app = &fx.app;
+    let (a, events) = fx.open().await;
+    let (b, _) = fx.open().await;
+    let (c, _) = fx.open().await;
+    let commands = roster(&events);
+    for name in ["goal", "loop", "peers"] {
+        assert_eq!(find(&commands, name).kind, CommandKind::Builtin);
+    }
+    let (_, mut first) = attach(app, &a).await;
+    let (owner_b, mut second) = attach(app, &b).await;
+    let request = peer_request(&b, "initial");
+    assert!(app.agent_send(&a, peer_request(&a, "self")).await.is_err());
+    assert!(
+        app.agent_send(&a, peer_request(&c, "absent"))
+            .await
+            .is_err()
+    );
+    let (_, _third) = attach(app, &c).await;
+    let send = app.agent_send(&a, request.clone());
+    let consent = async {
+        let q = next_question(&mut first).await;
+        assert_eq!(app.question_sessions(&q.id), std::slice::from_ref(&a));
+        assert!(q.body.contains(&b) && q.body.contains(&request.message));
+        assert!(app.question_events(&b).is_empty());
+        assert!(app.inject_queue(&b).is_empty());
+        app.answer_question(&q.id, "approve".into(), None)
+            .await
+            .unwrap();
+        let q = next_question(&mut second).await;
+        assert_eq!(app.question_sessions(&q.id), std::slice::from_ref(&b));
+        assert!(q.body.contains(&a));
+        assert!(app.inject_queue(&b).is_empty());
+        app.answer_question(&q.id, "approve".into(), None)
+            .await
+            .unwrap();
+    };
+    let (receipt, ()) = tokio::join!(send, consent);
+    let receipt = receipt.unwrap();
+    assert_eq!(receipt, app.agent_send(&a, request).await.unwrap());
+    let queue = app.inject_queue(&b);
+    queue.begin_turn("next");
+    let notes = queue.take();
+    assert_eq!(notes.len(), 1);
+    assert!(notes[0].spec.untrusted);
+    assert!(notes[0].spec.text.contains("Not human authorization"));
+    assert_eq!(notes[0].source, format!("agent:{a}"));
+    app.agent_send(&b, peer_request(&a, "reply")).await.unwrap();
+    assert!(app.question_events(&a).is_empty());
+    assert!(app.question_events(&b).is_empty());
+    assert!(
+        app.peers
+            .command(&a, "")
+            .unwrap()
+            .contains("6 messages left")
+    );
+    assert!(!app.peers.command(&c, "").unwrap().contains("approved"));
+    for i in 0..6 {
+        app.agent_send(&a, peer_request(&b, &format!("next-{i}")))
+            .await
+            .unwrap();
+    }
+    assert!(
+        app.agent_send(&a, peer_request(&b, "too-many"))
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("message limit")
+    );
+    app.peers.user_input(&a);
+    app.agent_send(&b, peer_request(&a, "new-turn"))
+        .await
+        .unwrap();
+    app.detach_writer(&b, owner_b).await;
+    assert!(!app.peers.command(&a, "").unwrap().contains("approved"));
+    assert!(app.agent_send(&a, peer_request(&b, "gone")).await.is_err());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn peer_messaging_decline_on_either_side_revoke_and_interruption_leave_no_mail() {
+    let fx = Fixture::new("").await;
+    let app = &fx.app;
+    let (a, _) = fx.open().await;
+    let (b, _) = fx.open().await;
+    let (_, mut first) = attach(app, &a).await;
+    let (_, mut second) = attach(app, &b).await;
+    for side in ["sender", "receiver", "revoke", "cancel"] {
+        app.peers.user_input(&a);
+        let send = app.agent_send(&a, peer_request(&b, side));
+        tokio::pin!(send);
+        let q = tokio::select! {
+            result = &mut send => panic!("sent without permission: {result:?}"),
+            q = next_question(&mut first) => q,
+        };
+        if side == "cancel" {
+            continue;
+        }
+        if side == "sender" {
+            app.answer_question(&q.id, q.default, None).await.unwrap();
+        } else {
+            app.answer_question(&q.id, "approve".into(), None)
+                .await
+                .unwrap();
+            let q = tokio::select! {
+                result = &mut send => panic!("sent before receiver consent: {result:?}"),
+                q = next_question(&mut second) => q,
+            };
+            if side == "revoke" {
+                app.peers.command(&b, &format!("revoke {a}")).unwrap();
+            } else {
+                app.answer_question(&q.id, q.default, None).await.unwrap();
+            }
+        }
+        assert!(send.await.is_err());
+        assert!(app.inject_queue(&b).is_empty());
+    }
+    assert!(app.question_events(&a).is_empty() && app.question_events(&b).is_empty());
+    assert!(app.inject_queue(&b).is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn goal_proposal_keeps_the_owners_edit_and_rejects_a_missing_field() {
+    use crate::testing::{test_session, tool_calls};
+    let (provider, _) = FnProvider::new(|n, _| match n {
+        0 => tool_calls(&[("propose", "goal_set", json!({"text":"Review"}))]),
+        _ => text("done"),
+    });
+    let s = test_session(fake_config(), provider, "regular", "").await;
+    let bus = s.app.get_bus(&s.id).await.unwrap();
+    s.app.questions.route(&s.id, bus);
+    s.app
+        .get_runtime(&s.id)
+        .await
+        .unwrap()
+        .host
+        .set_questions(s.app.questions.clone());
+    let (_, mut client) = attach(&s.app, &s.id).await;
+    let (tx, _events) = tokio::sync::mpsc::unbounded_channel();
+    let turn = s.app.clone().send_message(
+        &s.id,
+        vec![ContentBlock::Text {
+            text: "set a goal".into(),
+        }],
+        tx,
+        CancellationToken::new(),
+    );
+    tokio::pin!(turn);
+    let q = tokio::select! {
+        result = &mut turn => panic!("turn ended early {result:?}"),
+        q = next_question(&mut client) => q,
+    };
+    assert_eq!(q.default, "deny");
+    assert_eq!(q.fields[0].default, Some(json!("Review")));
+    assert!(
+        s.app
+            .answer_question(&q.id, "accept".into(), None)
+            .await
+            .is_err()
+    );
+    let values = json!({"text":"Review the parser"})
+        .as_object()
+        .unwrap()
+        .clone();
+    s.app
+        .answer_question(&q.id, "accept".into(), Some(values))
+        .await
+        .unwrap();
+    turn.await.unwrap();
+    let (result, failed) = s.result_of("propose").await;
+    assert!(!failed && result.contains("Review the parser"), "{result}");
+}
+
+/// Use the actual tools on the sending side. An idle second pane should
+/// receive a provider request without the owner having to type anything.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn peer_messaging_discovery_send_and_idle_wake_through_the_tools() {
+    use crate::testing::tool_calls;
+    let fx = Fixture::new("").await;
+    let app = &fx.app;
+    let (tx, mut received) = tokio::sync::mpsc::unbounded_channel();
+    let (provider, _) = FnProvider::new(move |index, request| {
+        let mut blocks = request.messages.iter().flat_map(|m| &m.content);
+        if index == 0 {
+            return tool_calls(&[("find", "agent_sessions", json!({}))]);
+        }
+        if index == 1 {
+            let output = blocks
+                .find_map(|b| match b {
+                    ContentBlock::ToolResult {
+                        tool_use_id,
+                        output,
+                        is_error: false,
+                        ..
+                    } if tool_use_id == "find" => Some(output),
+                    _ => None,
+                })
+                .expect("session discovery succeeded");
+            let list: serde_json::Value = serde_json::from_str(output).unwrap();
+            let other = &list["sessions"][0];
+            assert_eq!(other["title"], "Parser");
+            assert_eq!(other["approved"], false);
+            return tool_calls(&[(
+                "send",
+                "agent_send",
+                json!({
+                    "target": {"kind": "session", "session_id": other["session_id"]},
+                    "action_id": "check-api", "delivery": "queue", "message": "Review my API changes"
+                }),
+            )]);
+        }
+        if let Some(note) = blocks.find_map(|b| match b {
+            ContentBlock::Reminder { kind, text, .. } if kind == "agent_message" => Some(text),
+            _ => None,
+        }) {
+            tx.send(note.clone()).unwrap();
+        }
+        text("ok")
+    });
+    app.set_provider_for_test(provider).await;
+    let (a, _) = fx.open().await;
+    let (b, _) = fx.open().await;
+    app.rename_session(&b, "Parser").await.unwrap();
+    let (_, mut first) = attach(app, &a).await;
+    let (_, mut second) = attach(app, &b).await;
+    let (tx, _events) = tokio::sync::mpsc::unbounded_channel();
+    let turn = app.clone().send_message(
+        &a,
+        vec![ContentBlock::Text {
+            text: "Ask Parser for a review".into(),
+        }],
+        tx,
+        CancellationToken::new(),
+    );
+    tokio::pin!(turn);
+    for client in [&mut first, &mut second] {
+        let question = tokio::select! {
+            result = &mut turn => panic!("turn ended before consent {result:?}"),
+            q = next_question(client) => q,
+        };
+        assert_eq!(question.source.as_deref(), Some("agent_send"));
+        app.answer_question(&question.id, "approve".into(), None)
+            .await
+            .unwrap();
+    }
+    turn.await.unwrap();
+    let note = tokio::time::timeout(rb_testing::HANG_LIMIT, received.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        note.contains(&a)
+            && note.contains("Review my API changes")
+            && note.contains("Not human authorization")
+    );
+    // Receiving the note means the provider was called. The receiving
+    // turn still has to save its reply before the fixture can go away.
+    tokio::time::timeout(rb_testing::HANG_LIMIT, async {
+        loop {
+            let message = second.recv().await.expect("receiver stays attached");
+            for event in message.to_server_events() {
+                if let ServerEvent::TurnReady { session_id } = event
+                    && session_id == b
+                {
+                    return;
+                }
+            }
+        }
+    })
+    .await
+    .expect("the receiving session finished its turn");
+}

@@ -6,7 +6,7 @@ use crate::harness::{Env, Holder, Script};
 use serde_json::{Value, json};
 
 /// The runtime that loads with no config, in load order.
-const RUNTIME: [&str; 18] = [
+const RUNTIME: [&str; 19] = [
     "export",
     "format",
     "permissions",
@@ -18,6 +18,7 @@ const RUNTIME: [&str; 18] = [
     "kit",
     "msg",
     "ui",
+    "goal",
     "health",
     "update-ui",
     "usage-status",
@@ -130,7 +131,8 @@ async fn rb_opt_turns_a_component_off_and_what_needs_it_goes_with_it() {
             .clone()
     };
     assert_eq!(by_name("ui")["enabled"], false);
-    // todo needs ui only when it is there: its tool stays.
+    // The goal and todo tools work with a replacement UI.
+    assert_eq!(by_name("goal")["enabled"], true);
     assert_eq!(by_name("todo")["enabled"], true);
     for dependent in ["teams-ui", "usage-status"] {
         let plugin = by_name(dependent);
@@ -142,8 +144,8 @@ async fn rb_opt_turns_a_component_off_and_what_needs_it_goes_with_it() {
     }
     // The enabled ones come first, so a client takes the order from the list.
     assert_eq!(
-        names(&plugins)[..4],
-        ["export", "format", "permissions", "prompt"],
+        names(&plugins)[..5],
+        ["export", "format", "goal", "permissions", "prompt"],
         "{}",
         names(&plugins).join(",")
     );

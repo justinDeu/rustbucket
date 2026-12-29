@@ -44,7 +44,7 @@ fn assert_green(report: &Report) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn shipped_panel_plugin_specs_pass() {
-    for name in ["teams-ui", "todo"] {
+    for name in ["goal", "teams-ui", "todo"] {
         let scratch = tempfile::tempdir().unwrap();
         let root = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../runtime")

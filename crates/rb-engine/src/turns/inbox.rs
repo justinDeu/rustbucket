@@ -96,6 +96,8 @@ impl Engine {
     /// news epoch and a decision waiting to run. The files keep what
     /// waits on disk.
     pub(crate) fn forget_inbox(&self, session_id: &str) {
+        self.loops.forget(session_id);
+        self.peers.forget(session_id);
         self.inputs.forget(session_id);
         self.injects.forget(session_id);
         self.inbox.forget(session_id);

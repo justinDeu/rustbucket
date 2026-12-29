@@ -111,7 +111,7 @@ rule({
 -- Child agents. authorize_spawn never gives a child a mode more permissive
 -- than its parent's, and the child's own calls are judged in that mode, so
 -- starting, waiting for and stopping one is safe in every mode.
-for _, tool in ipairs({ "list_models", "spawn", "spawn_cancel", "wait", "agent_send", "agent_message_status", "agent_transcript" }) do
+for _, tool in ipairs({ "list_models", "spawn", "spawn_cancel", "wait", "agent_send", "agent_sessions", "agent_message_status", "agent_transcript" }) do
   rule({
     id = "rule.allow-" .. tool:gsub("_", "-"),
     effect = "allow",
@@ -122,7 +122,7 @@ end
 -- Monitors. monitor_register judges its command against the session's mode
 -- itself and refuses one the mode would not run without asking, since a
 -- background check cannot ask.
-for _, tool in ipairs({ "monitor_cancel", "monitor_list", "monitor_register" }) do
+for _, tool in ipairs({ "loop_cancel", "monitor_cancel", "monitor_list", "monitor_register" }) do
   rule({
     id = "rule.allow-" .. tool:gsub("_", "-"),
     effect = "allow",

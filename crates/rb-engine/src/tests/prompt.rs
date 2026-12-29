@@ -1468,3 +1468,50 @@ async fn a_mode_that_is_no_longer_registered_falls_back_to_the_default() {
         "open names the mode: {said:?}"
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn goal_restored_on_first_request_after_compaction_with_a_fresh_system_prompt() {
+    let fx = Fixture::new(|_, _| Reply::Text).await;
+    let rules = fx.project.join("AGENTS.md");
+    std::fs::write(&rules, "project instruction one").unwrap();
+    let id = fx.open_session().await;
+    fx.app
+        .run_command(
+            &id,
+            "goal",
+            "set Exercise the parser",
+            rb_ipc::CommandOrigin::Client,
+            &fx.app.get_bus(&id).await.unwrap(),
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    for n in 0..4 {
+        fx.send(&id, &format!("question {n}")).await;
+    }
+    std::fs::write(&rules, "project instruction two").unwrap();
+    let (tx, _events) = tokio::sync::mpsc::unbounded_channel();
+    fx.app
+        .clone()
+        .compact_session(&id, None, tx, CancellationToken::new())
+        .await
+        .unwrap();
+    fx.send(&id, "continue").await;
+    let requests = fx.requests.lock().unwrap();
+    let last = requests.last().unwrap();
+    assert!(text_of(&requests[0].system).contains("project instruction one"));
+    let system = text_of(&last.system);
+    assert!(system.contains("project instruction two"));
+    assert!(!system.contains("Exercise the parser"));
+    // Look at the fresh note, not an earlier occurrence in retained history.
+    for request in [&requests[0], last] {
+        let latest = request.messages.last().unwrap();
+        assert!(
+            latest.content.iter().any(|block| matches!(block,
+                ContentBlock::Reminder { kind, text, .. }
+                    if kind == "goal" && text.contains("Active session goal: Exercise the parser")
+            )),
+            "{latest:?}"
+        );
+    }
+}

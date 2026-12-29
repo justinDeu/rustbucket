@@ -15,8 +15,10 @@
 //! 5. A waiting message starts a turn. The notes ride it, and it counts as
 //!    no wake. While a tool approval waits, only a message that supersedes
 //!    it (an interrupt, or one moved to the front) starts.
-//! 6. A note that asked for a wake starts a wake turn, unless an approval
+//! 6. A due loop or a note that asked for a wake starts a wake turn, unless an approval
 //!    waits or the session is over its wakes for the hour.
+//! 7. An active goal can continue after a normal answer. This is a new
+//!    turn of the user's task, independent of the hourly wake allowance.
 
 use super::slot::SlotKind;
 use super::{TurnRunner, TurnWork};
@@ -34,6 +36,8 @@ pub(crate) enum Started {
     Input,
     /// A turn for the notes that asked for a wake.
     Wake,
+    /// A continuation of a live goal.
+    Goal,
 }
 
 impl Engine {
@@ -84,8 +88,13 @@ impl Engine {
         let wants_input = input
             .as_ref()
             .is_some_and(|queue| queue.has_startable(awaiting));
-        let wants_wake = !awaiting && notes.wants_wake();
-        if !wants_input && !wants_wake {
+        let loops_due = !awaiting && self.loops.due(session_id) && bus.has_input_owner();
+        let wants_wake = !awaiting && (notes.wants_wake() || loops_due);
+        let goal = self
+            .get_runtime(session_id)
+            .await
+            .filter(|runtime| !awaiting && runtime.goal_run.pending());
+        if !wants_input && !wants_wake && goal.is_none() {
             return Started::Nothing;
         }
         let Ok(operation) = self.admit_start() else {
@@ -118,26 +127,36 @@ impl Engine {
             self.clone().spawn_queued_turn(session_id, bus, slot, item);
             return Started::Input;
         }
-        if !wants_wake {
-            return Started::Nothing;
-        }
         // The claims settle now: a job whose end the model already heard of
         // is no reason for a turn, and uses up no wake. The notes stay in the
         // queue meanwhile, for whoever looks at it.
         notes.settle_claims();
-        // What a turn would deliver: a note, or a delegation message that
-        // does not name the turn that just ended.
-        if !notes.has_queued_notes() && !notes.has_actionable_message() {
-            return Started::Nothing;
-        }
-        if !self
-            .injects
-            .admit_wake(session_id, per_hour, Instant::now())
-        {
-            // Over the hour's cap the notes wait for the next turn.
+        // Take one prompt only once idle. Other due loops get their own
+        // turns so they cannot crowd each other out of the note budget.
+        let tick = if loops_due && bus.has_input_owner() {
+            self.loops.take(session_id)
+        } else {
+            None
+        };
+        let wake = wants_wake
+            && (tick.is_some() || notes.has_queued_notes() || notes.has_actionable_message())
+            && self
+                .injects
+                .admit_wake(session_id, per_hour, Instant::now());
+        if wants_wake {
+            // Spent or over the hour's cap. Notes ride the next request.
             notes.demote_wakes();
-            return Started::Nothing;
         }
+        let (work, started) = if wake {
+            (TurnWork::Wake(tick.into_iter().collect()), Started::Wake)
+        } else if goal
+            .as_ref()
+            .is_some_and(|runtime| self.take_goal_turn(session_id, runtime, &bus))
+        {
+            (TurnWork::Goal, Started::Goal)
+        } else {
+            return Started::Nothing;
+        };
         let Some(slot) = slots.claim(
             self,
             session_id,
@@ -148,16 +167,12 @@ impl Engine {
             return Started::Nothing;
         };
         drop(slots);
-        // The wake is spent. A turn that ends before its first request (the
-        // workspace is busy, the session lost its runtime, the turn was
-        // cancelled) must not leave the notes asking for another.
-        notes.demote_wakes();
         let runner = TurnRunner::new(self.clone());
         let session_id = session_id.to_string();
         tokio::spawn(async move {
-            runner.run(session_id, bus, slot, TurnWork::Wake).await;
+            runner.run(session_id, bus, slot, work).await;
         });
-        Started::Wake
+        started
     }
 }
 

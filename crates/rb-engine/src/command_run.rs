@@ -124,6 +124,22 @@ impl Engine {
                 Ok(CommandEnd::Turn(TurnWork::Message(vec![block])))
             }
             Source::Registered(registered) => match &registered.action {
+                Action::Loop | Action::Peers => {
+                    anyhow::ensure!(
+                        !bus.is_child() && !self.spawns.is_child_session(session_id),
+                        "only a top-level session can run /{name}"
+                    );
+                    let text = match registered.action {
+                        Action::Loop => self.loop_command(session_id, args)?,
+                        _ => self.peers.command(session_id, args)?,
+                    };
+                    bus.send(ServerEvent::CommandReply {
+                        session_id: session_id.into(),
+                        command: full,
+                        text,
+                    });
+                    Ok(CommandEnd::Done)
+                }
                 Action::Prompt { body } => {
                     Ok(CommandEnd::Turn(TurnWork::Message(vec![invocation(
                         expand_skill_prompt(body, args),

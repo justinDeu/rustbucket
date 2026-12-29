@@ -229,9 +229,9 @@ pub enum TurnInput {
         /// [`HANDOFF_STOP`].
         end_turn: bool,
     },
-    /// The harness starts the turn on its own: the queued notes open it.
-    /// With nothing to deliver, the turn ends without a request.
-    Wake,
+    /// A harness wake opens with these turn-local notes and any queued
+    /// notes. With nothing to deliver, the turn ends without a request.
+    Wake(Vec<rb_schema::hook::Note>),
 }
 
 /// The stop reason of a turn that ended after its approved calls because one
@@ -377,6 +377,9 @@ impl AutoBudget {
 pub struct TurnMeta {
     pub turn_id: String,
     pub origin: TurnOrigin,
+    /// The scheduler observes a natural end only after any in-turn
+    /// continuations. An approval can restore a different original trigger.
+    pub normal_end: Arc<std::sync::OnceLock<TurnOrigin>>,
     /// Most times `turn.complete` hooks may ask for another round in one
     /// call of the loop. Zero ignores such requests.
     pub max_continuations: u32,
@@ -391,6 +394,7 @@ impl Default for TurnMeta {
         Self {
             turn_id: uuid::Uuid::new_v4().to_string(),
             origin: TurnOrigin::default(),
+            normal_end: Default::default(),
             max_continuations: DEFAULT_MAX_CONTINUATIONS,
         }
     }

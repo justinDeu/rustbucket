@@ -145,9 +145,12 @@ pub async fn run_turn_with_options(
         None => crate::prompt::local_date().await,
     };
     let mut input = input;
-    let mut opening = Vec::new();
+    let mut opening = match &mut input {
+        TurnInput::Wake(notes) => std::mem::take(notes),
+        _ => Vec::new(),
+    };
     let mut continuations = 0u32;
-    loop {
+    let outcome = loop {
         let result = run_loop(
             setup,
             session,
@@ -187,7 +190,7 @@ pub async fn run_turn_with_options(
             })
             .await;
         let text = match directive {
-            TurnEndDirective::None => return result,
+            TurnEndDirective::None => break result,
             TurnEndDirective::Continue { text } => text,
             TurnEndDirective::ContinueIfIdle { text } => {
                 if setup.cancel.is_cancelled()
@@ -197,7 +200,7 @@ pub async fn run_turn_with_options(
                         .as_ref()
                         .is_some_and(|s| s.has_waiting_input())
                 {
-                    return result;
+                    break result;
                 }
                 text
             }
@@ -212,14 +215,23 @@ pub async fn run_turn_with_options(
                     if label == FailureKind::MaxTurns.as_str() || label == HANDOFF_STOP || label == TOOL_STOP || label == PARK_STOP || label == "auto_denial_limit")
         );
         if !finished || continuations >= meta.max_continuations || text.trim().is_empty() {
-            return result;
+            break result;
         }
         continuations += 1;
         // The note opens the next step, so the step always has something
         // new for the model.
         opening = vec![Note::core(NoteSpec::new("continue", text).kind("continue"))];
         input = TurnInput::Continue;
+    };
+    if matches!(
+        &outcome,
+        Ok(TurnOutcome::Completed {
+            stop_reason: StopReason::EndTurn
+        })
+    ) {
+        let _ = meta.normal_end.set(meta.origin);
     }
+    outcome
 }
 
 /// The executor for the tool calls made under `setup`: the directories the
@@ -285,7 +297,7 @@ pub fn tool_executor<'a>(
 
 /// The loop of a turn, until the model stops calling tools, the turn is
 /// cancelled or pauses for approval, or a request fails. `opening` holds the
-/// notes that open the loop's first request: a continuation's.
+/// notes from a wake or continuation for the loop's first request.
 #[allow(clippy::too_many_arguments)]
 async fn run_loop(
     setup: &TurnSetup,
@@ -423,9 +435,12 @@ async fn run_loop(
         spill_dir: &runner.spill_dir,
         date,
     };
-    let mut wake = matches!(input, TurnInput::Wake);
+    let mut wake = matches!(input, TurnInput::Wake(_));
     let mut reason = match &input {
-        TurnInput::Wake => InjectReason::Wake,
+        TurnInput::Wake(_) if options.turn.origin == rb_schema::hook::TurnOrigin::Goal => {
+            InjectReason::Goal
+        }
+        TurnInput::Wake(_) => InjectReason::Wake,
         TurnInput::Approved { .. } => InjectReason::AfterTools,
         TurnInput::Continue if !opening.is_empty() => InjectReason::Continue,
         TurnInput::Continue if options.inject.resumed => InjectReason::Resume,

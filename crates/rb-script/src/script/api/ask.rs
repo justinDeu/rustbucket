@@ -10,7 +10,7 @@
 use super::authority::{Caller, plugin_capability};
 use mlua::{Lua, Table, Value};
 use rb_lua::doc::{FnDoc, Phase, VmKind};
-use rb_schema::question::{Answer, QuestionOption};
+use rb_schema::question::{Answer, FieldKind, QuestionField, QuestionOption};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::oneshot;
@@ -22,6 +22,7 @@ pub struct PluginQuestion {
     pub title: String,
     pub body: String,
     pub options: Vec<QuestionOption>,
+    pub fields: Vec<QuestionField>,
     /// The option taken when nobody answers.
     pub default: String,
     /// `plugin:<name>` when a plugin asked.
@@ -73,6 +74,7 @@ struct Spec {
     title: String,
     body: String,
     options: Vec<QuestionOption>,
+    fields: Vec<QuestionField>,
     default: String,
     timeout: Option<Duration>,
 }
@@ -93,7 +95,7 @@ fn parse(tbl: &Table) -> mlua::Result<Spec> {
     for pair in tbl.pairs::<Value, Value>() {
         let (key, _) = pair?;
         let known = matches!(&key, Value::String(k)
-            if matches!(&*k.to_str()?, "title" | "body" | "options" | "default" | "timeout_ms"));
+            if matches!(&*k.to_str()?, "title" | "body" | "options" | "default" | "timeout_ms" | "edit"));
         if !known {
             return Err(fail(format!("unknown key {}", key.to_string()?)));
         }
@@ -132,6 +134,32 @@ fn parse(tbl: &Table) -> mlua::Result<Spec> {
             "default {default:?} is not one of the options"
         )));
     }
+    let fields = match tbl.get::<Value>("edit")? {
+        Value::Nil => Vec::new(),
+        Value::Table(edit) => {
+            let submit = string(&edit, "submit", true)?.unwrap_or_default();
+            let text = string(&edit, "text", true)?.unwrap_or_default();
+            let label = string(&edit, "label", false)?;
+            let option = options
+                .iter_mut()
+                .find(|o| o.id == submit && o.id != default)
+                .ok_or_else(|| fail("edit.submit must name a non-default option"))?;
+            option.submits = true;
+            vec![QuestionField {
+                name: "text".into(),
+                title: label,
+                description: None,
+                required: true,
+                default: Some(text.into()),
+                kind: FieldKind::String {
+                    format: None,
+                    min_length: Some(1),
+                    max_length: None,
+                },
+            }]
+        }
+        _ => return Err(fail("edit must be a table")),
+    };
     let timeout = match tbl.get::<Value>("timeout_ms")? {
         Value::Nil => None,
         Value::Integer(ms) if ms > 0 => Some(Duration::from_millis(ms as u64)),
@@ -141,6 +169,7 @@ fn parse(tbl: &Table) -> mlua::Result<Spec> {
         title,
         body,
         options,
+        fields,
         default,
         timeout,
     })
@@ -171,6 +200,7 @@ pub fn install(lua: &Lua) -> mlua::Result<()> {
             title: spec.title,
             body: spec.body,
             options: spec.options,
+            fields: spec.fields,
             default: spec.default,
             source: caller.plugin().map(|p| format!("plugin:{p}")),
         });
@@ -178,7 +208,7 @@ pub fn install(lua: &Lua) -> mlua::Result<()> {
         Ok(async move {
             let (id, rx) = match raised {
                 Ok(raised) => raised,
-                Err(choice) => return Ok(choice),
+                Err(choice) => return Ok(mlua::Variadic::from(vec![choice])),
             };
             let mut guard = WithdrawOnDrop {
                 questions,
@@ -191,10 +221,19 @@ pub fn install(lua: &Lua) -> mlua::Result<()> {
             match answer {
                 Some(Ok(answer)) => {
                     guard.id = None;
-                    Ok(answer.choice)
+                    let mut result = vec![answer.choice];
+                    if let Some(text) = answer
+                        .values
+                        .as_ref()
+                        .and_then(|v| v.get("text"))
+                        .and_then(|v| v.as_str())
+                    {
+                        result.push(text.to_owned());
+                    }
+                    Ok(mlua::Variadic::from(result))
                 }
                 // Timed out, or the session closed: the default.
-                _ => Ok::<_, String>(default),
+                _ => Ok::<_, String>(mlua::Variadic::from(vec![default])),
             }
         })
     })?;
@@ -203,8 +242,8 @@ pub fn install(lua: &Lua) -> mlua::Result<()> {
         lua,
         FnDoc::sig(
             WHAT,
-            "fun(q: { title: string, body: string?, options: { id: string, label: string }[], default: string, timeout_ms: integer? }): string",
-            "Ask the user of the callback's session and wait for the answer: the id of the option picked. With no client attached, in a run with nobody to ask, or after `timeout_ms`, it returns `default` at once. Needs the `ask` capability.",
+            "fun(q: { title: string, body: string?, options: { id: string, label: string }[], default: string, timeout_ms: integer?, edit: { label: string?, text: string, submit: string }? }): string, string?",
+            "Ask the user of the callback's session and wait for the answer: the id of the option picked. With edit, its submit option also returns the edited text as a second value. With no client attached, in a run with nobody to ask, or after `timeout_ms`, it returns `default` at once. Needs the `ask` capability.",
         )
         .phase(Phase::Run)
         .is_async()

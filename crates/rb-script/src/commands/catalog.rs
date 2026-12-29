@@ -73,7 +73,7 @@ fn registered_info(entry: &Registered) -> CommandInfo {
         name: entry.name.clone(),
         short: None,
         description: entry.spec.description.clone(),
-        kind: if runtime_owned(entry) {
+        kind: if entry.owner == "host" || runtime_owned(entry) {
             CommandKind::Builtin
         } else {
             CommandKind::Plugin

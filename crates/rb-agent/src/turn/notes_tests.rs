@@ -352,7 +352,9 @@ async fn queued_notes_go_with_the_next_request_and_a_wake_opens_with_them() {
     assert_eq!(provider.calls(), 1);
 
     // A wake with nothing queued has nothing to say: no request.
-    let outcome = rig.run(&setup, TurnInput::Wake, options()).await;
+    let outcome = rig
+        .run(&setup, TurnInput::Wake(Vec::new()), options())
+        .await;
     assert!(matches!(outcome, TurnOutcome::Completed { .. }));
     assert_eq!(provider.calls(), 1);
 
@@ -360,7 +362,8 @@ async fn queued_notes_go_with_the_next_request_and_a_wake_opens_with_them() {
         Note::core(NoteSpec::new("job.job_1", "The build finished.").kind("job")),
         true,
     );
-    rig.run(&setup, TurnInput::Wake, options()).await;
+    rig.run(&setup, TurnInput::Wake(Vec::new()), options())
+        .await;
     assert_eq!(provider.calls(), 2);
     let wake = &provider.requests()[1];
     let last = wake.messages.last().unwrap();

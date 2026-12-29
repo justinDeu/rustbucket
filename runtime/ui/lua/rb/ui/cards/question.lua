@@ -125,6 +125,7 @@ local function fresh_state(vm)
       other_text = "",
       note = "",
       values = values,
+      cursors = {},
       errors = {},
       refusal = nil,
       answered = false,
@@ -299,7 +300,7 @@ end
 
 -- One field's row: the label, then the value as the field's kind shows it.
 -- The value of the field in focus carries the cursor.
-local function field_row(vm, field, at, glyphs)
+local function field_row(vm, field, at, glyphs, room)
   local ui = vm.ui
   local focused = ui.selected == at
   local label = field.title or field.name
@@ -325,10 +326,22 @@ local function field_row(vm, field, at, glyphs)
     end
     spans[#spans + 1] = span("< " .. shown .. " >", value_style)
   else
-    spans[#spans + 1] = span(text, value_style)
+    local available = math.max(1, room - rb.ui.text.width(spans[1].text))
     if focused then
-      -- `caret` puts the terminal cursor here while the field is typed in.
+      local pos = ui.cursors[field.name] or #text
+      local before = visible(text:sub(1, pos))
+      local after = visible(text:sub(pos + 1))
+      -- Keep the caret on screen even for a long prefilled answer.
+      local left = math.max(1, available - 1 - math.min(8, rb.ui.text.width(after)))
+      before = rb.ui.text.ellipsize(before, left, true)
+      spans[#spans + 1] = span(before, value_style)
       spans[#spans + 1] = { text = "▏", style = value_style, caret = true }
+      local right = available - 1 - rb.ui.text.width(before)
+      if right > 0 then
+        spans[#spans + 1] = span(rb.ui.text.ellipsize(after, right), value_style)
+      end
+    else
+      spans[#spans + 1] = span(rb.ui.text.ellipsize(visible(text), available), value_style)
     end
   end
   return row(spans)
@@ -361,7 +374,7 @@ local function builtin_card(vm, ctx, extra)
   -- the link, the errors. A blank keeps them off the body's last row.
   local tail = { blank_row() }
   for at, field in ipairs(fields) do
-    tail[#tail + 1] = field_row(vm, field, at, opts.glyphs)
+    tail[#tail + 1] = field_row(vm, field, at, opts.glyphs, room)
     if field.description and ui.selected == at then
       tail[#tail + 1] = row({ span("  " .. field.description, "ui.question.source") })
     end
@@ -487,6 +500,37 @@ function M.render(vm, ctx)
   }
 end
 
+-- Byte positions between whole graphemes, so backspace never splits
+-- a multi-byte character or leaves half of a combined glyph.
+local function edit_field(ui, name, key)
+  local text = ui.values[name] or ""
+  local pos = ui.cursors[name] or #text
+  local before, after = text:sub(1, pos), text:sub(pos + 1)
+  if key == "home" then
+    pos = 0
+  elseif key == "end" then
+    pos = #text
+  elseif key == "backspace" or key == "left" then
+    local glyphs = rb.ui.text.graphemes(before)
+    pos = pos - #(glyphs[#glyphs] or "")
+    if key == "backspace" then text = before:sub(1, pos) .. after end
+  elseif key == "delete" or key == "right" then
+    local size = #(rb.ui.text.graphemes(after)[1] or "")
+    if key == "delete" then
+      text = before .. after:sub(size + 1)
+    else
+      pos = pos + size
+    end
+  elseif key == "space" or utf8.len(key) == 1 then
+    local input = key == "space" and " " or key
+    text, pos = before .. input .. after, pos + #input
+  else
+    return false
+  end
+  ui.cursors[name], ui.values[name] = pos, text
+  return true
+end
+
 -- One key against the card's state: the form's fields first, then the
 -- options, one row list.
 local function take_key(vm, state, key)
@@ -543,13 +587,8 @@ local function take_key(vm, state, key)
   elseif k == "right" and option and at < rows then
     ui.selected = at + 1
     moved()
-  elseif k == "backspace" and field then
-    local text = ui.values[field.name] or ""
-    ui.values[field.name] = text:sub(1, #text - 1)
-    ui.errors = {}
-    moved()
-  elseif field ~= nil and (k == "space" or #k == 1) then
-    ui.values[field.name] = (ui.values[field.name] or "") .. (k == "space" and " " or k)
+  elseif field and field.type ~= "boolean" and field.type ~= "choice"
+      and edit_field(ui, field.name, k) then
     ui.errors = {}
     moved()
   elseif #k == 1 and k >= "1" and k <= "9" then

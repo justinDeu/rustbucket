@@ -146,6 +146,7 @@ mod tests {
             "agents",
             "export",
             "format",
+            "goal",
             "health",
             "kit",
             "msg",

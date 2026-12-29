@@ -781,6 +781,38 @@ async fn a_command_that_ends_without_a_turn_clears_the_busy_state() {
 }
 
 #[tokio::test]
+async fn an_automatic_turn_queues_commands_before_the_provider_replies() {
+    use rb_ipc::ServerEvent;
+    let (mut runtime, mut daemon) = runtime_with_waiting_command().await;
+    runtime
+        .handle_server_event(ServerEvent::MessageInjected {
+            message_index: 1,
+            key: "goal".into(),
+            source: "plugin:goal".into(),
+            note_kind: "goal".into(),
+            attach: None,
+            lifetime: Default::default(),
+            bytes: 11,
+        })
+        .await
+        .unwrap();
+    assert!(runtime.is_agent_running());
+    runtime.run_or_defer("/kit:wait".into()).await.unwrap();
+    assert_eq!(runtime.surface.deferred_commands, ["/kit:wait"]);
+    runtime
+        .handle_server_event(ServerEvent::TurnReady {
+            session_id: "s-1".into(),
+        })
+        .await
+        .unwrap();
+    assert!(runtime.surface.deferred_commands.is_empty());
+    assert!(matches!(
+        next_request(&mut daemon).await,
+        ClientRequest::RunCommand { ref name, .. } if name == "kit:wait"
+    ));
+}
+
+#[tokio::test]
 async fn a_command_that_starts_a_turn_stays_busy_until_the_turn_speaks() {
     use rb_ipc::ServerEvent;
     let (mut runtime, mut daemon) = runtime_with_waiting_command().await;

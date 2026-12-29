@@ -33,6 +33,7 @@ pub(crate) fn build_tool_registry(skill_roots: rb_tools::skills::SkillRoots) -> 
 pub(crate) const ENGINE_TOOL_NAMES: &[&str] = &[
     "agent_message_status",
     "agent_send",
+    "agent_sessions",
     "agent_transcript",
     "ask",
     "development_cancel",
@@ -41,6 +42,7 @@ pub(crate) const ENGINE_TOOL_NAMES: &[&str] = &[
     "job_kill",
     "job_output",
     "list_models",
+    "loop_cancel",
     "monitor_cancel",
     "monitor_list",
     "monitor_register",

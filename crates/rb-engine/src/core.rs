@@ -76,6 +76,8 @@ pub struct Engine {
     pub(crate) sessions: Arc<Sessions>,
     /// Every session's monitors. See [`crate::jobs::Monitors`].
     pub(crate) monitors: crate::jobs::Monitors,
+    pub(crate) loops: crate::loops::Loops,
+    pub(crate) peers: crate::peers::Peers,
     pub(crate) pending_approvals: PendingApprovals,
     /// Runtime team subsystem: teams, mailboxes and held tools. See
     /// [`TeamRuntime`].
@@ -197,6 +199,8 @@ fn engine_fields_are_send_sync(engine: &Engine) {
         log,
         sessions,
         monitors,
+        loops,
+        peers,
         pending_approvals,
         team_runtime,
         tools,
@@ -248,6 +252,8 @@ fn engine_fields_are_send_sync(engine: &Engine) {
     send_sync(log);
     send_sync(sessions);
     send_sync(monitors);
+    send_sync(loops);
+    send_sync(peers);
     send_sync(pending_approvals);
     send_sync(team_runtime);
     send_sync(tools);
@@ -585,6 +591,8 @@ impl Engine {
             providers,
             sessions: Arc::new(Sessions::new()),
             monitors: Default::default(),
+            loops: Default::default(),
+            peers: Default::default(),
             pending_approvals: Arc::new(Mutex::new(HashMap::new())),
             team_runtime: Arc::new(TeamRuntime::new()),
             tools,
@@ -748,12 +756,18 @@ impl Engine {
     /// `CancelTurn`: cancel what holds `session_id`'s slot. `TurnCancelled`
     /// goes to the session's bus before the token is raised and while the
     /// slot is locked, so the turn's end never comes before the cancel that
-    /// stopped it. `None` when nothing holds the slot; otherwise whether the
-    /// session had a bus to tell.
+    /// stopped it. Between goal turns, cancel the pending continuation
+    /// under the same lock. Returns `None` if there was nothing to cancel.
     pub async fn cancel_turn(&self, session_id: &str) -> Option<bool> {
         let bus = self.get_bus(session_id).await;
+        let runtime = self.get_runtime(session_id).await;
         let slots = self.turn_slots.lock();
-        let token = slots.token(session_id)?;
+        let pending = runtime.is_some_and(|runtime| runtime.goal_run.clear());
+        let Some(token) = slots.token(session_id) else {
+            // The last turn has already sent its result. Do not attribute
+            // this cancellation to the next turn's summary.
+            return pending.then_some(bus.is_some());
+        };
         if let Some(bus) = &bus {
             bus.send(rb_ipc::ServerEvent::TurnCancelled {
                 session_id: session_id.to_string(),

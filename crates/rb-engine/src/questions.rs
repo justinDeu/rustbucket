@@ -778,7 +778,7 @@ impl rb_script::script::api::ask::PluginQuestions for Questions {
                 options: question.options,
                 default: question.default,
                 source: question.source,
-                fields: Vec::new(),
+                fields: question.fields,
                 url: None,
                 items: Vec::new(),
                 key: None,

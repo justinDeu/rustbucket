@@ -932,6 +932,8 @@ impl Engine {
                     self.clone(),
                 )));
             }
+            extra.push(crate::loops::cancel_tool(self));
+            extra.push(crate::peers::sessions_tool(self));
             extra.extend(crate::jobs::job_tools());
             extra.extend(crate::jobs::monitor_tools(self));
         }

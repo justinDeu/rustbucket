@@ -27,10 +27,12 @@ pub enum TurnWork {
         decisions: HashMap<String, ApprovalDecision>,
         held: Vec<HeldCall>,
     },
-    /// Notes queued with a wake: a monitor fired, a background job ended, a
-    /// client sent `Inject`. They open the turn. Nobody asked for it, so its
+    /// A wake for queued notes or an opening prompt from a scheduled loop.
+    /// Pass the latter directly so it cannot outlive this turn. A wake's
     /// failure is not reported to the session's clients.
-    Wake,
+    Wake(Vec<rb_schema::hook::Note>),
+    /// An automatic turn toward an active goal, without a user message.
+    Goal,
     /// A message from the session's input queue and the reply to it.
     Queued(QueueItem),
     /// The turn that parked on a call across a daemon swap goes on: the
@@ -124,7 +126,8 @@ impl TurnRunner {
             TurnWork::Message(blocks) | TurnWork::OwnerMessage { blocks, .. } => {
                 crate::hooks::origin_of(blocks)
             }
-            TurnWork::Wake | TurnWork::Resume => TurnOrigin::Wake,
+            TurnWork::Wake(_) | TurnWork::Resume => TurnOrigin::Wake,
+            TurnWork::Goal => TurnOrigin::Goal,
             TurnWork::Compact { .. } | TurnWork::Approval { .. } | TurnWork::Queued(_) => {
                 TurnOrigin::Client
             }
@@ -133,55 +136,46 @@ impl TurnRunner {
         let compacting = matches!(work, TurnWork::Compact { .. });
         app.inputs.set_compacting(&session_id, compacting);
 
-        let wake_attempt = matches!(&work, TurnWork::Wake)
+        let wake_attempt = matches!(&work, TurnWork::Wake(_))
             .then(|| app.inject_queue(&session_id).begin_attempted_wake());
+        let turn = TurnMeta {
+            turn_id: turn_id.clone(),
+            origin,
+            ..Default::default()
+        };
+        let normal_end = turn.normal_end.clone();
         let task = {
             let app = app.clone();
             let session_id = session_id.clone();
-            let turn_id = turn_id.clone();
             tokio::spawn(async move {
                 match work {
                     TurnWork::Message(blocks) => {
-                        let turn = TurnMeta {
-                            turn_id,
-                            origin: crate::hooks::origin_of(&blocks),
-                            ..TurnMeta::default()
-                        };
                         app.send_message_in(&session_id, blocks, turn_tx, cancel, turn)
                             .await
                     }
                     TurnWork::OwnerMessage { blocks, text } => {
-                        let turn = TurnMeta {
-                            turn_id,
-                            origin: crate::hooks::origin_of(&blocks),
-                            ..TurnMeta::default()
-                        };
                         app.send_owner_message_in(&session_id, blocks, text, turn_tx, cancel, turn)
                             .await
                     }
                     TurnWork::Queued(item) => {
-                        let turn = TurnMeta {
-                            turn_id,
-                            ..TurnMeta::default()
-                        };
                         app.run_queued_turn(&session_id, item, turn_tx, cancel, turn)
                             .await
                     }
-                    TurnWork::Wake => {
-                        let turn = TurnMeta {
-                            turn_id,
-                            origin: TurnOrigin::Wake,
-                            ..TurnMeta::default()
-                        };
-                        app.run_turn_in(&session_id, turn_tx, cancel, turn, TurnInput::Wake)
+                    TurnWork::Wake(notes) => {
+                        app.run_turn_in(&session_id, turn_tx, cancel, turn, TurnInput::Wake(notes))
                             .await
                     }
+                    TurnWork::Goal => {
+                        app.run_turn_in(
+                            &session_id,
+                            turn_tx,
+                            cancel,
+                            turn,
+                            TurnInput::Wake(Vec::new()),
+                        )
+                        .await
+                    }
                     TurnWork::Resume => {
-                        let turn = TurnMeta {
-                            turn_id,
-                            origin: TurnOrigin::Wake,
-                            ..TurnMeta::default()
-                        };
                         app.run_turn_in(&session_id, turn_tx, cancel, turn, TurnInput::Continue)
                             .await
                     }
@@ -190,10 +184,6 @@ impl TurnRunner {
                         .await
                         .map(|()| None),
                     TurnWork::Approval { decisions, held } => {
-                        let turn = TurnMeta {
-                            turn_id,
-                            ..TurnMeta::default()
-                        };
                         app.handle_batch_approval_in(
                             &session_id,
                             decisions,
@@ -278,6 +268,14 @@ impl TurnRunner {
         }
         // The slot frees now. What waits for the session starts once the
         // turn's end is told, when `vacated` drops below.
+        app.finish_goal_turn(
+            &session_id,
+            &bus,
+            slot.token(),
+            normal_end.get().copied(),
+            finished.as_ref(),
+        )
+        .await;
         let vacated = slot.vacate();
         // A turn that stopped on a park no swap will answer goes on.
         app.spawn_settle_stale_park(session_id.clone());
@@ -334,6 +332,7 @@ impl Labels {
         match work {
             TurnWork::Message(_)
             | TurnWork::OwnerMessage { .. }
+            | TurnWork::Goal
             | TurnWork::Queued(_)
             | TurnWork::Compact { .. } => Self {
                 failed: "send_message failed",
@@ -356,7 +355,7 @@ impl Labels {
                 reported: true,
                 cancelled: Cancelled::Info("batch approval continuation was cancelled"),
             },
-            TurnWork::Wake => Self {
+            TurnWork::Wake(_) => Self {
                 failed: "wake turn failed",
                 panicked: "wake turn task panicked",
                 panic_message: "wake turn task panicked",

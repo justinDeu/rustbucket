@@ -39,6 +39,41 @@ for the search. The role controls the child's instructions and permissions.
 The model can have a different name. Specify the provider and exact model
 to distinguish several matches.
 
+## Messaging between independent sessions
+
+Open RustBucket in separate terminals on the same daemon. For example, name
+one session with `/rename parser` and tell another, “Ask the parser session to
+review my API changes and report back here.” You can keep working in each
+terminal. Each session keeps its own transcript and tool permissions.
+
+The agent uses `agent_sessions` to find live interactive sessions in the same
+working directory and already approved peers. Results show IDs and names you
+assigned. To coordinate across worktrees, give the agent the other session's
+ID from `/peers`.
+
+The first `agent_send` asks the sending session’s input owner to allow two-way
+messaging. Only after that approval does the other owner see the request.
+Both see the first message. Either can decline, and each question expires in
+five minutes. A grant covers only those two live top-level sessions. It ends
+when an owner disconnects, a session closes or the daemon restarts.
+
+- `/peers` shows your ID, approvals and remaining message allowances.
+- `/peers revoke <session-id>` or `/peers revoke all` ends permission for future
+  sends. Previously accepted messages can still arrive.
+- Each pair can exchange eight messages total before a fresh user message in
+  either session is required. Automatic replies do not replenish the allowance.
+- The receiving agent sees labeled, untrusted context. A message cannot
+  approve a tool call. This limits native routing. Processes with unrestricted
+  shell access as the same OS user still share that user's access.
+
+The same `agent_send` tool addresses a parent (`kind = "parent"`), an owned
+descendant (`kind = "run"` with `run_id`) or a peer
+(`kind = "session"` with `session_id`). Delivery modes `queue` and `steer` can
+wake an idle peer. `passive` defers the message until a later turn. Reusing
+the same `action_id` for the same message returns its receipt. Check delivery
+with `agent_message_status`. Delivery records that the model received context.
+Ask the peer to send a reply when its work is complete.
+
 ## Options
 
 `rb.opt.agents = { enabled = true }`. Set `rb.opt.agents.enabled = false` to

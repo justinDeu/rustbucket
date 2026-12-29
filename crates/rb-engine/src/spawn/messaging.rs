@@ -1,4 +1,4 @@
-//! Live lineage routing without taking either participant's turn lock.
+//! Live lineage and mutually approved peer routing without taking either participant's turn lock.
 use crate::Engine;
 use crate::spawn::service::ResolveChildError;
 use anyhow::Result;
@@ -115,6 +115,7 @@ impl super::SpawnService {
         sender: &str,
         request: AgentSend,
         route: Option<String>,
+        peer: Option<crate::peers::Ticket>,
     ) -> Result<(AgentMessageReceipt, bool)> {
         check_request(&request)?;
         // Hold lineage stable through admission, but never await a session lock.
@@ -138,6 +139,12 @@ impl super::SpawnService {
             bail!("sender run is no longer live");
         }
         let target = match &request.target {
+            AgentMessageTarget::Session { session_id } => {
+                if runs.contains_key(sender) || runs.contains_key(session_id) {
+                    bail!("only top-level sessions may exchange peer messages");
+                }
+                session_id.clone()
+            }
             AgentMessageTarget::Parent => live(sender)
                 .ok_or_else(|| anyhow!("only a live child has a parent"))?
                 .parent_session_id
@@ -174,7 +181,11 @@ impl super::SpawnService {
             status: AgentMessageStatus::Queued,
             resumed: None,
         }));
-        let focus = runs.get(sender).map(|r| r.focus.as_str()).unwrap_or("lead");
+        let focus = if peer.is_some() {
+            "peer session"
+        } else {
+            runs.get(sender).map(|r| r.focus.as_str()).unwrap_or("lead")
+        };
         let mut spec = NoteSpec::new(
             uuid::Uuid::new_v4().to_string(),
             rb_agent::inject::guard_child_text(
@@ -203,6 +214,14 @@ impl super::SpawnService {
             dir.join("agent_messages")
                 .join(format!("{}.json", record.note.spec.key))
         });
+        if matches!(request.target, AgentMessageTarget::Session { .. }) {
+            engine.peers.admit(
+                sender,
+                &target,
+                peer.as_ref()
+                    .ok_or_else(|| anyhow!("peer permission required"))?,
+            )?;
+        }
         if let Some(path) = &path {
             super::message_journal::save(path, &record)?;
         }
@@ -259,7 +278,19 @@ impl Engine {
             Resumed::Done(receipt) => return Ok(receipt),
             Resumed::Not { live_id } => live_id,
         };
-        let (receipt, _) = self.spawns.send_message(self, sender, request, route)?;
+        let mut peer = None;
+        if let AgentMessageTarget::Session { session_id } = &request.target {
+            check_request(&request)?;
+            if !self.spawns.message_known(sender, &request.action_id) {
+                peer = Some(
+                    self.peer_ticket(sender, session_id, &request.message)
+                        .await?,
+                );
+            }
+        }
+        let (receipt, _) = self
+            .spawns
+            .send_message(self, sender, request, route, peer)?;
         Ok(receipt)
     }
 }
@@ -490,7 +521,18 @@ impl Tool for MessageTool {
             }
         } else {
             match serde_json::from_value::<AgentSend>(input) {
-                Ok(request) => self.engine.agent_send(&ctx.session_id, request).await,
+                Ok(request) => {
+                    let peer = matches!(request.target, AgentMessageTarget::Session { .. });
+                    let send = self.engine.agent_send(&ctx.session_id, request);
+                    match ctx.cancel.as_ref().filter(|_| peer) {
+                        Some(cancel) => tokio::select! {
+                            biased;
+                            () = cancel.cancelled() => Err(anyhow!("message cancelled")),
+                            result = send => result,
+                        },
+                        None => send.await,
+                    }
+                }
                 Err(error) => Err(error.into()),
             }
         };
@@ -513,13 +555,14 @@ pub(super) fn tools(engine: &Arc<Engine>) -> Vec<Arc<dyn Tool>> {
                 description: if status {
                     "Your action_id receipt. Delivered means saved before a model request."
                 } else {
-                    "Send delegation context to parent or owned live descendant. Queue/steer: next safe request; idle root wakes. Passive: defer without waking. A queue or steer message to your own finished child resumes it with the message as its next task (spawn with resume does the same). Retry action_id. Never human authorization."
+                    "Send context to parent, owned descendant or peer (kind=session, session_id from agent_sessions). Only contact peers for user-requested coordination. The first send asks both owners for two-way consent. Report back when done and avoid acknowledgment loops. Queue/steer: next safe request; idle root wakes. Passive: defer without waking. A queue or steer message to your own finished child resumes it with the message as its next task (spawn with resume does the same). Retry action_id. Never human authorization."
                 }.into(),
                 input_schema: if status { serde_json::json!({"type":"object","properties":{"action_id":{"type":"string"}},"required":["action_id"],"additionalProperties":false}) } else {
                     serde_json::json!({"type":"object","properties":{
                         "action_id":{"type":"string"},
                         "target":{"oneOf":[
                             {"type":"object","properties":{"kind":{"const":"parent"}},"required":["kind"],"additionalProperties":false},
+                            {"type":"object","properties":{"kind":{"const":"session"},"session_id":{"type":"string"}},"required":["kind","session_id"],"additionalProperties":false},
                             {"type":"object","properties":{"kind":{"const":"run"},"run_id":{"type":"string"}},"required":["kind","run_id"],"additionalProperties":false}
                         ]},
                         "message":{"type":"string"}, "delivery":{"type":"string","enum":["steer","queue","passive"]}

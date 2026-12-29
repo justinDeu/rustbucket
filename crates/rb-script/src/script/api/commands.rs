@@ -81,6 +81,10 @@ impl CommandsApi {
     /// plugin registered: each switches off the command it names, and a word
     /// nothing answers to still comes back as a message.
     pub fn settle(&self) -> Vec<String> {
+        self.registry
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .daemon_commands();
         let deferred =
             std::mem::take(&mut *self.deferred.lock().unwrap_or_else(|e| e.into_inner()));
         let mut problems = Vec::new();

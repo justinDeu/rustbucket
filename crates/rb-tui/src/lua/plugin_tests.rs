@@ -151,6 +151,7 @@ fn the_bundled_ui_plugins_come_dependencies_first() {
             "msg",
             "ui",
             "dictation",
+            "goal",
             "health",
             "notify",
             "suggestions",
@@ -302,8 +303,10 @@ fn turning_the_ui_component_off_drops_the_runtime_that_needs_it_quietly() {
     let names: Vec<&str> = loaded.plugins.iter().map(|p| p.name()).collect();
     assert_eq!(
         names,
-        ["themes", "kit", "msg", "ui", "health", "util", "todo"],
-        "teams-ui and usage-status need ui, todo, health, kit, msg and util do not; git and \
+        [
+            "themes", "kit", "msg", "ui", "goal", "health", "util", "todo"
+        ],
+        "teams-ui and usage-status need ui, goal, todo, health, kit, msg and util do not; git and \
          dictation are not named. With no other UI plugin, ui stays where it loads"
     );
     let plugins: Vec<Option<&str>> = loaded
@@ -568,7 +571,7 @@ fn turning_ui_off_beside_a_ui_plugin_with_no_panels_keeps_ui_where_it_loads() {
     assert_eq!(
         names,
         [
-            "themes", "kit", "msg", "ui", "health", "util", "todo", "keys"
+            "themes", "kit", "msg", "ui", "goal", "health", "util", "todo", "keys"
         ]
     );
     let plugins: Vec<Option<&str>> = loaded
@@ -693,6 +696,15 @@ fn turning_ui_off_beside_a_plugin_that_lays_the_screen_out_leaves_it_off() {
     plugins.push(screen_plugin(&mine, &["only"]));
     let loaded = load_plan(&plugins, &config);
     let names: Vec<&str> = loaded.plugins.iter().map(|p| p.name()).collect();
+    assert!(names.contains(&"goal"), "{:?}", loaded.problems);
+    assert!(
+        !loaded
+            .problems
+            .iter()
+            .any(|p| p.plugin.as_deref() == Some("goal")),
+        "{:?}",
+        loaded.problems
+    );
     assert!(!names.contains(&"ui"), "{names:?}");
     assert!(
         !loaded

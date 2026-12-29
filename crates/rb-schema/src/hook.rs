@@ -127,6 +127,8 @@ pub enum TurnOrigin {
     #[default]
     Client,
     Wake,
+    /// A fresh turn continuing the session's active goal.
+    Goal,
     /// A child agent's own turn.
     Child,
 }
@@ -888,6 +890,8 @@ pub enum InjectReason {
     Continue,
     /// The first request of a turn the harness started on its own.
     Wake,
+    /// The first request of an idle goal turn.
+    Goal,
     /// The first request after a compaction.
     Compact,
     /// The first request of a session loaded from disk.

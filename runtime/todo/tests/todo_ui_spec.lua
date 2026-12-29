@@ -530,7 +530,7 @@ describe("a rewind", function()
     local sent = u:sent()
     local asked
     for _, request in ipairs(sent) do
-      if request.PluginRequest then
+      if request.PluginRequest and request.PluginRequest.plugin == "todo" then
         asked = request.PluginRequest
       end
     end
@@ -539,11 +539,11 @@ describe("a rewind", function()
     assert.equal(asked.method, "sync")
   end)
 
-  it("asks for nothing when the tool is off", function()
+  it("skips todo sync when the tool is off", function()
     local u = ui({ opts = { todo = { tool = false } } })
     u:receive({ SessionRewound = REWOUND })
     for _, request in ipairs(u:sent()) do
-      assert.falsy(request.PluginRequest)
+      assert.falsy(request.PluginRequest and request.PluginRequest.plugin == "todo")
     end
   end)
 end)

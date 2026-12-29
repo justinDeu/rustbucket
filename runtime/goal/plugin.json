@@ -1,0 +1,9 @@
+{
+  "name": "goal",
+  "version": "1.0.0",
+  "description": "A session goal, editable proposals, progress reminders and a layout panel",
+  "api": ">=1, <2",
+  "optional_depends": { "ui": ">=1" },
+  "capabilities": { "ask": true },
+  "grants": { "permission_allow": true }
+}

@@ -93,6 +93,14 @@ ends its session. The daemon keeps running.
 
 ## Tour
 
+- [Session goals](runtime/doc/goal.md) keep working across turns by default.
+  Try `/goal Fix the failing parser tests` or choose reminders only with
+  `rb.opt.goal.mode = "periodic"`.
+- [Scheduled prompts](runtime/doc/loop.md) run between turns. Try
+  `/loop 5m Check CI and stop when it finishes`.
+- [Peer messaging](runtime/doc/agents.md#messaging-between-independent-sessions)
+  lets agents in separate terminals coordinate after both owners approve.
+  Use `/peers` to see or revoke permissions.
 - `/settings` and `/plugins` open the General and Plugins tabs of the same window.
   Enable [suggestions](plugins/suggestions/doc/suggestions.md) there for
   optional Tab completion of a follow-up message. It costs an extra model request.

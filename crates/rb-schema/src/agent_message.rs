@@ -5,7 +5,13 @@ use serde::{Deserialize, Serialize};
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum AgentMessageTarget {
     Parent,
-    Run { run_id: String },
+    Run {
+        run_id: String,
+    },
+    /// A separate live session. Requires both owners’ consent.
+    Session {
+        session_id: String,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -85,6 +85,7 @@ plugin_specs! {
     agents_specs_pass: "runtime" / "agents",
     export_specs_pass: "runtime" / "export",
     format_specs_pass: "runtime" / "format",
+    goal_specs_pass: "runtime" / "goal",
     health_specs_pass: "runtime" / "health",
     kit_specs_pass: "runtime" / "kit",
     msg_specs_pass: "runtime" / "msg",

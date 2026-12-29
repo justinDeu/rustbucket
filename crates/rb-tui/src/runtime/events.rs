@@ -276,6 +276,13 @@ impl TuiRuntime {
             ServerEvent::CompactionStarted { .. } if self.surface.waiting_since.is_none() => {
                 self.surface.waiting_since = Some(Instant::now());
             }
+            // A goal continuation or scheduled check can start with notes
+            // alone. Let Esc interrupt and queue slash commands even before
+            // the provider sends its first byte.
+            ServerEvent::MessageInjected { .. } if !self.is_agent_running() => {
+                self.surface.waiting_since = Some(Instant::now());
+                self.snapshot.transcript.streaming.waiting = true;
+            }
             // The daemon started a turn with a message that waited, or that
             // another client sent: nothing here typed it, so the spinner is
             // armed by the news. Esc must cancel this turn, not enter

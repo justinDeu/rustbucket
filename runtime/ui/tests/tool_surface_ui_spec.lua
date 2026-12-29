@@ -312,6 +312,24 @@ describe("structured tool results", function()
     assert.matches(screen, "resumed inspect")
   end)
 
+  it("compacts only the goal plugin's automatic turn notes", function()
+    local u = ui("")
+    for _, case in ipairs({
+      { "plugin:goal", "goal.active_continue", true },
+      { "plugin:goal", "goal.active", false },
+      { "plugin:other", "goal.active_continue", false },
+    }) do
+      local screen = joined(u:text("transcript", { transcript = { messages = {
+        { id = case[1] .. case[2], role = "Note", content = {
+          { type = "reminder", kind = "goal", source = case[1], key = case[2], text = "model instructions" },
+        } },
+      } } }))
+      assert.equal(screen:find("Continuing goal", 1, true) ~= nil, case[3], screen)
+      assert.equal(screen:find("model instructions", 1, true) == nil, case[3], screen)
+    end
+    assert.same(u:diagnostics(), {})
+  end)
+
   it("previews core background results without their model envelopes", function()
     local u = ui("")
     local agent = '<agent id="a">\nResult payload:\n{"alias":"inspect","status":"completed","output":"Parser found."}\n</agent>'

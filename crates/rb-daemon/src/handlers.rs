@@ -222,6 +222,13 @@ impl Handler {
         // the question, and either's owner may give it. An answer may reload
         // sessions, so it runs off the read loop.
         let sessions = self.app.question_sessions(&id);
+        // Never dispatch an answer without checking a current owner. A
+        // question with the supplied id might appear after this lookup.
+        if sessions.is_empty() {
+            return reply.error(format!(
+                "question {id} is not waiting: it was answered or withdrawn"
+            ));
+        }
         let mut refusal = None;
         for session_id in &sessions {
             match require_input_owner(&self.app, &self.attachments, session_id).await {

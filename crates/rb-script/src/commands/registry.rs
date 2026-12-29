@@ -1,9 +1,9 @@
-//! The commands scripts and plugin files register for a session: Lua
+//! The daemon commands and those scripts register for a session: Lua
 //! commands (`rb.commands.register`) and prompt files (`commands/*.md`).
 //!
 //! The session's Lua VM fills the registry while it loads. The engine reads
 //! it when a client lists or runs commands, and merges it with the sources
-//! the registry does not hold: the built-ins, the skills on disk and the
+//! the registry does not hold: the skills on disk and the
 //! prompts of the session's MCP servers (see `catalog`).
 
 use rb_schema::ipc::CommandComplete;
@@ -32,12 +32,17 @@ pub struct CommandSpec {
 /// What running a command does.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {
+    /// The daemon's session timers and messaging permissions.
+    Loop,
+    Peers,
     /// A Lua function, kept by the VM's `rb.commands` binding under the
     /// command's full name.
     Lua,
     /// The text of a prompt file. `$ARGUMENTS` and `$1`..`$9` in it take the
     /// arguments, and it goes to the model as the user's message.
-    Prompt { body: String },
+    Prompt {
+        body: String,
+    },
 }
 
 /// A registered command.
@@ -50,7 +55,7 @@ pub struct Registered {
     pub plugin: Option<String>,
     /// The name without the plugin.
     pub local: String,
-    /// Who registered it: `user`, `project`, `plugin:<name>`.
+    /// Who registered it: `host`, `user`, `project`, `plugin:<name>`.
     pub owner: String,
     pub spec: CommandSpec,
     pub action: Action,
@@ -86,6 +91,52 @@ pub struct CommandRegistry {
 pub type SharedRegistry = Arc<Mutex<CommandRegistry>>;
 
 impl CommandRegistry {
+    /// Add the daemon commands after the user's own definitions have had
+    /// first choice of names, before resolving deferred disables.
+    pub(crate) fn daemon_commands(&mut self) {
+        for (name, action, description, hint, choices) in [
+            (
+                "loop",
+                Action::Loop,
+                "Repeat a prompt in this session",
+                "<interval> <prompt> | list | cancel <id|all>",
+                ["list", "cancel"],
+            ),
+            (
+                "peers",
+                Action::Peers,
+                "List or revoke two-way agent messaging permissions",
+                "[list | revoke <session-id|all>]",
+                ["list", "revoke"],
+            ),
+        ] {
+            if !self.entries.iter().any(|entry| {
+                entry.name == name || entry.spec.aliases.iter().any(|alias| alias == name)
+            }) {
+                self.entries.push(Registered {
+                    name: name.into(),
+                    local: name.into(),
+                    owner: "host".into(),
+                    plugin: None,
+                    action,
+                    spec: CommandSpec {
+                        description: description.into(),
+                        arg_hint: Some(hint.into()),
+                        args: vec![ArgSpec {
+                            name: "action".into(),
+                            required: false,
+                            description: None,
+                            complete: Some(CommandComplete::Values(
+                                choices.map(String::from).into(),
+                            )),
+                        }],
+                        ..Default::default()
+                    },
+                });
+            }
+        }
+    }
+
     /// Add `entry`. The same name from the same owner replaces the earlier
     /// entry. Another owner's name is refused, and so is an alias that
     /// another command already answers to.

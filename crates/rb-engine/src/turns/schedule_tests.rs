@@ -140,6 +140,225 @@ impl Ends {
     }
 }
 
+async fn goal_command(s: &TestSession, args: &str) {
+    let runner = crate::TurnRunner::new(s.app.clone());
+    let slot = runner.claim(&s.id).await.unwrap();
+    let bus = s.app.get_bus(&s.id).await.unwrap();
+    let command = s
+        .app
+        .run_command(
+            &s.id,
+            "goal",
+            args,
+            rb_ipc::CommandOrigin::Client,
+            &bus,
+            slot.token(),
+        )
+        .await
+        .unwrap();
+    match command {
+        crate::CommandEnd::Done => runner.release(slot).await,
+        crate::CommandEnd::Turn(work) => runner.run(s.id.clone(), bus, slot, work).await,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn goal_idle_starts_fresh_turns_until_verified_or_blocked() {
+    use rb_schema::transcript::{ContentBlock, Role};
+    for (tool, status, passes) in [
+        ("goal_complete", "completed", 8),
+        ("goal_block", "paused", 5),
+    ] {
+        let (provider, requests) = FnProvider::new(move |n, _| match n {
+            n if n < passes => text(&format!("Checked item {n}")),
+            n if n == passes => crate::testing::tool_calls(&[(
+                "stop",
+                tool,
+                serde_json::json!({"reason":"CI result"}),
+            )]),
+            n if n == passes + 1 => text("Reported."),
+            _ => panic!("the goal already stopped"),
+        });
+        let s = test_session(
+            fake_config(),
+            provider,
+            "regular",
+            "rb.opt.turn.max_continuations = 0; rb.opt.inject.max_wakes_per_hour = 1",
+        )
+        .await;
+        let mut ends = Ends::attach(&s).await;
+        goal_command(&s, "Check the build").await;
+        for _ in 0..=passes {
+            ends.next().await;
+        }
+        assert_eq!(s.app.schedule_now(&s.id).await, Started::Nothing);
+        let (output, failed) = s.result_of("stop").await;
+        assert!(
+            !failed && output.contains(status) && output.contains("CI result"),
+            "{output}"
+        );
+        let requests = requests.lock().unwrap();
+        assert_eq!(requests.len(), passes + 2);
+        for request in &requests[1..=passes] {
+            let opening = request.messages.last().unwrap();
+            assert!(opening.content.iter().any(|block| matches!(block,
+                ContentBlock::Reminder { kind, text, .. } if kind == "goal" && text.contains("Check the build"))), "{opening:?}");
+            assert_eq!(
+                request
+                    .messages
+                    .iter()
+                    .filter(|m| m.role == Role::User)
+                    .count(),
+                1
+            );
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn goal_idle_yields_to_queued_input_and_never_chains_a_wake() {
+    let (provider, requests) = FnProvider::new(|n, _| match n {
+        0..=2 => text("More work"),
+        3 => crate::testing::tool_calls(&[(
+            "done",
+            "goal_complete",
+            serde_json::json!({"reason":"verified"}),
+        )]),
+        4 => text("Done"),
+        _ => panic!("unexpected goal continuation"),
+    });
+    let s = test_session(fake_config(), provider, "regular", "").await;
+    let mut ends = Ends::attach(&s).await;
+    goal_command(&s, "set Fix the parser").await;
+    held_wake_note(&s, "build", "build finished").await;
+    s.app.schedule_now(&s.id).await;
+    ends.next().await;
+    assert_eq!(s.app.schedule_now(&s.id).await, Started::Nothing);
+    assert_eq!(requests.lock().unwrap().len(), 1);
+
+    s.app.hold_turn_for_test(&s.id, CancellationToken::new());
+    queue_message(&s, "first message").await;
+    queue_message(&s, "second message").await;
+    s.app.free_turn_for_test(&s.id);
+    s.app.schedule_now(&s.id).await;
+    for _ in 0..3 {
+        ends.next().await;
+    }
+    let requests = requests.lock().unwrap();
+    assert_eq!(requests.len(), 5);
+    assert!(format!("{:?}", requests[2].messages).contains("second message"));
+    assert!(!format!("{:?}", requests[2].messages).contains("Continue working toward"));
+    assert!(format!("{:?}", requests[3].messages).contains("Continue working toward"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn goal_idle_requires_a_normal_answer_and_available_goal_tools() {
+    use rb_providers::{ProviderEvent, StopReason};
+    for (init, answer, stop) in [
+        (
+            "rb.opt.goal.mode = 'periodic'",
+            "Ready",
+            StopReason::EndTurn,
+        ),
+        (
+            "rb.opt.tools.disabled = { 'goal_block' }",
+            "Ready",
+            StopReason::EndTurn,
+        ),
+        ("", "   ", StopReason::EndTurn),
+        ("", "Truncated", StopReason::MaxTokens),
+    ] {
+        let (provider, requests) = FnProvider::new(move |n, _| {
+            assert_eq!(n, 0);
+            vec![
+                ProviderEvent::TextDelta {
+                    text: answer.into(),
+                },
+                ProviderEvent::MessageStop {
+                    stop_reason: stop.clone(),
+                    usage: None,
+                },
+            ]
+        });
+        let s = test_session(fake_config(), provider, "regular", init).await;
+        let mut ends = Ends::attach(&s).await;
+        goal_command(&s, "Fix the parser").await;
+        ends.next().await;
+        assert_eq!(s.app.schedule_now(&s.id).await, Started::Nothing);
+        assert_eq!(requests.lock().unwrap().len(), 1);
+        assert!(!s.app.turn_running(&s.id));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn goal_idle_pending_work_survives_time_but_not_interruption_or_a_changed_goal() {
+    use rb_ipc::stream::TurnResult;
+    use rb_schema::hook::TurnOrigin;
+    tokio::time::resume();
+    let (s, requests) = session("").await;
+    let _ends = Ends::attach(&s).await;
+    let bus = s.app.get_bus(&s.id).await.unwrap();
+    let runtime = s.app.get_runtime(&s.id).await.unwrap();
+    let runner = crate::TurnRunner::new(s.app.clone());
+    for change in ["none", "cancel", "pause", "clear", "update different task"] {
+        let slot = runner.claim(&s.id).await.unwrap();
+        s.app
+            .run_command(
+                &s.id,
+                "goal",
+                "set Fix the parser",
+                rb_ipc::CommandOrigin::Client,
+                &bus,
+                slot.token(),
+            )
+            .await
+            .unwrap();
+        s.app
+            .finish_goal_turn(
+                &s.id,
+                &bus,
+                slot.token(),
+                Some(TurnOrigin::Goal),
+                Some(&TurnResult::succeeded("More work")),
+            )
+            .await;
+        assert!(runtime.goal_run.pending());
+        tokio::time::pause();
+        assert!(!s.app.take_goal_turn(&s.id, &runtime, &bus));
+        tokio::time::advance(Duration::from_millis(100)).await;
+        assert!(!s.app.take_goal_turn(&s.id, &runtime, &bus));
+        tokio::time::advance(Duration::from_secs(7 * 3600)).await;
+        tokio::time::resume();
+        match change {
+            "none" => {}
+            "cancel" => {
+                s.app.cancel_turn(&s.id).await.unwrap();
+            }
+            _ => {
+                s.app
+                    .run_command(
+                        &s.id,
+                        "goal",
+                        change,
+                        rb_ipc::CommandOrigin::Client,
+                        &bus,
+                        slot.token(),
+                    )
+                    .await
+                    .unwrap();
+            }
+        }
+        assert_eq!(
+            s.app.take_goal_turn(&s.id, &runtime, &bus),
+            change == "none",
+            "{change}"
+        );
+        assert!(!s.app.take_goal_turn(&s.id, &runtime, &bus));
+        runner.release(slot).await;
+    }
+    assert_eq!(requests.len(), 0);
+}
+
 /// A waiting message and a wake note: the message starts the turn, the note
 /// rides it, and no wake of the hour is used up.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -352,4 +571,65 @@ async fn a_restored_wake_note_runs_when_the_session_opens() {
         .expect("the restored wake runs");
     assert!(format!("{:?}", requests.lock().unwrap()[0]).contains("Monitor 1 fired."));
     resumed.close_session(&id).await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn loop_ticks_coalesce_behind_a_busy_turn_and_can_be_cancelled_before_delivery() {
+    tokio::time::resume();
+    let (s, mut requests) = session("").await;
+    let mut ends = Ends::attach(&s).await;
+    let run = |args| s.app.loop_command(&s.id, args);
+    for args in [
+        "0m check",
+        "1m",
+        "50y nope",
+        "💫 check",
+        "31d x",
+        "cancel 1",
+        "check every 0 seconds",
+    ] {
+        assert!(run(args).is_err(), "{args}");
+    }
+    s.app.hold_turn_for_test(&s.id, CancellationToken::new());
+    tokio::time::pause();
+    run("1m check the build").unwrap();
+    run("30s obsolete").unwrap();
+    tokio::time::advance(Duration::from_secs(191)).await;
+    tokio::time::timeout(HANG_LIMIT, async {
+        while run("list").unwrap().matches("(pending)").count() != 2 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    tokio::time::resume();
+    assert_eq!(requests.len(), 0);
+    run("cancel 2").unwrap();
+    s.app.free_turn_for_test(&s.id);
+    s.app.schedule_now(&s.id).await;
+    requests.reach(1).await;
+    ends.next().await;
+    assert!(requests.carries(0, "check the build"));
+    assert!(!requests.carries(0, "obsolete"));
+    assert_eq!(requests.len(), 1);
+    run("cancel all").unwrap();
+    assert!(run("list").unwrap().contains("No active loops"));
+    assert!(!s.app.loops.due(&s.id));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn loop_cancel_tool_stops_only_the_requested_check_in_regular_mode() {
+    let (provider, _) = FnProvider::new(|n, _| match n {
+        0 => crate::testing::tool_calls(&[("stop", "loop_cancel", serde_json::json!({"id":1}))]),
+        _ => text("done"),
+    });
+    let s = test_session(fake_config(), provider, "regular", "").await;
+    let run = |args| s.app.loop_command(&s.id, args).unwrap();
+    run("5m check the build");
+    run("10m check review comments");
+    s.send("cancel loop 1", CancellationToken::new()).await;
+    let (output, failed) = s.result_of("stop").await;
+    assert!(!failed && output.contains("Cancelled loop #1"), "{output}");
+    let active = run("list");
+    assert!(active.contains("#2") && !active.contains("#1"), "{active}");
 }

@@ -269,6 +269,7 @@ impl Engine {
                 "this agent's run has just ended: send the message again to run it once more"
             ));
         }
+        self.peers.user_input(session_id);
         if outcome != Admission::Started {
             publish(&bus, session_id, &queue);
         }

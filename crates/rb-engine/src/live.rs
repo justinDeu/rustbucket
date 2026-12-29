@@ -51,6 +51,9 @@ impl RosterListener for RosterHooks {
     }
 
     fn detached(&self, session_id: &str, client: &ClientInfo) {
+        if let Some(engine) = self.0.upgrade() {
+            engine.peers.detached(session_id, client.id);
+        }
         self.fire(DaemonEvent::ClientDetached, session_id, client);
     }
 }

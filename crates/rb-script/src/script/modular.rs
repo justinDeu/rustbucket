@@ -157,7 +157,7 @@ impl LuaHost {
                 | "inject" | "shell" | "prompt" | "claims" => {}
                 // The runtime's options: the loader read them before the
                 // components loaded.
-                "agents" | "providers" | "teams_ui" | "todo" | "reminders" | "themes"
+                "agents" | "providers" | "teams_ui" | "todo" | "goal" | "reminders" | "themes"
                 | "usage_status" | "selfdev" | "health" | "format" | "export" | "rustbucket" => {}
                 path if path.starts_with("ui.") => {}
                 "mcp" => options.mcp.patch(&patch.value, &patch.origin.source),

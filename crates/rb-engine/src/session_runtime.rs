@@ -66,6 +66,8 @@ pub struct SessionRuntime {
     /// The plugin set the session runs with: resolved when it opened, and
     /// again by `/reload`. A child agent shares its parent's.
     pub plugins: Arc<SessionPlugins>,
+    /// A single pending goal turn, local to this live session.
+    pub(crate) goal_run: crate::turns::GoalRun,
     /// The working directory of the session the runtime was built for, which
     /// never changes. A dead VM is rebuilt from it without waiting for the
     /// session's lock, which a running turn holds. `None` for a child agent
@@ -378,6 +380,7 @@ impl SessionRuntime {
                 .plan(prompt_plan),
             ),
             tool_state: tool_state_for(&plugins),
+            goal_run: Default::default(),
             plugins,
             working_dir: None,
             write_refusals: Default::default(),
@@ -458,6 +461,7 @@ impl SessionRuntime {
             host: self.host.clone(),
             hooks: self.hooks.clone(),
             depth: self.depth + 1,
+            goal_run: Default::default(),
             ancestors: Vec::new(),
             ancestor_ids: Vec::new(),
             mode: Arc::new(std::sync::Mutex::new(mode)),
