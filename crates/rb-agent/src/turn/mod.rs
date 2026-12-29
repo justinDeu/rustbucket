@@ -186,8 +186,21 @@ pub async fn run_turn_with_options(
                 cwd: setup.cwd.to_string_lossy().into_owned(),
             })
             .await;
-        let TurnEndDirective::Continue { text } = directive else {
-            return result;
+        let text = match directive {
+            TurnEndDirective::None => return result,
+            TurnEndDirective::Continue { text } => text,
+            TurnEndDirective::ContinueIfIdle { text } => {
+                if setup.cancel.is_cancelled()
+                    || options
+                        .inject
+                        .steer
+                        .as_ref()
+                        .is_some_and(|s| s.has_waiting_input())
+                {
+                    return result;
+                }
+                text
+            }
         };
         // Only a turn the model ended by itself goes on. A cancel, a pause for
         // approval, the turn cap, an error and a tool that stopped the turn

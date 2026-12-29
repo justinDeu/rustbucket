@@ -580,6 +580,8 @@ pub enum TurnEndDirective {
     /// The turn goes on: this text reaches the model as a note of kind
     /// `continue` and the model answers it.
     Continue { text: String },
+    /// As above, but yield to any waiting user input.
+    ContinueIfIdle { text: String },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

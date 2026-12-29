@@ -810,9 +810,14 @@ impl LuaHost {
         plan
     }
 
-    /// Tell the tool registry what each plugin of `set` holds: its grants
-    /// and the programs its code may start.
-    pub fn set_tool_facts(&self, set: &ResolvedSet) {
+    /// Give the hook and tool registries each plugin's resolved grants
+    /// before its scripts and setup callbacks register handlers.
+    fn set_plugin_facts(&self, set: &ResolvedSet) {
+        self.hooks
+            .table
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .set_plugin_grants(set);
         self.tool_registry().set_plugin_facts(
             set.loaded()
                 .map(|plugin| {
@@ -1764,7 +1769,7 @@ fn pass(plan: &LoadPlan<'_>, bind: &dyn Fn(&LuaHost)) -> Result<Loaded> {
     roots_now(&config_roots, &set, &approved)?;
     let api = PluginApi::of(host.lua());
     api.set_plugins(known_plugins(&set));
-    host.set_tool_facts(&set);
+    host.set_plugin_facts(&set);
     host.set_prompt_facts(&set);
     if !daemon {
         let mut skill_roots = plan.skills.clone();
@@ -2011,7 +2016,7 @@ impl LuaHost {
     pub fn load_set(&self, set: &ResolvedSet) -> Result<()> {
         self.set_module_roots(set.module_roots(Vec::new()))?;
         PluginApi::of(self.lua()).set_plugins(known_plugins(set));
-        self.set_tool_facts(set);
+        self.set_plugin_facts(set);
         self.set_prompt_facts(set);
         let mut failed = BTreeSet::new();
         let mut problems = Vec::new();

@@ -172,6 +172,11 @@ pub fn approval_requested(ret: &Value) -> ApprovalVerdict {
 
 pub fn turn_complete(ret: &Value) -> TurnEndDirective {
     match text(ret, "continue") {
+        Some(text) if ret.get("if_idle") == Some(&Value::Bool(true)) => {
+            TurnEndDirective::ContinueIfIdle {
+                text: text.to_string(),
+            }
+        }
         Some(text) => TurnEndDirective::Continue {
             text: text.to_string(),
         },
@@ -342,6 +347,16 @@ mod tests {
 
     #[test]
     fn continue_needs_text() {
+        assert_eq!(
+            turn_complete(&json!({"continue": "go on", "if_idle": true})),
+            TurnEndDirective::ContinueIfIdle {
+                text: "go on".into()
+            }
+        );
+        assert_eq!(
+            turn_complete(&json!({"if_idle": true})),
+            TurnEndDirective::None
+        );
         assert_eq!(
             turn_complete(&json!({"continue": "go on"})),
             TurnEndDirective::Continue {

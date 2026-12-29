@@ -1259,6 +1259,53 @@ fn each_vm_evaluates_init_lua_once() {
     }
 }
 
+#[tokio::test]
+async fn only_approved_lua_hooks_can_continue_a_turn() {
+    let plugins = scratch();
+    for name in ["approved", "pending"] {
+        plugin(
+            &plugins,
+            name,
+            json!({ "grants": { "turn_continue": true } }),
+            &[(
+                "plugin/hook.lua",
+                &format!(
+                    r#"
+                rb.plugin.setup(function()
+                  rb.on("turn.complete", function()
+                    return {{ ["continue"] = "{name}", if_idle = true }}
+                  end)
+                end)
+            "#
+                ),
+            )],
+        );
+    }
+    let mut discovery = discovery_with(&plugins);
+    discovery
+        .approvals
+        .push(crate::plugins::GrantApproval::for_run("approved:turn_continue").unwrap());
+    let loaded = load_with_init(&discovery, &scratch(), "");
+    let answers = loaded
+        .host
+        .fire(
+            rb_schema::hook::HookEvent::TurnComplete,
+            json!({"session_id":"s", "stop_reason":"end_turn"}),
+        )
+        .await
+        .unwrap();
+    let replies: Vec<_> = answers
+        .iter()
+        .filter(|value| value["if_idle"] == true)
+        .collect();
+    assert_eq!(replies.len(), 2, "{answers:?}");
+    let allowed: Vec<_> = replies
+        .iter()
+        .filter_map(|value| value["continue"].as_str())
+        .collect();
+    assert_eq!(allowed, ["approved"]);
+}
+
 #[test]
 fn claims_and_prompt_owner_come_from_the_real_evaluation() {
     let plugins = scratch();

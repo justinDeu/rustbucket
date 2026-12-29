@@ -1052,6 +1052,10 @@ impl SteerQueue for SteerView {
         self.queue.has_steers()
     }
 
+    fn has_waiting_input(&self) -> bool {
+        self.queue.has_startable(false)
+    }
+
     fn delivered(&self, message_ids: &[String]) {
         let gone = self.queue.settle(message_ids);
         let Some(bus) = &self.bus else { return };

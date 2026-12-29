@@ -114,6 +114,11 @@ pub trait SteerQueue: Send + Sync + std::fmt::Debug {
         !self.pending().is_empty()
     }
 
+    /// Whether input is waiting, including messages for the next turn.
+    fn has_waiting_input(&self) -> bool {
+        self.has_pending()
+    }
+
     /// These messages are in the saved transcript: forget them.
     fn delivered(&self, message_ids: &[String]);
 }

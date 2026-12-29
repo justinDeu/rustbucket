@@ -152,9 +152,30 @@ struct Entry {
 pub struct HookTable {
     entries: Vec<Entry>,
     next_seq: u64,
+    plugin_authorities: std::collections::BTreeMap<String, crate::hooks::HookAuthority>,
 }
 
 impl HookTable {
+    /// Apply the same resolved grants to handlers registered in Lua as
+    /// to command hooks declared in hooks.json.
+    pub(super) fn set_plugin_grants(&mut self, set: &crate::plugins::ResolvedSet) {
+        self.plugin_authorities = set
+            .loaded()
+            .map(|plugin| {
+                (
+                    format!("plugin:{}", plugin.name()),
+                    crate::hooks::HookAuthority::from_grants(&plugin.info.grants),
+                )
+            })
+            .collect();
+    }
+
+    fn apply_grants(&self, meta: &mut HookMeta) {
+        if let Some(authority) = self.plugin_authorities.get(&meta.owner) {
+            meta.authority = authority.clone();
+        }
+    }
+
     /// The handlers as hooks, in the order they run: lower priority first,
     /// then in registration order.
     pub fn hooks(&self) -> Vec<Arc<dyn Hooks>> {
@@ -440,8 +461,9 @@ fn register_command_hook(api: &HooksApi, spec: &serde_json::Value) -> mlua::Resu
         .iter()
         .filter(|entry| entry.hook.meta().owner == owner)
         .count();
-    let spec = CommandHookSpec::parse(spec, index, &owner)
+    let mut spec = CommandHookSpec::parse(spec, index, &owner)
         .map_err(|e| mlua::Error::RuntimeError(format!("rb.hooks.register_command: {e}")))?;
+    table.apply_grants(&mut spec.meta);
     if table
         .entries
         .iter()
@@ -509,6 +531,7 @@ fn register_handler(
         event,
         &owner,
     );
+    table.apply_grants(&mut meta);
     if let Some(opts) = opts {
         read_options(&opts, &mut meta)?;
     }
