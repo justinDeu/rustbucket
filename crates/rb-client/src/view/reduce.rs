@@ -1675,6 +1675,7 @@ pub fn reduce(snapshot: &mut SessionView, event: ServerEvent) -> anyhow::Result<
                         "started_at": run.started_at,
                         "elapsed_ms": run.elapsed_ms,
                         "usage": run.usage,
+                        "last_context_tokens": run.last_context_tokens,
                         "activity": run.activity,
                         "model": run.model,
                         "last_action": run.last_action,
@@ -3444,6 +3445,7 @@ mod tests {
                         output_tokens: 3,
                         ..Default::default()
                     }),
+                    last_context_tokens: 20,
                     activity: Some("thinking".into()),
                     model: Some("anthropic/claude-sonnet-5-5".into()),
                     last_action: Some("Read engine.rs".into()),

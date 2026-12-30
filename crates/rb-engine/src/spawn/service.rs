@@ -510,6 +510,7 @@ impl SpawnService {
             started_at: Some(rb_schema::transcript::now_unix()),
             elapsed_ms: Some(0),
             usage: None,
+            last_context_tokens: 0,
             activity: None,
             model: None,
             last_action: None,
@@ -599,6 +600,7 @@ impl SpawnService {
             started_at: Some(rb_schema::transcript::now_unix()),
             elapsed_ms: Some(0),
             usage: None,
+            last_context_tokens: 0,
             activity: None,
             model: None,
             last_action: None,
@@ -839,16 +841,21 @@ impl SpawnService {
             ServerEvent::BatchApprovalRequested { .. } => Some("awaiting approval"),
             _ => None,
         };
-        let usage = match event {
+        let (usage, context) = match event {
             // The turn loop also emits a zero total when the provider gave
             // no usage. Do not present that as a measured zero-token run.
-            ServerEvent::UsageUpdated { session_total, .. } if session_total.total_tokens() > 0 => {
-                Some(session_total)
-            }
-            _ => None,
+            ServerEvent::UsageUpdated {
+                session_total,
+                last_context_tokens,
+                ..
+            } => (
+                (session_total.total_tokens() > 0).then_some(session_total),
+                Some(*last_context_tokens),
+            ),
+            _ => (None, None),
         };
         let action = self.track_tool_call(id, event);
-        if activity.is_none() && usage.is_none() && action.is_none() {
+        if activity.is_none() && usage.is_none() && context.is_none() && action.is_none() {
             return false;
         }
         let mut runs = self.runs();
@@ -863,6 +870,7 @@ impl SpawnService {
             return false;
         };
         let changed = activity.is_some_and(|value| row.activity.as_deref() != Some(value))
+            || context.is_some_and(|value| row.last_context_tokens != value)
             || usage.is_some_and(|value| row.usage.as_ref() != Some(value))
             || action
                 .as_ref()
@@ -874,6 +882,9 @@ impl SpawnService {
             if let Some(activity) = activity {
                 row.activity = Some(activity.to_string());
                 run.activity = Some(activity.to_string());
+            }
+            if let Some(context) = context {
+                row.last_context_tokens = context;
             }
             if let Some(usage) = usage {
                 row.usage = Some(usage.clone());
@@ -1703,7 +1714,7 @@ mod tests {
                 output_tokens: 7,
                 ..Default::default()
             },
-            last_context_tokens: 107,
+            last_context_tokens: 42,
             session_cost: None,
             breakdown: None,
             spend: None,
@@ -1712,6 +1723,7 @@ mod tests {
         let active = spawns.roster_of("p").remove(0);
         assert_eq!(active.activity.as_deref(), Some("thinking"));
         assert_eq!(active.usage.as_ref().unwrap().output_tokens, 7);
+        assert_eq!(active.last_context_tokens, 42);
         assert!(spawns.roster_of("unrelated").is_empty());
         spawns.finish(
             "c",

@@ -30,12 +30,12 @@ end
 local function two(u)
   roster(u, {
     run("c1", "reviewer", "running", {
-      started_at = NOW - 63, elapsed_ms = 63000, usage = { input_tokens = 10000, output_tokens = 2400 },
+      started_at = NOW - 63, elapsed_ms = 63000, last_context_tokens = 12400, usage = { input_tokens = 10000, output_tokens = 2400 },
     }),
     run("c2", "explorer", "succeeded", {
       -- No start time: it sorts after the child that has one.
       model = "anthropic/claude-haiku-5-5", elapsed_ms = 130000,
-      usage = { input_tokens = 30000, output_tokens = 100 },
+      last_context_tokens = 30100, usage = { input_tokens = 30000, output_tokens = 100 },
     }),
   })
 end
@@ -72,23 +72,23 @@ describe("the agent list", function()
     assert.same(status + 3, #rows, "main and two children under the status line")
     assert.matches(rows[status + 1], "^  ● main%s+↓ select · enter open$")
     local spinner = rows[status + 2]:gsub("^(    )%S+ ", "%1G ")
-    assert.same("    G reviewer  sonnet-5.5 · 12.4k tok · 1m03s · Read engine.rs", spinner)
-    assert.same("    ✔ explorer  haiku-5.5  · 30.1k tok · 2m10s · done", rows[status + 3])
+    assert.same("    G reviewer  sonnet-5.5 · 12.4k ctx · 1m03s · Read engine.rs", spinner)
+    assert.same("    ✔ explorer  haiku-5.5  · 30.1k ctx · 2m10s · done", rows[status + 3])
   end)
 
   it("aligns the columns", function()
     local u = ui()
     roster(u, {
-      run("c1", "a", "running", { started_at = NOW - 5, usage = { input_tokens = 900 } }),
+      run("c1", "a", "running", { started_at = NOW - 5, last_context_tokens = 900 }),
       run("c2", "longer-alias", "running", {
-        started_at = NOW - 5, model = "zai/glm-5.3", usage = { input_tokens = 1500000 },
+        started_at = NOW - 5, model = "zai/glm-5.3", last_context_tokens = 61000, usage = { input_tokens = 1500000, cache_read_tokens = 1300000 },
       }),
     })
     local _, first = find_row(u, " a  ")
     local _, second = find_row(u, "longer-alias")
     assert.same(first:find("sonnet", 1, true), second:find("glm", 1, true))
     assert.same(first:find("·", 1, true), second:find("·", 1, true))
-    assert.matches(second, "1%.5M tok")
+    assert.matches(second, "61%.0k ctx")
   end)
 
   it("cuts the last action to the width", function()

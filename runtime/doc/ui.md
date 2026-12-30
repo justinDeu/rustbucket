@@ -932,6 +932,11 @@ screen (`●` on main, `▸` on a child, in `agents.current`), and the box's
 title names it. Enter on a row of the list enters that agent, so the same
 steps lead down the tree.
 
+The tree shows the latest reported context size (`ctx`) of each child.
+The totals in `/agents` add up all requests in that child's session.
+Each request counts its whole prompt, including repeated and cached
+input. Cached reads in the details are part of the input total.
+
 Down moves through wrapped input rows, then through newer messages in
 input history until it restores the draft. Another Down selects the current agent
 when the agent list is visible. Up from `main` goes back to the input.

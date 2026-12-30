@@ -128,7 +128,7 @@ pub(in crate::lua) fn register(
         ui_doc(
             "rb.ui.agent.list",
             "fun(): table[]",
-            "The child agent runs of the session, oldest first: `id` (the child's session id, what `steer` takes), `alias`, `agent_id`, `focus`, `status` (`running`, `succeeded`, `failed` or `cancelled`), `model`, `activity`, `last_action`, `background`, `started_at`, `elapsed_ms` and `usage`. The same rows as `state.runs.by_id`, as a list.",
+            "The child agent runs of the session, oldest first: `id` (the child's session id, what `steer` takes), `alias`, `agent_id`, `focus`, `status` (`running`, `succeeded`, `failed` or `cancelled`), `model`, `activity`, `last_action`, `background`, `started_at`, `elapsed_ms`, `last_context_tokens` and cumulative `usage`. The same rows as `state.runs.by_id`, as a list.",
         ),
         move |lua, ()| {
             let rows = roster.lock().map_err(lock_err)?.clone();

@@ -4,8 +4,8 @@
 -- takes keys, and a timer for the clock (`rb.ui.request_redraw_after`).
 --
 --   ● main                                    ↓ select · enter open
---     ◐ reviewer   sonnet-5.5 · 12.4k tok · 1m03s · Read engine.rs
---     ✔ explorer   haiku-5.5 · 30.1k tok · 2m10s · done
+--     ◐ reviewer   sonnet-5.5 · 12.4k ctx · 1m03s · Read engine.rs
+--     ✔ explorer   haiku-5.5 · 30.1k ctx · 2m10s · done
 --
 -- The list shows while a child runs, and for a minute after one finishes.
 local M = {}
@@ -68,13 +68,8 @@ function M.format_elapsed(seconds)
 end
 
 local function tokens_of(run)
-  local usage = type(run.usage) == "table" and run.usage or nil
-  if not usage then return nil end
-  local total = tonumber(usage.total_tokens)
-  if not total then
-    total = (tonumber(usage.input_tokens) or 0) + (tonumber(usage.output_tokens) or 0)
-  end
-  return M.format_tokens(total)
+  local context = tonumber(run.last_context_tokens)
+  return context and context > 0 and M.format_tokens(context) or nil
 end
 
 local function elapsed_of(run, now)
@@ -339,7 +334,7 @@ function M.rows(children, cells, ctx)
     end
     if has_tokens then
       spans[#spans + 1] = {
-        text = pad_left(c.tok, tok_w) .. (c.tok == "–" and "" or " tok") .. " · ", style = "agents.meta",
+        text = pad_left(c.tok, tok_w) .. (c.tok == "–" and "    " or " ctx") .. " · ", style = "agents.meta",
       }
     end
     spans[#spans + 1] = { text = pad(c.time, time_w), style = "agents.meta" }

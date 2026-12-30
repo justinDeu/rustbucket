@@ -86,13 +86,16 @@ function M.facts(run, width, words)
   end
   if tokens_of(run) then
     fields[#fields + 1] = {
-      "tokens",
+      "total",
       string.format(
         "%s in · %s out",
         agent_list.format_tokens(tonumber(run.usage.input_tokens) or 0) or "0",
         agent_list.format_tokens(tonumber(run.usage.output_tokens) or 0) or "0"
       ),
     }
+  end
+  if run.usage and tonumber(run.usage.cache_read_tokens) then
+    fields[#fields + 1] = { "cached", (agent_list.format_tokens(run.usage.cache_read_tokens) or "0") .. " of input" }
   end
   if tonumber(run.started_at) then
     fields[#fields + 1] = { "started", os.date("%Y-%m-%d %H:%M:%S", tonumber(run.started_at)) }
