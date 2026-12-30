@@ -202,7 +202,6 @@ impl Engine {
         let parent_session_id = plan.lineage.parent_session_id.clone();
         let root_session_id = plan.lineage.root_session_id.clone();
         let focus = plan.focus.clone();
-        let cap = self.result_cap(&parent_session_id).await;
         // Not a child of the turn's token: a background child outlives the
         // turn that started it, until it is cancelled or its parent closes.
         let cancel = CancellationToken::new();
@@ -262,15 +261,8 @@ impl Engine {
                 self.push_roster(&parent_session_id).await;
             }
             let outcome = run.await;
-            self.queue_run_notice(
-                &parent_session_id,
-                &run_id,
-                &agent,
-                generation,
-                outcome,
-                cap,
-            )
-            .await;
+            self.queue_run_notice(&parent_session_id, &run_id, &agent, generation, outcome)
+                .await;
         });
         Launch::Running { id, alias, queued }
     }
@@ -315,9 +307,10 @@ impl Engine {
         agent: &str,
         generation: u64,
         outcome: RunOutcome,
-        cap: usize,
     ) {
-        let payload = outcome.payload(run_id, cap);
+        // Delivery applies the parent's result cap once, with the full
+        // report still available for the overflow file.
+        let payload = outcome.payload(run_id, 0);
         let text = rb_providers::model_text::format_agent_notice_payload(
             run_id,
             agent,
@@ -1044,16 +1037,6 @@ impl Engine {
                     ids = ids.join(", ")
                 );
             }
-        }
-    }
-
-    /// The cap a spawn result's `output` is cut to for `session_id`:
-    /// `rb.opt.tools.max_result_chars`, else the engine's setting.
-    async fn result_cap(&self, session_id: &str) -> usize {
-        let fallback = self.settings.read(|s| s.max_tool_result_chars).await;
-        match self.get_runtime(session_id).await {
-            Some(runtime) => runtime.host.configured_tool_result_chars(fallback),
-            None => fallback,
         }
     }
 

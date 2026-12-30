@@ -203,11 +203,10 @@ impl RunOutcome {
         }
         // The recorded result counts against the same cap: the payload the
         // parent reads stays within it whatever the child handed in.
-        let result_room = cap_of(&self.result, cap);
         if let Some(result) = &self.result {
             payload["result"] = result.clone();
         }
-        fit_output(&mut payload, &output, result_room);
+        fit_output(&mut payload, &output, cap);
         payload
     }
 }
@@ -308,22 +307,6 @@ impl std::fmt::Display for ResolveChildError {
 
 /// What a cut `output` ends with, so the model knows there is more.
 const CUT_NOTE: &str = "\n[cut: the whole reply is in the child's session]";
-
-/// The cap left for the output once a recorded `result`'s serialization has
-/// had its share of `cap`. `cap == 0` is no cap, and never becomes one: a
-/// result as large as the whole cap leaves the output empty, not unbounded.
-fn cap_of(result: &Option<serde_json::Value>, cap: usize) -> usize {
-    if cap == 0 {
-        return 0;
-    }
-    let Some(result) = result else {
-        return cap;
-    };
-    let cost = serde_json::to_string(result)
-        .map(|text| text.chars().count() + "\"result\":".len())
-        .unwrap_or(0);
-    cap.saturating_sub(cost).max(1)
-}
 
 /// Put `output` in the payload, cut to the room its own framing leaves so
 /// the serialized payload stays within `cap` characters and a cut never

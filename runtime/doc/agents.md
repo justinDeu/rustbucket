@@ -135,6 +135,12 @@ the last tool batch finishes and the parent receives a failed result that
 names `max_turns`, the limit and the child's ID. A message that arrived
 too late for another turn stays in the transcript for a resume.
 
+A background child's final report arrives in the parent session with the
+same per-result allowance as a tool (`rb.opt.tools.max_result_chars`,
+30,000 characters by default, including the envelope). Longer reports
+include a path to the full text for `read_file`. Reports do not consume
+the budget for ordinary injected notes.
+
 The model can call `agent_transcript` with a descendant's `spawn_id` or
 a direct child's alias to inspect saved messages, tool calls, results and
 errors during or after a run. The result includes a `running` flag and the

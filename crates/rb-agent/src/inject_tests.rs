@@ -13,6 +13,7 @@ fn input<'a>(transcript: &'a [TranscriptMessage], batch: &'a [String]) -> Delive
         transcript,
         batch,
         settings: InjectSettings::default(),
+        max_tool_result_chars: 30_000,
         spill_dir: None,
         clear_allowed: false,
     }
@@ -52,6 +53,37 @@ fn note_message(blocks: Vec<(&str, &str)>) -> TranscriptMessage {
             })
             .collect(),
     )
+}
+
+#[test]
+fn only_core_reports_use_the_tool_allowance_and_overflow_keeps_the_full_report() {
+    let dir = rb_testing::TestDir::new();
+    let report = |id: &str, size| {
+        NoteSpec::new(format!("agent.{id}"), "x".repeat(size))
+            .kind("agent")
+            .untrusted()
+    };
+    let mut request = input(&[], &[]);
+    request.spill_dir = Some(dir.path());
+    request.queued = vec![
+        Note::core(report("one", 20_000)),
+        Note::core(report("two", 30_001)),
+        Note::from_source("plugin:core", report("imitator", 10_000)),
+        note("user", "ordinary", "still delivered"),
+    ];
+    let delivery = build(request);
+    assert!(delivery.dropped.is_empty());
+    let rows: std::collections::HashMap<_, _> = reminders(&delivery).into_iter().collect();
+    assert_eq!(rows["core.agent.one"].len(), 20_000);
+    assert_eq!(rows["user.ordinary"], "still delivered");
+    assert!(rows["core.agent.imitator"].contains("of 10000 characters"));
+    let path = rows["core.agent.two"]
+        .split_once("text is in ")
+        .unwrap()
+        .1
+        .strip_suffix(".]")
+        .unwrap();
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "x".repeat(30_001));
 }
 
 #[test]

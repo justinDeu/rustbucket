@@ -856,6 +856,8 @@ pub struct DeliveryInput<'a> {
     /// Tool use ids of the batch that just ran.
     pub batch: &'a [String],
     pub settings: InjectSettings,
+    /// Child completions have the same allowance as tool results. Zero is unlimited.
+    pub max_tool_result_chars: usize,
     /// Where an oversized note's full text is written.
     pub spill_dir: Option<&'a Path>,
     /// Whether this request can show a note for one turn only: the model
@@ -870,6 +872,12 @@ pub struct Delivery {
     pub message: Option<TranscriptMessage>,
     /// Why each note that did not survive was dropped, for the log.
     pub dropped: Vec<String>,
+}
+
+/// A completion is the asynchronous counterpart of a spawn tool result.
+/// Only the harness can produce one. Plugin keys can overlap with core keys.
+fn child_report(note: &Note) -> bool {
+    note.source == "core" && note.kind() == "agent" && note.key.starts_with("core.agent.")
 }
 
 /// Run the rules of the delivery point over the notes of one request and
@@ -912,7 +920,14 @@ pub fn build(input: DeliveryInput<'_>) -> Delivery {
             {
                 continue;
             }
-            note.spec.text = capped_text(&note, input.settings.max_note_chars, input.spill_dir);
+            let limit = if child_report(&note) {
+                input.max_tool_result_chars
+            } else {
+                input.settings.max_note_chars
+            };
+            if limit > 0 {
+                note.spec.text = capped_text(&note, limit, input.spill_dir);
+            }
             let producer = producer_of(&note.source);
             candidates.push((note, producer));
         }
@@ -930,8 +945,15 @@ pub fn build(input: DeliveryInput<'_>) -> Delivery {
     // A single note that cannot fit must not crowd individually deliverable
     // notes out before it is deferred. Aggregate trimming still uses priority
     // among the candidates that can fit by themselves.
+    let charge = |note: &Note| {
+        if child_report(note) {
+            0
+        } else {
+            note.spec.text.chars().count()
+        }
+    };
     candidates.retain(|(note, _)| {
-        if note.spec.text.chars().count() <= input.settings.max_call_chars {
+        if charge(note) <= input.settings.max_call_chars {
             true
         } else {
             dropped.push(format!(
@@ -944,20 +966,24 @@ pub fn build(input: DeliveryInput<'_>) -> Delivery {
 
     // Over the budget, the end of the order goes first: the lowest
     // priority, and within it the latest producer.
-    let mut total: usize = candidates
-        .iter()
-        .map(|(note, _)| note.spec.text.chars().count())
-        .sum();
-    while total > input.settings.max_call_chars {
-        let Some((note, _)) = candidates.pop() else {
-            break;
-        };
-        total -= note.spec.text.chars().count();
+    let mut remaining = input.settings.max_call_chars;
+    let mut full = false;
+    candidates.retain(|(note, _)| {
+        let size = charge(note);
+        if size == 0 {
+            return true;
+        }
+        if !full && size <= remaining {
+            remaining -= size;
+            return true;
+        }
+        full = true;
         dropped.push(format!(
             "note {} from {} dropped: the notes of one request may have {} characters",
             note.key, note.source, input.settings.max_call_chars
         ));
-    }
+        false
+    });
 
     if candidates.is_empty() {
         return Delivery {

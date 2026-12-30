@@ -278,6 +278,7 @@ impl DeliveryPoint<'_> {
             transcript: &session.messages,
             batch: &batch,
             settings: inject.settings,
+            max_tool_result_chars: self.options.max_tool_result_chars,
             spill_dir: Some(self.spill_dir),
             clear_allowed,
         });
@@ -294,6 +295,7 @@ impl DeliveryPoint<'_> {
                 transcript: &session.messages,
                 batch: &batch,
                 settings: inject.settings,
+                max_tool_result_chars: self.options.max_tool_result_chars,
                 spill_dir: Some(self.spill_dir),
                 // This standalone context expires even when the model has no
                 // system clear_at support; text renderers omit spent notes.

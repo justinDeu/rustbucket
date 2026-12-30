@@ -232,6 +232,7 @@ mod tests {
                     transcript: &[],
                     batch: &[],
                     settings: Default::default(),
+                    max_tool_result_chars: 0,
                     spill_dir: None,
                     clear_allowed: false,
                 });

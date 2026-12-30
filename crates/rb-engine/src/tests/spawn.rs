@@ -1372,7 +1372,7 @@ async fn a_background_child_wakes_its_idle_parent() {
         )]),
         // Long enough for the parent's turn to end first.
         ("scout", 0) => tool_calls(&[("call-sleep", "shell", json!({ "command": "sleep 1" }))]),
-        ("scout", _) => text("found it"),
+        ("scout", _) => text(&"found it".repeat(2500)),
         _ => text("noted"),
     });
     let s = test_session(fake_config(), provider, "dangerous", "").await;
@@ -1402,7 +1402,7 @@ async fn a_background_child_wakes_its_idle_parent() {
     let payload: serde_json::Value = serde_json::from_str(payload).expect("payload json");
     assert_eq!(payload["status"], "completed", "{notice}");
     assert_eq!(payload["alias"], "look", "{notice}");
-    assert_eq!(payload["output"], "found it", "{notice}");
+    assert_eq!(payload["output"], "found it".repeat(2500), "{notice}");
     assert!(payload["spawn_id"].as_str().is_some(), "{notice}");
     // Delivered once.
     tokio::time::sleep(Duration::from_millis(300)).await;
