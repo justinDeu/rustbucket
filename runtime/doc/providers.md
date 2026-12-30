@@ -101,6 +101,11 @@ requests keep their 30-second backoff cap and report hints longer than
 60 seconds instead of retrying. The global limit also caps the backoff for
 small HTTP requests such as model lists.
 
+Use `/reload` after editing the cap. An idle session uses it on the next
+request without a daemon restart. A turn in progress keeps its original
+retry settings, including any pending `Retry-After` wait. The session
+picks up the new cap when that turn ends.
+
 For model requests, a model's `transport` overrides its provider's, then
 the global setting. `RUSTBUCKET_MAX_RETRY_DELAY_SECS` overrides all three.
 To limit only one provider, put the setting in its registration.

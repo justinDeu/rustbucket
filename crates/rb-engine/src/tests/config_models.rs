@@ -158,6 +158,49 @@ async fn open_model_session(engine: &Arc<Engine>, selection: (&str, &str)) -> St
         .unwrap()
 }
 
+#[tokio::test]
+async fn reload_changes_the_retry_after_cap_on_an_open_session() {
+    use futures_util::StreamExt;
+    use rb_providers::{ProviderEvent, ProviderRequest};
+
+    let mut config = fake_config();
+    config.settings.models_fetch_enabled = false;
+    config.settings.max_retries = 2;
+    let init = config.paths.config_dir.join("init.lua");
+    let source = r#"
+        rb.providers.add {
+            name = "limited", kind = "fake", default_model = "model",
+            options = { schedule = { 429 }, cycle = true, retry_after = 20 },
+        }
+    "#;
+    std::fs::write(&init, source).unwrap();
+    let engine = Arc::new(build_engine(config).unwrap());
+    let id = open_model_session(&engine, ("limited", "model")).await;
+    for (config, expected) in [
+        ("", 20),
+        ("rb.opt.transport.max_retry_delay_secs = 5", 5),
+        ("", 20),
+    ] {
+        std::fs::write(&init, format!("{source}\n{config}")).unwrap();
+        engine.reload_config(&id).await.unwrap();
+        let slot = engine.providers.selection(&id).await;
+        let mut stream = slot
+            .provider
+            .send(ProviderRequest {
+                model: slot.model,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        let event = stream.next().await.unwrap().unwrap();
+        assert!(
+            matches!(event, ProviderEvent::Retry { delay, status: Some(429), .. }
+            if delay == Duration::from_secs(expected)),
+            "{event:?}"
+        );
+    }
+}
+
 async fn assert_default_consumer(engine: &Arc<Engine>, expected: (&str, &str)) {
     let selection = engine.default_selection().await;
     assert_eq!(selection, (expected.0.into(), expected.1.into()));
