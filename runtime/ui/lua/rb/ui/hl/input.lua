@@ -17,7 +17,7 @@ M.defaults = {
   ["ui.input.border.search"] = "ui.border.focus",
   ["ui.input.border.dictation"] = "ui.border.focus",
   -- A child's view names it in the title; the box reads as the child's.
-  ["ui.input.border.observe"] = "agents.alias",
+  ["ui.input.border.observe"] = { fg = "accent" },
   -- Idle and plan mode draw the base border.
   ["ui.input.border.idle"] = "ui.input.border",
   ["ui.input.border.plan"] = "ui.input.border",

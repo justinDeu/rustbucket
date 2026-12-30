@@ -10276,6 +10276,35 @@ async fn leaving_a_childs_view_restores_the_draft_and_explicit_parent_steering()
 }
 
 #[tokio::test]
+async fn child_draft_text_keeps_the_main_inputs_weight() {
+    let (_dir, mut runtime, _log) = make_runtime_logging().await;
+    runtime.surface.mode = "insert".into();
+    runtime.snapshot.runs.by_id.insert(
+        "child".into(),
+        serde_json::json!({"status":"running","alias":"parser-fix"}),
+    );
+    let mut terminal = ratatui::Terminal::new(TestBackend::new(100, 30)).unwrap();
+    for child in [false, true] {
+        if child {
+            runtime
+                .apply_command_result(CommandResult::UiAction("agent.open.child".into()))
+                .await
+                .unwrap();
+        }
+        type_on_card(&mut runtime, "Zebra").await;
+        terminal.draw(|frame| runtime.draw(frame).unwrap()).unwrap();
+        let text = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .find(|cell| cell.symbol() == "Z")
+            .expect("the draft is visible");
+        assert!(!text.modifier.contains(Modifier::BOLD), "child={child}");
+    }
+}
+
+#[tokio::test]
 async fn a_running_childs_view_is_a_live_editor_that_steers_it() {
     let (_dir, mut runtime, log) = make_runtime_logging().await;
     runtime.surface.mode = "insert".into();

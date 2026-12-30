@@ -186,7 +186,7 @@ spans — has no default: it resolves to nothing until a theme defines it.
 | `ui.input.border.queued` | `ui.border.focus` |
 | `ui.input.border.search` | `ui.border.focus` |
 | `ui.input.border.dictation` | `ui.border.focus` |
-| `ui.input.border.observe` | `agents.alias` |
+| `ui.input.border.observe` | `{ fg = "accent" }` |
 | `ui.input.border.idle` | `ui.input.border` |
 | `ui.input.border.plan` | `ui.input.border` |
 | `ui.input.placeholder` | `ui.muted` |

@@ -455,7 +455,7 @@ permission mode is `plan`): a busy plan-mode box draws
 `queued`, `search`, `dictation`, `observe`) and a `plan` one, stacked on the
 base (`ui.input.border+ui.input.border.<state>[+ui.input.border.plan]`,
 likewise `prompt`). The busy, queued, search and dictation variants link the
-focus border, observe links `agents.alias`, and idle and plan link the base.
+focus border. The observe border uses the accent color and its prompt links `agents.alias`. Idle and plan link the base.
 `title` is the border's corner title, `footer` its footer row.
 
 **Cursor.** The box paints its cursor cell in `cursor` and places the
