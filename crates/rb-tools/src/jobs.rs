@@ -73,9 +73,8 @@ const NOTICE_TAIL_BYTES: u64 = 4 * 1024;
 
 /// The job registry of a run that may start jobs, and where the session's
 /// job logs go. The host puts it in the call's
-/// [`ToolState`](crate::ToolState) for a top-level session only: a child
-/// agent's state has none, and the job tools and `run_in_background` then
-/// say so.
+/// [`ToolState`](crate::ToolState) for sessions that own jobs. A spawned
+/// session owns its jobs until that run ends.
 #[derive(Clone)]
 pub struct JobsHandle {
     pub jobs: Arc<JobManager>,

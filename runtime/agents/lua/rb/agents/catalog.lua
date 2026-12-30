@@ -20,7 +20,7 @@ project-specific discovery tools. Return a short, structured summary with file p
 numbers.
 ]],
   model = { temperature = 0.0 },
-  tools = { "agent_send", "agent_message_status", "wait", "read_file", "grep", "glob", "shell" },
+  tools = { "agent_send", "agent_message_status", "wait", "read_file", "grep", "glob", "shell", "job_output", "job_kill" },
   permission = { combine_with_parent = "veto", approvals = "bubble" },
   spawn = { allow = {}, max_depth = 0 },
 })
@@ -35,7 +35,7 @@ delegate further exploration when uncertain. Do not modify files
 yourself.
 ]],
   model = { temperature = 0.0 },
-  tools = { "agent_send", "agent_message_status", "wait", "read_file", "grep", "glob", "shell" },
+  tools = { "agent_send", "agent_message_status", "wait", "read_file", "grep", "glob", "shell", "job_output", "job_kill" },
   permission = { combine_with_parent = "veto", approvals = "bubble" },
   spawn = { allow = { "explore" }, max_depth = 1 },
 })
@@ -51,7 +51,7 @@ when useful. Delegate only independent work to a role suited to its task.
 Stop when the change compiles and the affected tests pass.
 ]],
   model = { temperature = 0.0 },
-  tools = { "agent_send", "agent_message_status", "wait", "read_file", "grep", "glob", "edit_file", "write_file", "shell" },
+  tools = { "agent_send", "agent_message_status", "wait", "read_file", "grep", "glob", "edit_file", "write_file", "shell", "job_output", "job_kill" },
   permission = { combine_with_parent = "veto", approvals = "bubble" },
   -- Let the tree's configured depth govern nested implementation work.
   spawn = { allow = { "executor", "explore", "reviewer", "verifier", "quick_task" }, max_depth = 255 },
@@ -67,7 +67,7 @@ and check callers and tests with grep and read_file. Report only
 high-confidence findings. Do not modify files.
 ]],
   model = { temperature = 0.0 },
-  tools = { "agent_send", "agent_message_status", "wait", "read_file", "grep", "glob", "shell" },
+  tools = { "agent_send", "agent_message_status", "wait", "read_file", "grep", "glob", "shell", "job_output", "job_kill" },
   permission = { combine_with_parent = "veto", approvals = "bubble" },
   spawn = { allow = {}, max_depth = 0 },
 })
@@ -81,7 +81,7 @@ concise verdict. Use grep and read_file to explain a failure. Do not
 modify files.
 ]],
   model = { temperature = 0.0 },
-  tools = { "agent_send", "agent_message_status", "wait", "read_file", "grep", "glob", "shell" },
+  tools = { "agent_send", "agent_message_status", "wait", "read_file", "grep", "glob", "shell", "job_output", "job_kill" },
   permission = { combine_with_parent = "veto", approvals = "bubble" },
   spawn = { allow = {}, max_depth = 0 },
 })
@@ -110,7 +110,7 @@ required. Do not refactor surrounding code. Find the code with grep and
 glob and change it with edit_file.
 ]],
   model = { temperature = 0.0 },
-  tools = { "agent_send", "agent_message_status", "wait", "read_file", "grep", "glob", "edit_file", "write_file", "shell" },
+  tools = { "agent_send", "agent_message_status", "wait", "read_file", "grep", "glob", "edit_file", "write_file", "shell", "job_output", "job_kill" },
   permission = { combine_with_parent = "veto", approvals = "bubble" },
   spawn = { allow = {}, max_depth = 0 },
 })

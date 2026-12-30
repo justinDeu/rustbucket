@@ -852,9 +852,8 @@ impl Engine {
     /// background.
     /// Every session gets `wait`: it waits on the session's own children and
     /// on what is addressed to it, so no session is too lowly to be told of
-    /// either. A top-level session (`lead`) also gets `spawn_cancel`, the
-    /// job tools and the monitor tools: what it starts outlives a turn, and
-    /// a child's session ends with its turn.
+    /// either. Shell jobs belong to the calling session. Only a top-level
+    /// session gets `spawn_cancel` and the monitor tools.
     pub(crate) fn session_tools(
         self: &Arc<Self>,
         context: &SpawnContext,
@@ -867,6 +866,7 @@ impl Engine {
             engine: self.clone(),
             descriptor: wait_descriptor(),
         }));
+        extra.extend(crate::jobs::job_tools());
         // The model's `ask`: a child agent's question goes to the top-level
         // session's clients, so every session has it. It ships on by
         // default (`rb.opt.tools.ask.enabled`).
@@ -934,7 +934,6 @@ impl Engine {
             }
             extra.push(crate::loops::cancel_tool(self));
             extra.push(crate::peers::sessions_tool(self));
-            extra.extend(crate::jobs::job_tools());
             extra.extend(crate::jobs::monitor_tools(self));
         }
         let served: ToolSet = base

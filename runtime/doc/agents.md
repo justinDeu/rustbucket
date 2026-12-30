@@ -27,6 +27,12 @@ stays deferred. Queued user input runs in the next turn. To stop a child, cancel
 `/agents` or use `spawn_cancel`. Closing the session stops its children.
 Nested spawns run in the foreground and end with their parent.
 
+An agent with shell access can start a server, watcher or build with
+`run_in_background = true`, including in its own worktree. The bundled
+shell roles can read output with `job_output` and stop their own jobs with
+`job_kill`. Jobs stop when the child finishes or is cancelled. A resumed
+child starts with no running jobs from the previous run.
+
 When a headless client such as `rustbucket run` owns the input, the default
 is foreground for both new and resumed children. A one-shot run closes its
 session after the lead replies. If you explicitly use `"background": true`,

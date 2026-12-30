@@ -392,6 +392,9 @@ impl Engine {
     /// Drop a child session from the maps: record, bus, runtime, provider
     /// selection and any approval it left pending. Its log stays on disk.
     pub(crate) async fn forget_child_session(&self, id: &str) {
+        // Drain this run's process groups before a resume can reuse its ID
+        // or a worktree can be inspected and applied.
+        self.teardown_session_jobs(id).await;
         self.spawns.forget_context(id);
         self.sessions.remove_record(id).await;
         self.sessions
@@ -730,6 +733,8 @@ impl Engine {
         let exec = exec.with_wrapper(Arc::new(AncestorRepoGuard(ancestors.clone())));
         let exec = exec.with_wrapper(runtime.host.exec_wrapper());
         state.insert(exec);
+        self.reopen_session_jobs(&child_id);
+        state.insert(self.jobs_handle(self.store.tool_output_dir(&child_id).join("jobs")));
         state.insert(runtime.engine.read_deny());
         // A child agent uses the MCP servers of the session at the top of
         // its tree.

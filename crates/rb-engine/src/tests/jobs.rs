@@ -1233,8 +1233,7 @@ async fn the_job_tools_need_no_approval_in_regular_mode() {
 // What the model is offered
 // ---------------------------------------------------------------------------
 
-/// A lead session sees the job tools. A run that cannot start jobs (a child
-/// agent) does not.
+/// Session tools are not part of the standalone built-in registry.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn only_runs_that_can_start_jobs_are_offered_the_job_tools() {
     let (provider, requests) = FnProvider::new(|_, _| text("hi"));
@@ -1264,7 +1263,7 @@ async fn only_runs_that_can_start_jobs_are_offered_the_job_tools() {
         "{lead_tools:?}"
     );
 
-    // The same turn with the options a child agent gets.
+    // A standalone turn with only the built-ins.
     let (tx, _rx) = tokio::sync::mpsc::unbounded_channel::<ServerEvent>();
     rb_agent::turn::run_turn_with_options(
         &test_turn_setup(
@@ -1287,20 +1286,68 @@ async fn only_runs_that_can_start_jobs_are_offered_the_job_tools() {
         RunTurnOptions::default(),
     )
     .await
-    .expect("child-style turn");
-    let child_tools = tools_of(&requests.lock().unwrap()[1]);
-    assert!(child_tools.contains(&"shell".to_string()));
+    .expect("standalone turn");
+    let standalone_tools = tools_of(&requests.lock().unwrap()[1]);
+    assert!(standalone_tools.contains(&"shell".to_string()));
     assert!(
-        !child_tools.contains(&"job_output".to_string()),
-        "{child_tools:?}"
+        !standalone_tools.contains(&"job_output".to_string()),
+        "{standalone_tools:?}"
     );
     assert!(
-        !child_tools.contains(&"job_kill".to_string()),
-        "{child_tools:?}"
+        !standalone_tools.contains(&"job_kill".to_string()),
+        "{standalone_tools:?}"
     );
 }
 
-/// A child agent that asks for a background command gets a clear error, not
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_spawned_executor_owns_its_server_until_the_run_ends() {
+    let (provider, requests) = FnProvider::new(|n, request| match n {
+        0 => tool_calls(&[(
+            "spawn",
+            "spawn",
+            json!({
+                "agent":"executor", "task":"test the server", "background":false
+            }),
+        )]),
+        1 => tool_calls(&[(
+            "start",
+            "shell",
+            json!({
+                "command": "echo $$ > server.pid; echo ready; exec sleep 60",
+                "run_in_background": true
+            }),
+        )]),
+        2 => tool_calls(&[(
+            "read",
+            "job_output",
+            json!({
+                "job_id":started_job_id(request), "wait_secs":30
+            }),
+        )]),
+        _ => text("done"),
+    });
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
+    s.send("go", CancellationToken::new()).await;
+    let (output, failed) = s.result_of("spawn").await;
+    assert!(!failed, "{output}");
+    let result: serde_json::Value = serde_json::from_str(&output).unwrap();
+    let child = result["spawn_id"].as_str().unwrap();
+    assert!(s.app.job_snapshot(child).is_empty());
+    assert!(s.app.job_snapshot(&s.id).is_empty());
+    let pid = pid_from(&s.work.join("server.pid")).await;
+    assert!(!group_alive(pid), "child server outlived the child");
+    let requests = requests.lock().unwrap();
+    let tools = tools_of(&requests[1]);
+    for name in ["job_output", "job_kill"] {
+        assert!(tools.iter().any(|tool| tool == name), "{tools:?}");
+    }
+    assert!(requests[3].messages.iter().flat_map(|m| &m.content).any(
+        |block| matches!(block, ContentBlock::ToolResult { tool_use_id, output, is_error:false, .. }
+            if tool_use_id == "read" && output.contains("ready"))
+    ));
+}
+
+/// A standalone turn that asks for a background command gets a clear error, not
 /// a job nobody can reach.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_run_without_job_support_refuses_run_in_background() {

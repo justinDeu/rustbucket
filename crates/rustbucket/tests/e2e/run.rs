@@ -592,6 +592,8 @@ async fn agent_runs_the_session_as_the_definition() {
             "agent_send",
             "glob",
             "grep",
+            "job_kill",
+            "job_output",
             "read_file",
             "shell",
             "wait"

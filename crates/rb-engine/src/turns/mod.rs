@@ -282,9 +282,8 @@ impl Engine {
                 .and_then(|agent| agent.model.reasoning_effort)
         });
         setup.tools = self.session_tools(&spawn, &context.host, lead, &context.tools);
-        // A job outlives the turn that starts it and reports back to the
-        // model, so only a top-level session whose model is the caller may
-        // start one.
+        // The in-process spawn backend installs its own session's job handle.
+        // A call served to an external client has no owner for jobs.
         if lead {
             setup.state.insert(self.sessions.origin(session_id));
             let log_dir = context.tool_output_dir.join("jobs");

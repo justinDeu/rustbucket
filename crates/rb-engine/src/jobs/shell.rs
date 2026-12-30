@@ -4,7 +4,7 @@ use rb_schema::hook::NoteSpec;
 use rb_tools::Tool;
 use rb_tools::jobs::{JobEvent, JobKillTool, JobOutputTool, JobsHandle, KillReason};
 
-/// The job tools of a top-level session, in name order. They read the job
+/// The job tools of a session, in name order. They read the job
 /// registry from the call's state ([`Engine::jobs_handle`]), so a session
 /// without one is told the tools are not available to it.
 pub(crate) fn job_tools() -> Vec<Arc<dyn Tool>> {
@@ -13,7 +13,7 @@ pub(crate) fn job_tools() -> Vec<Arc<dyn Tool>> {
 
 impl Engine {
     /// The registry of background jobs and the directory of the session's
-    /// job logs, for the state of a lead run's calls. Starts the event pump
+    /// job logs, for the state of the session's calls. Starts the event pump
     /// the first time, which is why a run asks for it instead of
     /// `Engine::new` doing it: the pump needs the `Arc`. A job's end reaches
     /// the model as a note in the session's queue.
