@@ -214,6 +214,38 @@ describe("structured tool results", function()
     assert.same(u:diagnostics(), {})
   end)
 
+  it("shows session names and the latest agent messages with full details on expand", function()
+    local u = ui("")
+    structured_result(u, "agent_sessions", {}, [[{"sessions":[
+      {"title":"Build checks","session_id":"s-2","approved":true},
+      {"title":null,"session_id":"s-3","approved":false}
+    ]}]])
+    local screen = joined(u:text())
+    assert.matches(screen, "Approved%s+Build checks")
+    assert.matches(screen, "Session%s+s%-3")
+    assert.falsy(screen:find('"sessions"', 1, true))
+    u = rb.test.ui({ size = { width = 100, height = 60 },
+      files = { ["init.lua"] = "rb.opt.ui.tool = { collapsed_lines = 2 }" } })
+    structured_result(u, "agent_transcript", { spawn_id = "tester" }, [[
+      {"running":true,"messages":[
+        {"role":"user","content":[{"text":"older task"}]},
+        {"role":"tool","content":[{"tool":"shell","output":"check failed","is_error":true}]},
+        {"role":"assistant","content":[{"text":"Retrying the test."}]}
+      ]}
+    ]])
+    screen = joined(u:text())
+    assert.matches(screen, "Running · 3 messages")
+    assert.matches(screen, "Failed · Shell · check failed")
+    assert.matches(screen, "Retrying the test")
+    assert.falsy(screen:find("older task", 1, true))
+    assert.falsy(screen:find('"messages"', 1, true))
+    u:press("<Esc>")
+    u:press("gg")
+    u:press("za")
+    assert.matches(joined(u:text()), "older task")
+    assert.same(u:diagnostics(), {})
+  end)
+
   it("renders built-in receipts and falls back for malformed or unrelated JSON", function()
     local u = ui("")
     structured_result(u, "monitor_list", {}, [[{"monitors":[

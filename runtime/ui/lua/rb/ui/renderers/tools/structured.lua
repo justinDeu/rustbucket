@@ -138,6 +138,46 @@ local function monitors(payload, limit)
   return listing(array_field(payload, "monitors"), limit, monitor, "No monitors")
 end
 
+local function sessions(payload, limit)
+  return listing(array_field(payload, "sessions"), limit, function(session)
+    local id = field(session, "session_id", "string")
+    if not id then return nil end
+    local title = field(session, "title", "string")
+    return { label = session.approved and "Approved" or "Session",
+      text = title and title ~= "" and title or id, extra = title and title ~= "" and id or nil }
+  end, "No other sessions")
+end
+
+local function transcript(payload, limit)
+  local messages = array_field(payload, "messages")
+  if not messages then return nil end
+  local first = math.max(1, #messages - limit + 1)
+  local rows = { { text = (payload.running and "Running" or "Finished") .. " · "
+    .. count(#messages, "message"), style = "ui.tool.summary" } }
+  if first > 1 or payload.next_before then
+    rows[#rows + 1] = { text = "Earlier messages available", style = "ui.tool.hint" }
+  end
+  for i = first, #messages do
+    local msg = messages[i]
+    local role, blocks = field(msg, "role", "string"), array_field(msg, "content")
+    if not (role and blocks) then return nil end
+    local parts = {}
+    for _, block in ipairs(blocks) do
+      local name = field(block, "tool", "string")
+      local text = field(block, "text", "string")
+      if name then
+        local output = field(block, "output", "string")
+        text = (block.is_error and "Failed · " or "") .. rb.ui.tool_label(name)
+          .. (output and output ~= "" and " · " .. output or "")
+      end
+      if not text then return nil end
+      parts[#parts + 1] = text
+    end
+    rows[#rows + 1] = { label = role, text = table.concat(parts, " · ") }
+  end
+  return rows
+end
+
 local function message(payload, _, input)
   local status = field(payload, "status", "string")
   if not (status and type(payload.action_id) == "string") then return nil end
@@ -205,6 +245,8 @@ local FORMAT_JSON = {
   monitor_register = registered_monitor,
   monitor_cancel = registered_monitor,
   monitor_list = monitors,
+  agent_sessions = sessions,
+  agent_transcript = transcript,
   agent_send = message,
   agent_message_status = message,
   spawn_apply = applied,
@@ -286,6 +328,10 @@ function M.install(T, dispatch)
   dispatch.summary.monitor_register = function(input)
     local command = field(input, "command", "string")
     return command and T.truncate_chars(one_line(command), 90)
+  end
+  dispatch.summary.agent_sessions = function() return "" end
+  dispatch.summary.agent_transcript = function(input)
+    return field(input, "spawn_id", "string") or ""
   end
   dispatch.summary.agent_send = function(input)
     local target = field(input, "target", "table")
