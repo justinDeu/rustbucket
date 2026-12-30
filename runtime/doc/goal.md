@@ -13,7 +13,8 @@ and completion evidence are stored with the session.
 | `/goal resume` | Reactivate the goal, including a completed goal. In idle mode this also starts work |
 | `/goal clear` | Remove the goal and its panel |
 
-Use up to 3,500 characters of plain text. Whitespace is normalized. Use
+Use up to 3,500 characters of plain text. Line breaks, indentation and
+blank lines inside the objective are preserved. Use
 `/goal set` if the wording could be mistaken for a command.
 
 ## Ask the agent to write the goal

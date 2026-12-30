@@ -11,6 +11,22 @@ local function reminders(s)
 end
 
 describe("session goals", function()
+  it("keeps paragraphs, bullets and nested indentation through submit and resume", function()
+    local s = rb.test.session()
+    local goal = "Release checks\n\n- Build\n  - Run tests\n\t- Report  results"
+    assert.truthy(s:command("goal " .. goal .. "\n").turn)
+    assert.equal(goal, s:request("sync").goal.text)
+    s:command("goal pause")
+    s:command("goal resume")
+    assert.equal(goal, s:request("sync").goal.text)
+    s:command("goal update Plan\r\n- Verify")
+    assert.equal("Plan\n- Verify", s:request("sync").goal.text)
+    for _, bad in ipairs({ "bad\27[1m", "bad\0text", ("x"):rep(3501) }) do
+      s:command("goal set " .. bad)
+      assert.equal("Plan\n- Verify", s:request("sync").goal.text)
+    end
+  end)
+
   it("keeps the goal active across answers and lets the owner resume after a blocker", function()
     local s = rb.test.session({ opts = { goal = { mode = "idle", remind_every = 1 } } })
     assert.falsy(s:command("goal set Verify the release").turn)

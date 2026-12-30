@@ -14,8 +14,8 @@ end
 
 local function clean(text)
   if type(text) ~= "string" then return nil end
-  text = text:gsub("%s+", " "):match("^%s*(.-)%s*$")
-  if text == "" or text:find("%c") or (utf8.len(text) or math.huge) > 3500 then return nil end
+  text = text:gsub("\r\n", "\n"):gsub("\r", "\n"):match("^%s*(.-)%s*$")
+  if text == "" or text:find("[%z\1-\8\11-\31\127]") or (utf8.len(text) or math.huge) > 3500 then return nil end
   return text
 end
 
