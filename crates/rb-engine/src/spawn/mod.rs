@@ -261,6 +261,9 @@ impl Engine {
                 self.push_roster(&parent_session_id).await;
             }
             let outcome = run.await;
+            if !self.spawns.report_pending(&run_id, generation) {
+                return;
+            }
             self.queue_run_notice(&parent_session_id, &run_id, &agent, generation, outcome)
                 .await;
         });

@@ -311,6 +311,10 @@ rb.ui.panel.register("input", {
       end
     elseif state == "observe" and vm.observe then
       -- The agent on screen, in the box's top-left corner.
+      if not images and panel_width >= 50 then
+        footer = vm.observe.ended and " Enter resume · Esc main "
+          or " Ctrl+C pause · Ctrl+Enter send now · Esc main "
+      end
       local alias = vm.observe.alias
       title = " " .. (type(alias) == "string" and alias ~= "" and alias or "agent") .. " "
     end

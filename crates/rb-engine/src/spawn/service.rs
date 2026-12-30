@@ -137,6 +137,7 @@ pub(crate) struct Run {
     retain: bool,
     background: bool,
     pub(crate) cancel: CancellationToken,
+    pause_requested: bool,
     pub(crate) started: Instant,
     /// What the child is doing, as its events say, while it runs.
     pub(crate) activity: Option<String>,
@@ -521,6 +522,7 @@ impl SpawnService {
                 activity: None,
                 outcome: None,
                 reported: false,
+                pause_requested: false,
                 generation: 0,
             },
         );
@@ -615,6 +617,7 @@ impl SpawnService {
                 activity: None,
                 outcome: None,
                 reported: false,
+                pause_requested: false,
                 generation,
             },
         );
@@ -634,6 +637,14 @@ impl SpawnService {
         }
     }
 
+    /// CancelTurn is a user pause, independent of the owner's run token.
+    /// Only suppress a notice if this turn actually ends the run as cancelled.
+    pub(crate) fn request_pause(&self, id: &str) {
+        if let Some(run) = self.runs().get_mut(id) {
+            run.pause_requested = true;
+        }
+    }
+
     /// Record how run `id` ended, once. Independent runs keep their full
     /// outcome for the foreground waiter or a later notice and `wait`.
     /// `usage` is what the child's requests used;
@@ -650,7 +661,7 @@ impl SpawnService {
         changes: Option<serde_json::Value>,
         usage: rb_schema::usage::Usage,
     ) -> Option<RunOutcome> {
-        let (parent, recorded) = {
+        let (parent, recorded, paused) = {
             let mut runs = self.runs();
             let run = runs.get_mut(id)?;
             if run.outcome.is_some() {
@@ -666,13 +677,17 @@ impl SpawnService {
                 result,
                 changes,
             };
+            let paused = run.pause_requested
+                && status == AgentNoticeStatus::Cancelled
+                && !run.cancel.is_cancelled();
+            run.reported |= paused;
             run.outcome = Some(outcome.clone());
             run.activity = None;
             let parent = run.parent_session_id.clone();
             if !run.retain {
                 runs.remove(id);
             }
-            (parent, outcome)
+            (parent, outcome, paused)
         };
         self.cancel_messages(id);
         self.tool_calls
@@ -688,7 +703,7 @@ impl SpawnService {
             };
             row.message = Some(recorded.output.chars().take(256).collect());
             row.elapsed_ms = Some(elapsed_ms(recorded.elapsed));
-            row.activity = None;
+            row.activity = paused.then(|| "paused".into());
             row.result = recorded.result.as_ref().and_then(display_result);
             row.changes = recorded.changes.as_ref().and_then(run_changes_of);
         }

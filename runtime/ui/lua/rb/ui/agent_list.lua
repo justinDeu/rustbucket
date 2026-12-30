@@ -258,6 +258,7 @@ local function glyph_of(run, elapsed)
 end
 
 local function action_of(run)
+  if run.status == "cancelled" and run.activity == "paused" then return "paused" end
   if run.status ~= "running" then return FINISHED_TEXT[run.status] or tostring(run.status or "") end
   local action = run.last_action
   if type(action) == "string" and action ~= "" then return action end

@@ -768,6 +768,7 @@ impl Engine {
             // this cancellation to the next turn's summary.
             return pending.then_some(bus.is_some());
         };
+        self.spawns.request_pause(session_id);
         if let Some(bus) = &bus {
             bus.send(rb_ipc::ServerEvent::TurnCancelled {
                 session_id: session_id.to_string(),

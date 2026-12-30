@@ -256,15 +256,32 @@ async fn a_steer_at_the_limit_survives_for_the_next_run_without_granting_more_tu
     assert!(app.queued_inputs(&child).is_empty());
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn sending_now_replaces_a_blocked_turn_without_ending_the_child_run() {
+    let (app, _parent, child, _release) = held_child().await;
+    let generation = app.spawns.generation(&child);
+    app.submit_input(
+        &child,
+        "tui",
+        message("answer now", Delivery::Interrupt, "now-1"),
+    )
+    .await
+    .unwrap();
+    // No release. Only cancelling the pending request can let this message run.
+    until_child_texts(&app, &child, &["answer now", "ack"]).await;
+    run_ended(&app, &child).await;
+    assert_eq!(app.spawns.generation(&child), generation);
+    assert!(!app.spawns.view(&child).unwrap().outcome.unwrap().is_error());
+}
+
 /// An interrupt of the child's turn (the slot's token, as `CancelTurn`
 /// raises it) ends its run as cancelled, never as an owner stop, and a
 /// message then runs the finished child again.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_interrupt_ends_the_run_without_an_owner_stop_and_a_message_runs_it_again() {
     let (app, parent, child, release) = held_child().await;
-    app.turn_token_for_test(&child)
-        .expect("the child's slot")
-        .cancel();
+    let generation = app.spawns.generation(&child);
+    app.cancel_turn(&child).await.expect("the child's slot");
     release.notify_one();
     run_ended(&app, &child).await;
     until_forgotten(&app, &child).await;
@@ -277,8 +294,14 @@ async fn an_interrupt_ends_the_run_without_an_owner_stop_and_a_message_runs_it_a
             .roster_of(&parent)
             .iter()
             .any(|run| run.run_id == child && run.status == rb_ipc::AgentRunStatus::Cancelled),
-        "the parent hears it was cancelled"
+        "the user sees that the child has stopped"
     );
+    assert_eq!(
+        app.spawns.roster_of(&parent)[0].activity.as_deref(),
+        Some("paused")
+    );
+    assert!(!app.spawns.report_pending(&child, generation));
+    assert!(!app.inject_queue(&parent).has_wake_note(|_| true));
 
     let admitted = app
         .submit_input(&child, "tui", message("go on", Delivery::Steer, "r-1"))

@@ -950,7 +950,8 @@ Esc or typing returns to the current input. Enter on `main` returns directly to 
 While visiting a child, its input history is separate. Returning to the
 main session restores its draft and history position.
 
-Press Enter in a running child's view to steer that child. The message
+Press Ctrl+Enter to interrupt the current step and send your message
+immediately within the same child run. Press Enter in a running child's view to steer that child. The message
 appears below its transcript while waiting and joins the transcript at
 the next step. Reopening the child shows any messages still waiting.
 Sending to a finished child resumes it.
@@ -974,9 +975,9 @@ The default keys mean this in a child's view:
   returns from the input to main and restores its draft. It interrupts no turn. Search and
   code-block mode keep their own Esc.
 - Ctrl-C (`input.clear_or_cancel`) clears a non-empty box. With an empty
-  box it interrupts the child's running turn (`CancelTurn` of the child),
-  which ends its run as cancelled, not stopped for good: a message runs it
-  again. With the child idle a double press goes up a level. It never
+  box it pauses the child without waking the parent. The tree shows
+  `paused` and the next message resumes the child. Explicit waits and
+  foreground calls still settle. With the child idle a double press goes up a level. It never
   cancels the main session's turn and never quits from a child's view.
 - `agent.back` and `rb.ui.agent.back` visit the immediate parent.
 
