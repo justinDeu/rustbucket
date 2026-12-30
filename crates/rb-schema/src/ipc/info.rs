@@ -105,9 +105,8 @@ pub struct RunInfo {
     /// daemons.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
-    /// A short single-line description of the child's latest tool call
-    /// (`Read engine.rs`), set when the call starts and kept after it ends.
-    /// Built from the call's own arguments and clipped, so it is display text.
+    /// A short display label for the latest tool call or a small-tier
+    /// summary of the recent activity. Never used as an instruction.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_action: Option<String>,
     /// A short name for addressing the child (`@alias`), unique among the

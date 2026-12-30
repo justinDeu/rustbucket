@@ -944,6 +944,12 @@ The totals in `/agents` add up all requests in that child's session.
 Each request counts its whole prompt, including repeated and cached
 input. Cached reads in the details are part of the input total.
 
+The action column describes the latest operation. Waiting for approval,
+retrying and writing take precedence over an older tool label. When the
+small tier is configured, its activity preview can also summarize the
+last five tool labels, including filenames or hosts. This uses the same
+rate limit as thinking previews and omits raw commands and tool results.
+
 Down moves through wrapped input rows, then through newer messages in
 input history until it restores the draft. Another Down selects the current agent
 when the agent list is visible. Up from `main` goes back to the input.

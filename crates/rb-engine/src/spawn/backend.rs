@@ -922,6 +922,11 @@ impl Engine {
                             }
                         };
                         let changed = engine.spawns.observe(&child_id, &event);
+                        if matches!(event, ServerEvent::AssistantToolUseStop { .. })
+                            && let Some(action) = engine.spawns.last_action(&child_id)
+                        {
+                            preview.action(action);
+                        }
                         bus.send(event);
                         if changed {
                             engine.push_roster(&parent_id).await;
@@ -1024,10 +1029,14 @@ impl Engine {
                     }
                     break outcome;
                 };
-                match engine
+                engine.spawns.approval_pending(&child_id, true);
+                engine.push_roster(&plan.lineage.parent_session_id).await;
+                let decision = engine
                     .child_approved_input(&plan, &setup, &handle, asks, held, &tx)
-                    .await
-                {
+                    .await;
+                engine.spawns.approval_pending(&child_id, false);
+                engine.push_roster(&plan.lineage.parent_session_id).await;
+                match decision {
                     Ok(approved) => input = approved,
                     Err(error) => {
                         let mut record = handle.lock().await;

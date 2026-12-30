@@ -257,9 +257,13 @@ local function glyph_of(run, elapsed)
   return GLYPH[run.status] or "✗", "agents." .. (GLYPH[run.status] and run.status or "failed")
 end
 
-local function action_of(run)
+function M.action_of(run)
   if run.status == "cancelled" and run.activity == "paused" then return "paused" end
   if run.status ~= "running" then return FINISHED_TEXT[run.status] or tostring(run.status or "") end
+  if run.activity == "awaiting approval" or run.activity == "waiting to retry" then
+    return run.activity
+  end
+  if run.activity == "writing" then return "Writing a response" end
   local action = run.last_action
   if type(action) == "string" and action ~= "" then return action end
   return tostring(run.activity or "")
@@ -339,7 +343,7 @@ function M.rows(children, cells, ctx)
       }
     end
     spans[#spans + 1] = { text = pad(c.time, time_w), style = "agents.meta" }
-    local action = action_of(run)
+    local action = M.action_of(run)
     if action ~= "" then
       spans[#spans + 1] = { text = " · " .. action, style = "agents.action" }
     end

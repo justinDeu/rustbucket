@@ -138,6 +138,7 @@ pub(crate) struct Run {
     background: bool,
     pub(crate) cancel: CancellationToken,
     pause_requested: bool,
+    approval_pending: bool,
     pub(crate) started: Instant,
     /// What the child is doing, as its events say, while it runs.
     pub(crate) activity: Option<String>,
@@ -523,6 +524,7 @@ impl SpawnService {
                 outcome: None,
                 reported: false,
                 pause_requested: false,
+                approval_pending: false,
                 generation: 0,
             },
         );
@@ -618,6 +620,7 @@ impl SpawnService {
                 outcome: None,
                 reported: false,
                 pause_requested: false,
+                approval_pending: false,
                 generation,
             },
         );
@@ -821,10 +824,26 @@ impl SpawnService {
         mine.into_iter().map(|(id, run)| view(id, run)).collect()
     }
 
-    /// Update only from actual child events. Never forward untrusted output
-    /// into the parent's compact activity display. `last_action` is the one
-    /// place arguments show, cut down by `describe_tool_call` to a program,
-    /// a host or a file path.
+    /// A bubbled approval goes to the root bus, outside the child's event
+    /// stream. Keep this state separate so a late tool label cannot hide it.
+    pub(super) fn approval_pending(&self, id: &str, pending: bool) {
+        if let Some(run) = self.runs().get_mut(id) {
+            run.approval_pending = pending;
+        }
+    }
+
+    pub(super) fn last_action(&self, id: &str) -> Option<String> {
+        self.roster
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .find(|row| row.run_id == id)?
+            .last_action
+            .clone()
+    }
+
+    /// Model labels and shortened tool descriptions are for display only.
+    /// Never place them in the activity field the parent's tools return.
     pub(crate) fn observe(&self, id: &str, event: &ServerEvent) -> bool {
         let activity = match event {
             ServerEvent::AssistantMessageStart => Some("responding"),
@@ -852,7 +871,12 @@ impl SpawnService {
             ),
             _ => (None, None),
         };
-        let action = self.track_tool_call(id, event);
+        let action = match event {
+            ServerEvent::AssistantThinkingSummary { text } => {
+                Some(clip_line(text, MAX_ACTION_CHARS))
+            }
+            _ => self.track_tool_call(id, event),
+        };
         if activity.is_none() && usage.is_none() && context.is_none() && action.is_none() {
             return false;
         }
@@ -966,6 +990,9 @@ impl SpawnService {
                 let mut row = row.clone();
                 row.depth = depth;
                 if let Some(run) = runs.get(&row.run_id).filter(|run| run.outcome.is_none()) {
+                    if run.approval_pending {
+                        row.activity = Some("awaiting approval".into());
+                    }
                     row.elapsed_ms = Some(elapsed_ms(run.started.elapsed()));
                 }
                 out.push(row);
@@ -1444,7 +1471,7 @@ const MAX_ACTION_CHARS: usize = 80;
 /// Longest alias, in characters.
 const MAX_ALIAS_CHARS: usize = 24;
 
-/// One display line for a tool call: `Read engine.rs`, `Ran cargo test`.
+/// One display line for a tool call: `Read engine.rs`, `Running cargo tests`.
 /// Every client of the parent hears it, so it carries what names the action
 /// and never what could be a secret: a shell line gives its program and a
 /// plain subcommand, a fetch its host, a search no pattern.
@@ -1462,10 +1489,12 @@ fn describe_tool_call(name: &str, args: Option<&serde_json::Value>) -> String {
         )),
         "write_file" => Some(("Write", arg("path").map(str::to_string))),
         "edit_file" => Some(("Edit", arg("path").map(str::to_string))),
-        "shell" => Some((
-            "Ran",
-            Some(shell_summary(arg("command").unwrap_or_default())),
-        )),
+        "shell" => {
+            return clip_line(
+                &shell_summary(arg("command").unwrap_or_default()),
+                MAX_ACTION_CHARS,
+            );
+        }
         "grep" | "glob" => Some(("Search", arg("path").map(str::to_string))),
         "web_fetch" => Some(("Fetch", arg("url").and_then(url_host))),
         "web_search" => Some(("Web search", None)),
@@ -1474,36 +1503,76 @@ fn describe_tool_call(name: &str, args: Option<&serde_json::Value>) -> String {
     };
     let text = match subject {
         Some((verb, Some(subject))) if !subject.is_empty() => format!("{verb} {subject}"),
-        Some(("Ran", _)) => "Ran shell command".to_string(),
         Some((verb, _)) => verb.to_string(),
         None => name.to_string(),
     };
     clip_line(&text, MAX_ACTION_CHARS)
 }
 
-/// The program of a shell line, and its second word when that is a plain
-/// subcommand. Arguments, flags, assignments and paths stay out.
+/// Describe intent from the executable and known subcommands only. Ignore
+/// simple setup steps, without treating text in quoted arguments as a command.
 fn shell_summary(command: &str) -> String {
-    let mut words = command.split_whitespace();
-    let Some(first) = words.next() else {
-        return String::new();
-    };
-    let program = first.rsplit('/').next().unwrap_or(first);
-    let plain_program = !program.is_empty()
-        && program
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'+' | b'-'));
-    if !plain_program {
-        return String::new();
+    let mut line = command.trim();
+    while let Some(at) = line.find([';', '&', '\n']) {
+        let (before, rest) = line.split_at(at);
+        if !matches!(
+            before.split_whitespace().next(),
+            Some("cd" | "pwd" | "ls" | "pushd")
+        ) || before.contains(['"', '\'', '\x60', '$', '\\', '|'])
+        {
+            break;
+        }
+        let Some(next) = rest
+            .strip_prefix("&&")
+            .or_else(|| rest.strip_prefix([';', '\n']))
+        else {
+            break;
+        };
+        if next.trim().is_empty() {
+            break;
+        }
+        line = next.trim_start();
     }
-    let sub = words.next().filter(|word| {
-        let mut bytes = word.bytes();
-        bytes.next().is_some_and(|b| b.is_ascii_lowercase())
-            && bytes.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-    });
-    match sub {
-        Some(sub) => format!("{program} {sub}"),
-        None => program.to_string(),
+    let mut words = line.split_whitespace();
+    let first = words.next().unwrap_or_default();
+    let program = first.rsplit('/').next().unwrap_or_default();
+    if first.contains('=')
+        || program.is_empty()
+        || !program
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'+' | b'-'))
+    {
+        return "Running a shell command".into();
+    }
+    let mut sub = words.next().unwrap_or_default();
+    if program == "git" && sub == "-C" {
+        sub = words.nth(1).unwrap_or_default();
+    }
+    match (program, sub) {
+        ("cd" | "pushd" | "pwd", _) => "Checking the working directory".into(),
+        ("ls" | "tree" | "dir", _) => "Listing directory contents".into(),
+        ("rg", "--files") | ("find" | "fd", _) => "Locating project files".into(),
+        ("rg" | "grep" | "ag", _) => "Searching file contents".into(),
+        ("cat" | "head" | "tail" | "sed" | "less" | "bat", _) => "Inspecting file contents".into(),
+        ("git", "status") => "Checking working tree status".into(),
+        ("git", "diff") => "Reviewing changes".into(),
+        ("git", "log" | "show" | "blame") => "Checking commit history".into(),
+        ("git", "worktree") => "Managing Git worktrees".into(),
+        ("cargo" | "go" | "just" | "npm" | "pnpm" | "yarn" | "bun", "test") => {
+            format!("Running {program} tests")
+        }
+        (
+            "cargo" | "go" | "just" | "npm" | "pnpm" | "yarn" | "bun",
+            "build" | "check" | "clippy" | "fmt" | "lint",
+        ) => format!("Running {program} {sub}"),
+        ("npm" | "pnpm" | "yarn" | "bun", "run") => match words.next() {
+            Some(task @ ("test" | "build" | "dev" | "lint" | "check")) => {
+                format!("Running {program} {task}")
+            }
+            _ => format!("Running a {program} script"),
+        },
+        ("curl" | "wget", _) => "Fetching a URL".into(),
+        _ => format!("Running {program}"),
     }
 }
 
@@ -2605,7 +2674,7 @@ mod tests {
         );
         assert_eq!(
             spawns.roster_of("p")[0].last_action.as_deref(),
-            Some("Ran cargo test")
+            Some("Running cargo tests")
         );
         tool_events(&spawns, "c", "edit_file", r#"{"path":"src/foo.rs"}"#);
         assert_eq!(
@@ -2615,6 +2684,32 @@ mod tests {
         // Repeating the same call changes nothing the parent must hear.
         let again = tool_events(&spawns, "c", "edit_file", r#"{"path":"src/foo.rs"}"#);
         assert!(again.iter().all(|c| !c));
+    }
+
+    #[test]
+    fn the_display_summary_never_replaces_the_status_for_the_parent_model() {
+        let spawns = service();
+        reg(&spawns, "c", "p", "work");
+        spawns.observe(
+            "c",
+            &ServerEvent::AssistantThinkingDelta {
+                text: "Checking".into(),
+            },
+        );
+        spawns.observe(
+            "c",
+            &ServerEvent::AssistantThinkingSummary {
+                text: "Reviewing parser changes.".into(),
+            },
+        );
+        assert_eq!(
+            spawns.last_action("c").as_deref(),
+            Some("Reviewing parser changes.")
+        );
+        assert_eq!(
+            spawns.view("c").unwrap().activity.as_deref(),
+            Some("thinking")
+        );
     }
 
     #[test]
@@ -2649,16 +2744,24 @@ mod tests {
                 &serde_json::json!({ "command": command }).to_string(),
             )
         };
-        assert_eq!(shell("cargo test -p rb-tui"), "Ran cargo test");
-        assert_eq!(shell("git status --short"), "Ran git status");
+        assert_eq!(shell("cargo test -p rb-tui"), "Running cargo tests");
+        assert_eq!(shell("git status --short"), "Checking working tree status");
         assert_eq!(
             shell("curl -H 'Authorization: Bearer ghp_x' https://a.b"),
-            "Ran curl"
+            "Fetching a URL"
         );
-        assert_eq!(shell("curl https://a.b/?token=1"), "Ran curl");
-        assert_eq!(shell("TOKEN=abc ./run.sh"), "Ran shell command");
-        assert_eq!(shell("/usr/bin/env FOO"), "Ran env");
-        assert_eq!(shell("ls"), "Ran ls");
+        assert_eq!(shell("curl https://a.b/?token=1"), "Fetching a URL");
+        assert_eq!(shell("TOKEN=abc ./run.sh"), "Running a shell command");
+        assert_eq!(shell("/usr/bin/env FOO"), "Running env");
+        assert_eq!(shell("ls"), "Listing directory contents");
+        assert_eq!(
+            shell("cd work && ls; cargo test -p parser"),
+            "Running cargo tests"
+        );
+        assert_eq!(shell("cd src && rg -n SECRET"), "Searching file contents");
+        assert_eq!(shell("git -C . diff"), "Reviewing changes");
+        assert_eq!(shell("echo secret"), "Running echo");
+        assert_eq!(shell("ls 'x && git status'"), "Listing directory contents");
         assert_eq!(
             say(
                 "web_fetch",

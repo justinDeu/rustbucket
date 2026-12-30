@@ -348,6 +348,33 @@ async fn auto_reviewer_registry_failure_still_produces_an_outcome() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn child_activity_only_summarizes_the_latest_five_labels() {
+    let app = Arc::new(
+        build_engine(config_with_page_summary(Some(
+            "anthropic/claude-sonnet-4-5",
+        )))
+        .unwrap(),
+    );
+    let provider =
+        ScriptedProvider::streams(vec![vec![text("Inspecting parser coverage."), stop(None)]]);
+    app.providers.set_default_provider(provider.clone()).await;
+    let mut preview = crate::activity::Preview::new(&app, "s1");
+    preview.action("Old label".into());
+    for n in 1..=5 {
+        preview.action(format!("Read test-{n}.rs"));
+    }
+    assert_eq!(
+        preview.next().await.as_deref(),
+        Some("Inspecting parser coverage.")
+    );
+    let request = &provider.requests()[0];
+    assert!(
+        matches!(&request.messages[0].content[0], ContentBlock::Text { text }
+        if !text.contains("Old label") && text.contains("test-1.rs") && text.contains("test-5.rs"))
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn live_previews_only_use_the_configured_tier_and_coalesce_streams() {
     for configured in [false, true] {
         let named = configured.then_some("anthropic/claude-sonnet-4-5");

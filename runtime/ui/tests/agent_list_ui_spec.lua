@@ -110,10 +110,23 @@ describe("the agent list", function()
 
   it("shows an agent that waits for approval with a pause", function()
     local u = ui()
-    roster(u, { run("c1", "reviewer", "running", { activity = "awaiting approval", last_action = "" }) })
+    roster(u, { run("c1", "reviewer", "running", { activity = "awaiting approval", last_action = "Read engine.rs" }) })
     local _, row = find_row(u, "reviewer")
     assert.matches(row, "⏸ reviewer")
     assert.matches(row, "awaiting approval")
+    assert.falsy(row:find("Read engine"))
+  end)
+
+  it("replaces stale tool labels when writing, retrying or paused", function()
+    local u = ui()
+    roster(u, {
+      run("c1", "one", "running", { activity = "writing" }),
+      run("c2", "two", "running", { activity = "waiting to retry" }),
+      run("c3", "three", "cancelled", { started_at = NOW - 1, elapsed_ms = 900, activity = "paused" }),
+    })
+    assert.matches(select(2, find_row(u, " one ")), "Writing a response")
+    assert.matches(select(2, find_row(u, " two ")), "waiting to retry")
+    assert.matches(select(2, find_row(u, " three ")), "paused")
   end)
 
   it("marks failed and cancelled children", function()

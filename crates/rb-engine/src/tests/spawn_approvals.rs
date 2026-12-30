@@ -262,8 +262,13 @@ async fn explore_can_request_approval_for_project_inspection_commands() {
     let child = begin(&s, "explore", CancellationToken::new()).await;
     let item = next_approval(&mut rx).await;
     assert_eq!(item.mode, "regular");
+    assert_eq!(
+        s.app.spawns.roster_of(&s.id)[0].activity.as_deref(),
+        Some("awaiting approval")
+    );
     respond(&s, &item, ApprovalDecision::approve_once()).await;
     assert!(!finish(child).await.is_error);
+    assert!(s.app.spawns.roster_of(&s.id)[0].activity.is_none());
     let (output, failed) = result_in(&requests.lock().unwrap()[1], "inspect").unwrap();
     assert!(!failed && output.contains("project-summary"), "{output}");
 }

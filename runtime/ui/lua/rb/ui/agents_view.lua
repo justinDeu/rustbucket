@@ -179,10 +179,10 @@ local function row_vm(run, depth, opts, now)
     elapsed = (tonumber(run.elapsed_ms) or 0) / 1000
   end
   local action = ""
-  if type(run.last_action) == "string" and run.last_action ~= "" then
+  if run.status == "running" or run.activity == "paused" then
+    action = visible(agent_list.action_of(run))
+  elseif type(run.last_action) == "string" then
     action = visible(run.last_action)
-  elseif run.status == "running" then
-    action = visible(tostring(run.activity or ""))
   end
   return {
     v = 1,

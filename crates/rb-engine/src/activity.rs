@@ -1,6 +1,6 @@
 //! Short-lived display summaries. Each event drain owns one pending request.
 //! Changing blocks or finishing the turn drops it, even if the provider hangs.
-//! Only text already streamed to the client can enter the preview.
+//! The sample is limited to visible thinking text or recent child tool labels.
 
 use crate::script::api::host::{CompleteRequest, ModelChoice};
 use crate::{Engine, engine_ref::WeakEngine};
@@ -18,6 +18,8 @@ pub(crate) struct Preview {
     engine: WeakEngine,
     session: String,
     sample: String,
+    actions: std::collections::VecDeque<String>,
+    describing_tools: bool,
     due: Option<Instant>,
     earliest: Instant,
     request: Option<BoxFuture<'static, Option<String>>>,
@@ -29,6 +31,8 @@ impl Preview {
             engine: WeakEngine::new(engine),
             session: session.into(),
             sample: String::new(),
+            actions: Default::default(),
+            describing_tools: false,
             due: None,
             earliest: Instant::now(),
             request: None,
@@ -38,9 +42,16 @@ impl Preview {
     pub(crate) fn observe(&mut self, event: &ServerEvent) {
         match event {
             ServerEvent::AssistantThinkingDelta { text } if !text.is_empty() => {
+                if self.describing_tools {
+                    self.clear();
+                }
                 self.append(text);
             }
-            ServerEvent::AssistantMessageStart
+            // Tool execution spans the end of the assistant message.
+            ServerEvent::AssistantMessageFinished { .. } | ServerEvent::AssistantMessageStart
+                if self.describing_tools => {}
+            ServerEvent::BatchApprovalRequested { .. }
+            | ServerEvent::AssistantMessageStart
             | ServerEvent::AssistantTextDelta { .. }
             | ServerEvent::AssistantToolUseStart { .. }
             | ServerEvent::AssistantMessageFinished { .. }
@@ -51,7 +62,24 @@ impl Preview {
         }
     }
 
+    /// Child actions come from the same safe descriptions as the local
+    /// display, never the raw shell line, result or transcript.
+    pub(crate) fn action(&mut self, action: String) {
+        self.clear();
+        if self.actions.len() == 5 {
+            self.actions.pop_front();
+        }
+        self.actions.push_back(action);
+        self.describing_tools = true;
+        self.sample = format!(
+            "Recent actions, oldest first: {}",
+            self.actions.iter().cloned().collect::<Vec<_>>().join(" → ")
+        );
+        self.due = Some(self.earliest.max(Instant::now() + Duration::from_secs(1)));
+    }
+
     fn clear(&mut self) {
+        self.describing_tools = false;
         self.sample.clear();
         self.due = None;
         self.request = None;
