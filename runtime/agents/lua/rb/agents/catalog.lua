@@ -34,7 +34,7 @@ Check the plan against the code with grep, glob and read_file. You may
 delegate further exploration when uncertain. Do not modify files
 yourself.
 ]],
-  model = { temperature = 0.0, max_tokens = 8192 },
+  model = { temperature = 0.0 },
   tools = { "agent_send", "agent_message_status", "wait", "read_file", "grep", "glob", "shell" },
   permission = { combine_with_parent = "veto", approvals = "bubble" },
   spawn = { allow = { "explore" }, max_depth = 1 },
@@ -50,7 +50,7 @@ and create new ones with write_file. Use the project’s own inspection tools
 when useful. Delegate only independent work to a role suited to its task.
 Stop when the change compiles and the affected tests pass.
 ]],
-  model = { temperature = 0.0, max_tokens = 16384 },
+  model = { temperature = 0.0 },
   tools = { "agent_send", "agent_message_status", "wait", "read_file", "grep", "glob", "edit_file", "write_file", "shell" },
   permission = { combine_with_parent = "veto", approvals = "bubble" },
   -- Let the tree's configured depth govern nested implementation work.
@@ -66,7 +66,7 @@ with project conventions. Look at the change with git diff and git log,
 and check callers and tests with grep and read_file. Report only
 high-confidence findings. Do not modify files.
 ]],
-  model = { temperature = 0.0, max_tokens = 8192 },
+  model = { temperature = 0.0 },
   tools = { "agent_send", "agent_message_status", "wait", "read_file", "grep", "glob", "shell" },
   permission = { combine_with_parent = "veto", approvals = "bubble" },
   spawn = { allow = {}, max_depth = 0 },
@@ -95,7 +95,7 @@ release notes. Match the project's existing voice. Check facts against
 the code with grep and read_file, edit existing documents with edit_file,
 and create new ones with write_file.
 ]],
-  model = { temperature = 0.2, max_tokens = 8192 },
+  model = { temperature = 0.2 },
   tools = { "agent_send", "agent_message_status", "wait", "read_file", "grep", "glob", "edit_file", "write_file" },
   permission = { combine_with_parent = "veto", approvals = "bubble" },
   spawn = { allow = {}, max_depth = 0 },

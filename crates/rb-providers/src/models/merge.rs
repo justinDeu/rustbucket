@@ -30,7 +30,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, RwLock};
 
 use crate::config::{ProviderBilling, ProviderConfig, ProviderKind};
-use crate::{DEFAULT_MAX_OUTPUT_TOKENS, ModelCaps, OutputLimit};
+use crate::{ModelCaps, OutputLimit};
 use rb_schema::model::ImageLimits;
 
 use super::overrides::{EffortPolicy, ModelEntry, ModelOverride};
@@ -481,10 +481,9 @@ impl ModelCatalog {
     /// `configured` is the user's `max_output_tokens` setting. It replaces
     /// the default but is still capped at the model's documented maximum,
     /// since the API rejects anything above it. Without a setting, a known
-    /// model defaults to its maximum, capped at
-    /// [`DEFAULT_MAX_OUTPUT_TOKENS`]. An unknown model has no default: the
+    /// model defaults to its maximum. An unknown model has no default: the
     /// driver then leaves the limit to the server where the API allows that,
-    /// and sends [`DEFAULT_MAX_OUTPUT_TOKENS`] where the API requires a
+    /// and sends [`crate::DEFAULT_MAX_OUTPUT_TOKENS`] where the API requires a
     /// value.
     pub fn output_limit(
         &self,
@@ -496,7 +495,7 @@ impl ModelCatalog {
         let default = match (configured, ceiling) {
             (Some(configured), Some(ceiling)) => Some(configured.min(ceiling)),
             (Some(configured), None) => Some(configured),
-            (None, Some(ceiling)) => Some(ceiling.min(DEFAULT_MAX_OUTPUT_TOKENS)),
+            (None, Some(ceiling)) => Some(ceiling),
             (None, None) => None,
         };
         OutputLimit { default, ceiling }
@@ -1289,15 +1288,13 @@ mod tests {
     }
 
     #[test]
-    fn output_limit_defaults_to_the_model_maximum_up_to_the_default_cap() {
+    fn output_limit_defaults_to_the_model_maximum() {
         let catalog = ModelCatalog::build(lua_providers(), &limits_registry(), Default::default());
 
-        // A large model: the default stays below the documented maximum so
-        // the request leaves room in the context window.
         assert_eq!(
             catalog.output_limit("anthropic", "big", None),
             OutputLimit {
-                default: Some(DEFAULT_MAX_OUTPUT_TOKENS),
+                default: Some(128_000),
                 ceiling: Some(128_000),
             }
         );
@@ -1315,7 +1312,6 @@ mod tests {
     fn output_limit_config_override_is_capped_at_the_model_maximum() {
         let catalog = ModelCatalog::build(lua_providers(), &limits_registry(), Default::default());
 
-        // Raising the limit above the default cap is what the setting is for.
         assert_eq!(
             catalog
                 .output_limit("anthropic", "big", Some(100_000))
@@ -1384,7 +1380,7 @@ mod tests {
         assert_eq!(
             catalog.output_limit("zai", "glm-4.7", None),
             OutputLimit {
-                default: Some(DEFAULT_MAX_OUTPUT_TOKENS),
+                default: Some(96_000),
                 ceiling: Some(96_000),
             }
         );

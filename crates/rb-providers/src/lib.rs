@@ -364,14 +364,8 @@ impl ProviderEvent {
     }
 }
 
-/// Output limit requested when neither the agent nor the config names one.
-///
-/// 64k is what the Anthropic documentation suggests for streaming requests.
-/// The limit covers reasoning as well as the reply, so a small value cuts
-/// answers short. It stays below what large models allow (128k and up)
-/// because some APIs reject a request whose prompt plus `max_tokens` exceeds
-/// the context window, and asking for the full maximum would shrink the
-/// usable window by that much. `rb.opt.models.max_output_tokens` changes it.
+/// Fallback for drivers that require a limit when neither the catalog nor
+/// the user supplies one.
 pub const DEFAULT_MAX_OUTPUT_TOKENS: u32 = 64_000;
 
 /// The output-token budget for one model, resolved by the daemon from the

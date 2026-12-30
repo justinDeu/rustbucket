@@ -79,7 +79,9 @@ Ask the peer to send a reply when its work is complete.
 `rb.opt.agents = { enabled = true }`. Set `rb.opt.agents.enabled = false` to
 drop the default agents, team templates and pipelines.
 
-Change an agent from `init.lua`:
+Bundled agents use the selected model’s catalog output limit, including
+reasoning tokens. Set `rb.opt.models.max_output_tokens` to choose a default
+or override a role in `init.lua`. The model’s known maximum still applies.
 
 ```lua
 rb.agents.patch("explore", { model = { max_tokens = 16384 } })

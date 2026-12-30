@@ -1145,28 +1145,13 @@ mod tests {
     }
 
     #[test]
-    fn stdlib_agents_do_not_cap_output_at_4096_tokens() {
-        // Reasoning tokens count toward `max_tokens`, so 4096 truncates
-        // replies. An agent without a cap gets its model's limit from the
-        // registry.
+    fn bundled_agents_use_the_model_output_limit() {
         let host = LuaHost::new().expect("LuaHost::new ok");
         host.load_bundled().expect("load_bundled ok");
         let agents_reg = host.agents_registry();
         let locked = agents_reg.lock().unwrap();
         for agent in locked.list_agents() {
-            assert_ne!(
-                agent.model.max_tokens,
-                Some(4096),
-                "{} caps output at 4096",
-                agent.name
-            );
-        }
-        for name in ["explore", "verifier", "quick_task"] {
-            assert_eq!(
-                locked.get_agent(name).expect("agent").model.max_tokens,
-                None,
-                "{name} takes the per-model output limit"
-            );
+            assert_eq!(agent.model.max_tokens, None, "{}", agent.name);
         }
     }
 
