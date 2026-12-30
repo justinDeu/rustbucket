@@ -933,9 +933,10 @@ title names it. Enter on a row of the list enters that agent, so the same
 steps lead down the tree.
 
 Down moves through wrapped input rows, then through newer messages in
-input history until it restores the draft. Another Down selects `main`
+input history until it restores the draft. Another Down selects the current agent
 when the agent list is visible. Up from `main` goes back to the input.
-Enter on `main` returns directly to the main session from any depth.
+Enter keeps the tree focused so Down and Enter open the next agent.
+Esc or typing returns to the current input. Enter on `main` returns directly to the main session from any depth.
 While visiting a child, its input history is separate. Returning to the
 main session restores its draft and history position.
 
@@ -960,15 +961,14 @@ show and are answered there.
 The default keys mean this in a child's view:
 
 - Esc (`input.interrupt_queue`, bound in insert, normal and approval mode)
-  goes up a level: to the agent that started this one, or to the main
-  session, whose draft comes back. It interrupts no turn. Search and
+  returns from the input to main and restores its draft. It interrupts no turn. Search and
   code-block mode keep their own Esc.
 - Ctrl-C (`input.clear_or_cancel`) clears a non-empty box. With an empty
   box it interrupts the child's running turn (`CancelTurn` of the child),
   which ends its run as cancelled, not stopped for good: a message runs it
   again. With the child idle a double press goes up a level. It never
   cancels the main session's turn and never quits from a child's view.
-- `agent.back` and `rb.ui.agent.back` go up a level as Esc does.
+- `agent.back` and `rb.ui.agent.back` visit the immediate parent.
 
 A selection a script or the vim plugin sets (`rb.ui.input.select`) draws with
 the `ui.input.selection` style, which falls back to `ui.input.cursor` when a

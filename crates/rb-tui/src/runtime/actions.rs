@@ -34,8 +34,8 @@ impl TuiRuntime {
     pub(crate) async fn leave_child_observation(&mut self) -> Result<()> {
         if let Some(observation) = self.snapshot.observation.take() {
             self.reset_chord();
-            // A panel that held the keys (the agent list) hands them back.
-            self.surface.focus = None;
+            // The panel that opened this view still owns the keys. Typing,
+            // leaving the panel or hiding it hands focus back to the input.
             if let Some(history) = self.surface.input.history.take_submitted() {
                 self.surface
                     .child_histories
@@ -237,12 +237,12 @@ impl TuiRuntime {
     }
 
     pub(crate) async fn dispatch_action(&mut self, action: UiAction) -> Result<LoopControl> {
-        // Esc in a child's view goes up a level, in every mode that binds it
+        // Esc in a child's input returns to main, in every mode that binds it
         // to `input.interrupt_queue` (insert, normal and approval by
         // default). It never interrupts a turn there: Ctrl-C interrupts the
         // child's (`handle_cancel_or_exit`).
         if self.snapshot.observation.is_some() && matches!(action, UiAction::InterruptForQueue) {
-            self.go_up_a_level().await?;
+            self.leave_child_observation().await?;
             return Ok(LoopControl::Continue);
         }
         match action {

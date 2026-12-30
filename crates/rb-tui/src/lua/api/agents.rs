@@ -287,7 +287,7 @@ pub(in crate::lua) fn register(
         ui_doc(
             "rb.ui.agent.back",
             "fun()",
-            "Go up a level from a child's view, as Esc does: to the agent that started it, or to the main session. Nothing happens, besides a notice, when no child is open.",
+            "Go up a level from a child's view: to the agent that started it, or to the main session. Nothing happens, besides a notice, when no child is open.",
         ),
         move |_, ()| {
             effects.push(UiEffect::AgentNav("agent.back".to_string()));

@@ -8510,7 +8510,7 @@ async fn agent_open_switches_to_the_childs_session_and_leaves_the_parents_turn_a
 }
 
 /// The view recurses: from a child's view its own children open the same
-/// way, and Esc or `agent.back` goes up one level at a time, to main last.
+/// way. The bound `agent.back` goes up one level and Esc returns to main.
 /// Every binding runs in a child's view as in the main one.
 #[tokio::test]
 async fn views_go_down_the_tree_and_back_up_a_level_at_a_time() {
@@ -8573,19 +8573,18 @@ async fn views_go_down_the_tree_and_back_up_a_level_at_a_time() {
         .unwrap();
     assert!(runtime.surface.input.text.is_empty());
 
-    // Up a level: Esc to the agent that started this one, then the bound
-    // `agent.back` to main.
-    runtime
-        .handle_key(make_key(KeyCode::Esc, KeyModifiers::NONE))
-        .await
-        .unwrap();
-    assert_eq!(viewed(&runtime).as_deref(), Some("mid"));
+    // A bound back action visits the immediate parent.
     runtime
         .handle_key(make_key(KeyCode::Char('x'), KeyModifiers::CONTROL))
         .await
         .unwrap();
     runtime
         .handle_key(make_key(KeyCode::Up, KeyModifiers::NONE))
+        .await
+        .unwrap();
+    assert_eq!(viewed(&runtime).as_deref(), Some("mid"));
+    runtime
+        .handle_key(make_key(KeyCode::Esc, KeyModifiers::NONE))
         .await
         .unwrap();
     assert_eq!(viewed(&runtime), None);
@@ -10378,6 +10377,12 @@ async fn a_running_childs_view_is_a_live_editor_that_steers_it() {
     assert!(runtime.surface.focus.is_none());
     runtime
         .handle_key(make_key(KeyCode::Down, KeyModifiers::NONE))
+        .await
+        .unwrap();
+    runtime.pump_ui_effects().await.unwrap();
+    // Down re-enters at the viewed child. Move up to main and open it.
+    runtime
+        .handle_key(make_key(KeyCode::Up, KeyModifiers::NONE))
         .await
         .unwrap();
     runtime.pump_ui_effects().await.unwrap();

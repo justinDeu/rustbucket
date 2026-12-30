@@ -402,7 +402,8 @@ local function down_from_input(ctx)
   end
   local row, rows = rb.ui.input.cursor_row()
   if row >= rows - 1 then
-    M.sel = "main"
+    local view = ctx.state.observation
+    M.sel = view and view.child_id or "main"
     rb.ui.focus.panel(M.PANEL)
   else
     rb.ui.action.run("input.move_down")
@@ -412,7 +413,6 @@ end
 local function open_selected(ctx)
   local order = order_now(ctx)
   local id = order[selection(order)]
-  rb.ui.focus.input()
   if id == "main" then
     rb.ui.agent.main()
   else
@@ -444,6 +444,8 @@ rb.ui.action.register("agents.open", open_selected,
   { description = "Open the selected agent, or return to the main view" })
 rb.ui.action.register("agents.leave", leave,
   { description = "Return to the input and go up one level" })
+rb.ui.action.register("agents.input", function() rb.ui.focus.input() end,
+  { description = "Return to the current input" })
 
 rb.ui.keymap.set("insert", "<Down>", "agents.down", { desc = "Move down, or into the agent list" })
 local function bind(key, action, desc)
@@ -454,6 +456,6 @@ end
 bind("<Down>", "agents.next", "Next agent")
 bind("<Up>", "agents.prev", "Previous agent")
 bind("<Enter>", "agents.open", "Open the agent")
-bind("<Esc>", "agents.leave", "Back one level")
+bind("<Esc>", "agents.input", "Return to input")
 
 return M
