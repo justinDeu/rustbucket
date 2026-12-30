@@ -12,7 +12,7 @@ rb.ui.layout.register("default", {
     direction = "vertical",
     children = {
       { panel = "transcript", grow = 1, min_height = 5 },
-      { panel = "goal", height = 2, fit_content = true, optional = true },
+      { panel = "goal", height = 3, fit_content = true, optional = true },
       { panel = "todo", height = 7, fit_content = true, optional = true },
       { panel = "config_hint", height = 1, fit_content = true, optional = true },
       { panel = "input", height = 3, measure = [[function(s)

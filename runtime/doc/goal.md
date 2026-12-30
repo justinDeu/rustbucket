@@ -96,14 +96,14 @@ rb.opt.goal = {
 }
 ```
 
-The default layout shows up to two rows above the checklist and input. Use
+The default layout shows up to three rows above the checklist and input. Use
 `toggle_panel.goal` to toggle the panel. For a compact display, set
 `panel = false` and `segment = true`. Move the `goal` segment with
 `rb.ui.statusline.insert`. A [custom layout](ui.md#layouts) can place this
 leaf wherever it needs it.
 
 ```lua
-{ panel = "goal", height = 2, fit_content = true, optional = true }
+{ panel = "goal", height = 3, fit_content = true, optional = true }
 ```
 
 For a custom renderer, `require("rb.ui.goal").current(state)` reads
