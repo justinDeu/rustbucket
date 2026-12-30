@@ -244,6 +244,10 @@ pub enum ServerEvent {
     AssistantTextDelta {
         text: String,
     },
+    /// Optional live label for the current folded thinking block.
+    AssistantThinkingSummary {
+        text: String,
+    },
     AssistantThinkingDelta {
         text: String,
     },

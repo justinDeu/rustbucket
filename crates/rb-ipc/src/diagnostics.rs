@@ -124,6 +124,7 @@ impl ServerEvent {
             ServerEvent::MessageAdded { .. } => "MessageAdded",
             ServerEvent::AssistantMessageStart => "AssistantMessageStart",
             ServerEvent::AssistantTextDelta { .. } => "AssistantTextDelta",
+            ServerEvent::AssistantThinkingSummary { .. } => "AssistantThinkingSummary",
             ServerEvent::AssistantThinkingDelta { .. } => "AssistantThinkingDelta",
             ServerEvent::AssistantToolUseStart { .. } => "AssistantToolUseStart",
             ServerEvent::AssistantToolUseDelta { .. } => "AssistantToolUseDelta",

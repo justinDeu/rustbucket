@@ -293,6 +293,8 @@ pub struct ChildStartNotice {
 pub struct StreamingSnapshot {
     pub text: String,
     pub thinking: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thinking_summary: Option<String>,
     pub tool_uses: Vec<StreamingToolUseSnapshot>,
     /// Arrival-ordered live content. Aggregate fields above remain for callers
     /// that only need activity or totals. Tool indices are one-based for Lua.

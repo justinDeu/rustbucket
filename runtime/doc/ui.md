@@ -389,11 +389,13 @@ path in Rust, so both copy the same text.
 
 ## Thinking
 
-Thinking blocks draw as one dim line. The preview types one grapheme
-at a time, leaves room for the blinking cursor, and breaks at a sentence
-or word boundary. An ellipsis marks a cut. Each excerpt pauses for about
-a second before it erases quickly and the next one starts. The visible
-excerpt stays in place when the answer arrives. Expanding the
+Thinking blocks show one dim line. A sentence or heading stays visible
+for at least three seconds while streaming. When the small tier is set,
+the daemon can send up to 1,600 bytes of recent visible thinking to
+that provider for a short activity description. These calls use no tools,
+can cost tokens and run at most once every five seconds per active turn.
+If the tier is unset or the request fails, the preview uses the streamed
+text locally. The preview never replaces the saved text. Expanding the
 block always shows all the text received so far. `rb.opt.ui.transcript.roles.thinking`
 holds the words and the default: `collapsed = false` starts every block open.
 

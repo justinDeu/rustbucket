@@ -1410,6 +1410,7 @@ impl SessionBus {
                 | ServerEvent::AssistantMessageStart
                 | ServerEvent::AssistantTextDelta { .. }
                 | ServerEvent::AssistantThinkingDelta { .. }
+                | ServerEvent::AssistantThinkingSummary { .. }
                 | ServerEvent::AssistantToolUseStart { .. }
                 | ServerEvent::AssistantToolUseDelta { .. }
                 | ServerEvent::AssistantToolUseStop { .. }

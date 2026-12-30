@@ -48,6 +48,7 @@ use tokio_util::sync::CancellationToken;
 // their paths here so the engine names them as it always did.
 pub use rb_script::{commands, config, export, hooks, plugins, safe_read, script};
 
+mod activity;
 mod approvals;
 mod ask;
 pub mod bus;

@@ -130,26 +130,6 @@ rb.ui.renderer.register("content.skill_invocation", {
   end,
 })
 
--- The last line of the thinking text that says something, whitespace
--- squeezed and the bold marks dropped: what the collapsed line previews.
--- Only the tail of the text is scanned, so a long stream costs the same.
-local function latest_thinking_line(text)
-  local stop = #text
-  while stop > 0 do
-    local from = stop
-    while from > 0 and text:byte(from) ~= 10 do
-      from = from - 1
-    end
-    local line = text:sub(from + 1, stop):gsub("%*%*", ""):gsub("%s+", " ")
-    line = line:match("^ ?(.-) ?$")
-    if line ~= "" then
-      return line
-    end
-    stop = from - 1
-  end
-  return ""
-end
-
 rb.ui.renderer.register("content.thinking", {
   label = "Thinking",
   render = function(block, ctx)
@@ -203,7 +183,8 @@ rb.ui.renderer.register("content.thinking", {
         if ctx.preview then
           preview = require("rb.ui.thinking_preview").frame(ctx.preview, thinking, room)
         else
-          preview = require("rb.ui.thinking_preview").clip(ctx.excerpt or latest_thinking_line(thinking), room)
+          local folded_preview = require("rb.ui.thinking_preview")
+          preview = folded_preview.clip(ctx.excerpt or folded_preview.excerpt(thinking), room)
         end
       end
       if preview ~= "" then

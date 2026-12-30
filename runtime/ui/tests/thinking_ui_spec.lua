@@ -74,16 +74,15 @@ describe("collapsed thinking", function()
     u:eval("tick = 0; rb.ui.monotonic_ms = function() return tick end")
     u:receive({ AssistantThinkingDelta = { text = "Reading the lexer.\nSecond" } })
     local streaming = text(u)
-    assert.matches(streaming, "Thinking  R")
-    assert.falsy(streaming:find("Reading"))
+    assert.matches(streaming, "Thinking  Reading the lexer%.")
+    assert.falsy(streaming:find("Second"))
     u:receive({ AssistantThinkingDelta = { text = " thoughts arrive here" } })
     u:eval("tick = 32")
-    assert.matches(text(u), "Thinking  Re")
-    assert.falsy(text(u):find("Second"))
-    -- Neither the first live answer nor its commit expands the excerpt.
+    assert.matches(text(u), "Thinking  Reading the lexer%.")
+    u:receive({ AssistantThinkingSummary = { text = "Checking lexer coverage." } })
+    u:eval("tick = 3001")
+    assert.matches(text(u), "Thinking  Checking lexer coverage%.")
     u:receive({ AssistantTextDelta = { text = "Answer." } })
-    assert.matches(text(u), "Thinking  Re")
-    assert.falsy(text(u):find("Second"))
     u:receive({ AssistantMessageFinished = { message = {
       id = "a1", role = "Assistant", created_at = 1,
       content = {
@@ -91,112 +90,50 @@ describe("collapsed thinking", function()
         { type = "text", text = "Answer." },
       },
     } } })
-    assert.matches(text(u), "Thinking  Re")
+    assert.matches(text(u), "Thinking  Checking lexer coverage%.")
     assert.falsy(text(u):find("Second"))
     u:press("<C-o>")
     assert.matches(text(u), "Second thoughts arrive here")
   end)
 
-  it("holds, erases and types the next page one grapheme at a time", function()
+  it("holds a sentence through a burst, then switches without partial words", function()
     local u = ui()
     local steps = u:eval([[
-      local preview = require("rb.ui.thinking_preview")
-      local s, out = {}, {}
-      local original = rb.ui.monotonic_ms
-      for _, t in ipairs({ 0, 15, 16, 1115, 1116, 1124, 1140 }) do
-        rb.ui.monotonic_ms = function() return t end
-        out[#out + 1] = preview.frame(s, "❤️a\nNext", 16)
-      end
-      rb.ui.monotonic_ms = original
-      return out
+      local p, s, tick = require("rb.ui.thinking_preview"), {}, 0
+      rb.ui.monotonic_ms = function() return tick end
+      local first = "Reading the parser."
+      local both = first .. " Checking lexer coverage. And then"
+      local a = p.frame(s, first, 45)
+      tick = 2999
+      local b = p.frame(s, both, 45)
+      tick = 3000
+      local c = p.frame(s, both, 45)
+      return { a, b, c, p.frame(s, "Opening the tests.", 45) }
     ]])
-    assert.same({ "❤️", "❤️", "❤️a", "❤️a", "❤️", "", "N" }, steps)
+    assert.same({ "Reading the parser.", "Reading the parser.", "Checking lexer coverage.", "Opening the tests." }, steps)
   end)
 
-  it("reflows queued text after a resize or a shorter stream", function()
+  it("skips tail fragments and preserves whole headings and file names", function()
     local u = ui()
-    local steps = u:eval([[
-      local preview = require("rb.ui.thinking_preview")
-      local s = {}
-      preview.frame(s, "abcdef", 3)
-      preview.frame(s, "abcdef", 20)
-      local reflowed = table.concat(s.chars)
-      preview.frame(s, "new", 20)
-      return { reflowed, table.concat(s.chars), preview.frame(s, "", 20) }
-    ]])
-    assert.same({ "abcdef", "new", "" }, steps)
+    assert.same({ "Reading src/main.rs for tests.", "Checking lexer coverage", "" }, u:eval([[
+      local p = require("rb.ui.thinking_preview")
+      return { p.excerpt("Reading src/main.rs for tests. And done. More"),
+        p.excerpt("**Checking lexer coverage**\nNext"),
+        p.excerpt("Next", true) }
+    ]]))
   end)
 
-  it("wraps at words, prefers sentences and never resumes inside an identifier", function()
-    local u = ui()
-    local result = u:eval([[
-      local p, out = require("rb.ui.thinking_preview"), {}
-      for _, text in ipairs({ "Alpha beta gamma delta", "One two five six", "Done. Next sentence here",
-        "extraordinaryidentifier next", "界界界 test sample" }) do
-        local s = {}
-        p.frame(s, text, 15)
-        out[#out + 1] = { table.concat(s.chars), text:sub(s.next) }
-      end
-      return out
-    ]])
-    assert.same({
-      { "Alpha beta…", "gamma delta" }, { "One two…", "five six" }, { "Done.", "Next sentence here" },
-      { "extraordina…", "next" }, { "界界界 test…", "sample" },
-    }, result)
-  end)
-
-  it("keeps the visible prefix when a streamed word moves the break back", function()
-    local u = ui()
-    local result = u:eval([[
-      local p, s, now = require("rb.ui.thinking_preview"), {}, 0
-      local original = rb.ui.monotonic_ms
-      rb.ui.monotonic_ms = function() return now end
-      local input = "Hi. more text"
-      for i = 1, #input - 1 do
-        now = now + 20
-        p.frame(s, input:sub(1, i), 15)
-      end
-      local before = s.visible
-      now = now + 20
-      local after = p.frame(s, input, 15)
-      rb.ui.monotonic_ms = original
-      return { before, after, input:sub(s.next) }
-    ]])
-    assert.equal(result[1], result[2])
-    assert.equal("more text", result[3])
-  end)
-
-  it("never assigns a second reasoning item to the first committed card", function()
+  it("never carries an excerpt to a different committed block", function()
     local u = ui()
     assert.truthy(u:eval([[
       local p = require("rb.ui.thinking_preview")
       local ctx = { vm = { index = 4 } }
       p.bind(ctx, {}, 1, true)
-      p.frame(ctx.preview, "First", 25)
-      local s = ctx.preview
-      s.start, s.page_head, s.visible = 8, "Second", "Sec"
+      p.frame(ctx.preview, "Reading the parser.", 25)
       ctx.vm.message_id = "a1"
-      p.bind(ctx, { text = "First" }, 1, false)
+      p.bind(ctx, { text = "Checking the tests." }, 1, false)
       return ctx.excerpt == nil
     ]]))
-  end)
-
-  it("does not dump a burst after waiting for a provider", function()
-    local u = ui()
-    local result = u:eval([[
-      local original = rb.ui.monotonic_ms
-      local p, s, now, out = require("rb.ui.thinking_preview"), {}, 0, {}
-      rb.ui.monotonic_ms = function() return now end
-      out[1] = p.frame(s, "A", 33)
-      now = 5000
-      out[2] = p.frame(s, "A whole sentence.", 33)
-      out[3] = p.frame(s, "A whole sentence.", 33)
-      now = 5016
-      out[4] = p.frame(s, "A whole sentence.", 33)
-      rb.ui.monotonic_ms = original
-      return out
-    ]])
-    assert.same({ "A", "A ", "A ", "A w" }, result)
   end)
 
   it("opens in full with collapsed = false", function()
@@ -239,12 +176,12 @@ describe("the thinking toggle", function()
     add(u, "u1", "User", { { type = "text", text = "go" } })
     u:press("<C-o>")
     u:receive("AssistantMessageStart")
-    u:receive({ AssistantThinkingDelta = { text = "Alpha line\nBeta line" } })
-    assert.matches(text(u), "Alpha line")
+    u:receive({ AssistantThinkingDelta = { text = "Analyzing the lexer.\nBeta line" } })
+    assert.matches(text(u), "Analyzing the lexer%.")
     assert.matches(text(u), "Beta line")
     -- Folding again reaches the block that is streaming.
     u:press("<C-o>")
-    assert.matches(text(u), "Thinking  A")
+    assert.matches(text(u), "Thinking  Analyzing the lexer%.")
     assert.falsy(text(u):find("Beta line"))
   end)
 

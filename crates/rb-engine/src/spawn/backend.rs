@@ -907,7 +907,20 @@ impl Engine {
                 let child_id = child_id.clone();
                 let parent_id = plan.lineage.parent_session_id.clone();
                 tokio::spawn(async move {
-                    while let Some(event) = rx.recv().await {
+                    let mut preview = crate::activity::Preview::new(&engine, &child_id);
+                    loop {
+                        let event = tokio::select! {
+                            biased;
+                            event = rx.recv() => {
+                                let Some(event) = event else { break };
+                                preview.observe(&event);
+                                event
+                            }
+                            summary = preview.next() => {
+                                let Some(text) = summary else { continue };
+                                ServerEvent::AssistantThinkingSummary { text }
+                            }
+                        };
                         let changed = engine.spawns.observe(&child_id, &event);
                         bus.send(event);
                         if changed {

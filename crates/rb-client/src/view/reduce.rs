@@ -412,6 +412,7 @@ pub fn reduce(snapshot: &mut SessionView, event: ServerEvent) -> anyhow::Result<
                         | ServerEvent::AssistantMessageStart
                         | ServerEvent::AssistantTextDelta { .. }
                         | ServerEvent::AssistantThinkingDelta { .. }
+                        | ServerEvent::AssistantThinkingSummary { .. }
                         | ServerEvent::AssistantToolUseStart { .. }
                         | ServerEvent::AssistantToolUseDelta { .. }
                         | ServerEvent::AssistantToolUseStop { .. }
@@ -694,6 +695,12 @@ pub fn reduce(snapshot: &mut SessionView, event: ServerEvent) -> anyhow::Result<
             }
         }
 
+        ServerEvent::AssistantThinkingSummary { text } => {
+            let stream = &mut snapshot.transcript.streaming;
+            if matches!(stream.blocks.last(), Some(StreamingBlock::Thinking { .. })) {
+                stream.thinking_summary = Some(text);
+            }
+        }
         ServerEvent::AssistantThinkingDelta { text } => {
             snapshot.transcript.streaming.waiting = false;
             snapshot.transcript.streaming.retry = None;
@@ -703,6 +710,7 @@ pub fn reduce(snapshot: &mut SessionView, event: ServerEvent) -> anyhow::Result<
                 if let Some(StreamingBlock::Thinking { text: tail }) = blocks.last_mut() {
                     tail.push_str(&text);
                 } else {
+                    snapshot.transcript.streaming.thinking_summary = None;
                     blocks.push(StreamingBlock::Thinking { text });
                 }
             }

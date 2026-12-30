@@ -346,3 +346,45 @@ async fn auto_reviewer_registry_failure_still_produces_an_outcome() {
     );
     assert!(report.provider.is_none());
 }
+
+#[tokio::test(start_paused = true)]
+async fn live_previews_only_use_the_configured_tier_and_coalesce_streams() {
+    for configured in [false, true] {
+        let named = configured.then_some("anthropic/claude-sonnet-4-5");
+        let app = Arc::new(build_engine(config_with_page_summary(named)).unwrap());
+        let provider =
+            ScriptedProvider::streams(vec![vec![text("Checking parser coverage."), stop(None)]]);
+        app.providers.set_default_provider(provider.clone()).await;
+        let mut preview = crate::activity::Preview::new(&app, "s1");
+        for _ in 0..8 {
+            preview.observe(&ServerEvent::AssistantThinkingDelta {
+                text: "Looking through the parser tests. ".repeat(12),
+            });
+        }
+        let line = preview.next().await;
+        assert_eq!(
+            line.as_deref(),
+            configured.then_some("Checking parser coverage.")
+        );
+        assert_eq!(provider.requests().len(), usize::from(configured));
+        if configured {
+            let request = &provider.requests()[0];
+            assert_eq!(request.model, "claude-sonnet-4-5");
+            assert!(request.tools.is_empty());
+            assert_eq!(request.messages.len(), 1);
+            assert!(
+                matches!(&request.messages[0].content[0], ContentBlock::Text { text } if text.len() <= 1600)
+            );
+        }
+        preview.observe(&ServerEvent::AssistantThinkingDelta {
+            text: "More parser tests. ".repeat(8),
+        });
+        tokio::time::advance(Duration::from_secs(3)).await;
+        assert!(futures_util::poll!(Box::pin(preview.next())).is_pending());
+        preview.observe(&ServerEvent::AssistantTextDelta {
+            text: "Done".into(),
+        });
+        tokio::time::advance(Duration::from_secs(10)).await;
+        assert!(futures_util::poll!(Box::pin(preview.next())).is_pending());
+    }
+}

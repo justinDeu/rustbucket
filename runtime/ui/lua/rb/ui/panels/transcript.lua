@@ -1469,7 +1469,7 @@ local function make_streaming_thinking_row(line, _is_first)
   }
 end
 
-local function append_streaming_thinking_line(streamed, block, width, ctx, index, active)
+local function append_streaming_thinking_line(streamed, block, width, ctx, index, active, summary)
   if is_blank(block.text or "") then
     return true
   end
@@ -1477,6 +1477,7 @@ local function append_streaming_thinking_line(streamed, block, width, ctx, index
   local block_ctx = ctx_with_fold(ctx, { foldable = true, open = false, fold_type = "thinking" })
   block_ctx.thinking = (ctx.chrome and ctx.chrome.roles and ctx.chrome.roles.thinking) or {}
   block_ctx.width = deco.content_width
+  block_ctx.summary = summary
   require("rb.ui.thinking_preview").bind(block_ctx, block, index, active)
   local ok, node = pcall(rb.ui.renderer.render, "content.thinking", block, block_ctx)
   local card_rows = {}
@@ -1645,7 +1646,7 @@ local function append_streaming_rows(rows, streaming, width, ctx, message_count)
     local key = block.type .. tostring(index)
     if block.type == "thinking" then
       if not thinking_default_open and append_streaming_thinking_line(streamed, block, width, ctx,
-        index, index == #blocks) then
+        index, index == #blocks, streaming.thinking_summary) then
         -- The collapsed line stands in for the block's rows.
         stream_cache[key] = nil
       else

@@ -113,7 +113,11 @@ impl TurnRunner {
         // Every event of the turn, its own and the ones announced for it
         // below, carries this id in the session's stream.
         let turn_id = uuid::Uuid::new_v4().to_string();
-        let (turn_tx, drain) = spawn_turn_drain(bus.clone(), turn_id.clone());
+        let (turn_tx, drain) = spawn_turn_drain(
+            bus.clone(),
+            turn_id.clone(),
+            crate::activity::Preview::new(app, &session_id),
+        );
         let labels = Labels::of(&work);
         // The slot is held and nothing has run: the turn boundary at which a
         // session another session's `/reload` left stale catches up. The
@@ -411,6 +415,7 @@ impl TurnDrain {
 fn spawn_turn_drain(
     bus: Arc<bus::SessionBus>,
     turn_id: String,
+    mut preview: crate::activity::Preview,
 ) -> (mpsc::UnboundedSender<ServerEvent>, TurnDrain) {
     let (turn_tx, mut turn_rx) = mpsc::unbounded_channel::<ServerEvent>();
     let (settle_tx, mut settle_rx) = oneshot::channel::<oneshot::Sender<()>>();
@@ -421,7 +426,10 @@ fn spawn_turn_drain(
                 // when the settle request is answered.
                 biased;
                 event = turn_rx.recv() => match event {
-                    Some(event) => bus.send_in_turn(event, &turn_id),
+                    Some(event) => {
+                        preview.observe(&event);
+                        bus.send_in_turn(event, &turn_id);
+                    }
                     None => break None,
                 },
                 reply = &mut settle_rx => {
@@ -432,8 +440,14 @@ fn spawn_turn_drain(
                     }
                     break Some(reply);
                 }
+                summary = preview.next() => {
+                    if let Some(text) = summary {
+                        bus.send_in_turn(ServerEvent::AssistantThinkingSummary { text }, &turn_id);
+                    }
+                }
             }
         };
+        drop(preview);
         // Every sender dropped before the settle request came: wait for it.
         let reply = match reply {
             Some(reply) => reply,
