@@ -36,25 +36,19 @@ use rb_schema::model::ImageLimits;
 use super::overrides::{EffortPolicy, ModelEntry, ModelOverride};
 use super::types::{ModelInfo, ModelPricing, Registry};
 
-/// Global model selection parsed from `init.lua` (`default_model` /
-/// `small_model` globals). Both are optional; absence falls through to the
-/// resolution chain in [`ModelCatalog::resolve_default_model`] /
-/// [`ModelCatalog::resolve_small_model`].
+/// Optional default model parsed from the daemon configuration.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ModelSelection {
     /// `"provider/model"` or a bare `"model"` name.
     pub default_model: Option<String>,
-    /// Small model for titles / summaries.
-    pub small_model: Option<String>,
 }
 
 impl ModelSelection {
-    pub fn new(default_model: Option<String>, small_model: Option<String>) -> Self {
+    pub fn new(default_model: Option<String>) -> Self {
         // Normalise empty strings to `None` so an empty Lua global doesn't
         // masquerade as an explicit selection.
         Self {
             default_model: default_model.filter(|s| !s.is_empty()),
-            small_model: small_model.filter(|s| !s.is_empty()),
         }
     }
 
@@ -84,12 +78,6 @@ impl ModelSelection {
             .map(|p| (p.name.clone(), p.default_model.clone()))
     }
 }
-
-/// Name-pattern tokens that identify a "small"/cheap model. Used by the
-/// small-model heuristic when the user hasn't pinned one in Lua.
-const SMALL_MODEL_PATTERNS: &[&str] = &[
-    "nano", "flash", "lite", "mini", "haiku", "small", "fast", "air",
-];
 
 /// The longest side an image may be stored at, whichever provider it was
 /// stored for. Anthropic's limit for a request of more than 20 images.
@@ -884,49 +872,6 @@ impl ModelCatalog {
         ("anthropic".to_string(), "claude-sonnet-4-5".to_string())
     }
 
-    /// Resolve the small `(provider, model)` for titles / summaries.
-    ///
-    /// Chain: Lua `small_model` → a name-pattern heuristic (cheapest matching
-    /// model by registry input price) → the resolved default model, from the
-    /// caller's `(provider, model)` pair as in [`Self::resolve_default_model`].
-    pub fn resolve_small_model(&self, provider: &str, model: &str) -> (String, String) {
-        // 1. Lua `small_model`.
-        if let Some(sm) = &self.selection.small_model
-            && let Some(pm) = self.split_provider_model(sm)
-        {
-            return pm;
-        }
-
-        // 2. Name-pattern heuristic: pick the cheapest small-looking model.
-        let mut best: Option<(f64, String, String)> = None;
-        for provider in &self.providers {
-            for model in &provider.models {
-                let lower = model.to_lowercase();
-                if !SMALL_MODEL_PATTERNS.iter().any(|p| lower.contains(p)) {
-                    continue;
-                }
-                // Rank by input price when known; unknown price sorts last.
-                let price = self
-                    .model_info(&provider.name, model)
-                    .and_then(|m| m.input_price_per_mtok)
-                    .unwrap_or(f64::INFINITY);
-                let better = match &best {
-                    Some((best_price, _, _)) => price < *best_price,
-                    None => true,
-                };
-                if better {
-                    best = Some((price, provider.name.clone(), model.clone()));
-                }
-            }
-        }
-        if let Some((_, provider, model)) = best {
-            return (provider, model);
-        }
-
-        // 3. Fall back to the default model.
-        self.resolve_default_model(provider, model)
-    }
-
     /// Split a `"provider/model"` selection, or resolve a bare `"model"` by
     /// searching provider model lists. Returns `None` when a bare model name
     /// matches no provider (so the caller can fall through the chain).
@@ -1067,10 +1012,10 @@ mod tests {
         let registries = [Registry::default(), bundled_registry()];
         let selections = [
             ModelSelection::default(),
-            ModelSelection::new(Some("openai/gpt-x".into()), None),
+            ModelSelection::new(Some("openai/gpt-x".into())),
             // Bare names: one only the registry lists, one nobody lists.
-            ModelSelection::new(Some("claude-sonnet-4-5".into()), None),
-            ModelSelection::new(Some("no-such-model".into()), None),
+            ModelSelection::new(Some("claude-sonnet-4-5".into())),
+            ModelSelection::new(Some("no-such-model".into())),
         ];
         let pairs = [("zai-coding", "glm-4.7"), ("", ""), ("anthropic", "")];
         let mut answered = 0;
@@ -1106,7 +1051,7 @@ mod tests {
         }
         assert!(answered > 0);
         // The registry decides these, so boot waits for it.
-        let bare = ModelSelection::new(Some("claude-sonnet-4-5".into()), None);
+        let bare = ModelSelection::new(Some("claude-sonnet-4-5".into()));
         assert_eq!(
             bare.default_without_registry(&[thin("anthropic")], "zai-coding", "glm-4.7"),
             None
@@ -1494,7 +1439,7 @@ mod tests {
 
     #[test]
     fn default_model_prefers_lua_selection() {
-        let selection = ModelSelection::new(Some("anthropic/claude-opus-4-7".to_string()), None);
+        let selection = ModelSelection::new(Some("anthropic/claude-opus-4-7".to_string()));
         let catalog = ModelCatalog::build(lua_providers(), &bundled_registry(), selection);
         let (p, m) = catalog.resolve_default_model("", "");
         assert_eq!(p, "anthropic");
@@ -1514,7 +1459,7 @@ mod tests {
     #[test]
     fn lua_default_model_overrides_the_settings_model() {
         // Both sources present: Lua is authoritative (issue #65).
-        let selection = ModelSelection::new(Some("openai-chatgpt/gpt-5.4".to_string()), None);
+        let selection = ModelSelection::new(Some("openai-chatgpt/gpt-5.4".to_string()));
         let catalog = ModelCatalog::build(lua_providers(), &bundled_registry(), selection);
         let (p, m) = catalog.resolve_default_model("anthropic", "claude-sonnet-4-5");
         assert_eq!(p, "openai-chatgpt");
@@ -1523,68 +1468,11 @@ mod tests {
 
     #[test]
     fn default_model_bare_name_resolves_provider() {
-        let selection = ModelSelection::new(Some("gpt-6-astra".to_string()), None);
+        let selection = ModelSelection::new(Some("gpt-6-astra".to_string()));
         let catalog = ModelCatalog::build(lua_providers(), &bundled_registry(), selection);
         let (p, m) = catalog.resolve_default_model("", "");
         assert_eq!(p, "openai-chatgpt");
         assert_eq!(m, "gpt-6-astra");
-    }
-
-    #[test]
-    fn small_model_heuristic_picks_cheapest_small_model() {
-        let catalog = ModelCatalog::build(lua_providers(), &bundled_registry(), Default::default());
-        let (provider, model) = catalog.resolve_small_model("", "");
-        // Should land on a "small"-looking model that carries metadata.
-        assert!(
-            catalog.model_info(&provider, &model).is_some(),
-            "small model {provider}/{model} should have metadata"
-        );
-        let lower = model.to_lowercase();
-        assert!(
-            SMALL_MODEL_PATTERNS.iter().any(|p| lower.contains(p)),
-            "expected a small-pattern model, got {model}"
-        );
-    }
-
-    #[test]
-    fn small_model_prefers_lua_selection() {
-        let selection = ModelSelection::new(
-            None,
-            Some("anthropic/claude-haiku-4-5-20251001".to_string()),
-        );
-        let catalog = ModelCatalog::build(lua_providers(), &bundled_registry(), selection);
-        let (p, m) = catalog.resolve_small_model("", "");
-        assert_eq!(p, "anthropic");
-        assert_eq!(m, "claude-haiku-4-5-20251001");
-    }
-
-    #[test]
-    fn small_model_falls_back_to_default_when_no_match() {
-        // A single provider with no small-looking model → small == default.
-        let providers = vec![ProviderConfig {
-            name: "solo".to_string(),
-            kind: ProviderKind::OPENAI_COMPAT,
-            base_url: Some("https://x/v1".to_string()),
-            auth: crate::config::AuthMethod::env("X"),
-            default_model: "big-model".to_string(),
-            models: vec!["big-model".to_string()],
-            registered: true,
-            source: crate::config::ProviderSource::Lua,
-            registry_filter: None,
-            billing: Default::default(),
-            headers: Default::default(),
-            auth_base_url: None,
-            tls: Default::default(),
-            options: Default::default(),
-            max_concurrent_requests: None,
-            model_overrides: Default::default(),
-            transport: Default::default(),
-        }];
-        let selection = ModelSelection::new(Some("solo/big-model".to_string()), None);
-        let catalog = ModelCatalog::build(providers, &Registry::default(), selection);
-        let (p, m) = catalog.resolve_small_model("", "");
-        assert_eq!(p, "solo");
-        assert_eq!(m, "big-model");
     }
 
     #[test]
@@ -1883,9 +1771,14 @@ mod tests {
 
     #[test]
     fn model_selection_normalises_empty_strings() {
-        let sel = ModelSelection::new(Some(String::new()), Some("  ".to_string()));
+        let sel = ModelSelection::new(Some(String::new()));
         assert_eq!(sel.default_model, None);
         // Non-empty whitespace is preserved (only truly empty is dropped).
-        assert_eq!(sel.small_model.as_deref(), Some("  "));
+        assert_eq!(
+            ModelSelection::new(Some("  ".into()))
+                .default_model
+                .as_deref(),
+            Some("  ")
+        );
     }
 }

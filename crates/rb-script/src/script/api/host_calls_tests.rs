@@ -148,7 +148,7 @@ async fn complete_sends_one_request_and_returns_text_usage_provider_and_model() 
     assert_eq!(request.system.as_deref(), Some("be brief"));
     assert_eq!(request.model, ModelChoice::Small);
     assert_eq!(request.max_tokens, 1024);
-    assert_eq!(request.reasoning, ReasoningEffort::Off);
+    assert_eq!(request.reasoning, None);
     assert_eq!(request.timeout, Duration::from_secs(60));
 }
 
@@ -190,7 +190,7 @@ async fn complete_takes_messages_a_model_choice_and_limits() {
     );
     assert_eq!(
         (request.max_tokens, request.reasoning),
-        (50, ReasoningEffort::High)
+        (50, Some(ReasoningEffort::High))
     );
     assert_eq!(request.timeout, Duration::from_secs(5));
 }

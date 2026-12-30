@@ -1,14 +1,16 @@
 use super::*;
 use rb_providers::testing::{Script, ScriptedProvider, stop, text};
-use rb_tools::small_model::SmallModelHandle;
+use rb_tools::page_summary::PageSummaryHandle;
 
 /// A config whose `init.lua` also names the small model.
-fn config_with_small_model(named: Option<&str>) -> crate::config::AppConfig {
+fn config_with_page_summary(named: Option<&str>) -> crate::config::AppConfig {
     let config = fake_config();
     if let Some(named) = named {
         let init = config.paths.config_dir.join("init.lua");
         let mut lua = std::fs::read_to_string(&init).unwrap_or_default();
-        lua.push_str(&format!("small_model = {named:?}\n"));
+        lua.push_str(&format!(
+            "rb.opt.models.aliases = {{ small = {{ model = {named:?} }} }}\n"
+        ));
         std::fs::write(&init, lua).expect("write init.lua");
     }
     config
@@ -16,23 +18,25 @@ fn config_with_small_model(named: Option<&str>) -> crate::config::AppConfig {
 
 #[tokio::test]
 async fn tools_get_no_small_model_until_the_user_names_one() {
-    let app = build_engine(config_with_small_model(None)).expect("build_engine");
-    let state = app.with_small_model("s1", ToolState::for_session()).await;
-    assert!(state.get::<SmallModelHandle>().is_none());
+    let app = build_engine(config_with_page_summary(None)).expect("build_engine");
+    let state = app.with_page_summary("s1", ToolState::for_session()).await;
+    assert!(state.get::<PageSummaryHandle>().is_none());
 }
 
 #[tokio::test]
 async fn a_named_small_model_answers_through_its_provider() {
-    let app = build_engine(config_with_small_model(Some("anthropic/claude-sonnet-4-5")))
-        .expect("build_engine");
+    let app = build_engine(config_with_page_summary(Some(
+        "anthropic/claude-sonnet-4-5",
+    )))
+    .expect("build_engine");
     // The session's own provider serves the named model, so the engine
     // hands the tools that provider.
     let provider = ScriptedProvider::streams(vec![vec![text("the "), text("answer"), stop(None)]]);
     app.providers.set_default_provider(provider.clone()).await;
 
-    let state = app.with_small_model("s1", ToolState::for_session()).await;
+    let state = app.with_page_summary("s1", ToolState::for_session()).await;
     let handle = state
-        .get::<SmallModelHandle>()
+        .get::<PageSummaryHandle>()
         .expect("a small model is configured");
     let reply = handle
         .0
@@ -54,31 +58,36 @@ async fn a_named_small_model_answers_through_its_provider() {
 
 #[tokio::test]
 async fn a_small_model_that_says_nothing_is_an_error() {
-    let app = build_engine(config_with_small_model(Some("anthropic/claude-sonnet-4-5")))
-        .expect("build_engine");
+    let app = build_engine(config_with_page_summary(Some(
+        "anthropic/claude-sonnet-4-5",
+    )))
+    .expect("build_engine");
     let provider = ScriptedProvider::streams(vec![vec![text("  "), stop(None)]]);
     app.providers.set_default_provider(provider).await;
-    let state = app.with_small_model("s1", ToolState::for_session()).await;
-    let handle = state.get::<SmallModelHandle>().expect("configured");
+    let state = app.with_page_summary("s1", ToolState::for_session()).await;
+    let handle = state.get::<PageSummaryHandle>().expect("configured");
     let error = handle.0.complete("s", "u", None).await.unwrap_err();
     assert!(error.to_string().contains("no text"), "{error}");
 }
 
 #[tokio::test]
 async fn cancelling_stops_the_small_model_request() {
-    let app = build_engine(config_with_small_model(Some("anthropic/claude-sonnet-4-5")))
-        .expect("build_engine");
+    let app = build_engine(config_with_page_summary(Some(
+        "anthropic/claude-sonnet-4-5",
+    )))
+    .expect("build_engine");
     let provider = ScriptedProvider::new(vec![Script::Hang]);
     app.providers.set_default_provider(provider).await;
-    let state = app.with_small_model("s1", ToolState::for_session()).await;
-    let handle = state.get::<SmallModelHandle>().expect("configured").clone();
+    let state = app.with_page_summary("s1", ToolState::for_session()).await;
+    let handle = state
+        .get::<PageSummaryHandle>()
+        .expect("configured")
+        .clone();
     let token = CancellationToken::new();
-    let cancel = token.clone();
-    tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(50)).await;
-        cancel.cancel();
-    });
-    let error = handle.0.complete("s", "u", Some(&token)).await.unwrap_err();
+    let mut request = handle.0.complete("s", "u", Some(&token));
+    assert!(futures_util::poll!(&mut request).is_pending());
+    token.cancel();
+    let error = request.await.unwrap_err();
     assert!(error.to_string().contains("cancelled"), "{error}");
 }
 

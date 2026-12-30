@@ -47,7 +47,6 @@ pub const REFINED: &[(&str, &str)] = &[
         "models.delegation",
         r#"("manual"|"balanced"|"proactive"|"orchestrator")"#,
     ),
-    ("models.small", "string"),
     ("models.max_output_tokens", "integer"),
     ("models.registry.path", "string"),
     ("models.registry.url", "string"),

@@ -3,7 +3,7 @@
 //!
 //! The daemon VM ([`DaemonVm`](super::daemon_vm::DaemonVm)) evaluates the
 //! plugins and `init.lua` once. This reads the registry it filled and the
-//! `default_model` and `small_model` globals of the same evaluation, so
+//! `default_model` global of the same evaluation, so
 //! nothing evaluates a second time.
 
 use anyhow::{Result, anyhow};
@@ -13,11 +13,8 @@ use rb_providers::config::ProviderConfig;
 pub struct ProviderLoad {
     /// The bundled catalog with the user's declarations on top.
     pub providers: Vec<ProviderConfig>,
-    /// The `default_model` and `small_model` globals, which feed the
-    /// model-selection chain in
-    /// [`rb_providers::models::merge::ModelCatalog`]. Both are optional.
+    /// The default model for the catalog.
     pub default_model: Option<String>,
-    pub small_model: Option<String>,
     pub options: super::config_models::ModelPatches,
 }
 
@@ -43,9 +40,6 @@ impl ProviderLoad {
                 host.model_patches()
                     .selection("default", host.global_string("default_model"))
             },
-            small_model: host
-                .model_patches()
-                .selection("small", host.global_string("small_model")),
             options: host.model_patches(),
         })
     }

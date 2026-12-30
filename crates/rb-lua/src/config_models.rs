@@ -12,7 +12,6 @@ pub fn defaults() -> ModelOptions {
         delegation: "balanced".into(),
         provider: "openai-chatgpt".into(),
         default: None,
-        small: None,
         reasoning_effort: "medium".into(),
         max_output_tokens: None,
         registry: ModelRegistryOptions {
@@ -29,7 +28,6 @@ pub fn register_model_options(collector: &mut ConfigCollector) -> Result<(), Str
         for name in [
             Some(v.provider.as_str()),
             v.default.as_deref(),
-            v.small.as_deref(),
             v.registry.path.as_deref(),
             v.registry.url.as_deref(),
         ]
@@ -114,7 +112,7 @@ mod tests {
     fn strict_model_transport_schemas() {
         for (patch, valid) in [
             (
-                "rb.opt.models = { small = 'test/small', registry = {fetch=false} }; rb.opt.transport={max_retries=0,stream_idle_timeout_secs=0}",
+                "rb.opt.models = { aliases = { small = { model = 'test/small' } }, registry = {fetch=false} }; rb.opt.transport={max_retries=0,stream_idle_timeout_secs=0}",
                 true,
             ),
             ("rb.opt.models={registry={secret='no'}}", false),

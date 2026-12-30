@@ -51,7 +51,7 @@ fn parse(table: Table) -> mlua::Result<CompleteRequest> {
     let mut system = None;
     let mut model = ModelChoice::Small;
     let mut max_tokens = DEFAULT_MAX_TOKENS;
-    let mut reasoning = ReasoningEffort::Off;
+    let mut reasoning = None;
     let mut timeout = DEFAULT_TIMEOUT;
     let known = [
         "prompt",
@@ -101,7 +101,7 @@ fn parse(table: Table) -> mlua::Result<CompleteRequest> {
                 }
             },
             "reasoning" => {
-                reasoning = match text(&value)?.as_str() {
+                reasoning = Some(match text(&value)?.as_str() {
                     "off" => ReasoningEffort::Off,
                     "low" => ReasoningEffort::Low,
                     "medium" => ReasoningEffort::Medium,
@@ -112,7 +112,7 @@ fn parse(table: Table) -> mlua::Result<CompleteRequest> {
                             format!("reasoning is {other:?}, expected off, low, medium or high"),
                         ));
                     }
-                }
+                })
             }
             "timeout_ms" => match value {
                 Value::Integer(n) if n >= 1 => timeout = Duration::from_millis(n as u64),
@@ -189,7 +189,7 @@ pub fn install(lua: &Lua, bridge: Arc<Bridge>) -> mlua::Result<()> {
         FnDoc::sig(
             WHAT,
             "fun(spec: { prompt: string?, messages: { role: string, text: string }[]?, system: string?, model: string?, max_tokens: integer?, reasoning: string?, timeout_ms: integer? }): { text: string, usage: table, provider: string, model: string }",
-            "One request to a model: no tools, and nothing of the session's conversation. Give `prompt` or `messages` (the last one the user's). `model` is `small` (default: the `small_model` option, else the session's), `session`, or `<provider>/<model>`. `reasoning` is `off` (default), `low`, `medium` or `high`. The usage is added to the callback session's total and attributed to the plugin. Needs the `model` capability.",
+            "One request to a model: no tools, and nothing of the session's conversation. Give `prompt` or `messages` (the last one the user's). `model` is `small` (default: the `small` tier alias, else the session's), `session`, or `<provider>/<model>`. `reasoning` is `off` (default unless the tier sets it), `low`, `medium` or `high`. The usage is added to the callback session's total and attributed to the plugin. Needs the `model` capability.",
         )
         .capability("model")
         .phase(Phase::Run)

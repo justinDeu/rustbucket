@@ -153,8 +153,7 @@ impl Drivers {
 
 /// The merged provider/model catalogue for what one evaluation of `init.lua`
 /// declared: its providers enriched with the models.dev registry from
-/// `source` (cached or bundled, network-free), and its `default_model` /
-/// `small_model` selection.
+/// `source` (cached or bundled, network-free), and its `default_model` selection.
 pub(crate) fn build_catalog(
     load: &ProviderLoad,
     source: &rb_providers::models::ModelsSource,
@@ -164,7 +163,7 @@ pub(crate) fn build_catalog(
 }
 
 fn selection_of(load: &ProviderLoad) -> ModelSelection {
-    ModelSelection::new(load.default_model.clone(), load.small_model.clone())
+    ModelSelection::new(load.default_model.clone())
 }
 
 /// The engine's provider state. See the module docs.
@@ -190,7 +189,7 @@ pub(crate) struct Providers {
     usage_epoch: AtomicU64,
     /// Merged provider/model catalogue: the Lua provider list enriched with
     /// models.dev registry metadata (context windows, pricing, capabilities)
-    /// plus the resolved `default_model` / `small_model` selection. Built once
+    /// plus the resolved `default_model` selection. Built once
     /// at startup from the cached-or-bundled registry, on a thread of its own
     /// so the daemon listens first (see [`catalog`]); the daemon refreshes the
     /// on-disk cache in the background, so a restart picks up newer metadata.
@@ -282,18 +281,13 @@ impl Providers {
         }
         // Merge the Lua provider list with models.dev registry metadata (cached
         // under the data dir, or the bundled snapshot). Network-free. The Lua
-        // half is the registry resolved above, with the `default_model` /
-        // `small_model` selection from the same `init.lua` evaluation. It is
-        // built while boot goes on, and a reader waits for it.
+        // half is the registry resolved above, with the `default_model` selection
+        // from the same evaluation. Readers wait for the background build.
         let selection = selection_of(load);
         let catalog = {
             let providers = load.providers.clone();
             let selection = selection.clone();
             let source = settings.models_source(paths);
-            let (provider, model) = (
-                settings.provider.as_str().to_string(),
-                settings.model.clone(),
-            );
             CatalogCell::building(move || {
                 let started = std::time::Instant::now();
                 let registry = registry_read.take(&source);
@@ -305,12 +299,6 @@ impl Providers {
                 for (prov, slugs) in &served_slugs {
                     catalog.set_served_slugs(prov, slugs.clone());
                 }
-                let (small_provider, small_model) = catalog.resolve_small_model(&provider, &model);
-                tracing::info!(
-                    provider = %small_provider,
-                    model = %small_model,
-                    "resolved small model for titles/summaries"
-                );
                 tracing::info!(
                     elapsed = ?started.elapsed(),
                     providers = catalog.providers().len(),

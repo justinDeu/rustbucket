@@ -33,7 +33,5 @@ options in `rb.plugin.setup(function(opts) … end)` or reads them through
   Keep temporary changes local and test saved defaults in a fresh TUI.
 - [ ] Expose [checklist visibility, nudge interval and usage warnings](crates/rb-lua/src/config_runtime.rs).
   Verify that hiding the checklist leaves the tool and saved items intact.
-- [ ] Add the [small model](crates/rb-engine/src/small_model.rs) and
-  [transport retry limit](crates/rb-lua/src/config_models.rs). Show which
-  model `small` resolves to. Label the [auto reviewer’s retry budget](runtime/doc/permissions.md)
+- [ ] Add the [transport retry limit](crates/rb-lua/src/config_models.rs). Label the [auto reviewer’s retry budget](runtime/doc/permissions.md)
   separately and verify that setting transport retries to zero works.

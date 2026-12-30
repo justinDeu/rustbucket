@@ -227,7 +227,7 @@ mod tests {
         ModelCatalog::build(
             Vec::new(),
             &Registry::default(),
-            ModelSelection::new(Some(format!("p/{model}")), None),
+            ModelSelection::new(Some(format!("p/{model}"))),
         )
     }
 

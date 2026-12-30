@@ -85,7 +85,7 @@ pub struct ModelRoute {
 object!(ModelOptions {
     aliases: BTreeMap<String, ModelRoute>, agents: BTreeMap<String, ModelRoute>,
     child: ModelRoute, cross_provider: bool, delegation: String,
-    provider: String, default: Option<String>, small: Option<String>,
+    provider: String, default: Option<String>,
     reasoning_effort: String, max_output_tokens: Option<u32>, registry: ModelRegistryOptions
 });
 object!(TransportOptions {

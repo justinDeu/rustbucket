@@ -52,7 +52,7 @@ rb.providers.setup({
 })
 rb.opt.models = {
   default = "harness/fake",
-  small = "harness/fake-small",
+  aliases = { small = { model = "harness/fake-small" } },
   registry = { fetch = false },
 }
 rb.opt.permissions = {

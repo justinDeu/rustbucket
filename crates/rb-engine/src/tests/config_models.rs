@@ -243,7 +243,7 @@ async fn modular_models_transport_reach_requests_and_reload_transactionally() {
     std::fs::write(&registry, r#"{"openai":{"models":{"explicit":{"id":"explicit","limit":{"context":54321,"output":9000}}}}}"#).unwrap();
     let source = r#"
         rb.opt.models = {
-            provider = 'openai', default = 'openai/main', small = 'openai/little',
+            provider = 'openai', default = 'openai/main', aliases = { small = { model = 'openai/little', effort = 'medium' } },
             reasoning_effort = 'high', max_output_tokens = 1234,
             registry = { fetch = false },
         }
@@ -311,15 +311,21 @@ async fn modular_models_transport_reach_requests_and_reload_transactionally() {
     assert_eq!(requests[0].model, "explicit");
     assert_eq!(requests[0].max_tokens, Some(1234));
     assert_eq!(requests[0].reasoning_effort, ReasoningEffort::High);
-    let state = engine.with_small_model(&id, ToolState::for_session()).await;
+    let state = engine
+        .with_page_summary(&id, ToolState::for_session())
+        .await;
     let small = state
-        .get::<rb_tools::small_model::SmallModelHandle>()
+        .get::<rb_tools::page_summary::PageSummaryHandle>()
         .expect("configured small model");
     assert_eq!(
         small.0.complete("system", "user", None).await.unwrap(),
         "small answer"
     );
     assert_eq!(provider.requests()[1].model, "little");
+    assert_eq!(
+        provider.requests()[1].reasoning_effort,
+        ReasoningEffort::Medium
+    );
     assert!(
         capture
             .http

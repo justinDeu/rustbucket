@@ -1,5 +1,5 @@
 use super::*;
-use crate::small_model::SmallModel;
+use crate::page_summary::PageSummary;
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::Mutex;
@@ -493,7 +493,8 @@ async fn text_files_come_back_untouched() {
     ])
     .await;
     let tool = plain_tool();
-    let ctx = ctx();
+    let model = ScriptedModel::new(Ok("unexpected summary"));
+    let ctx = ctx_with(&model);
     let txt = fetch(&tool, &ctx, json!({"url": server.url("/notes.txt")})).await;
     assert_eq!(txt.text, "# not a heading <b>kept</b>");
     let data = fetch(
@@ -503,6 +504,7 @@ async fn text_files_come_back_untouched() {
     )
     .await;
     assert_eq!(data.text, r#"{"a": 1}"#);
+    assert!(model.asked.lock().unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -1008,7 +1010,7 @@ impl ScriptedModel {
 }
 
 #[async_trait]
-impl SmallModel for ScriptedModel {
+impl PageSummary for ScriptedModel {
     async fn complete(
         &self,
         system: &str,
@@ -1025,7 +1027,7 @@ impl SmallModel for ScriptedModel {
 
 fn ctx_with(model: &Arc<ScriptedModel>) -> ToolContext {
     let mut ctx = ctx_converting(markdown_helper());
-    ctx.state.insert(SmallModelHandle(model.clone()));
+    ctx.state.insert(PageSummaryHandle(model.clone()));
     ctx
 }
 

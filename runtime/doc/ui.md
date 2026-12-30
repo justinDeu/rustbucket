@@ -695,8 +695,13 @@ To remove a saved custom alias, open its model picker and select Reset alias.
   empty tier inherits. An automatic choice on another provider is skipped
   unless Cross provider is on. This switch only governs automatic tiers.
 - **Aliases** can select a model, set effort or do both. An alias with
-  only an effort uses the parent model. Existing `models.small` still
-  controls utility calls independently.
+  only an effort uses the parent model. The `small` alias also selects the model
+  for plugin calls to `small` and `web_fetch` with a `prompt`. To migrate
+  from `models.small` or the global `small_model`, set
+  `rb.opt.models.aliases.small = { model = "provider/model" }`.
+  Without this alias, plugins default to the session model and web fetch
+  returns the page. Omit `prompt` to fetch text or JSON directly even
+  when the small tier is set.
 - **Agents** lets you override the model and effort of individual roles.
   Inherit selects the parent model even if the agent has its own default.
   Forks share the parent's model and effort. Resuming a task keeps its

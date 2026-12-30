@@ -67,11 +67,12 @@ impl Engine {
     ) -> Result<Completed, String> {
         let slot = self.providers.selection(session_id).await;
         let catalog = self.model_catalog();
+        let mut tier_effort = None;
         let (provider, name, model) = match &request.model {
             ModelChoice::Session => (slot.provider.clone(), slot.name.clone(), slot.model.clone()),
             ModelChoice::Small => {
-                if catalog.selection().small_model.is_some() {
-                    let (name, model) = catalog.resolve_small_model(&slot.name, &slot.model);
+                if let Some((name, model, effort)) = self.small_tier(session_id, &slot).await {
+                    tier_effort = effort;
                     let provider = self
                         .resolve_provider(&slot, &name, &model)
                         .await
@@ -120,7 +121,10 @@ impl Engine {
                 })
                 .collect(),
             max_tokens: Some(request.max_tokens),
-            reasoning_effort: request.reasoning,
+            reasoning_effort: request
+                .reasoning
+                .or(tier_effort)
+                .unwrap_or(rb_providers::ReasoningEffort::Off),
             ..Default::default()
         };
         let exchange = async {

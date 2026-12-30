@@ -1,7 +1,7 @@
 rb.opt.models = {
   provider = 'zai-coding',
   default = 'zai-coding/glm-4.7',
-  small = 'zai-coding/glm-4.5-air',
+  aliases = { small = { model = 'zai-coding/glm-4.5-air' } },
   reasoning_effort = 'medium',
   max_output_tokens = rb.json.null,
   registry = { fetch = true },

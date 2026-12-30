@@ -726,7 +726,7 @@ impl Engine {
         let exec = self
             .exec
             .clone()
-            .with_wrapper(Arc::new(crate::small_model::LiveRepoGuard {
+            .with_wrapper(Arc::new(crate::tool_state::LiveRepoGuard {
                 mode: runtime.mode_handle(),
                 engine: runtime.engine.clone(),
             }));

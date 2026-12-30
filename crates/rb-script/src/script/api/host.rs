@@ -43,7 +43,7 @@ pub struct Notice {
 /// Which model a completion runs on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ModelChoice {
-    /// The `small_model` option, else the session's model.
+    /// The `small` tier alias, else the session's model.
     Small,
     Session,
     /// `<provider>/<model>`.
@@ -58,7 +58,7 @@ pub struct CompleteRequest {
     pub system: Option<String>,
     pub model: ModelChoice,
     pub max_tokens: u32,
-    pub reasoning: ReasoningEffort,
+    pub reasoning: Option<ReasoningEffort>,
     pub timeout: Duration,
 }
 

@@ -106,7 +106,6 @@ mod session_ops;
 mod session_runtime;
 mod sessions;
 mod settings;
-mod small_model;
 mod snapshots;
 mod spawn;
 #[doc(hidden)]
@@ -114,6 +113,7 @@ pub mod spec_fixtures;
 pub mod status;
 pub mod teams;
 pub mod test_api;
+mod tool_state;
 // The test helpers are one source file that `rb-engine-testing` also builds,
 // against the public API. `extern crate self` makes its `rb_engine::` paths
 // name this crate here.

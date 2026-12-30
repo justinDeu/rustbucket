@@ -1458,7 +1458,7 @@ mod tests {
             "lua/user/config.lua",
             r#"
             local helper = require('user.helper')
-            rb.opt.models = { provider = 'mock', default = 'mock/main', small = 'mock/small', registry = { fetch = false } }
+            rb.opt.models = { provider = 'mock', default = 'mock/main', aliases = { small = { model = 'mock/small' } }, registry = { fetch = false } }
             rb.opt.transport = { max_retries = 0, stream_idle_timeout_secs = 17 }
             rb.opt.spawn = { max_depth = 1 }
             rb.opt.compaction = { enabled = false, model = rb.json.null }

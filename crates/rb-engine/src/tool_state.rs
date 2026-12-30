@@ -1,6 +1,4 @@
-//! The small model tools may call for a bounded job, such as `web_fetch`
-//! extracting an answer from a page. The user names it with the `small_model`
-//! global of `init.lua`. Without one, tools do their job without a model.
+//! Session-scoped tool state, permission guards and optional page summaries.
 
 use crate::config::Settings;
 use crate::config::providers::ProviderConfig;
@@ -13,22 +11,20 @@ use rb_providers::ReasoningEffort;
 use rb_providers::{ProviderEvent, ProviderMessage, ProviderRequest, SystemBlock};
 use rb_schema::transcript::{ContentBlock, Role};
 use rb_tools::ToolState;
-use rb_tools::small_model::{SmallModel, SmallModelHandle};
+use rb_tools::page_summary::{PageSummary, PageSummaryHandle};
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
-/// Output budget of one call. The answers are short, and a small model has
-/// no need to reason before giving one.
-const MAX_TOKENS: u32 = 4_000;
-
 /// A provider and the model it was built for.
-struct ProviderSmallModel {
+struct ProviderPageSummary {
     provider: ProviderHandle,
     model: String,
+    effort: ReasoningEffort,
+    max_tokens: Option<u32>,
 }
 
 #[async_trait::async_trait]
-impl SmallModel for ProviderSmallModel {
+impl PageSummary for ProviderPageSummary {
     async fn complete(
         &self,
         system: &str,
@@ -47,8 +43,8 @@ impl SmallModel for ProviderSmallModel {
                     text: user.to_string(),
                 }],
             }],
-            max_tokens: Some(MAX_TOKENS),
-            reasoning_effort: ReasoningEffort::Low,
+            max_tokens: self.max_tokens,
+            reasoning_effort: self.effort,
             ..Default::default()
         };
         let exchange = async {
@@ -327,7 +323,7 @@ impl Engine {
                 environment: Default::default(),
             },
         )));
-        self.with_small_model(session_id, state).await
+        self.with_page_summary(session_id, state).await
     }
 
     /// The `Exec` the session's shell calls and monitor checks start
@@ -361,31 +357,27 @@ impl Engine {
             .with_wrapper(runtime.host.exec_wrapper())
     }
 
-    /// `state` with the small model in it when the user named one and its
-    /// provider can be built. Called per turn: the provider comes from the
-    /// hub's cache, and a model named in `init.lua` after the daemon
-    /// started needs `ReloadDaemonScripts` to be seen.
-    pub(crate) async fn with_small_model(
+    /// Web fetch only asks for a summary when the tool call includes a prompt.
+    pub(crate) async fn with_page_summary(
         &self,
         session_id: &str,
         mut state: ToolState,
     ) -> ToolState {
-        let catalog = self.model_catalog();
-        let Some(named) = catalog.selection().small_model.as_deref() else {
+        let parent = self.providers.selection(session_id).await;
+        let Some((name, model, effort)) = self.small_tier(session_id, &parent).await else {
             return state;
         };
-        let parent = self.providers.selection(session_id).await;
-        let (provider_name, model) = catalog.resolve_small_model(&parent.name, &parent.model);
-        match self.resolve_provider(&parent, &provider_name, &model).await {
-            Ok(provider) => state.insert(SmallModelHandle(Arc::new(ProviderSmallModel {
+        match self.resolve_provider(&parent, &name, &model).await {
+            Ok(provider) => state.insert(PageSummaryHandle(Arc::new(ProviderPageSummary {
                 provider,
+                max_tokens: self
+                    .model_catalog()
+                    .output_limit(&name, &model, None)
+                    .default,
+                effort: effort.unwrap_or(ReasoningEffort::Low),
                 model,
             }))),
-            Err(error) => tracing::warn!(
-                %error,
-                small_model = named,
-                "the small model is not usable; tools run without it"
-            ),
+            Err(error) => tracing::warn!(%error, %name, %model, "web fetch will return the page"),
         }
         state
     }

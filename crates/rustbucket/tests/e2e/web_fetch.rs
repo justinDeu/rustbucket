@@ -286,7 +286,7 @@ async fn a_prompt_is_answered_by_the_small_model_and_only_the_answer_reaches_the
             .text("noted"),
     )
     .await;
-    env.append_init_lua(r#"small_model = "fake/fake-1""#);
+    env.append_init_lua(r#"rb.opt.models.aliases = { small = { model = "fake/fake-1" } }"#);
     let _daemon = env.serve().await;
     let (mut holder, id) = Holder::open_with(&env, None, json!({"dangerous": true})).await;
     set_mode(&mut holder, &id, "dangerous").await;

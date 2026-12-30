@@ -18,6 +18,27 @@ use std::sync::Arc;
 const CHATGPT_PROVIDER: &str = "openai-chatgpt";
 
 impl Engine {
+    /// Resolve the user-owned tier from the same aliases as child routing.
+    /// An explicit effort alone selects the session model. No alias means
+    /// the caller can use its own fallback without initiating a model call.
+    pub(crate) async fn small_tier(
+        &self,
+        session_id: &str,
+        parent: &ProviderSlot,
+    ) -> Option<(String, String, Option<rb_providers::ReasoningEffort>)> {
+        let options = match self.get_runtime(session_id).await {
+            Some(runtime) => runtime.host.model_options(),
+            None => self.daemon_vm().host().model_options(),
+        };
+        let route = options.aliases.get("small")?;
+        let (name, model) = match route.model.as_deref() {
+            None if route.effort.is_none() => return None,
+            None | Some("inherit") => (parent.name.as_str(), parent.model.as_str()),
+            Some(named) => named.split_once('/')?,
+        };
+        Some((name.into(), model.into(), route.effort))
+    }
+
     /// Build every provider a session or the daemon talks to again, so a
     /// driver whose key function ran in a VM that is gone asks the VM that
     /// replaced it. The default slot builds from the daemon's list, and a

@@ -59,7 +59,6 @@ crates/rb-engine/src/tests/served.rs instant-now 4
 crates/rb-engine/src/tests/served.rs tokio-sleep 2
 crates/rb-engine/src/tests/session_log.rs tokio-sleep 1
 crates/rb-engine/src/tests/session_options.rs tokio-sleep 2
-crates/rb-engine/src/tests/small_model.rs tokio-sleep 1
 crates/rb-engine/src/tests/spawn.rs instant-now 8
 crates/rb-engine/src/tests/spawn.rs pgrep 1
 crates/rb-engine/src/tests/spawn.rs systemtime-now 1

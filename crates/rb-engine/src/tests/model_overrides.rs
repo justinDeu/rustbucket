@@ -268,7 +268,7 @@ async fn side_requests_and_compactions_carry_the_models_effort_rules() {
         config.paths.config_dir.join("init.lua"),
         "rb.providers.add { name='openai', kind='capture', default_model='main',
            models = { main = { efforts = { 'high' }, default_effort = 'high' } } }
-         small_model = 'openai/main'",
+         rb.opt.models.aliases = { small = { model = 'openai/main' } }",
     )
     .unwrap();
     let provider = ScriptedProvider::streams(vec![
@@ -315,9 +315,11 @@ async fn side_requests_and_compactions_carry_the_models_effort_rules() {
         .unwrap();
 
     // A title or any other small-model call asks for low.
-    let state = engine.with_small_model(&id, ToolState::for_session()).await;
+    let state = engine
+        .with_page_summary(&id, ToolState::for_session())
+        .await;
     let small = state
-        .get::<rb_tools::small_model::SmallModelHandle>()
+        .get::<rb_tools::page_summary::PageSummaryHandle>()
         .expect("a small model");
     small.0.complete("system", "user", None).await.unwrap();
     assert_eq!(
