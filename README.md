@@ -92,6 +92,25 @@ ends its session. The daemon keeps running.
 - The defaults are Lua files that ship in the binary. You replace the ones
   you dislike.
 
+## Storage locations
+
+Rustbucket reads directory settings when the process starts. Rustbucket
+overrides name final directories. Each absolute XDG home gets a `rustbucket`
+subdirectory. Empty variables and relative XDG paths are ignored.
+
+| Files | First choice | XDG home | Default without overrides |
+| --- | --- | --- | --- |
+| Config, user plugins and skills | `RUSTBUCKET_CONFIG_DIR` | `XDG_CONFIG_HOME` | `HOME/.config/rustbucket` |
+| Sessions, state, credentials, logs, daemon socket and PID | `RUSTBUCKET_DATA_DIR` | `XDG_STATE_HOME` | `HOME/.local/state/rustbucket` |
+| Exports | `RUSTBUCKET_DATA_DIR`/exports | `XDG_DATA_HOME` under `rustbucket/exports` | `exports` inside the state directory |
+| Model caches | `RUSTBUCKET_CACHE_DIR` | `XDG_CACHE_HOME` | `HOME/.cache/rustbucket` |
+
+`RUSTBUCKET_SESSIONS_DIR` independently overrides the entire sessions
+directory. To move off a network home, stop the old daemon before changing
+the environment. Copy any existing files you want to retain, preserving
+permissions, then start all clients with the same settings. Changing the
+roots does not copy old data or change the environment of a running daemon.
+
 ## Tour
 
 - [Session goals](runtime/doc/goal.md) keep working across turns by default.

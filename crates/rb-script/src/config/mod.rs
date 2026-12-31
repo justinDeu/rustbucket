@@ -35,7 +35,7 @@ pub struct AppConfig {
 pub struct Paths {
     /// User-authored config (`init.lua`, `lua/`, `skills/`, …). The
     /// engine never writes here. `AppConfig::load` resolves it once from
-    /// `RUSTBUCKET_CONFIG_DIR` (falling back to `~/.config/rustbucket`), so no
+    /// `RUSTBUCKET_CONFIG_DIR` (then XDG, then `~/.config/rustbucket`), so no
     /// code on the runtime-construction path reads that variable.
     pub config_dir: PathBuf,
     /// Program-managed state: `secrets.json`, `state.json`, the sessions,
@@ -380,19 +380,10 @@ pub const DEFAULT_STREAM_IDLE_TIMEOUT_SECS: u64 = 600;
 
 impl AppConfig {
     pub fn load() -> Result<Self> {
-        let data_dir = match env::var("RUSTBUCKET_DATA_DIR") {
-            Ok(d) if !d.is_empty() => PathBuf::from(d),
-            _ => PathBuf::from(env::var("HOME")?).join(".local/state/rustbucket"),
-        };
-        let socket_path = data_dir.join("rustbucket.sock");
-        let pid_path = data_dir.join("rustbucket.pid");
+        let paths = resolve_paths(|key| env::var_os(key))?;
+        let socket_path = paths.data_dir.join("rustbucket.sock");
+        let pid_path = paths.data_dir.join("rustbucket.pid");
 
-        // Resolve the config dir ONCE here at the composition root, then store
-        // it as a field. Every downstream path (init.lua, skills) derives from
-        // this value instead of re-reading the env var. Everything else the
-        // user sets is in init.lua: these are the host's defaults, with the
-        // environment on top.
-        let config_dir = resolve_config_dir_from_env();
         let number = |var: &str| env::var(var).ok().and_then(|v| v.parse::<u64>().ok());
         let defaults = Settings::default();
 
@@ -436,15 +427,6 @@ impl AppConfig {
             .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
             .unwrap_or(false);
 
-        let mut paths = Paths::new(data_dir, config_dir);
-        paths.cache_dir = resolve_cache_dir(
-            env::var_os("RUSTBUCKET_CACHE_DIR"),
-            env::var_os("XDG_CACHE_HOME"),
-            env::var_os("HOME"),
-        );
-        paths.sessions_dir =
-            resolve_sessions_dir(env::var_os("RUSTBUCKET_SESSIONS_DIR"), &paths.data_dir);
-
         Ok(Self {
             paths,
             settings: Settings {
@@ -487,26 +469,36 @@ fn resolve_reasoning_effort(env: Option<&str>) -> ReasoningEffort {
     .unwrap_or_default()
 }
 
-/// The cache directory: `RUSTBUCKET_CACHE_DIR`, else `$XDG_CACHE_HOME/rustbucket`,
-/// else `~/.cache/rustbucket`. An empty variable counts as unset, and the XDG
-/// rule that a relative `XDG_CACHE_HOME` is invalid applies.
-fn resolve_cache_dir(
-    override_dir: Option<std::ffi::OsString>,
-    xdg_cache_home: Option<std::ffi::OsString>,
-    home: Option<std::ffi::OsString>,
-) -> PathBuf {
-    let set = |value: Option<std::ffi::OsString>| value.filter(|v| !v.is_empty());
-    if let Some(dir) = set(override_dir) {
-        return PathBuf::from(dir);
+/// Resolve once for every daemon and client. Rustbucket variables name
+/// final directories. XDG variables name absolute roots shared with other
+/// applications. Exports are durable user data, historically next to state.
+fn resolve_paths(get: impl Fn(&str) -> Option<std::ffi::OsString>) -> Result<Paths> {
+    let dir = |key: &str| get(key).filter(|v| !v.is_empty()).map(PathBuf::from);
+    let xdg = |key: &str| {
+        dir(key)
+            .filter(|p| p.is_absolute())
+            .map(|p| p.join("rustbucket"))
+    };
+    let home = dir("HOME");
+    let data = dir("RUSTBUCKET_DATA_DIR");
+    let state = data
+        .clone()
+        .or_else(|| xdg("XDG_STATE_HOME"))
+        .or_else(|| home.as_ref().map(|h| h.join(".local/state/rustbucket")))
+        .ok_or_else(|| anyhow::anyhow!("set HOME, XDG_STATE_HOME or RUSTBUCKET_DATA_DIR"))?;
+    let home = home.unwrap_or_default();
+    let config = dir("RUSTBUCKET_CONFIG_DIR")
+        .or_else(|| xdg("XDG_CONFIG_HOME"))
+        .unwrap_or_else(|| home.join(".config/rustbucket"));
+    let mut paths = Paths::new(state, config);
+    paths.cache_dir = dir("RUSTBUCKET_CACHE_DIR")
+        .or_else(|| xdg("XDG_CACHE_HOME"))
+        .unwrap_or_else(|| home.join(".cache/rustbucket"));
+    paths.sessions_dir = resolve_sessions_dir(get("RUSTBUCKET_SESSIONS_DIR"), &paths.data_dir);
+    if let Some(shared) = data.or_else(|| xdg("XDG_DATA_HOME")) {
+        paths.exports_dir = shared.join("exports");
     }
-    if let Some(xdg) = set(xdg_cache_home).map(PathBuf::from)
-        && xdg.is_absolute()
-    {
-        return xdg.join("rustbucket");
-    }
-    PathBuf::from(set(home).unwrap_or_default())
-        .join(".cache")
-        .join("rustbucket")
+    Ok(paths)
 }
 
 /// The sessions directory: `RUSTBUCKET_SESSIONS_DIR`, else `sessions` under
@@ -520,20 +512,6 @@ pub fn resolve_sessions_dir(
     override_dir
         .filter(|dir| !dir.is_empty())
         .map_or_else(|| data_dir.join("sessions"), PathBuf::from)
-}
-
-/// Resolve the config directory from `RUSTBUCKET_CONFIG_DIR`, falling back to
-/// `~/.config/rustbucket`. Called once at the composition root
-/// ([`AppConfig::load`]); the result is stored in `AppConfig::config_dir` and
-/// threaded everywhere else.
-fn resolve_config_dir_from_env() -> PathBuf {
-    if let Ok(dir) = env::var("RUSTBUCKET_CONFIG_DIR")
-        && !dir.is_empty()
-    {
-        return PathBuf::from(dir);
-    }
-    let home = env::var("HOME").unwrap_or_default();
-    PathBuf::from(home).join(".config/rustbucket")
 }
 
 /// The nearest `.rustbucket/init.lua` along the walk of [`project_config_dirs`],
@@ -575,25 +553,69 @@ mod tests {
     }
 
     #[test]
-    fn the_cache_dir_follows_the_override_then_xdg_then_home() {
-        let os = |v: &str| Some(std::ffi::OsString::from(v));
+    fn directory_precedence_and_legacy_layout() {
+        let resolve = |overrides: &[(&str, &str)]| {
+            resolve_paths(|key| {
+                overrides
+                    .iter()
+                    .find(|(k, _)| *k == key)
+                    .map(|(_, v)| (*v).into())
+            })
+            .unwrap()
+        };
+        let roots = [
+            ("HOME", "/home/u"),
+            ("XDG_CACHE_HOME", "/cache"),
+            ("XDG_CONFIG_HOME", "/config"),
+            ("XDG_STATE_HOME", "/state"),
+            ("XDG_DATA_HOME", "/share"),
+        ];
+        let legacy = resolve(&roots[..1]);
         assert_eq!(
-            resolve_cache_dir(os("/t/cache"), os("/x"), os("/h")),
-            PathBuf::from("/t/cache")
+            legacy.data_dir,
+            PathBuf::from("/home/u/.local/state/rustbucket")
         );
+        assert_eq!(legacy.exports_dir, legacy.data_dir.join("exports"));
         assert_eq!(
-            resolve_cache_dir(None, os("/x"), os("/h")),
-            PathBuf::from("/x/rustbucket")
+            legacy.config_dir,
+            PathBuf::from("/home/u/.config/rustbucket")
         );
+        assert_eq!(legacy.cache_dir, PathBuf::from("/home/u/.cache/rustbucket"));
+        let relocated = resolve(&roots);
+        assert_eq!(relocated.config_dir, PathBuf::from("/config/rustbucket"));
+        assert_eq!(relocated.cache_dir, PathBuf::from("/cache/rustbucket"));
         assert_eq!(
-            resolve_cache_dir(os(""), os(""), os("/h")),
-            PathBuf::from("/h/.cache/rustbucket")
+            relocated.sessions_dir,
+            PathBuf::from("/state/rustbucket/sessions")
         );
-        // A relative XDG_CACHE_HOME is not valid, so the home default holds.
+        assert_eq!(relocated.logs_dir, PathBuf::from("/state/rustbucket/logs"));
         assert_eq!(
-            resolve_cache_dir(None, os("rel"), os("/h")),
-            PathBuf::from("/h/.cache/rustbucket")
+            relocated.exports_dir,
+            PathBuf::from("/share/rustbucket/exports")
         );
+        let mut all = roots.to_vec();
+        all.extend([
+            ("RUSTBUCKET_DATA_DIR", "/rb"),
+            ("RUSTBUCKET_SESSIONS_DIR", "/sessions"),
+            ("RUSTBUCKET_CONFIG_DIR", "/conf"),
+            ("RUSTBUCKET_CACHE_DIR", "/cached"),
+        ]);
+        let explicit = resolve(&all);
+        assert_eq!(explicit.config_dir, PathBuf::from("/conf"));
+        assert_eq!(explicit.cache_dir, PathBuf::from("/cached"));
+        assert_eq!(explicit.sessions_dir, PathBuf::from("/sessions"));
+        assert_eq!(explicit.logs_dir, PathBuf::from("/rb/logs"));
+        assert_eq!(explicit.exports_dir, PathBuf::from("/rb/exports"));
+        for invalid in ["", "relative"] {
+            for (k, v) in &mut all[1..] {
+                *v = if k.starts_with("XDG_") { invalid } else { "" };
+            }
+            let ignored = resolve(&all);
+            assert_eq!(ignored.config_dir, legacy.config_dir);
+            assert_eq!(ignored.cache_dir, legacy.cache_dir);
+            assert_eq!(ignored.sessions_dir, legacy.sessions_dir);
+            assert_eq!(ignored.exports_dir, legacy.exports_dir);
+        }
     }
 
     use super::*;

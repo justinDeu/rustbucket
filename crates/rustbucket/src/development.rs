@@ -123,6 +123,12 @@ pub(crate) fn daemon_environment(pid: Option<u32>) -> Vec<(OsString, OsString)> 
 }
 
 fn launch_environment(vars: Vec<(OsString, OsString)>) -> Vec<(OsString, OsString)> {
+    // An explicit legacy directory still pins both state and exports
+    // when XDG would otherwise route them to another location.
+    let xdg = vars.iter().any(|(name, value)| {
+        (name == "XDG_STATE_HOME" || name == "XDG_DATA_HOME")
+            && std::path::Path::new(value).is_absolute()
+    });
     let default_data = vars
         .iter()
         .find(|(name, _)| name == "HOME")
@@ -132,7 +138,7 @@ fn launch_environment(vars: Vec<(OsString, OsString)>) -> Vec<(OsString, OsStrin
             if name == "RUSTBUCKET_HANDOFF_GENERATION" || name == crate::selfdev_mode::TOOL_MARKER {
                 return false;
             }
-            name != "RUSTBUCKET_DATA_DIR"
+            xdg || name != "RUSTBUCKET_DATA_DIR"
                 || default_data
                     .as_deref()
                     .is_none_or(|default| std::path::Path::new(value) != default)
@@ -389,6 +395,16 @@ mod tests {
             ),
         ]));
         assert_eq!(kept, vars(&[("HOME", "/home/owner"), ("ZAI_API_KEY", "k")]));
+    }
+
+    #[test]
+    fn an_explicit_legacy_root_survives_restart_with_xdg() {
+        let env = vars(&[
+            ("HOME", "/home/owner"),
+            ("XDG_STATE_HOME", "/local/state"),
+            ("RUSTBUCKET_DATA_DIR", "/home/owner/.local/state/rustbucket"),
+        ]);
+        assert_eq!(launch_environment(env.clone()), env);
     }
 
     #[test]
