@@ -2191,6 +2191,7 @@ local function prepare(ctx)
     local state = ctx.state or {}
     local transcript = state.transcript or {}
     local messages = transcript.messages or {}
+    local view_session = tostring((state.observation or {}).child_session_id or state.session_id or transcript.session_id or "")
     local streaming = transcript.streaming or {}
     -- Keep a just-committed reply in the live rows until the cursor reaches
     -- its end. Only this panel's history view excludes it. Never truncate
@@ -2354,7 +2355,7 @@ local function prepare(ctx)
     local token = table.concat({
       "theme=" .. sig_theme,
       "fold=" .. fold_token(folds),
-      "session=" .. tostring(state.session_id or transcript.session_id or ""),
+      "session=" .. view_session,
       "first=" .. tostring(messages[1] and messages[1].id),
       "n=" .. #messages,
       "last=" .. last_fingerprint,
@@ -2366,7 +2367,7 @@ local function prepare(ctx)
     local prepended = 0
     local held = content_identity and content_identity.count or 0
     if held > 0 and messages[1] and messages[1].id ~= content_identity.first_id
-      and tostring(state.session_id or transcript.session_id or "") == content_identity.session then
+      and view_session == content_identity.session then
       for k = 2, #messages - held + 1 do
         if messages[k].id == content_identity.first_id then
           if messages[k + held - 1].id == content_identity.last_id then
@@ -2393,7 +2394,7 @@ local function prepare(ctx)
       or (last_view.index and (not messages[last_view.index]
         or messages[last_view.index].id ~= last_view.id))
       or (last_view.count == #messages and last_view.fingerprint ~= last_fingerprint)
-      or last_view.session ~= tostring(state.session_id or transcript.session_id or "")) then
+      or last_view.session ~= view_session) then
       last_view, resize_anchor = nil, nil
     end
     if content_token ~= token then
@@ -2405,7 +2406,7 @@ local function prepare(ctx)
         and (messages[1] and messages[1].id) == content_identity.first_id
         and sig_theme == content_identity.theme
         and fold_token(folds) == content_identity.folds
-        and tostring(state.session_id or transcript.session_id or "") == content_identity.session
+        and view_session == content_identity.session
       -- An append extends the last finished frame; a base not consumed yet
       -- (correlation still scanning) stays the one to extend.
       local finished = frame_cache and frame_cache.sig == content_token .. "\31w=" .. content_width
@@ -2426,7 +2427,7 @@ local function prepare(ctx)
       content_identity = {
         count = #messages, last_id = last_msg and last_msg.id,
         first_id = messages[1] and messages[1].id, theme = sig_theme,
-        folds = fold_token(folds), session = tostring(state.session_id or transcript.session_id or ""),
+        folds = fold_token(folds), session = view_session,
       }
     end
     -- Correlation is independent of width, theme, folds and presentation. Keep
@@ -2837,7 +2838,11 @@ local function prepare(ctx)
       -- then clip that same node to the final area instead of measuring zero.
       local welcome_ctx = ctx_with(ctx, { area = { width = area.width,
         height = (tonumber(area.height) or 0) > 0 and area.height or 65535 } })
-      welcome_node = rb.ui.welcome.render(welcome_ctx)
+      if state.observation and state.observation.loading then
+        welcome_node = { kind = "text", text = "Loading agent conversation…", style = "body.dim" }
+      else
+        welcome_node = rb.ui.welcome.render(welcome_ctx)
+      end
       -- A lead block goes first: the welcome below it may be cut at the
       -- bottom of a short screen, the notice may not.
       if #lead_rows > 0 then
@@ -3093,7 +3098,7 @@ local function prepare(ctx)
         row = span and math.max(-1, vis_first - span.s) or 0,
         count = #messages, first_id = messages[1].id,
         last_id = last_msg.id, fingerprint = last_fingerprint,
-        session = tostring(state.session_id or transcript.session_id or ""),
+        session = view_session,
       } or nil
     end
     if rb.ui.state and rb.ui.state.set_panel then
@@ -3163,7 +3168,7 @@ local function prepare(ctx)
     if not preview then
       last_drawn = {
         node = node, width = content_width,
-        session = tostring(state.session_id or transcript.session_id or ""),
+        session = view_session,
       }
       -- The top of what the transcript holds is on screen (the first
       -- message starts in the window, as when nav mode reaches it) and more

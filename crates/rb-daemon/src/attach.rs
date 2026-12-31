@@ -93,7 +93,7 @@ pub(crate) async fn handle_watch_child(
         return reply.event(rejection("attach to parent first".into()));
     };
     let (tx, mut rx) = rb_engine::bus::Writer::channel(CHILD_OBSERVATION_RELAY_LIMIT);
-    let (bus, id) = match app
+    let (bus, id, earlier) = match app
         .watch_child(&parent_session_id, owner, &child_session_id, tx)
         .await
     {
@@ -210,7 +210,7 @@ pub(crate) async fn handle_watch_child(
                     snapshot,
                     events: message.to_server_events(),
                     ended: false,
-                    earlier: 0,
+                    earlier: if snapshot { earlier } else { 0 },
                 };
                 let state = attachments.lock().await;
                 if state.closed

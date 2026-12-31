@@ -511,7 +511,7 @@ impl Sessions {
         owner: u64,
         child: &str,
         writer: Writer,
-    ) -> Result<(Arc<SessionBus>, u64)> {
+    ) -> Result<(Arc<SessionBus>, u64, usize)> {
         let runtimes = self.runtimes.read().await;
         let runtime = runtimes
             .get(child)
@@ -536,8 +536,8 @@ impl Sessions {
         parent_bus.if_input_owner(owner, || {
             id = Some(bus.observe(writer));
         });
-        let id = id.ok_or_else(|| anyhow!("parent input ownership required"))?;
-        Ok((bus, id))
+        let (id, earlier) = id.ok_or_else(|| anyhow!("parent input ownership required"))?;
+        Ok((bus, id, earlier))
     }
 
     /// Run `deliver` while the lineage from `parent` to `child` is live and

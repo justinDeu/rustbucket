@@ -394,7 +394,7 @@ pub fn reduce(snapshot: &mut SessionView, event: ServerEvent) -> anyhow::Result<
                     return Ok(());
                 }
                 observation.initialized = true;
-                // A finished child's saved transcript: what comes before
+                // A live or saved child transcript: what comes before
                 // the messages sent, which `LoadTranscript` pages in.
                 observation.view.transcript.earlier = earlier;
             } else if !observation.initialized && !ended {

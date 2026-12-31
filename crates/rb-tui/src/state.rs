@@ -131,6 +131,7 @@ impl TuiSnapshot {
             "alias": alias,
             "running": self.viewed_child_running(),
             "ended": observation.ended,
+            "loading": !observation.initialized && !observation.ended,
         })
     }
 
@@ -308,7 +309,17 @@ impl CachedSnapshot {
             // form of the leading messages that did not change, and serialize
             // only the ones after them.
             let messages = std::mem::take(&mut self.inner.displayed_transcript_mut().messages);
+            // The child replaces the parent transcript in the serialized
+            // view. Do not serialize the hidden history on every delta.
+            let hidden = self
+                .inner
+                .observation
+                .is_some()
+                .then(|| std::mem::take(&mut self.inner.view.transcript));
             let mut fresh = self.inner.to_json().unwrap_or_default();
+            if let Some(hidden) = hidden {
+                self.inner.view.transcript = hidden;
+            }
             self.inner.displayed_transcript_mut().messages = messages;
             let current = &self.inner.displayed_transcript().messages;
             let mut messages_json = match old

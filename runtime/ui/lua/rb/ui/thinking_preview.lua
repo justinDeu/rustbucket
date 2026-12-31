@@ -96,7 +96,8 @@ local live, settled, order = {}, {}, {}
 local session
 function M.bind(ctx, block, index, active)
   local vm = ctx.vm or {}
-  local id = ctx.state and ctx.state.session_id
+  local state = ctx.state or {}
+  local id = (state.observation or {}).child_session_id or state.session_id
   if session ~= id then
     live, settled, order, session = {}, {}, {}, id
   end

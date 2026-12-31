@@ -173,7 +173,7 @@ impl Engine {
         owner: u64,
         child: &str,
         writer: impl Into<crate::bus::Writer>,
-    ) -> Result<(std::sync::Arc<crate::bus::SessionBus>, u64)> {
+    ) -> Result<(std::sync::Arc<crate::bus::SessionBus>, u64, usize)> {
         self.sessions
             .watch_child(parent, owner, child, writer.into())
             .await

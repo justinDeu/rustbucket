@@ -40,11 +40,15 @@ impl TranscriptTail {
 /// messages before `end` whose JSON fits in `budget` bytes, and always one.
 /// A page never starts on the results of calls made in the message before
 /// it, so a call and its result reach the client together.
-pub fn page_start(messages: &[TranscriptMessage], end: usize, budget: usize) -> usize {
+pub fn page_start(
+    messages: &[impl std::borrow::Borrow<TranscriptMessage>],
+    end: usize,
+    budget: usize,
+) -> usize {
     let mut start = end;
     let mut left = budget;
     while start > 0 {
-        match rb_ipc::frame_size(&messages[start - 1], left) {
+        match rb_ipc::frame_size(messages[start - 1].borrow(), left) {
             Ok(size) => {
                 left -= size;
                 start -= 1;
@@ -56,7 +60,7 @@ pub fn page_start(messages: &[TranscriptMessage], end: usize, budget: usize) -> 
             Err(_) => break,
         }
     }
-    while start > 0 && start < end && answers_calls(&messages[start]) {
+    while start > 0 && start < end && answers_calls(messages[start].borrow()) {
         start -= 1;
     }
     start

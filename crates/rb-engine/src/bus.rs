@@ -1491,11 +1491,45 @@ impl SessionBus {
 
     /// Snapshot and live registration share the send lock: no gap, duplicates,
     /// input owner, interactive client or ordinary writer registration.
-    pub fn observe(&self, writer: impl Into<Writer>) -> u64 {
+    pub fn observe(&self, writer: impl Into<Writer>) -> (u64, usize) {
         let writer = writer.into();
         let id = NEXT_CLIENT_ID.fetch_add(1, Ordering::Relaxed);
         let mut stream = self.stream();
-        let mut events = stream.projection.clone();
+        // A live observer needs the same bounded initial page as a saved
+        // child, plus all outstanding stream events. Size only the tail and
+        // clone no older content while holding the send lock.
+        let history = &stream.projection;
+        let committed = |event: &ServerEvent| {
+            matches!(
+                event,
+                ServerEvent::MessageAdded { .. }
+                    | ServerEvent::AssistantMessageFinished { .. }
+                    | ServerEvent::CompactionFinished { .. }
+            )
+        };
+        let messages: Vec<_> = history
+            .iter()
+            .filter_map(|event| match event {
+                ServerEvent::MessageAdded { message }
+                | ServerEvent::AssistantMessageFinished { message }
+                | ServerEvent::CompactionFinished { message, .. } => Some(message),
+                _ => None,
+            })
+            .collect();
+        use crate::session_ops::transcript::{TAIL_BYTES, page_start};
+        let earlier = page_start(&messages, messages.len(), TAIL_BYTES);
+        let mut skip = earlier;
+        let mut events = history
+            .iter()
+            .filter(|e| {
+                if skip > 0 && committed(e) {
+                    skip -= 1;
+                    return false;
+                }
+                true
+            })
+            .cloned()
+            .collect::<Vec<_>>();
         if !stream.observed_queue.is_empty() {
             events.push(ServerEvent::InputQueue {
                 session_id: self.session_id.clone(),
@@ -1505,7 +1539,7 @@ impl SessionBus {
         if writer.send(Arc::new(ServerMessage::Reply { id: 0, events })) {
             stream.observers.push((id, writer));
         }
-        id
+        (id, earlier)
     }
 
     pub fn unobserve(&self, id: u64) {
@@ -1554,10 +1588,33 @@ mod tests {
     use tokio::sync::mpsc;
 
     #[test]
+    fn a_live_child_opens_with_the_same_page_as_a_finished_one_and_keeps_the_stream() {
+        let bus = SessionBus::for_child("child", None);
+        let history: Vec<_> = (0..12)
+            .map(|_| rb_schema::transcript::TranscriptMessage::user_text("x".repeat(65536)))
+            .collect();
+        bus.seed_observation(&history);
+        bus.send(ServerEvent::AssistantMessageStart);
+        bus.send(ServerEvent::AssistantTextDelta {
+            text: "pending".into(),
+        });
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let (_, earlier) = bus.observe(tx);
+        let tail = crate::TranscriptTail::of(&history);
+        assert!(earlier > 0);
+        assert_eq!(earlier, tail.earlier);
+        let events = rx.try_recv().unwrap().to_server_events();
+        assert_eq!(events.len(), tail.messages.len() + 2);
+        assert!(
+            matches!(events.last(), Some(ServerEvent::AssistantTextDelta { text }) if text == "pending")
+        );
+    }
+
+    #[test]
     fn child_observation_is_nonowning_even_on_empty_bus_and_orders_handoff() {
         let bus = Arc::new(SessionBus::for_child("child", None));
         let (tx, mut rx) = mpsc::unbounded_channel();
-        let id = bus.observe(tx);
+        let (id, _) = bus.observe(tx);
         assert!(!bus.has_input_owner());
         assert_eq!(bus.writer_count(), 0);
         assert_eq!(bus.interactive_clients(), 0);
@@ -1568,7 +1625,7 @@ mod tests {
             text: "before".into(),
         });
         let (tx, mut rx) = mpsc::unbounded_channel();
-        let id = bus.observe(tx);
+        let (id, _) = bus.observe(tx);
         bus.send(ServerEvent::AssistantTextDelta {
             text: "after".into(),
         });
