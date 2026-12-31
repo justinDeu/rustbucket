@@ -1,6 +1,6 @@
 # agents
 
-The default agent catalog (`explore`, `planner`, `executor`, `reviewer`,
+The default agent catalog (`general`, `explore`, `planner`, `executor`, `reviewer`,
 `verifier`, `writer`, `quick_task`, `fork`), the team templates (`solo`,
 `implementation`, `research-plan`, `review-only`) and the pipelines
 (`explore-plan`, `implementation-review`, `parallel-review`).
@@ -40,8 +40,8 @@ collect the result before the lead finishes or closing the session will
 cancel the child. A read-only viewer leaves the owner's default unchanged.
 
 In “start a Luna agent to find the parser”, Luna selects an available
-model. The lead checks `list_models` and selects a role such as `explore`
-for the search. The role controls the child's instructions and permissions.
+model. The lead checks `list_models` and uses the default `general`
+role unless a specific role is requested. The role controls the child's instructions and permissions.
 The model can have a different name. Specify the provider and exact model
 to distinguish several matches.
 
@@ -93,9 +93,13 @@ or override a role in `init.lua`. The model’s known maximum still applies.
 rb.agents.patch("explore", { model = { max_tokens = 16384 } })
 ```
 
-All bundled roles inherit the parent's mode and respect its veto. Choose
-`executor` for implementation or mixed tasks, `explore` for lookups,
-`reviewer` for review, `planner` for a plan and `verifier` for checks.
+Omit the role in `spawn({"task":"Fix the parser"})` for a `general` worker.
+It can use all applicable child tools, including skills, plugin tools,
+file edits, shell jobs and web fetch. `executor` and `quick_task` also inherit
+the available tools. For an explicit specialist role the spawn description
+lists its tool policy. Every bundled role can load skills when the parent can.
+All roles inherit the parent's mode and respect its veto. Lead-only tools,
+disabled tools and limits on nested delegation still apply.
 The investigation roles omit file editing tools and instruct the child to
 leave files alone. A project inspection command runs through the same shell
 rules as the parent's. In `regular` it asks for approval. In `dangerous`

@@ -1097,20 +1097,18 @@ mod tests {
         let agents_reg = host.agents_registry();
         let locked = agents_reg.lock().unwrap();
 
-        let tools_of = |name: &str| -> Vec<String> {
-            match &locked.get_agent(name).expect("agent").tools {
-                ToolCapability::Named { names } => names.clone(),
-                other => panic!("{name} must list its tools, got {other:?}"),
-            }
+        let has = |name: &str, tool: &str| match &locked.get_agent(name).expect("agent").tools {
+            ToolCapability::All => true,
+            ToolCapability::Named { names } => names.iter().any(|t| t == tool),
+            ToolCapability::None => false,
         };
-        let has = |name: &str, tool: &str| tools_of(name).iter().any(|t| t == tool);
 
         for agent in locked.list_agents() {
             // A fork keeps its parent's tools, so it lists none of its own.
             if agent.name == "fork" {
                 continue;
             }
-            for tool in ["read_file", "grep", "glob"] {
+            for tool in ["read_file", "grep", "glob", "use_skill"] {
                 assert!(has(&agent.name, tool), "{} lacks {tool}", agent.name);
             }
             assert!(
@@ -1127,7 +1125,7 @@ mod tests {
             );
         }
         // Agents that change files can edit existing ones and create new ones.
-        for name in ["executor", "writer", "quick_task"] {
+        for name in ["general", "executor", "writer", "quick_task"] {
             assert!(has(name, "edit_file") && has(name, "write_file"), "{name}");
         }
         // Commands: the agents that build, test or inspect history.

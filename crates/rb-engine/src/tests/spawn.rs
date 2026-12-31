@@ -2595,6 +2595,15 @@ async fn spawn_tool_descriptions_list_registered_agents() {
         rb_agent::agents::SpawnContext::top_level("s", ("p", "m"), "regular", modes.clone(), 3);
     let spawn = description(&lead, "spawn").expect("the lead may spawn");
     assert!(spawn.contains("Available agents:"), "{spawn}");
+    assert!(spawn.contains("Omit agent for general work"), "{spawn}");
+    assert!(
+        spawn.contains("Tools: all child tools including use_skill"),
+        "{spawn}"
+    );
+    assert!(
+        spawn.contains("in sync with the code. Tools: read_file."),
+        "{spawn}"
+    );
     assert!(spawn.contains("\n- explore: Locate code"), "{spawn}");
     assert!(
         spawn.contains("\n- executor: General implementation"),
@@ -5785,7 +5794,7 @@ async fn a_child_asking_for_auto_without_a_reviewer_runs_in_regular() {
         0 => tool_calls(&[(
             "call-spawn",
             "spawn",
-            json!({ "agent": "executor", "background": false, "task": "do it", "mode": "auto" }),
+            json!({ "background": false, "task": "do it", "mode": "auto" }),
         )]),
         _ => text("done"),
     });
@@ -5812,5 +5821,6 @@ async fn a_child_asking_for_auto_without_a_reviewer_runs_in_regular() {
         .expect("send_message");
     let plans = backend.plans.lock().unwrap().clone();
     assert_eq!(plans.len(), 1);
+    assert_eq!(plans[0].agent.name, "general");
     assert_eq!(plans[0].mode, "regular");
 }

@@ -1,7 +1,7 @@
 -- The default agents, team templates and pipelines.
 
 local AGENTS = {
-  "executor", "explore", "fork", "planner", "quick_task", "reviewer", "verifier", "writer",
+  "executor", "explore", "fork", "general", "planner", "quick_task", "reviewer", "verifier", "writer",
 }
 local TEMPLATES = { "implementation", "research-plan", "review-only", "solo" }
 local PIPELINES = { "explore-plan", "implementation-review", "parallel-review" }
@@ -14,7 +14,7 @@ local function names(s, expr)
 end
 
 describe("the catalog", function()
-  it("holds the eight agents", function()
+  it("holds the bundled agents", function()
     local s = rb.test.session()
     assert.same(names(s, AGENT_NAMES), AGENTS)
   end)
@@ -51,9 +51,15 @@ describe("the catalog", function()
     for _, name in ipairs(AGENTS) do
       if name ~= "fork" then
         local agent = s:eval("return rb.agents.get('" .. name .. "')")
-        assert.truthy(type(agent.tools) == "table", name .. " lists its tools")
-        for _, tool in ipairs(agent.tools) do
-          assert.truthy(offered[tool], name .. " names " .. tool .. ", which no session offers")
+        if name == "general" or name == "executor" or name == "quick_task" then
+          assert.equal(agent.tools, "*", name)
+        else
+          local skills = false
+          for _, tool in ipairs(agent.tools) do
+            assert.truthy(offered[tool], name .. " names " .. tool .. ", which no session offers")
+            if tool == "use_skill" then skills = true end
+          end
+          assert.truthy(skills, name)
         end
       end
     end
@@ -70,7 +76,7 @@ describe("the catalog", function()
 
   it("inherits the parent mode and veto for all task roles", function()
     local s = rb.test.session()
-    for _, name in ipairs({ "explore", "planner", "reviewer", "executor", "verifier", "writer", "quick_task" }) do
+    for _, name in ipairs({ "general", "explore", "planner", "reviewer", "executor", "verifier", "writer", "quick_task" }) do
       local agent = s:eval("return rb.agents.get('" .. name .. "')")
       assert.equal(agent.permission.mode, nil, name)
       assert.equal(agent.permission.combine_with_parent, "veto", name)
@@ -108,6 +114,21 @@ describe("spawning", function()
     assert.matches(table.concat(text, "\n"), "You map the codebase")
   end)
 
+  it("gives general workers skills, web fetch and editing tools", function()
+    local s = rb.test.session()
+    for _, name in ipairs({ "general", "executor", "quick_task" }) do
+      local results = s:children({
+        { agent = name, task = "work", responses = { { { text = "ok" } } } },
+      })
+      local offered = {}
+      for _, tool in ipairs(results[1].requests[1].tools) do offered[tool.name] = true end
+      for _, tool in ipairs({ "use_skill", "web_fetch", "edit_file", "shell", "job_output" }) do
+        assert.truthy(offered[tool], name .. " missing " .. tool)
+      end
+      assert.falsy(offered.spawn_cancel)
+    end
+  end)
+
   it("gives an explore child only the tools its definition lists", function()
     local s = rb.test.session()
     local results = s:children({
@@ -115,6 +136,7 @@ describe("spawning", function()
     })
     local offered = {}
     for _, tool in ipairs(results[1].requests[1].tools) do offered[tool.name] = true end
+    assert.truthy(offered.use_skill)
     assert.truthy(offered.read_file)
     assert.truthy(offered.grep)
     assert.falsy(offered.write_file)

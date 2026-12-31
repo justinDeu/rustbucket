@@ -1,5 +1,5 @@
 -- Default agent catalog.
--- Tools are explicit lists, never "*".
+-- General workers inherit every applicable tool. Narrow only specialist roles.
 --
 -- An agent without `max_tokens` gets the output limit of its model from the
 -- registry. Reasoning tokens count toward a cap, so a low one truncates replies.
@@ -8,6 +8,18 @@
 -- the parent's normal permission checks, including project-specific tools.
 -- The role prompt states the task boundary. Only the parent or an explicit
 -- mode override can put a bundled child into plan mode.
+
+rb.agents.register("general", {
+  label = "General",
+  description = "General-purpose agent for delegated work, including skills, investigation, edits and tests.",
+  prompt = [[
+Carry out the assigned task, using relevant skills and tools. Verify your
+work and report the result and any remaining limitations to the parent.
+]],
+  tools = "*",
+  permission = { combine_with_parent = "veto", approvals = "bubble" },
+  spawn = { allow = { "general", "executor", "explore", "reviewer", "verifier", "planner", "writer", "quick_task" }, max_depth = 255 },
+})
 
 rb.agents.register("explore", {
   label = "Explore",
@@ -20,7 +32,7 @@ project-specific discovery tools. Return a short, structured summary with file p
 numbers.
 ]],
   model = { temperature = 0.0 },
-  tools = { "agent_send", "agent_message_status", "wait", "read_file", "grep", "glob", "shell", "job_output", "job_kill" },
+  tools = { "use_skill", "agent_send", "agent_message_status", "wait", "read_file", "grep", "glob", "shell", "job_output", "job_kill" },
   permission = { combine_with_parent = "veto", approvals = "bubble" },
   spawn = { allow = {}, max_depth = 0 },
 })
@@ -35,7 +47,7 @@ delegate further exploration when uncertain. Do not modify files
 yourself.
 ]],
   model = { temperature = 0.0 },
-  tools = { "agent_send", "agent_message_status", "wait", "read_file", "grep", "glob", "shell", "job_output", "job_kill" },
+  tools = { "use_skill", "agent_send", "agent_message_status", "wait", "read_file", "grep", "glob", "shell", "job_output", "job_kill" },
   permission = { combine_with_parent = "veto", approvals = "bubble" },
   spawn = { allow = { "explore" }, max_depth = 1 },
 })
@@ -51,10 +63,10 @@ when useful. Delegate only independent work to a role suited to its task.
 Stop when the change compiles and the affected tests pass.
 ]],
   model = { temperature = 0.0 },
-  tools = { "agent_send", "agent_message_status", "wait", "read_file", "grep", "glob", "edit_file", "write_file", "shell", "job_output", "job_kill" },
+  tools = "*",
   permission = { combine_with_parent = "veto", approvals = "bubble" },
   -- Let the tree's configured depth govern nested implementation work.
-  spawn = { allow = { "executor", "explore", "reviewer", "verifier", "quick_task" }, max_depth = 255 },
+  spawn = { allow = { "general", "executor", "explore", "reviewer", "verifier", "quick_task" }, max_depth = 255 },
 })
 
 rb.agents.register("reviewer", {
@@ -67,7 +79,7 @@ and check callers and tests with grep and read_file. Report only
 high-confidence findings. Do not modify files.
 ]],
   model = { temperature = 0.0 },
-  tools = { "agent_send", "agent_message_status", "wait", "read_file", "grep", "glob", "shell", "job_output", "job_kill" },
+  tools = { "use_skill", "agent_send", "agent_message_status", "wait", "read_file", "grep", "glob", "shell", "job_output", "job_kill" },
   permission = { combine_with_parent = "veto", approvals = "bubble" },
   spawn = { allow = {}, max_depth = 0 },
 })
@@ -81,7 +93,7 @@ concise verdict. Use grep and read_file to explain a failure. Do not
 modify files.
 ]],
   model = { temperature = 0.0 },
-  tools = { "agent_send", "agent_message_status", "wait", "read_file", "grep", "glob", "shell", "job_output", "job_kill" },
+  tools = { "use_skill", "agent_send", "agent_message_status", "wait", "read_file", "grep", "glob", "shell", "job_output", "job_kill" },
   permission = { combine_with_parent = "veto", approvals = "bubble" },
   spawn = { allow = {}, max_depth = 0 },
 })
@@ -96,7 +108,7 @@ the code with grep and read_file, edit existing documents with edit_file,
 and create new ones with write_file.
 ]],
   model = { temperature = 0.2 },
-  tools = { "agent_send", "agent_message_status", "wait", "read_file", "grep", "glob", "edit_file", "write_file" },
+  tools = { "use_skill", "agent_send", "agent_message_status", "wait", "read_file", "grep", "glob", "edit_file", "write_file" },
   permission = { combine_with_parent = "veto", approvals = "bubble" },
   spawn = { allow = {}, max_depth = 0 },
 })
@@ -110,7 +122,7 @@ required. Do not refactor surrounding code. Find the code with grep and
 glob and change it with edit_file.
 ]],
   model = { temperature = 0.0 },
-  tools = { "agent_send", "agent_message_status", "wait", "read_file", "grep", "glob", "edit_file", "write_file", "shell", "job_output", "job_kill" },
+  tools = "*",
   permission = { combine_with_parent = "veto", approvals = "bubble" },
   spawn = { allow = {}, max_depth = 0 },
 })
@@ -128,6 +140,6 @@ rb.agents.register("fork", {
 })
 
 return {
-  names = { "explore", "planner", "executor", "reviewer", "verifier", "writer", "quick_task", "fork" },
+  names = { "general", "explore", "planner", "executor", "reviewer", "verifier", "writer", "quick_task", "fork" },
 }
 

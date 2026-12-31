@@ -6,7 +6,9 @@
 
 use super::{EndedRun, Launch, RunView, SpawnService};
 use crate::{Engine, script::LuaHost};
-use rb_agent::agents::{AgentDefinition, SPAWN_TOOL_NAME, SpawnContext, SpawnRequest};
+use rb_agent::agents::{
+    AgentContext, AgentDefinition, SPAWN_TOOL_NAME, SpawnContext, SpawnRequest, ToolCapability,
+};
 use rb_schema::model::ReasoningEffort;
 use rb_schema::session::WorkspaceRoot;
 use rb_tools::{
@@ -34,13 +36,28 @@ pub(crate) fn available_agents_section(agents: &[AgentDefinition]) -> String {
         return "No agents are registered.".to_string();
     }
     let mut section = String::from("Available agents:");
+    if agents.iter().any(|agent| agent.name == "general") {
+        section.push_str(" Omit agent for general work. Choose a specialist only when the user requests that role or restriction. Do not add a planning step by default.");
+    }
+    section.push_str(
+        " Tool access below is subject to parent visibility, permissions and session availability.",
+    );
     for agent in agents {
         let description = agent
             .description
             .split_whitespace()
             .collect::<Vec<_>>()
             .join(" ");
-        section.push_str(&format!("\n- {}: {description}", agent.name));
+        let tools = match &agent.tools {
+            _ if agent.context == AgentContext::Fork => "inherits parent context and tools".into(),
+            ToolCapability::All => "all child tools including use_skill".into(),
+            ToolCapability::None => "none".into(),
+            ToolCapability::Named { names } => names.join(", "),
+        };
+        section.push_str(&format!(
+            "\n- {}: {description} Tools: {tools}.",
+            agent.name
+        ));
     }
     section
 }
@@ -58,7 +75,7 @@ fn spawn_schema(background: bool, project_worktrees: bool) -> serde_json::Value 
     let mut schema = serde_json::json!({
         "type": "object",
         "properties": {
-            "agent": { "type": "string", "description": "Choose a registered role by its deliverable. Use an implementation role for mixed work and an exploration role only for lookups. Required unless resuming. Put model names in model." },
+            "agent": { "type": "string", "description": "Optional role. Defaults to general for new tasks. If general is unavailable, choose a listed agent. Put model names in model." },
             "task": {
                 "type": "string",
                 "description": "All the child sees: include the context it needs"
@@ -269,8 +286,11 @@ fn request_of(
     parent: &SpawnContext,
 ) -> std::result::Result<SpawnRequest, ToolOutput> {
     let text = |key: &str| input.get(key).and_then(|v| v.as_str()).map(String::from);
-    let agent =
-        text("agent").ok_or_else(|| ToolOutput::error("spawn requires {\"agent\": \"...\"}"))?;
+    let agent = match input.get("agent") {
+        None | Some(serde_json::Value::Null) => "general".to_owned(),
+        Some(serde_json::Value::String(name)) => name.clone(),
+        Some(_) => return Err(ToolOutput::error("spawn: agent must be a role name")),
+    };
     let task =
         text("task").ok_or_else(|| ToolOutput::error("spawn requires {\"task\": \"...\"}"))?;
     let output_schema = match input.get("output_schema") {
