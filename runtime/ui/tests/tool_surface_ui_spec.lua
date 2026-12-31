@@ -344,6 +344,20 @@ describe("structured tool results", function()
     assert.matches(screen, "resumed inspect")
   end)
 
+  it("shows wait reasons and keeps structured or clipped payloads out of the folded view", function()
+    for _, case in ipairs({
+      { '{"reason":"nothing_running","spawns":[],"still_running":0}', "No running agents" },
+      { '{"reason":"child_finished","spawns":[{"alias":"scan","status":"completed","result":{"path":"x"}}]}', "Structured result received" },
+      { '{"events":[],"spawns":[\n[tool output truncated: full output saved to /tmp/report]\n}]}', "/tmp/report" },
+    }) do
+      local u = ui("")
+      structured_result(u, "wait", {}, case[1])
+      local screen = joined(u:text())
+      assert.truthy(screen:find(case[2], 1, true), screen)
+      assert.falsy(screen:find('{"', 1, true), screen)
+    end
+  end)
+
   it("shows routine context only with Ctrl+O and keeps unrelated notes visible", function()
     local u = ui("")
     local blocks = {}

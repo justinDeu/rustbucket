@@ -12,6 +12,12 @@ local M = {}
 -- one block per run, its alias (or the task's focus name), its status, its
 -- recorded result and its output. Returns nil when the text is not the
 -- JSON the daemon writes, so the plain rows stand.
+local reasons = {
+  child_finished = "Agent finished", all_finished = "All agents finished",
+  message = "Message received", steer = "Steering received", queued = "Input queued",
+  notice = "New notification", timeout = "Wait timed out", nothing_running = "No running agents",
+}
+
 local function pretty(input, text, open, tool)
   local guarded = text:match("^%[harness:[^\n]*\n(.*)$")
   local source = guarded or text
@@ -20,6 +26,10 @@ local function pretty(input, text, open, tool)
   end
   local ok, payload = pcall(rb.json.decode, source)
   if not ok or type(payload) ~= "table" then
+    -- The shared output cap retains both ends and a reference to the
+    -- original. A clipped envelope cannot be parsed as JSON.
+    local notice = source:match("\n(%[tool output truncated: [^\n]+%])\n")
+    if tool == "wait" and notice and not open then return "Wait result shortened\n" .. notice end
     return nil
   end
   local function one(run)
@@ -34,7 +44,9 @@ local function pretty(input, text, open, tool)
     -- A schema child's recorded object: one compact line while the card is
     -- folded, an indented tree once it is open.
     local result = ""
-    if type(run.result) == "table" then
+    if tool == "wait" and not open and type(run.result) == "table" then
+      result = "\nStructured result received"
+    elseif type(run.result) == "table" then
       local encoded_ok, encoded = pcall(rb.json.encode, run.result, { pretty = open })
       if encoded_ok then
         result = "\n" .. encoded
@@ -46,13 +58,13 @@ local function pretty(input, text, open, tool)
   if payload.spawn_id then
     return one(payload)
   end
-  if type(payload.spawns) == "table" then
+  if type(payload.spawns) == "table" or (tool == "wait" and reasons[payload.reason]) then
     local lines = {}
-    for _, run in ipairs(payload.spawns) do
+    for _, run in ipairs(payload.spawns or {}) do
       lines[#lines + 1] = one(run)
     end
     if type(payload.reason) == "string" and payload.reason ~= "" then
-      table.insert(lines, 1, payload.reason)
+      table.insert(lines, 1, reasons[payload.reason] or (payload.reason:gsub("_", " ")))
     end
     return #lines > 0 and table.concat(lines, "\n") or "No agents waiting"
   end
@@ -89,7 +101,7 @@ function M.install(T, dispatch, diff)
   local function result_rows(vm, ctx)
     -- An error, or a launch-grouped child (the group's heading already
     -- names them), draws the plain rows.
-    if vm.result.is_error or vm.grouped == "launch" then
+    if (vm.result.is_error and vm.tool ~= "wait") or vm.grouped == "launch" then
       return nil
     end
     local text = pretty(vm.input, vm.result.text, vm.fold.open, vm.tool)
