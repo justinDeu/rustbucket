@@ -387,6 +387,11 @@ short notice; `/copy <n>` copies the n-th block with no window. With no reply
 yet a notice says so. The reply and the block walk mirror the `<C-y>` key's
 path in Rust, so both copy the same text.
 
+During a graceful restart, `/jobs` includes background jobs holding up the
+restart in other sessions. Select a row to see its owning session. Press
+`x` to stop that job, or close the panel and use `/swap cancel` to keep
+the daemon and jobs running. A restart never replays a shell command.
+
 ## Thinking
 
 Ctrl+O also reveals routine model context such as available skills,

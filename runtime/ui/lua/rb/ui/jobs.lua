@@ -199,6 +199,25 @@ local M = {}
 -- The window that is open, so a second /jobs brings it forward.
 local open_view
 
+-- A restart is daemon-wide. Reuse the owner's wait report, which names
+-- the session that can stop each job. Never pretend to own its log.
+local blockers = {}
+local function swap_changed(event)
+  blockers = {}
+  for _, item in ipairs(event.wait or {}) do
+    if item.kind == "job" and item.id and item.session and item.session ~= "" then
+      blockers[item.id] = {
+        id = item.id, command = item.title, status = "running", started_at = item.since,
+        restart_owner = item.session,
+      }
+    end
+  end
+  if open_view and open_view:is_mounted() then open_view:redraw() end
+end
+for _, phase in ipairs({ "requested", "waiting", "switching", "committed", "cancelled", "rolled_back" }) do
+  rb.ui.on("daemon.swap." .. phase, swap_changed)
+end
+
 -- Bytes read from the end of a log for its tail, and the most rows a tail
 -- takes in the view.
 local TAIL_BYTES = 8192
@@ -349,13 +368,21 @@ end
 -- The rows of the table: one per job, running first.
 local function job_rows(state, now)
   local rows = {}
-  for _, job in ipairs(display_order(jobs_of(state).items)) do
+  local items, seen = {}, {}
+  for _, job in ipairs(jobs_of(state).items or {}) do
+    seen[job.id] = true
+    items[#items + 1] = job
+  end
+  for id, blocker in pairs(blockers) do
+    if not seen[id] then items[#items + 1] = blocker end
+  end
+  for _, job in ipairs(display_order(items)) do
     local glyph, label, tone = job_look(job)
     rows[#rows + 1] = {
       id = job.id,
       glyph = glyph,
       name = tostring(job.id),
-      state = label,
+      state = job.restart_owner and "restart" or label,
       started = tonumber(job.started_at) and clock_of(job.started_at) or "",
       time = clock.format(clock.elapsed(job, now)),
       command = one_line(job.command),
@@ -381,11 +408,11 @@ local function stop(row, wctx)
     return nil
   end
   rb.ui.notify({ text = "stopping " .. tostring(row.job.id) .. "…" })
-  return wctx.ipc.request("KillJob", { session_id = wctx.session_id, job_id = row.job.id })
+  return wctx.ipc.request("KillJob", { session_id = row.job.restart_owner or wctx.session_id, job_id = row.job.id })
 end
 
 local function copy_path(row)
-  if not row then
+  if not row or row.job.restart_owner then
     return nil
   end
   local path = tostring(row.job.log_path or "")
@@ -400,7 +427,7 @@ end
 -- daemon wrote, so it reads like any other, and a job that never wrote has
 -- no file to open.
 local function open_log(row)
-  if not row then
+  if not row or row.job.restart_owner then
     return nil
   end
   local path = tostring(row.job.log_path or "")
@@ -451,7 +478,10 @@ function M.detail(job, width, now, size)
   local fields = {
     { "status", { badge, { text = "  " .. took .. (running and " elapsed" or " total"), style = "ui.kv.value" } } },
   }
-  if running then
+  if job.restart_owner then
+    fields[#fields + 1] = { "session", visible(job.restart_owner) }
+    fields[#fields + 1] = { "restart", "Waiting for this job · x stops it · /swap cancel keeps it running" }
+  elseif running then
     fields[#fields + 1] = { "limit", "none · runs until it ends or you stop it", style = "ui.muted" }
   end
   if tonumber(job.started_at) then
@@ -466,6 +496,7 @@ function M.detail(job, width, now, size)
   -- A long command takes three rows at most.
   local room = math.max(16, width - 10) * 3
   fields[#fields + 1] = { "command", text.ellipsize(visible(one_line(job.command)), room) }
+  if job.restart_owner then return text.kv_lines(fields, { width = width, key_width = 7 }) end
   fields[#fields + 1] = { "log", visible(tostring(job.log_path or "")) }
   fields[#fields + 1] = { "output", size_text(size or job.log_bytes) .. " in the log" }
   return text.kv_lines(fields, { width = width, key_width = 7 })
@@ -520,6 +551,7 @@ end
 ---@return table[] boxes
 function M.panel(job, width, height, now)
   local text = rb.ui.kit.text
+  if job.restart_owner then return { text.stack(M.detail(job, width, now)) } end
   local lines, size = M.read_tail(tostring(job.log_path or ""), TAIL_ROWS)
   local facts = M.detail(job, width, now, size)
   local boxes = {}
@@ -637,7 +669,7 @@ rb.ui.command.register("jobs", {
     local id = ctx.args[2]
     if action == "kill" and id and id ~= "" then
       return ctx.ipc.request("KillJob", {
-        session_id = ctx.session_id,
+        session_id = blockers[id] and blockers[id].restart_owner or ctx.session_id,
         job_id     = id,
       })
     end

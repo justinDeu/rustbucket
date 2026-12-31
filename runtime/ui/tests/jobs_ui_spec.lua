@@ -193,6 +193,25 @@ describe("the status line", function()
 end)
 
 describe("/jobs", function()
+  it("lists a restart blocker from another session and directs stop to its owner", function()
+    local u = ui()
+    u:command("/jobs")
+    receive_list(u, {})
+    u:receive({ DaemonSwap = { event = { kind = "waiting", generation = 2, elapsed_ms = 10, wait = {
+      { kind = "job", session = "child-42", id = "job_web", title = "serve web", since = NOW - 7 },
+      { kind = "job", session = "", title = "development", since = NOW },
+    } } } })
+    local screen = joined(u:text())
+    assert.matches(screen, "child%-42")
+    assert.matches(screen, "job_web")
+    u:press("x")
+    local sent
+    for _, request in ipairs(u:sent()) do sent = request.KillJob or sent end
+    assert.same({ session_id = "child-42", job_id = "job_web" }, sent)
+    u:receive({ DaemonSwap = { event = { kind = "cancelled", generation = 2, reason = "owner" } } })
+    assert.matches(joined(u:text()), "No background jobs")
+  end)
+
   it("lists the jobs with their times", function()
     local u = ui()
     u:command("/jobs")
