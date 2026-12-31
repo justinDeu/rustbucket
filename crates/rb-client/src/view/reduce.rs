@@ -1684,6 +1684,10 @@ pub fn reduce(snapshot: &mut SessionView, event: ServerEvent) -> anyhow::Result<
                         "elapsed_ms": run.elapsed_ms,
                         "usage": run.usage,
                         "last_context_tokens": run.last_context_tokens,
+                        "reasoning_effort": run.reasoning_effort,
+                        "context_window": run.context_window,
+                        "last_usage": run.last_usage,
+                        "session_cost": run.session_cost,
                         "activity": run.activity,
                         "model": run.model,
                         "last_action": run.last_action,
@@ -3454,6 +3458,10 @@ mod tests {
                         ..Default::default()
                     }),
                     last_context_tokens: 20,
+                    reasoning_effort: Some(rb_schema::model::ReasoningEffort::High),
+                    context_window: Some(100),
+                    last_usage: None,
+                    session_cost: None,
                     activity: Some("thinking".into()),
                     model: Some("anthropic/claude-sonnet-5-5".into()),
                     last_action: Some("Read engine.rs".into()),
@@ -3486,6 +3494,8 @@ mod tests {
         assert_eq!(snap.runs.by_id["c"]["started_at"], 123);
         assert_eq!(snap.runs.by_id["c"]["elapsed_ms"], 456);
         assert_eq!(snap.runs.by_id["c"]["usage"]["input_tokens"], 17);
+        assert_eq!(snap.runs.by_id["c"]["reasoning_effort"], "high");
+        assert_eq!(snap.runs.by_id["c"]["context_window"], 100);
         assert_eq!(snap.runs.by_id["c"]["activity"], "thinking");
         assert_eq!(snap.runs.by_id["c"]["model"], "anthropic/claude-sonnet-5-5");
         assert_eq!(snap.runs.by_id["c"]["last_action"], "Read engine.rs");

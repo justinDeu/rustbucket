@@ -496,6 +496,10 @@ impl SpawnService {
             elapsed_ms: Some(0),
             usage: None,
             last_context_tokens: 0,
+            reasoning_effort: None,
+            context_window: None,
+            last_usage: None,
+            session_cost: None,
             activity: None,
             model: None,
             last_action: None,
@@ -588,6 +592,10 @@ impl SpawnService {
             elapsed_ms: Some(0),
             usage: None,
             last_context_tokens: 0,
+            reasoning_effort: None,
+            context_window: None,
+            last_usage: None,
+            session_cost: None,
             activity: None,
             model: None,
             last_action: None,
@@ -908,6 +916,13 @@ impl SpawnService {
             if let Some(context) = context {
                 row.last_context_tokens = context;
             }
+            if let ServerEvent::UsageUpdated {
+                turn, session_cost, ..
+            } = event
+            {
+                row.last_usage = Some(turn.clone());
+                row.session_cost = *session_cost;
+            }
             if let Some(usage) = usage {
                 row.usage = Some(usage.clone());
             }
@@ -917,10 +932,18 @@ impl SpawnService {
     }
 
     /// Record the child's model, `provider/model`, once it is known.
-    pub(crate) fn set_model(&self, id: &str, model: &str) {
+    pub(crate) fn set_model(
+        &self,
+        id: &str,
+        model: &str,
+        effort: Option<rb_schema::model::ReasoningEffort>,
+        window: Option<u32>,
+    ) {
         let mut roster = self.roster.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(row) = roster.iter_mut().find(|row| row.run_id == id) {
             row.model = Some(model.to_string());
+            row.reasoning_effort = effort;
+            row.context_window = window;
         }
     }
 
@@ -2628,9 +2651,19 @@ mod tests {
     fn last_action_follows_tool_calls_and_survives_their_end() {
         let spawns = service();
         reg(&spawns, "c", "p", "work");
-        spawns.set_model("c", "anthropic/claude-sonnet-5-5");
+        spawns.set_model(
+            "c",
+            "anthropic/claude-sonnet-5-5",
+            Some(rb_schema::model::ReasoningEffort::High),
+            Some(200_000),
+        );
         let row = spawns.roster_of("p").remove(0);
         assert_eq!(row.model.as_deref(), Some("anthropic/claude-sonnet-5-5"));
+        assert_eq!(row.context_window, Some(200_000));
+        assert_eq!(
+            row.reasoning_effort,
+            Some(rb_schema::model::ReasoningEffort::High)
+        );
         assert_eq!(row.last_action, None);
 
         spawns.observe(

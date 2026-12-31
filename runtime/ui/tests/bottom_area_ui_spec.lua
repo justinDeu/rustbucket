@@ -290,12 +290,11 @@ describe("the status line", function()
     permission = { current_mode = "plan" },
   }
 
-  it("names the model and the folder, not the provider, effort or full path", function()
+  it("names the model, effort and folder", function()
     local u = ui()
     local line = u:statusline(STATE)
-    assert.matches(line, "glm%-5%.3 │ rustbucket")
+    assert.matches(line, "glm%-5%.3 %(high%) │ rustbucket")
     assert.falsy(line:find("zai-coding", 1, true))
-    assert.falsy(line:find("high", 1, true))
     assert.falsy(line:find("/home/me", 1, true))
   end)
 

@@ -335,10 +335,10 @@ fn spawn_activity_names_only_the_background_child() {
 // --- model and permission mode -----------------------------------------
 
 #[test]
-fn model_is_the_name_alone_and_the_effort_is_a_segment_of_its_own() {
+fn model_includes_effort_and_the_effort_segment_stays_available() {
     let host = host();
     let state = json!({ "model": { "current": "glm-4.7", "reasoning_effort": "high" } });
-    assert_eq!(text(&host, "model", state.clone()), "glm-4.7");
+    assert_eq!(text(&host, "model", state.clone()), "glm-4.7 (high)");
     assert_eq!(text(&host, "effort", state), "high");
     assert_eq!(
         text(
@@ -445,13 +445,13 @@ fn the_default_line_shows_every_segment_when_there_is_room() {
     let host = host();
     let line = line_text(&render(&host, &full_state(), 140));
     for want in [
-        "sonnet │ rustbucket │ main ●1 │ ctx 84k/200k (42%) │ $4.50",
+        "sonnet (high) │ rustbucket │ main ●1 │ ctx 84k/200k (42%) │ $4.50",
         "? shortcuts │ regular",
     ] {
         assert!(line.contains(want), "{want:?} missing from {line:?}");
     }
     // Idle says nothing: the status shows only while something happens.
-    for gone in ["INSERT", "anthropic", "high", "/repo", "idle"] {
+    for gone in ["INSERT", "anthropic", "/repo", "idle"] {
         assert!(!line.contains(gone), "{gone:?} in {line:?}");
     }
 }
@@ -593,7 +593,7 @@ fn the_status_stays_visible_at_common_widths_with_a_long_cwd() {
     for width in [100u16, 120] {
         let line = line_text(&render(&host, &state, width));
         assert!(
-            line.contains("claude-sonnet-4-5 │ inside"),
+            line.contains("claude-sonnet-4-5 (high) │ inside"),
             "width {width}: {line:?}"
         );
         assert!(
@@ -670,7 +670,7 @@ fn patching_the_segments_keeps_the_separator() {
         .call(state)
         .unwrap();
     let line = line_text(&render_node_from_lua_value(rendered).unwrap());
-    assert!(line.contains("sonnet | regular"), "{line:?}");
+    assert!(line.contains("sonnet (high) | regular"), "{line:?}");
 }
 
 #[test]

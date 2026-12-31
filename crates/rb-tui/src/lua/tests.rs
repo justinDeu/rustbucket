@@ -1090,7 +1090,7 @@ fn statusline_handles_tui_snapshot_shape() {
 }
 
 #[test]
-fn statusline_leaves_the_reasoning_effort_out_of_the_model_segment() {
+fn statusline_groups_effort_with_the_model() {
     let host = make_host();
     host.load_stdlib().expect("load_stdlib ok");
     let rendered: Value = host
@@ -1113,8 +1113,7 @@ fn statusline_leaves_the_reasoning_effort_out_of_the_model_segment() {
         .eval()
         .expect("statusline render ok");
     let text = collect_text(&render_node_from_lua_value(rendered).expect("render node ok"));
-    assert!(text.contains("gpt-5.4"), "{text}");
-    assert!(!text.contains("high"), "{text}");
+    assert!(text.contains("gpt-5.4 (high)"), "{text}");
 }
 
 /// `/effort high` sends a typed `SetReasoningEffort` request.

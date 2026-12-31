@@ -92,20 +92,17 @@ rb.ui.statusline.segment("provider", {
   end,
 })
 
--- The model alone: the provider is its own segment, and so is the effort.
--- While a child's view is open it is the child's model.
+-- The same fields describe the active session in the lead and child views.
 rb.ui.statusline.segment("model", {
   render = function(state)
-    local observation = state.observation
-    local runs = state.runs and state.runs.by_id
-    local run = type(observation) == "table" and type(runs) == "table"
-      and runs[observation.child_id] or nil
-    if type(run) == "table" and type(run.model) == "string" and run.model ~= "" then
-      return { text = run.model:match("([^/]+)$") or run.model, style = "body.dim" }
-    end
     local model = (state.model and state.model.current)
-      or (state.session and state.session.model)
-      or "—"
+      or (state.session and state.session.model) or "—"
+    local effort = (state.model and state.model.reasoning_effort)
+      or (state.status and state.status.effort)
+    if type(effort) == "string" and effort ~= "" then
+      return { text = model .. " (" .. effort .. ")", style = "body.dim",
+        forms = { { text = model, style = "body.dim" } } }
+    end
     return { text = model, style = "body.dim" }
   end,
 })

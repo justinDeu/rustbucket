@@ -98,6 +98,15 @@ pub struct RunInfo {
     /// Latest context occupancy reported by this child, distinct from cumulative usage.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub last_context_tokens: u32,
+    /// Effective child selection, including its own window and last request.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_effort: Option<crate::model::ReasoningEffort>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_window: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_usage: Option<crate::usage::Usage>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_cost: Option<f64>,
     /// Event-derived activity label, not model text or tool output.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub activity: Option<String>,

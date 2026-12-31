@@ -226,10 +226,10 @@ describe("the statusline", function()
     local u = rb.test.ui({ size = { width = 160, height = 24 } })
     local line = u:statusline({
       provider = { current = "zai-coding" },
-      model = { current = "glm-4.7" },
+      model = { current = "glm-4.7", reasoning_effort = "high" },
     })
     assert.falsy(line:find("zai-coding", 1, true))
-    assert.matches(line, "glm%-4%.7")
+    assert.matches(line, "glm%-4%.7 %(high%)")
   end)
 
 end)

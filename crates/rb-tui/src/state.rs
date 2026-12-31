@@ -134,6 +134,54 @@ impl TuiSnapshot {
         })
     }
 
+    /// Project the selected child into the ordinary status fields. The
+    /// attached session keeps ownership of approvals, drafts and transport.
+    fn child_status(&self, json: &mut serde_json::Value) {
+        let empty = serde_json::Value::Null;
+        let row = self.viewed_run().unwrap_or(&empty);
+        let full = row["model"].as_str().unwrap_or_default();
+        let (provider, model) = full.split_once('/').unwrap_or(("", full));
+        let context = row["last_context_tokens"].as_u64().unwrap_or_default();
+        let window = row["context_window"]
+            .as_u64()
+            .and_then(|n| u32::try_from(n).ok());
+        let last =
+            serde_json::from_value::<rb_schema::usage::Usage>(row["last_usage"].clone()).ok();
+        let total = serde_json::from_value::<rb_schema::usage::Usage>(row["usage"].clone())
+            .unwrap_or_default();
+        json["provider"]["current"] = provider.into();
+        json["model"]["current"] = model.into();
+        json["model"]["provider"] = provider.into();
+        json["model"]["reasoning_effort"] = row["reasoning_effort"].clone();
+        json["model"]["context_window"] = window.into();
+        let status = &mut json["status"];
+        status["provider"] = provider.into();
+        status["model"] = model.into();
+        status["effort"] = row["reasoning_effort"].clone();
+        status["context"] =
+            serde_json::json!(rb_schema::status::ContextStatus::of(context, window));
+        status["last_usage"] =
+            serde_json::json!(last.as_ref().map(rb_schema::status::UsageSplit::of));
+        status["session_cost"] = row["session_cost"].clone();
+        status["breakdown"] = serde_json::Value::Null;
+        if self.status.provider != provider {
+            status["rate_limits"] = serde_json::Value::Null;
+        }
+        let last = last.unwrap_or_default();
+        json["usage"] = serde_json::json!(UsageSnapshot {
+            last_context_tokens: context as u32,
+            session_total_tokens: total.total_tokens(),
+            last_input_tokens: last.input_tokens,
+            last_output_tokens: last.output_tokens,
+            last_cache_read_tokens: last.cache_read_tokens.unwrap_or(0),
+            last_cache_creation_tokens: last.cache_creation_tokens.unwrap_or(0),
+            session_input_tokens: total.input_tokens,
+            session_output_tokens: total.output_tokens,
+            session_cache_read_tokens: total.cache_read_tokens.unwrap_or(0),
+            session_cache_creation_tokens: total.cache_creation_tokens.unwrap_or(0),
+        });
+    }
+
     /// The state as the Lua side reads it: the view, with the terminal's
     /// fields put where the panels look for them.
     pub fn to_json(&self) -> serde_json::Result<serde_json::Value> {
@@ -142,6 +190,7 @@ impl TuiSnapshot {
         // a child's ask comes to its top-level session, and the card names
         // the agent that asks.
         if let Some(observation) = &self.observation {
+            self.child_status(&mut json);
             json["observation"] = self.observation_json(observation);
             json["transcript"] = serde_json::to_value(self.displayed_transcript())?;
             json["transcript"]["streaming"]["live_output"] =
@@ -920,6 +969,37 @@ impl InputHistory {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ordinary_status_fields_follow_the_selected_child_then_restore_the_parent() {
+        let mut snap = TuiSnapshot::from(SessionView {
+            session_id: Some("parent".into()),
+            ..Default::default()
+        });
+        snap.status.model = "lead".into();
+        snap.usage.last_context_tokens = 90;
+        snap.runs.by_id.insert(
+            "c".into(),
+            serde_json::json!({
+                "model":"remote/vendor/model", "reasoning_effort":"high",
+                "context_window":200, "last_context_tokens":50,
+                "usage":{"input_tokens":400,"output_tokens":20},
+                "last_usage":{"input_tokens":45,"output_tokens":5},
+            }),
+        );
+        snap.begin_observation("watch".into(), "c".into());
+        let state = snap.to_json().unwrap();
+        assert_eq!(state["model"]["current"], "vendor/model");
+        assert_eq!(state["provider"]["current"], "remote");
+        assert_eq!(state["model"]["reasoning_effort"], "high");
+        assert_eq!(state["status"]["effort"], "high");
+        assert_eq!(state["status"]["context"]["percent"], 25);
+        assert_eq!(state["usage"]["last_context_tokens"], 50);
+        assert_eq!(state["usage"]["session_total_tokens"], 420);
+        snap.observation = None;
+        assert_eq!(snap.to_json().unwrap()["status"]["model"], "lead");
+        assert_eq!(snap.usage.last_context_tokens, 90);
+    }
 
     #[test]
     fn a_default_snapshot_has_no_session_and_no_daemon_link() {

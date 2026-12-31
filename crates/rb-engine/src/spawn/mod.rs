@@ -231,8 +231,13 @@ impl Engine {
                 facts,
             ),
         };
-        self.spawns
-            .set_model(&id, &format!("{}/{}", plan.provider, plan.model));
+        self.spawns.set_model(
+            &id,
+            &format!("{}/{}", plan.provider, plan.model),
+            plan.effort,
+            self.model_catalog()
+                .context_window(&plan.provider, &plan.model),
+        );
         // Which run of the child session this is, for the end notice: a
         // resumed run's notice must not collide with, or be mistaken for,
         // the run before it.
@@ -1347,8 +1352,13 @@ impl Engine {
         };
         drop(slot);
         if !background {
-            self.spawns
-                .set_model(&id, &format!("{}/{}", plan.provider, plan.model));
+            self.spawns.set_model(
+                &id,
+                &format!("{}/{}", plan.provider, plan.model),
+                plan.effort,
+                self.model_catalog()
+                    .context_window(&plan.provider, &plan.model),
+            );
         }
         let mut guard = RunGuard {
             engine: self.clone(),

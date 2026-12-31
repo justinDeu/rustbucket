@@ -942,6 +942,11 @@ screen (`●` on main, `▸` on a child, in `agents.current`), and the box's
 title names it. Enter on a row of the list enters that agent, so the same
 steps lead down the tree.
 
+The default status line shows the selected model and its reasoning effort in
+parentheses. Custom segments read the same `state.model`, `state.provider.current`,
+`state.status.context`, `state.status.effort` and `state.usage` fields when
+visiting a child. The attached session still owns approvals and navigation.
+
 The tree shows the latest reported context size (`ctx`) of each child.
 The totals in `/agents` add up all requests in that child's session.
 Each request counts its whole prompt, including repeated and cached
