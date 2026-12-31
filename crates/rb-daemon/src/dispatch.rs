@@ -22,6 +22,7 @@ fn passes_handoff_fence(request: &ClientRequest) -> bool {
             | ClientRequest::CancelMonitor { .. }
             | ClientRequest::CancelSwap { .. }
             | ClientRequest::CancelServedTool { .. }
+            | ClientRequest::WatchChild { .. }
             | ClientRequest::UnwatchChild { .. }
             | ClientRequest::GetVersion
             | ClientRequest::Returning

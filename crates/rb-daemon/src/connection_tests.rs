@@ -4211,6 +4211,9 @@ async fn child_observation_socket_authorization_handoff_completion_and_cleanup()
             )
             .await;
     }
+    // A restart must not hide the work it is waiting for or relax
+    // observation authority. Watch, switch and unwatch during the drain.
+    let generation = s.app.begin_swap().unwrap();
     for client in [&mut reader, &mut unrelated] {
         client
             .send(ClientRequest::WatchChild {
@@ -4281,6 +4284,7 @@ async fn child_observation_socket_authorization_handoff_completion_and_cleanup()
         owner.assert_loop_reads().await;
         assert_eq!(bus.observer_count(), 0);
     }
+    s.app.reopen_handoff(generation).unwrap();
     owner
         .send(ClientRequest::WatchChild {
             observer_id: "revoked".into(),
