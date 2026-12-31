@@ -79,8 +79,9 @@ ends its session. The daemon keeps running.
   agents and clients, and `rustbucket detach` detaches a client.
 - `rustbucket run "prompt"` is a client with no UI, for scripts and CI.
 - `rustbucket server restart` waits for active work, checkpoints sessions
-  and checks that interactive clients reconnect. While it waits it lists
-  the sessions and agents holding up the restart. Idle terminals can stay
+  and checks that interactive clients reconnect. Its table shows remaining
+  work, newly added and cleared entries, elapsed time and the refresh
+  interval. Redirected output only reports changes. Idle terminals can stay
   open. Ctrl-C cancels a pending drain. If builds are incompatible, finish
   the work, close the clients and resume with the matching build. A cold
   restart with `--force` can interrupt all sessions.

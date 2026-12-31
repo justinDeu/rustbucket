@@ -233,7 +233,15 @@ fn restart_wait_identifies_the_owner_and_agent() {
         pid: Some(15),
         id: Some("agent-1".into()),
     };
-    let line = describe_wait(&wait);
+    let line = describe_wait(&wait, "waiting");
+    let before = [wait.clone()];
+    let mut other = wait.clone();
+    other.id = Some("agent-2".into());
+    let rows = wait_table(Some(&before), &[other], 12_000, Some(3), 10);
+    assert!(rows[0].contains("12s · 1 waiting · 1 new · 1 cleared"));
+    assert!(rows[1].contains("every 3s"));
+    assert!(rows[3].starts_with("new"));
+    assert_eq!(fitted("台中台中", 5), "台中…");
     for label in ["scout review", "parent-42", "agent-1", "pid 15"] {
         assert!(line.contains(label), "{line:?}");
     }

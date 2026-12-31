@@ -777,6 +777,7 @@ impl Shared {
                             generation,
                             wait,
                             elapsed_ms: elapsed.as_millis() as u64,
+                            refresh_secs: Some(tick.as_secs()),
                         })
                         .await;
                 }

@@ -88,6 +88,9 @@ pub enum SwapEvent {
         generation: u64,
         wait: Vec<WaitItem>,
         elapsed_ms: u64,
+        /// Maximum seconds until the next poll. Older servers omit it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        refresh_secs: Option<u64>,
     },
     /// The drain is over: the old daemon checkpoints and hands over.
     Switching { generation: u64, to_build: String },
@@ -193,6 +196,7 @@ mod tests {
                 id: None,
             }],
             elapsed_ms: 1500,
+            refresh_secs: Some(5),
         };
         let json = serde_json::to_value(&event).unwrap();
         assert_eq!(json["kind"], "waiting");

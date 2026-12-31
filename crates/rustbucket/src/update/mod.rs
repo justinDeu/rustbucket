@@ -598,18 +598,25 @@ async fn request_swap(
     let (requested, mut started) = tokio::sync::oneshot::channel();
     let mut requested = Some(requested);
     let request = Request::Swap(SwapRequest { binary, kind });
-    let mut last_wait = None;
+    let mut display = WaitDisplay::default();
     let streaming = control::call_streaming(&paths.socket_path, request, move |event| {
         if let SwapEvent::Requested { generation, .. } = &event
             && let Some(sender) = requested.take()
         {
             let _ = sender.send(*generation);
         }
-        if !json && let SwapEvent::Waiting { wait, .. } = &event {
-            if last_wait.as_ref() == Some(wait) {
+        if !json {
+            if let SwapEvent::Waiting {
+                wait,
+                elapsed_ms,
+                refresh_secs,
+                ..
+            } = &event
+            {
+                display.draw(wait, *elapsed_ms, *refresh_secs);
                 return;
             }
-            last_wait = Some(wait.clone());
+            display.clear();
         }
         print_event(json, &event);
     });
@@ -674,21 +681,7 @@ fn print_event(json: bool, event: &SwapEvent) {
         SwapEvent::Requested { to_build, .. } => {
             eprintln!("Preparing server {to_build}");
         }
-        SwapEvent::Waiting {
-            wait, elapsed_ms, ..
-        } => {
-            eprintln!(
-                "Waiting ({}s) · Ctrl-C to cancel{}",
-                elapsed_ms / 1000,
-                if wait.is_empty() {
-                    " · finishing the last admitted work".to_string()
-                } else {
-                    wait.iter()
-                        .map(|item| format!("\n  • {}", describe_wait(item)))
-                        .collect::<String>()
-                }
-            );
-        }
+        SwapEvent::Waiting { .. } => {} // Handled by WaitDisplay.
         SwapEvent::Switching { .. } => eprintln!("Saving sessions and switching servers…"),
         SwapEvent::Cancelled { reason, .. } => eprintln!("cancelled: {reason}"),
         SwapEvent::RolledBack { reason, .. } => eprintln!("rolled back: {reason}"),
@@ -696,28 +689,168 @@ fn print_event(json: bool, event: &SwapEvent) {
     }
 }
 
-fn describe_wait(item: &WaitItem) -> String {
+#[derive(Default)]
+struct WaitDisplay {
+    previous: Option<Vec<WaitItem>>,
+    lines: usize,
+}
+
+impl WaitDisplay {
+    fn clear(&mut self) {
+        if self.lines > 0 {
+            eprint!("\x1b[{}A\r\x1b[J", self.lines);
+            self.lines = 0;
+        }
+    }
+
+    fn draw(&mut self, wait: &[WaitItem], elapsed: u64, refresh: Option<u64>) {
+        use std::io::IsTerminal;
+        let interactive = std::io::stderr().is_terminal()
+            && std::env::var_os("TERM").is_none_or(|term| term != "dumb");
+        if !interactive && self.previous.as_deref() == Some(wait) {
+            return;
+        }
+        let (width, height) = if interactive {
+            terminal_bounds()
+        } else {
+            (usize::MAX, usize::MAX)
+        };
+        let rows = wait_table(self.previous.as_deref(), wait, elapsed, refresh, height);
+        self.clear();
+        for row in &rows {
+            eprintln!("{}", fitted(row, width));
+        }
+        self.lines = if interactive { rows.len() } else { 0 };
+        self.previous = Some(wait.to_vec());
+    }
+}
+
+fn terminal_bounds() -> (usize, usize) {
+    let mut size = std::mem::MaybeUninit::<libc::winsize>::uninit();
+    // SAFETY: TIOCGWINSZ initializes one winsize on success. stderr is
+    // borrowed for this call and no pointer escapes it.
+    if unsafe { libc::ioctl(libc::STDERR_FILENO, libc::TIOCGWINSZ, size.as_mut_ptr()) } == 0 {
+        // SAFETY: the ioctl succeeded.
+        let size = unsafe { size.assume_init() };
+        if size.ws_col > 0 && size.ws_row > 0 {
+            return (
+                (size.ws_col as usize).saturating_sub(1),
+                (size.ws_row as usize).saturating_sub(1),
+            );
+        }
+    }
+    (70, 20)
+}
+
+fn fitted(text: &str, width: usize) -> String {
+    use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+    let clean: String = text
+        .chars()
+        .map(|ch| if ch.is_control() { ' ' } else { ch })
+        .collect();
+    if clean.width() <= width {
+        return clean;
+    }
+    if width == 0 {
+        return String::new();
+    }
+    let mut remaining = width - 1;
+    let mut output = String::new();
+    for ch in clean.chars() {
+        let Some(left) = remaining.checked_sub(ch.width().unwrap_or(0)) else {
+            break;
+        };
+        remaining = left;
+        output.push(ch);
+    }
+    output.push('…');
+    output
+}
+
+fn same_work(a: &WaitItem, b: &WaitItem) -> bool {
+    a.kind == b.kind
+        && a.session == b.session
+        && a.id == b.id
+        && a.since == b.since
+        && (a.id.is_some() || a.title == b.title)
+}
+
+fn wait_table(
+    previous: Option<&[WaitItem]>,
+    wait: &[WaitItem],
+    elapsed: u64,
+    refresh: Option<u64>,
+    height: usize,
+) -> Vec<String> {
+    let gone = previous
+        .unwrap_or_default()
+        .iter()
+        .filter(|old| !wait.iter().any(|row| same_work(old, row)))
+        .count();
+    let added = wait
+        .iter()
+        .filter(|row| previous.is_some_and(|last| !last.iter().any(|old| same_work(old, row))))
+        .count();
+    let mut rows = vec![format!(
+        "Restart · {}s · {} waiting · {} new · {} cleared",
+        elapsed / 1000,
+        wait.len(),
+        added,
+        gone
+    )];
+    let next = refresh.map_or_else(
+        || "Refresh on change or heartbeat".to_string(),
+        |secs| format!("Refresh on change or every {secs}s"),
+    );
+    rows.push(format!("{next} · Ctrl-C cancels restart"));
+    if wait.is_empty() {
+        rows.push("Finishing admitted work".to_string());
+    } else {
+        rows.push("STATE    KIND      SESSION       WORK".into());
+        let room = height.saturating_sub(3);
+        let shown = if wait.len() > room {
+            room.saturating_sub(1)
+        } else {
+            wait.len()
+        };
+        for row in wait.iter().take(shown) {
+            let new = previous.is_some_and(|last| !last.iter().any(|old| same_work(old, row)));
+            rows.push(describe_wait(row, if new { "new" } else { "waiting" }));
+        }
+        if shown < wait.len() {
+            rows.push(format!("… {} more", wait.len() - shown));
+        }
+    }
+    if wait
+        .iter()
+        .any(|item| item.kind == rb_ipc::swap::WaitKind::Job)
+        && rows.len() < height
+    {
+        rows.push("Use /jobs to inspect or stop a background job.".into());
+    }
+    rows.truncate(height);
+    rows
+}
+
+fn describe_wait(item: &WaitItem, state: &str) -> String {
     let kind = serde_json::to_value(item.kind)
         .ok()
         .and_then(|value| value.as_str().map(str::to_string))
         .unwrap_or_default();
-    // Commands and session titles can contain terminal controls or newlines.
-    let title: String = item
-        .title
-        .chars()
-        .map(|ch| if ch.is_control() { ' ' } else { ch })
-        .collect();
-    let mut line = format!("{kind} {title}");
+    let owner = if item.session.is_empty() {
+        "daemon".into()
+    } else {
+        fitted(&item.session, 12)
+    };
+    let mut line = format!("{state:<8} {kind:<9} {owner:<13} ");
     if let Some(id) = &item.id {
-        line.push_str(&format!(" [{id}]"));
-    }
-    if !item.session.is_empty() && item.session != title {
-        line.push_str(&format!(" (session {})", item.session));
+        line.push_str(&format!("[{id}] "));
     }
     if let Some(pid) = item.pid {
-        line.push_str(&format!(" (pid {pid})"));
+        line.push_str(&format!("pid {pid} "));
     }
-    line
+    line.push_str(&item.title);
+    fitted(&line, usize::MAX)
 }
 
 /// The supervisor's outcome for `generation`, once it wrote it.
