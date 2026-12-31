@@ -344,20 +344,26 @@ describe("structured tool results", function()
     assert.matches(screen, "resumed inspect")
   end)
 
-  it("compacts only the goal plugin's automatic turn notes", function()
+  it("shows routine context only with Ctrl+O and keeps unrelated notes visible", function()
     local u = ui("")
-    for _, case in ipairs({
-      { "plugin:goal", "goal.active_continue", true },
-      { "plugin:goal", "goal.active", false },
-      { "plugin:other", "goal.active_continue", false },
+    local blocks = {}
+    for i, case in ipairs({
+      { "plugin:goal", "goal", "goal.active_continue" },
+      { "plugin:goal", "goal", "goal.status" },
+      { "plugin:reminders", "date", "today" },
+      { "core", "skills", "skills" },
+      { "plugin:other", "goal", "goal.active_continue" },
+      { "core", "steering_context", "internal" },
     }) do
-      local screen = joined(u:text("transcript", { transcript = { messages = {
-        { id = case[1] .. case[2], role = "Note", content = {
-          { type = "reminder", kind = "goal", source = case[1], key = case[2], text = "model instructions" },
-        } },
-      } } }))
-      assert.equal(screen:find("Continuing goal", 1, true) ~= nil, case[3], screen)
-      assert.equal(screen:find("model instructions", 1, true) == nil, case[3], screen)
+      blocks[i] = { type = "reminder", kind = case[2], source = case[1], key = case[3], text = "context " .. i }
+    end
+    u:receive({ MessageAdded = { message = { id = "notes", role = "Note", created_at = 1, content = blocks } } })
+    for _, expanded in ipairs({ false, true, false }) do
+      local screen = joined(u:text())
+      for i = 1, 6 do
+        assert.equal(i == 5 or (expanded and i < 5), screen:find("context " .. i, 1, true) ~= nil, screen)
+      end
+      u:press("<C-o>")
     end
     assert.same(u:diagnostics(), {})
   end)

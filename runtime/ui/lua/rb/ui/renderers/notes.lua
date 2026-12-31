@@ -41,11 +41,6 @@ local function preview(block, ctx)
   local source = tostring(block.source or "?")
   local body = tostring(block.text or "")
   local kind = tostring(block.kind or "note")
-  -- The panel already shows the objective. Keep automatic turn boundaries
-  -- visible without repeating the instructions the model received.
-  if source == "plugin:goal" and kind == "goal" and block.key == "goal.active_continue" then
-    return "Continuing goal", "", ""
-  end
   if kind == "agent_message" then
     -- The sender and trust label already identify the delegation. Only
     -- omit a matching trailer, never instructions or quoted examples.

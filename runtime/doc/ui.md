@@ -389,6 +389,9 @@ path in Rust, so both copy the same text.
 
 ## Thinking
 
+Ctrl+O also reveals routine model context such as available skills,
+date and goal reminders. Agent messages and background results stay visible.
+
 Thinking blocks show one dim line. While streaming, the preview types a sentence or heading one grapheme at a time,
 holds it for three seconds and erases it when the next preview is ready. When the small tier is set,
 the daemon can send up to 1,600 bytes of recent visible thinking to

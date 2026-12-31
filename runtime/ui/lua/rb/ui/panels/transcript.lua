@@ -921,7 +921,16 @@ local function append_block_rows(body, block, width, ctx, results, call_ids, fol
   local block_type = tostring(block.type or "text")
   local reviewing = reviewing_ids(ctx)
   -- Steering context is model-only scaffolding, not a user message or note.
-  if block_type == "reminder" and block.kind == "steering_context" then return end
+  if block_type == "reminder" then
+    if block.kind == "steering_context" then return end
+    -- Keep actionable deliveries (agent messages, job results and monitors)
+    -- visible even when routine model context is folded away.
+    if not ctx.thinking_flipped and (block.source == "plugin:reminders"
+      or (block.source == "plugin:goal" and block.kind == "goal")
+      or (block.source == "core" and (block.kind == "skills" or block.kind == "date"))) then
+      return
+    end
+  end
 
   -- A tool_result whose call exists is rendered inline under that call
   -- (see the tool_use branch below), so skip it here. An orphan result
