@@ -86,7 +86,9 @@ ends its session. The daemon keeps running.
   the work, close the clients and resume with the matching build. A cold
   restart with `--force` can interrupt all sessions.
 - `rustbucket server status`, `rustbucket server reload` and `rustbucket server kill`
-  manage the daemon.
+  manage the daemon. Saved sessions do not prevent a kill. An active turn
+  or another connected client (even an idle TUI) does. Close the client
+  first or use a graceful restart to let it reconnect.
 - A marked `init.lua` configures daemon, session and UI hosts through shared
   declarations and host-specific callbacks. Split it into explicitly required modules.
 - The defaults are Lua files that ship in the binary. You replace the ones

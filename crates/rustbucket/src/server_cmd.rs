@@ -243,18 +243,7 @@ pub async fn kill_daemon(paths: &DaemonPaths, force: bool, auth_killed: bool) ->
     // so refuse while the daemon is in use unless forced. Older daemons
     // that don't report activity are killed as before.
     if !force && let Some(info) = query_daemon_info(&paths.socket_path).await {
-        let turns = info.active_turns.unwrap_or(0);
-        // Our own query connection is included in the count.
-        let clients = info
-            .attached_clients
-            .map(|c| c.saturating_sub(1))
-            .unwrap_or(0);
-        if turns > 0 || clients > 0 {
-            return Err(anyhow!(
-                "daemon pid={pid} is busy: {turns} active turn(s), {clients} attached client(s).\n\
-                 Close them first, or run `rustbucket server kill --force`."
-            ));
-        }
+        check_kill_activity(pid, info.active_turns, info.attached_clients)?;
     }
 
     Command::new("kill")
@@ -279,4 +268,49 @@ pub async fn kill_daemon(paths: &DaemonPaths, force: bool, auth_killed: bool) ->
     }
 
     Err(anyhow!("daemon pid={pid} did not exit after kill"))
+}
+
+/// GetVersion counts the connection making the query. Only the other
+/// clients would be disconnected by a kill.
+fn check_kill_activity(pid: u32, turns: Option<usize>, connections: Option<usize>) -> Result<()> {
+    let turns = turns.unwrap_or_default();
+    let clients = connections.unwrap_or_default().saturating_sub(1);
+    if turns == 0 && clients == 0 {
+        return Ok(());
+    }
+    let reason = if turns == 0 {
+        format!(
+            "no active turns, but {clients} client(s) still connected. Close attached clients, including idle terminals"
+        )
+    } else {
+        format!(
+            "{turns} active turn(s), {clients} other client(s) connected. Finish the turns and close attached clients"
+        )
+    };
+    Err(anyhow!(
+        "daemon pid={pid} is busy: {reason}, or run `rustbucket server kill --force`."
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::check_kill_activity;
+
+    #[test]
+    fn the_query_is_excluded_and_idle_connections_are_distinct_from_turns() {
+        for connections in [None, Some(0), Some(1)] {
+            check_kill_activity(123, Some(0), connections).unwrap();
+        }
+        let idle = check_kill_activity(123, Some(0), Some(2))
+            .unwrap_err()
+            .to_string();
+        assert!(idle.contains("no active turns, but 1 client"), "{idle}");
+        let active = check_kill_activity(123, Some(2), Some(1))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            active.contains("2 active turn(s), 0 other client"),
+            "{active}"
+        );
+    }
 }
