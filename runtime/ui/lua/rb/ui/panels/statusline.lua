@@ -9,6 +9,21 @@ rb.ui.panel.register("statusline", {
     -- revision the surface caches hash. A panel must not write into the
     -- shared state itself.
     local state = ctx.state or {}
+    -- The input owns the restart hint. Even custom segments that show
+    -- diagnostics should not repeat it. Leave the shared frame untouched.
+    for _, diagnostic in ipairs(state.diagnostics or {}) do
+      if diagnostic.kind == "config_stale" then
+        local filtered = {}
+        for _, item in ipairs(state.diagnostics) do
+          if item.kind ~= "config_stale" then filtered[#filtered + 1] = item end
+        end
+        local copy = {}
+        for key, value in pairs(state) do copy[key] = value end
+        copy.diagnostics = filtered
+        state = copy
+        break
+      end
+    end
 
     if rb.ui.statusline and rb.ui.statusline.render then
       local width = ctx.area and ctx.area.width

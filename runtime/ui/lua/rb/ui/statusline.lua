@@ -320,19 +320,6 @@ rb.ui.statusline.segment("diagnostics", {
   end,
 })
 
--- The files the UI was built from changed. The UI never rebuilds itself
--- mid-session, so this stays up until the client restarts.
-rb.ui.statusline.segment("config_stale", {
-  render = function(state)
-    for _, d in ipairs(state.diagnostics or {}) do
-      if d.kind == "config_stale" then
-        return { text = d.message, style = "status.warn" }
-      end
-    end
-    return nil
-  end,
-})
-
 -- Daemon status lines that describe a state the session is in until the
 -- user acts, not something that happened: a cancel under way, a compaction,
 -- a slash command that runs, a link that comes back, a key that waits for its

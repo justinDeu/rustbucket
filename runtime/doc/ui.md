@@ -999,7 +999,8 @@ theme names no such style.
 The `config_hint` panel in both layouts puts `/restart — config updated`
 above the input, aligned right. It takes no space when the files are current.
 For project files that the daemon supplies, run `/reload` first. Custom layouts
-can include the same fitted panel or add the `config_stale` status segment.
+can include the same fitted panel. The status line omits this hint, including
+when a segment lists diagnostics.
 
 The status line is aligned with the typed text of the box. Its sections are
 named segments, joined with a dim ` │ ` (the groups and the separators are

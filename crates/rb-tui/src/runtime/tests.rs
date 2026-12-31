@@ -4548,10 +4548,22 @@ async fn a_project_edit_needs_a_session_reload_before_client_restart() {
 async fn the_stale_marker_appears_when_the_files_change_and_a_restart_clears_it() {
     let config = tempfile::tempdir().unwrap();
     let init = config.path().join("init.lua");
-    std::fs::write(&init, "-- one\n").unwrap();
+    // A custom segment that lists every diagnostic would repeat the hint.
+    let original = r#"
+        rb.ui.statusline.segment("events", { render = function(state)
+            for _, d in ipairs(state.diagnostics or {}) do
+                if d.kind == "config_stale" then return { text = d.message } end
+            end
+            return { text = "ready" }
+        end })
+        rb.ui.statusline.insert("default", "left", "events", { before = "model" })
+    "#;
+    std::fs::write(&init, original).unwrap();
     async fn built(dir: &std::path::Path) -> TuiRuntime {
         let (_dir, mut rt, _rx) = make_runtime().await;
-        let loaded = build_lua_host(dir, &[]).unwrap();
+        let plugins = crate::lua::test_support::sources(dir).bundled();
+        let loaded = build_lua_host(dir, &plugins).unwrap();
+        rt.lua = loaded.host;
         rt.lua_ui = super::lua_ui::LuaUi::new().set_stamp(loaded.stamp);
         rt
     }
@@ -4568,7 +4580,7 @@ async fn the_stale_marker_appears_when_the_files_change_and_a_restart_clears_it(
     assert_eq!(marked(&rt), 0);
 
     // Same bytes: a touch is no change.
-    std::fs::write(&init, "-- one\n").unwrap();
+    std::fs::write(&init, original).unwrap();
     assert!(!rt.check_config_stale());
 
     std::fs::write(&init, "-- two\n").unwrap();
@@ -4597,6 +4609,9 @@ async fn the_stale_marker_appears_when_the_files_change_and_a_restart_clears_it(
         );
         assert!(rows[top + 2].contains('❯'), "{rows:#?}");
         assert_eq!(rows.join("\n").matches("/restart").count(), 1);
+        if width == 80 {
+            assert!(rows.join("\n").contains("ready"), "{rows:#?}");
+        }
     }
     assert!(!rt.check_config_stale(), "it is raised once");
     assert_eq!(marked(&rt), 1);

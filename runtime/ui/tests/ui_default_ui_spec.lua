@@ -232,21 +232,6 @@ describe("the statusline", function()
     assert.matches(line, "glm%-4%.7")
   end)
 
-  it("says when the config changed and a restart applies it", function()
-    local u = rb.test.ui({ size = { width = 160, height = 24 } })
-    local stale = u:eval([[
-      return rb.ui.statusline.segment_render("config_stale", {
-        diagnostics = {
-          { kind = "config_stale", severity = "info", message = "/restart — config updated" },
-        },
-      })
-    ]])
-    assert.equal(stale.text, "/restart — config updated")
-    local clean = u:eval([[
-      return rb.ui.statusline.segment_render("config_stale", { diagnostics = {} }) == nil
-    ]])
-    assert.equal(clean, true)
-  end)
 end)
 
 describe("commands", function()
