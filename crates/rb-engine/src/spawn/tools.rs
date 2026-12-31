@@ -738,6 +738,22 @@ impl Tool for WaitTool {
         let mut listening = true;
         loop {
             news.borrow_and_update();
+            // A paused child sends no completion notice. Release its waiter
+            // without claiming results or reporting a child as finished.
+            if self.engine.swap_draining() {
+                let reply = ToolOutput::ok(
+                    serde_json::json!({
+                        "reason": "restart", "events": [], "spawns": [],
+                        "still_running": spawns.running_background(&ctx.session_id).len(),
+                    })
+                    .to_string(),
+                );
+                return if self.engine.spawns.is_child_session(&ctx.session_id) {
+                    reply
+                } else {
+                    reply.stopping_turn()
+                };
+            }
             let states: Vec<Watched> = watched
                 .iter()
                 .map(|id| Watched {
@@ -812,6 +828,7 @@ impl Tool for WaitTool {
                     };
                     tokio::select! {
                         () = changed => {}
+                        () = self.engine.lifecycle.wait_draining() => {}
                         () = tokio::time::sleep_until(deadline) => expired = true,
                         () = cancelled => {
                             return ToolOutput::error("wait: the turn was cancelled")

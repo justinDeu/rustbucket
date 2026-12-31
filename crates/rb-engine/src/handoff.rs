@@ -102,6 +102,8 @@ pub trait SwapHost: Send + Sync {
 /// outcome each session saw, sent again when a client attaches.
 pub(crate) struct Swaps {
     host: StdMutex<Option<Arc<dyn SwapHost>>>,
+    /// Paused background child session -> (swap generation, parent session).
+    pub(crate) paused_children: StdMutex<HashMap<String, (u64, String)>>,
     outcomes: StdMutex<HashMap<String, SwapEvent>>,
     /// What the update check found last, for a client that attaches later.
     update: StdMutex<Option<rb_ipc::swap::UpdateEvent>>,
@@ -122,6 +124,7 @@ impl Default for Swaps {
     fn default() -> Self {
         Self {
             host: StdMutex::default(),
+            paused_children: StdMutex::default(),
             outcomes: StdMutex::default(),
             update: StdMutex::default(),
             activity: std::sync::atomic::AtomicU64::new(rb_schema::transcript::now_unix()),

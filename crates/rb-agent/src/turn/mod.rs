@@ -480,6 +480,10 @@ async fn run_loop(
             .boundary_stop
             .as_ref()
             .is_some_and(|stop| stop.load(std::sync::atomic::Ordering::Acquire))
+            || options
+                .pause_before_request
+                .as_ref()
+                .is_some_and(|pause| pause())
         {
             store.save_durable(session).await?;
             return Ok(TurnOutcome::Completed {

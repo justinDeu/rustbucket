@@ -696,6 +696,27 @@ impl JobManager {
         }
     }
 
+    /// Wait without signalling or claiming output. A child at a safe
+    /// restart boundary holds its session here so teardown cannot kill a
+    /// server that still belongs to the old daemon.
+    pub async fn wait_session_jobs(&self, session_id: &str) {
+        let pending: Vec<_> = {
+            let registry = self.registry.lock().unwrap_or_else(|e| e.into_inner());
+            registry
+                .jobs
+                .iter()
+                .filter(|job| job.session_id == session_id)
+                .filter_map(|job| {
+                    let done = job.finished.subscribe();
+                    job.is_running().then_some(done)
+                })
+                .collect()
+        };
+        for mut done in pending {
+            let _ = done.wait_for(|finished| *finished).await;
+        }
+    }
+
     /// Stop every job of the session and forget them. Called when the
     /// session closes. Nothing starts for the session afterwards, until
     /// [`JobManager::reopen_session`].
@@ -1746,6 +1767,28 @@ mod tests {
             rendered.contains("older unread output skipped"),
             "{rendered}"
         );
+    }
+
+    #[tokio::test]
+    async fn a_session_drain_keeps_jobs_alive_until_the_owner_stops_them() {
+        let rig = Rig::new();
+        let job = rig.start("child", "sleep 600").await.unwrap();
+        let pending = rig.manager.wait_session_jobs("child");
+        tokio::pin!(pending);
+        tokio::select! {
+            biased;
+            () = &mut pending => panic!("a running job must block the swap"),
+            () = rig.manager.wait_session_jobs("other") => {}
+        }
+        assert_eq!(rig.manager.list("child")[0].status, JobStatus::Running);
+        rig.manager
+            .kill("child", &job.id, KillReason::User)
+            .await
+            .unwrap();
+        tokio::time::timeout(rb_testing::HANG_LIMIT, pending)
+            .await
+            .unwrap();
+        rig.manager.wait_session_jobs("child").await;
     }
 
     #[tokio::test]

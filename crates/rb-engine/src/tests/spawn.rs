@@ -3586,6 +3586,123 @@ async fn restarted_side(app: &Arc<Engine>, parent_id: &str, agent: Option<&str>)
         .await;
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_restart_releases_a_parent_wait_without_claiming_child_results() {
+    let (provider, requests) =
+        FnProvider::new(|_, _| tool_calls(&[("waiter", "wait", json!({"timeout_ms":60000}))]));
+    let s = test_session(fake_config(), provider, "dangerous", "").await;
+    let turn = daemon_turn(&s, "wait");
+    tokio::pin!(turn);
+    let ready = until("the wait request", || !requests.lock().unwrap().is_empty());
+    tokio::select! {
+        () = &mut turn => panic!("wait ended before restart"),
+        () = ready => {}
+    }
+    let epoch = s.app.begin_swap().unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(10), turn)
+        .await
+        .unwrap();
+    let (output, error) = s.result_of("waiter").await;
+    assert!(!error, "{output}");
+    assert!(output.contains("restart"), "{output}");
+    assert_eq!(requests.lock().unwrap().len(), 1);
+    s.app.reopen_handoff(epoch).unwrap();
+}
+
+/// A restart interrupts neither a shell command nor the pairing of its
+/// tool call with its result. Exercise cancellation on the original engine
+/// and restoration onto a fresh engine over the same session store.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn swap_pauses_a_background_child_between_requests_and_continues_once() {
+    for replace in [false, true] {
+        let dir = scratch_dir();
+        let config = crate::testing::fake_config_in(&dir, &["anthropic"]);
+        let (provider, requests) = FnProvider::new(|n, request| {
+            let child = request
+                .system
+                .iter()
+                .any(|block| block.text.contains("Carry out the assigned task"));
+            if n == 0 {
+                tool_calls(&[(
+                    "delegate",
+                    "spawn",
+                    json!({"task":"check", "background":true}),
+                )])
+            } else if child && result_in(request, "hold").is_none() {
+                tool_calls(&[(
+                    "hold",
+                    "shell",
+                    json!({
+                        "command": "touch started; while [ ! -f gate ]; do sleep 0.01; done; echo checked"
+                    }),
+                )])
+            } else {
+                text(if child { "child finished" } else { "noted" })
+            }
+        });
+        let s = test_session(config.clone(), provider.clone(), "dangerous", "").await;
+        daemon_turn(&s, "delegate").await;
+        until("the child to start its tool", || {
+            s.work.join("started").exists()
+        })
+        .await;
+        let id = s.app.spawns.running_background(&s.id).pop().unwrap();
+        let epoch = s.app.begin_swap().unwrap();
+        s.app.expect_parked_outcome(43);
+        std::fs::write(s.work.join("gate"), "").unwrap();
+        tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            s.app
+                .drain_swap(epoch, std::time::Duration::from_secs(1), |_, _| {}),
+        )
+        .await
+        .expect("drain hung")
+        .unwrap();
+        let paused = s.app.spawns.view(&id).unwrap();
+        assert!(paused.reported);
+        assert_eq!(paused.outcome.unwrap().status, AgentNoticeStatus::Cancelled);
+        assert!(!s.app.owner_stopped(&id).await);
+        assert_eq!(
+            requests
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|r| result_in(r, "hold").is_some())
+                .count(),
+            0
+        );
+        let app = if replace {
+            restart_daemon(s.app).await;
+            let next = Arc::new(build_engine(config).unwrap());
+            next.set_provider_for_test(provider).await;
+            next.expect_parked_outcome(43);
+            next.record_handoff_continuation(43, None).await.unwrap();
+            next
+        } else {
+            s.app.reopen_handoff(epoch).unwrap();
+            s.app
+        };
+        let outcome = crate::ParkedOutcome::new("done", !replace).of(43);
+        app.finish_parked(&outcome).await.unwrap();
+        until("the same child to finish", || {
+            app.spawns
+                .view(&id)
+                .and_then(|r| r.outcome)
+                .is_some_and(|r| r.output == "child finished")
+        })
+        .await;
+        app.finish_parked(&outcome).await.unwrap();
+        let replies: Vec<_> = requests
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|r| result_in(r, "hold"))
+            .collect();
+        assert_eq!(replies.len(), 1);
+        assert!(replies[0].0.contains("checked") && !replies[0].1);
+    }
+}
+
 /// A resume ask for `name` carrying `task`.
 fn resume_ask(name: impl Into<String>, task: &str) -> crate::spawn::ResumeAsk {
     crate::spawn::ResumeAsk {

@@ -82,7 +82,11 @@ ends its session. The daemon keeps running.
   and checks that interactive clients reconnect. Its table shows remaining
   work, newly added and cleared entries, elapsed time and the refresh
   interval. Redirected output only reports changes. Idle terminals can stay
-  open. Ctrl-C cancels a pending drain. If builds are incompatible, finish
+  open. Background children pause after the current tool batch and resume
+  with their saved history after the switch, rollback or cancellation.
+  Foreground calls and team members finish normally. Running servers keep
+  their process and block the switch until they exit or you stop them with
+  `/jobs`. Ctrl-C cancels a pending drain. If builds are incompatible, finish
   the work, close the clients and resume with the matching build. A cold
   restart with `--force` can interrupt all sessions.
 - `rustbucket server status`, `rustbucket server reload` and `rustbucket server kill`

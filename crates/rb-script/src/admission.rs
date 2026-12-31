@@ -190,6 +190,19 @@ impl Lifecycle {
         self.state.lock().unwrap_or_else(|e| e.into_inner()).fenced
     }
 
+    /// Wake a long wait tool as soon as the daemon starts draining.
+    pub async fn wait_draining(&self) {
+        loop {
+            let notified = self.changed.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if self.is_draining() {
+                return;
+            }
+            notified.await;
+        }
+    }
+
     /// Wait until new work may start again: no drain runs and admission
     /// is open.
     pub async fn wait_open(&self) {

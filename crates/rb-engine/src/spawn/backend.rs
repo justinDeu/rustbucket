@@ -873,7 +873,38 @@ impl Engine {
                 bus: Some(bus.clone()),
             }),
         }));
+        // Observe a restart at the request boundary. Never interrupt the
+        // tool batch or tear down a server the child still owns.
+        let pause_generation = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let pause_before_request = {
+            let engine = self.clone();
+            let id = child_id.clone();
+            let generation = pause_generation.clone();
+            let result = result_slot.clone();
+            let input = queue.clone();
+            Arc::new(move || {
+                if !engine.swap_draining()
+                    || !engine.spawns.view(&id).is_some_and(|run| run.background)
+                    || input.has_steers()
+                    || input.has_queued()
+                    || result.as_ref().is_some_and(|slot| slot.recorded())
+                {
+                    return false;
+                }
+                let Some(swap) = *engine
+                    .swaps
+                    .answers_parked
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                else {
+                    return false;
+                };
+                generation.store(swap, std::sync::atomic::Ordering::Release);
+                true
+            })
+        };
         let options = RunTurnOptions {
+            pause_before_request: Some(pause_before_request),
             // The mailbox belongs only to this existing child run; the
             // queue is the child session's own.
             inject,
@@ -952,6 +983,26 @@ impl Engine {
                 )
                 .await;
                 let Ok(TurnOutcome::AwaitingApproval { asks, held }) = outcome else {
+                    if matches!(&outcome, Ok(TurnOutcome::Completed {
+                        stop_reason: rb_providers::StopReason::Other(reason),
+                    }) if reason == rb_agent::turn::HANDOFF_STOP)
+                    {
+                        if pause_generation.load(std::sync::atomic::Ordering::Acquire) != 0 {
+                            // Keep the session (including job pipes) alive until
+                            // the jobs settle or the owner cancels the swap.
+                            tokio::select! {
+                                biased;
+                                () = setup.cancel.cancelled() => break Ok(TurnOutcome::Cancelled),
+                                () = engine.lifecycle.wait_open() => {
+                                    pause_generation.store(0, std::sync::atomic::Ordering::Release);
+                                    input = TurnInput::Continue;
+                                    continue;
+                                }
+                                () = engine.jobs.wait_session_jobs(&child_id) => {}
+                            }
+                        }
+                        break outcome;
+                    }
                     // A limit is terminal even when a schema nudge or a
                     // queued message would otherwise start another turn.
                     if matches!(&outcome, Ok(TurnOutcome::Completed {
@@ -1084,7 +1135,21 @@ impl Engine {
             };
             drop(record);
             let recorded = result_slot.as_ref().and_then(|slot| slot.take());
+            let swap = pause_generation.load(std::sync::atomic::Ordering::Acquire);
+            let paused = swap != 0
+                && !cancel.is_cancelled()
+                && !setup.cancel.is_cancelled()
+                && matches!(&result, Ok(TurnOutcome::Completed {
+                    stop_reason: rb_providers::StopReason::Other(reason),
+                }) if reason == rb_agent::turn::HANDOFF_STOP);
             let (status, output) = match result {
+                _ if paused => {
+                    engine.spawns.request_pause(&child_id);
+                    (
+                        AgentNoticeStatus::Cancelled,
+                        "Paused for daemon restart".into(),
+                    )
+                }
                 _ if cancel.is_cancelled() => {
                     (AgentNoticeStatus::Cancelled, cancelled_output(&reply))
                 }
@@ -1105,7 +1170,7 @@ impl Engine {
             };
             // The owner's stop is saved when it is asked for. A stop that came
             // before the child had a session on disk is saved here.
-            if status == AgentNoticeStatus::Cancelled {
+            if status == AgentNoticeStatus::Cancelled && !paused {
                 engine.persist_owner_stop(&child_id).await;
             }
             hooks
@@ -1120,6 +1185,17 @@ impl Engine {
             // child finds its entries.
             hooks.settle().await;
             guard.release().await;
+            if paused && !cancel.is_cancelled() {
+                engine
+                    .swaps
+                    .paused_children
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .insert(
+                        child_id.clone(),
+                        (swap, plan.lineage.parent_session_id.clone()),
+                    );
+            }
             ChildOutcome {
                 status,
                 output,

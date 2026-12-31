@@ -326,6 +326,9 @@ pub struct RunTurnOptions {
     /// Stop only between provider requests, after all dispatched tools
     /// returned: a daemon that shuts down ends its turns there.
     pub boundary_stop: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    /// A resumable host pause. Consulted only between complete batches.
+    /// Unlike shutdown it cannot refuse individual tools in a running batch.
+    pub pause_before_request: Option<std::sync::Arc<dyn Fn() -> bool + Send + Sync>>,
     /// The injection seam: where the turn takes queued notes from and the
     /// limits of the delivery point.
     pub inject: InjectOptions,

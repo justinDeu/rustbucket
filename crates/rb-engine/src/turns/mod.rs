@@ -506,6 +506,7 @@ impl Engine {
             image_converter: self.image_converter.clone(),
             run_turns: None,
             auto_budget: Default::default(),
+            pause_before_request: None,
             boundary_stop: Some(self.lifecycle.boundary_stop.clone()),
             request_guard: crate::development::request_guard(&self.lifecycle),
         }

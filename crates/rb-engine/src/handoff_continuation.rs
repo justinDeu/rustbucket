@@ -78,7 +78,108 @@ impl Engine {
     /// how many turns continued. A session that cannot continue is logged and
     /// skipped.
     pub async fn finish_parked(self: &Arc<Self>, outcome: &ParkedOutcome) -> Result<usize> {
-        self.answer_parked_calls(outcome, true).await
+        let answered = self.answer_parked_calls(outcome, true).await;
+        if let Some(generation) = outcome.generation {
+            self.continue_paused_children(generation).await;
+        }
+        answered
+    }
+
+    /// A cancellation may reopen admission while a child is still
+    /// finishing teardown. The first path to remove its entry resumes it.
+    pub(crate) fn continue_late_child(self: &Arc<Self>, id: &str) {
+        let generation = self
+            .swaps
+            .paused_children
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(id)
+            .map(|(generation, _)| *generation);
+        if let Some(generation) = generation
+            && !self.swap_draining()
+            && self
+                .swaps
+                .parked_outcomes
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .contains_key(&generation)
+        {
+            let engine = self.clone();
+            tokio::spawn(async move {
+                engine.continue_paused_children(generation).await;
+            });
+        }
+    }
+
+    async fn continue_paused_children(self: &Arc<Self>, generation: u64) {
+        let ready: Vec<_> = {
+            let mut children = self
+                .swaps
+                .paused_children
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let mut ready = Vec::new();
+            children.retain(|id, (swap, parent)| {
+                if *swap != generation
+                    || self
+                        .spawns
+                        .view(id)
+                        .is_some_and(|run| run.outcome.is_none())
+                {
+                    return true;
+                }
+                ready.push((parent.clone(), id.clone()));
+                false
+            });
+            ready
+        };
+        for (parent, child) in ready {
+            if let Err(error) = self.resume_paused_child(&parent, &child).await {
+                tracing::warn!(%parent, %child, %error, "could not resume child after restart");
+                if let Some(bus) = self.get_bus(&parent).await {
+                    bus.send(rb_ipc::ServerEvent::MessageAdded {
+                        message: rb_schema::transcript::TranscriptMessage::system_text(format!(
+                            "Could not resume child {child} after restart: {error}"
+                        )),
+                    });
+                }
+            }
+        }
+    }
+
+    /// Resolve the parent and check its current authority exactly as for a
+    /// model resume. An owner's stop always wins. No tool calls are replayed.
+    async fn resume_paused_child(self: &Arc<Self>, parent_id: &str, child: &str) -> Result<()> {
+        if self.get_session(parent_id).await.is_none() {
+            let saved = self.store.peek(parent_id).await?;
+            self.open_session(
+                Some(parent_id.to_owned()),
+                saved.provider_name.clone(),
+                saved.model_name.clone(),
+                saved.working_dir.clone().unwrap_or_else(|| ".".into()),
+            )
+            .await?;
+        }
+        let parent = self.top_level_spawn_context(parent_id).await?;
+        let (_, workspace_roots) = self.parent_workspace(parent_id).await;
+        let write_refusals = self
+            .get_runtime(parent_id)
+            .await
+            .ok_or_else(|| anyhow!("no parent runtime for {parent_id}"))?
+            .write_refusals
+            .clone();
+        let ask = crate::spawn::ResumeAsk {
+            name: child.into(),
+            task: "Continue the same task from the last completed step after a daemon restart attempt. Use the recorded tool results.".into(),
+            agent: None,
+            effort: None,
+            output_schema: None,
+            workspace_roots,
+            write_refusals,
+            refuse_owner_stopped: true,
+        };
+        self.clone().resume_background(&parent, &ask).await?;
+        Ok(())
     }
 
     /// At an ordinary daemon start: every call parked before it is answered,
@@ -305,6 +406,22 @@ impl Engine {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => return Err(e.into()),
         }
+        // Only a genuine handoff imports children. An ordinary cold
+        // start never resumes old work based on a leftover file.
+        let children_path = self.paths.data_dir.join(PAUSED_CHILDREN);
+        match std::fs::read(&children_path) {
+            Ok(bytes) => {
+                let mut children: HashMap<String, (u64, String)> = serde_json::from_slice(&bytes)?;
+                children.retain(|_, (swap, _)| *swap == generation);
+                self.swaps
+                    .paused_children
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .extend(children);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+        }
         // The sessions the old daemon had unlocked keep it at their first
         // open here, for a while. The list is consumed by being read.
         let held = self.read_unlocked_sessions();
@@ -342,6 +459,7 @@ impl Engine {
         std::fs::rename(temporary, &marker)?;
         std::fs::File::open(parent)?.sync_all()?;
         // Published: the list served its one purpose.
+        let _ = std::fs::remove_file(children_path);
         let _ = std::fs::remove_file(self.paths.data_dir.join(LIVE_SESSIONS));
         let _ = std::fs::remove_file(self.paths.data_dir.join(UNLOCKED_SESSIONS));
         Ok(())
@@ -364,6 +482,13 @@ impl Engine {
                 .cloned()
                 .collect()
         };
+        let paused = self
+            .swaps
+            .paused_children
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        write_list(&self.paths.data_dir.join(PAUSED_CHILDREN), &paused)?;
         write_list(&self.paths.data_dir.join(UNLOCKED_SESSIONS), &unlocked)?;
         write_list(&self.paths.data_dir.join(LIVE_SESSIONS), &ids)?;
         Ok(())
@@ -397,8 +522,10 @@ const HANDOFF_UNLOCK_WINDOW: std::time::Duration = std::time::Duration::from_sec
 /// list keep their shape. The unlock is never in a session record.
 const UNLOCKED_SESSIONS: &str = "handoff/unlocked-sessions.json";
 
-/// Write `ids` to `path`, durably.
-fn write_list(path: &std::path::Path, ids: &[String]) -> Result<()> {
+const PAUSED_CHILDREN: &str = "handoff/paused-children.json";
+
+/// Write a handoff snapshot to `path`, durably.
+fn write_list(path: &std::path::Path, ids: &impl serde::Serialize) -> Result<()> {
     use std::io::Write;
     let dir = path.parent().expect("handoff directory");
     std::fs::create_dir_all(dir)?;
