@@ -1,6 +1,6 @@
 -- One readable activity line. The source stays intact for expansion and search.
 local M = {}
-local HOLD = 3000
+local TYPE, HOLD, ERASE = 16, 3000, 8
 
 -- Look for complete sentences or Markdown headings near the live edge.
 -- Skip the first partial sentence when sampling a large block.
@@ -48,28 +48,49 @@ function M.clip(text, room)
   return line
 end
 
+-- Animate a fixed, complete target. Coalesce stream updates during the
+-- hold and erase phases so a burst cannot restart the line mid-word.
 function M.frame(s, text, room)
   local now = rb.ui.monotonic_ms()
   if not s.head or #text < s.size or text:sub(1, #s.head) ~= s.head then
-    s.head, s.visible, s.due = text:sub(1, 64), "", 0
-    s.shown_size, s.shown_summary = nil, nil
+    s.head, s.target, s.pending, s.size = text:sub(1, 64), nil, "", -1
+    s.visible, s.shown_summary = "", nil
+  end
+  if s.shown_summary ~= s.summary or (not s.summary and s.size ~= #text) then
+    local candidate = s.summary or M.excerpt(text, true)
+    if candidate ~= "" then s.pending = candidate end
+    s.shown_summary = s.summary
   end
   s.size = #text
-  if s.summary ~= s.shown_summary or (not s.summary and s.size ~= s.shown_size) then
-    if now >= s.due then
-      local next_line = s.summary or M.excerpt(text, true)
-      s.shown_summary, s.shown_size = s.summary, s.size
-      if next_line ~= "" and next_line ~= s.visible then
-        s.visible, s.due = next_line, now + HOLD
-      end
+  if s.pending == "" then return "" end
+  if s.erase and now >= s.erase + #s.chars * ERASE then
+    s.target = nil
+  end
+  if not s.target or s.room ~= room then
+    s.target, s.room = s.pending, room
+    s.chars = rb.ui.text.graphemes(M.clip(s.target, room))
+    s.start, s.erase = now, nil
+  end
+  local full = s.start + math.max(0, #s.chars - 1) * TYPE
+  local n = #s.chars
+  if now < full then
+    n = 1 + (now - s.start) // TYPE
+    rb.ui.request_redraw_after(TYPE)
+  elseif s.erase or s.pending ~= s.target then
+    if now < full + HOLD then
+      rb.ui.request_redraw_after(full + HOLD - now)
     else
-      rb.ui.request_redraw_after(s.due - now)
+      s.erase = s.erase or now
+      n = math.max(0, #s.chars - 1 - (now - s.erase) // ERASE)
+      rb.ui.request_redraw_after(ERASE)
     end
   end
-  return M.clip(s.visible, room)
+  -- A commit during typing or erasure keeps the whole sentence.
+  s.visible = s.target
+  return table.concat(s.chars, "", 1, n)
 end
 
--- Carry exactly the visible excerpt across the first prose/tool delta and
+-- Carry the complete excerpt across the first prose/tool delta and
 -- commit. Keep only a bounded set of screenfuls, never the reasoning itself.
 local live, settled, order = {}, {}, {}
 local session

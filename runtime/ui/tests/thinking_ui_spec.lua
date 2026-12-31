@@ -74,13 +74,18 @@ describe("collapsed thinking", function()
     u:eval("tick = 0; rb.ui.monotonic_ms = function() return tick end")
     u:receive({ AssistantThinkingDelta = { text = "Reading the lexer.\nSecond" } })
     local streaming = text(u)
-    assert.matches(streaming, "Thinking  Reading the lexer%.")
+    assert.matches(streaming, "Thinking  R")
+    assert.falsy(streaming:find("Reading the lexer"))
     assert.falsy(streaming:find("Second"))
     u:receive({ AssistantThinkingDelta = { text = " thoughts arrive here" } })
-    u:eval("tick = 32")
+    u:eval("tick = 500")
     assert.matches(text(u), "Thinking  Reading the lexer%.")
     u:receive({ AssistantThinkingSummary = { text = "Checking lexer coverage." } })
-    u:eval("tick = 3001")
+    u:eval("tick = 3500")
+    assert.falsy(text(u):find("Reading the lexer%."))
+    u:eval("tick = 3700")
+    assert.matches(text(u), "Thinking  C")
+    u:eval("tick = 4200")
     assert.matches(text(u), "Thinking  Checking lexer coverage%.")
     u:receive({ AssistantTextDelta = { text = "Answer." } })
     u:receive({ AssistantMessageFinished = { message = {
@@ -96,21 +101,24 @@ describe("collapsed thinking", function()
     assert.matches(text(u), "Second thoughts arrive here")
   end)
 
-  it("holds a sentence through a burst, then switches without partial words", function()
+  it("types whole graphemes, holds, erases and settles on the newest sentence", function()
     local u = ui()
     local steps = u:eval([[
       local p, s, tick = require("rb.ui.thinking_preview"), {}, 0
       rb.ui.monotonic_ms = function() return tick end
-      local first = "Reading the parser."
+      local first = "❤️ Reading the parser."
       local both = first .. " Checking lexer coverage. And then"
       local a = p.frame(s, first, 45)
-      tick = 2999
-      local b = p.frame(s, both, 45)
       tick = 3000
+      local b = p.frame(s, both, 45)
+      tick = 3400
       local c = p.frame(s, both, 45)
-      return { a, b, c, p.frame(s, "Opening the tests.", 45) }
+      tick = 3700
+      local d = p.frame(s, both, 45)
+      tick = 4200
+      return { a, b, c, d, p.frame(s, both, 45), p.frame(s, "Opening the tests.", 45) }
     ]])
-    assert.same({ "Reading the parser.", "Reading the parser.", "Checking lexer coverage.", "Opening the tests." }, steps)
+    assert.same({ "❤️", "❤️ Reading the parser.", "❤️ Reading the parser", "C", "Checking lexer coverage.", "O" }, steps)
   end)
 
   it("skips tail fragments and preserves whole headings and file names", function()
@@ -181,7 +189,7 @@ describe("the thinking toggle", function()
     assert.matches(text(u), "Beta line")
     -- Folding again reaches the block that is streaming.
     u:press("<C-o>")
-    assert.matches(text(u), "Thinking  Analyzing the lexer%.")
+    assert.matches(text(u), "Thinking  A")
     assert.falsy(text(u):find("Beta line"))
   end)
 

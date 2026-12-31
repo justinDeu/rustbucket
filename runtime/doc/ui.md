@@ -389,8 +389,8 @@ path in Rust, so both copy the same text.
 
 ## Thinking
 
-Thinking blocks show one dim line. A sentence or heading stays visible
-for at least three seconds while streaming. When the small tier is set,
+Thinking blocks show one dim line. While streaming, the preview types a sentence or heading one grapheme at a time,
+holds it for three seconds and erases it when the next preview is ready. When the small tier is set,
 the daemon can send up to 1,600 bytes of recent visible thinking to
 that provider to describe the current objective across recent steps. These calls use no tools,
 can cost tokens and run at most once every five seconds per active turn.
