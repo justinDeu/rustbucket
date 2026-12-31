@@ -392,7 +392,7 @@ path in Rust, so both copy the same text.
 Thinking blocks show one dim line. A sentence or heading stays visible
 for at least three seconds while streaming. When the small tier is set,
 the daemon can send up to 1,600 bytes of recent visible thinking to
-that provider for a short activity description. These calls use no tools,
+that provider to describe the current objective across recent steps. These calls use no tools,
 can cost tokens and run at most once every five seconds per active turn.
 If the tier is unset or the request fails, the preview uses the streamed
 text locally. The preview never replaces the saved text. Expanding the
